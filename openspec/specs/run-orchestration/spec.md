@@ -398,3 +398,14 @@ When a run seeds a new harness session with the transcript summary instead of re
 #### Scenario: Session resumed
 - **WHEN** run 4 resumes the session of run 3
 - **THEN** no `context_compacted` notice is written
+
+### Requirement: Gateway MCP endpoint in Assign
+For a run whose project has at least one enabled MCP server, `Assign` SHALL carry the URL of the gateway's MCP endpoint (`https://<gateway git host>:<git port>/mcp`). Otherwise the field SHALL be empty. Chat runs SHALL be treated the same way.
+
+#### Scenario: Project with Context7
+- **WHEN** a run of project `DF` starts and `DF` has `context7` enabled
+- **THEN** `Assign` carries `https://<gateway>:8443/mcp`
+
+#### Scenario: Project without MCP servers
+- **WHEN** a run of a project without enabled servers starts
+- **THEN** `Assign` carries no MCP endpoint

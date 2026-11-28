@@ -21,7 +21,7 @@ The control plane SHALL act as a confidential OIDC client using the authorizatio
 - **THEN** the session cookie is HTTP-only and `SameSite=Lax` and has no `Secure` attribute
 
 ### Requirement: Board-member role required
-Roles SHALL be read from the configured claim (default `roles`, a flat list) at every login and token refresh, never stored as truth. Every UI page and action SHALL require the role `board-member`. Managing a project's event subscriptions SHALL additionally require the role `admin`.
+Roles SHALL be read from the configured claim (default `roles`, a flat list) at every login and token refresh, never stored as truth. Every UI page and action SHALL require the role `board-member`. Managing a project's event subscriptions and its incoming webhook secret, the MCP servers page and a project's MCP servers SHALL additionally require the role `admin`.
 
 #### Scenario: User without the role
 - **WHEN** a user without `board-member` logs in
@@ -37,6 +37,10 @@ Roles SHALL be read from the configured claim (default `roles`, a flat list) at 
 
 #### Scenario: Admin role missing
 - **WHEN** a user with only `board-member` requests the project subscription settings
+- **THEN** the response is 403 with a page naming the missing role `admin`
+
+#### Scenario: MCP servers need admin
+- **WHEN** a user with only `board-member` requests the MCP servers page or posts a project's MCP servers
 - **THEN** the response is 403 with a page naming the missing role `admin`
 
 ### Requirement: User records
