@@ -303,15 +303,17 @@ install_playwright() {
   kc -n playwright wait --for=condition=Available deployment/playwright --timeout=300s
 }
 
-# The model provider's credential reference points at this Secret (the fake upstream expects the
-# same key); the sandboxes never see it.
-create_model_secret() {
-  apply_secret fake-llm-key --from-literal=key=e2e-model-api-key
+# The Secrets the credential references of the model provider and the MCP servers point at, and the
+# keys the fake upstreams expect (`setup secrets`, values from `src/data.rs`); the sandboxes never
+# see them. Needs the setup binary, so it runs after `start_suite_build`.
+apply_fake_credentials() {
+  setup secrets --namespace "$namespace" | kc apply -f -
 }
 
 # The fake upstream runs from the test project image, which is imported by `load_images`.
 wait_for_fake_upstream() {
   kc -n fake-upstream wait --for=condition=Available deployment/fake-anthropic --timeout=300s
+  kc -n fake-upstream wait --for=condition=Available deployment/fake-mcp --timeout=300s
 }
 
 # Stops the run before a new cluster is created when a host port of its NodePort mappings is taken
@@ -391,7 +393,6 @@ install_release() {
   apply_secret dark-factory-oidc --from-literal=client-secret="$oidc_secret"
   # `plugins.forgejo.webhookSecret` of values-e2e.yaml; the repository webhook signs with it.
   apply_secret forge-webhooks --from-literal=forgejo="$webhook_secret"
-  create_model_secret
 }
 
 # Brings a kept cluster back to the state of a new one, apart from the infrastructure and Forgejo
@@ -418,7 +419,7 @@ reset_state() {
 restart_loaded_workloads() {
   log "Restarting the workloads with the loaded images"
   # The control plane was scaled to 0 by `reset_state`, its new pods run the loaded image.
-  local workloads=("$namespace:deployment/$release-gateway" fake-upstream:deployment/fake-anthropic playwright:deployment/playwright) w
+  local workloads=("$namespace:deployment/$release-gateway" fake-upstream:deployment/fake-anthropic fake-upstream:deployment/fake-mcp playwright:deployment/playwright) w
   for w in "${workloads[@]}"; do kc -n "${w%%:*}" rollout restart "${w#*:}"; done
   for w in "${workloads[@]}"; do kc -n "${w%%:*}" rollout status "${w#*:}" --timeout=300s; done
 }
@@ -433,6 +434,7 @@ cluster_is_reusable() {
   kc --request-timeout=10s -n "$namespace" get secret e2e-state >/dev/null 2>&1 || return 1
   kc --request-timeout=10s -n playwright get deployment/playwright >/dev/null 2>&1 || return 1
   kc --request-timeout=10s -n fake-upstream get deployment/fake-anthropic >/dev/null 2>&1 || return 1
+  kc --request-timeout=10s -n fake-upstream get deployment/fake-mcp >/dev/null 2>&1 || return 1
   curl -sf -m 10 -o /dev/null "http://127.0.0.1:$forgejo_port/api/healthz"
 }
 
@@ -591,6 +593,7 @@ if ((reuse)); then
   install_release
   reset_state
   start_suite_build
+  apply_fake_credentials
   setup_forgejo
   log "Waiting for the images"
   wait "$images_pid"
@@ -599,6 +602,7 @@ else
   install_release
   wait_for_forgejo
   start_suite_build
+  apply_fake_credentials
   setup_forgejo
   log "Waiting for the images"
   wait "$images_pid"
