@@ -1,5 +1,6 @@
 //! The database of the instance, read by the tests for what the UI does not show.
 
+use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -652,4 +653,100 @@ pub async fn raise_text_question(
     )
     .await?;
     Ok(row.id)
+}
+
+/// The admin the suite changes the configuration as when it writes to the database directly.
+fn admin() -> df_db::catalog::Actor<'static> {
+    static ADMIN: LazyLock<(df_core::Principal, Vec<String>)> =
+        LazyLock::new(|| (df_core::Principal::system("e2e"), vec!["admin".to_owned()]));
+    df_db::catalog::Actor {
+        principal: &ADMIN.0,
+        roles: &ADMIN.1,
+    }
+}
+
+/// Makes `names` the MCP servers of the suite: any server of that name is disabled everywhere and
+/// deleted first (so a repeated run starts clean), then each is registered with the credential
+/// reference `fake-mcp` (bearer) and the URL of the fake MCP server for its name, with "Private
+/// network" because the fake runs on a cluster address. Returns the ids in the order of `names`.
+pub async fn register_mcp_servers(pool: &PgPool, names: &[&str]) -> Result<Vec<Uuid>> {
+    let actor = admin();
+    remove_mcp_servers(pool, names).await?;
+    let credential = df_db::catalog::list_credential_refs(pool)
+        .await?
+        .into_iter()
+        .find(|c| c.name == crate::data::MCP_CREDENTIAL_NAME)
+        .context("the seeded credential reference of the MCP servers")?;
+    let mut ids = Vec::new();
+    for name in names {
+        let saved = df_db::mcp_servers::save_mcp_server(
+            pool,
+            actor,
+            None,
+            &df_db::mcp_servers::McpServerInput {
+                name: (*name).to_owned(),
+                url: crate::data::fake_mcp_url(name),
+                credential_ref_id: credential.id.as_uuid(),
+                scheme: df_core::mcp::McpCredentialScheme::Bearer,
+                private_network: true,
+            },
+        )
+        .await
+        .with_context(|| format!("register MCP server {name}"))?;
+        ids.push(saved.id);
+    }
+    Ok(ids)
+}
+
+/// Disables the MCP servers `names` for every project and deletes them.
+pub async fn remove_mcp_servers(pool: &PgPool, names: &[&str]) -> Result<()> {
+    let actor = admin();
+    let existing = df_db::mcp_servers::list_mcp_servers(pool).await?;
+    for server in existing
+        .iter()
+        .filter(|s| names.contains(&s.input.name.as_str()))
+    {
+        for key in &server.projects {
+            let project = df_db::catalog::get_project_by_key(pool, key)
+                .await?
+                .with_context(|| format!("project {key}"))?;
+            let keep: Vec<Uuid> = df_db::mcp_servers::project_mcp_server_ids(pool, project.id)
+                .await?
+                .into_iter()
+                .filter(|id| *id != server.id)
+                .collect();
+            df_db::mcp_servers::set_project_mcp_servers(pool, actor, project.id, &keep).await?;
+        }
+        df_db::mcp_servers::delete_mcp_server(pool, actor, server.id).await?;
+    }
+    Ok(())
+}
+
+/// Enables exactly the servers `ids` for project `key`.
+pub async fn enable_mcp_servers(pool: &PgPool, key: &str, ids: &[Uuid]) -> Result<()> {
+    let project = df_db::catalog::get_project_by_key(pool, key)
+        .await?
+        .with_context(|| format!("project {key}"))?;
+    df_db::mcp_servers::set_project_mcp_servers(pool, admin(), project.id, ids)
+        .await
+        .with_context(|| format!("enable MCP servers for {key}"))?;
+    Ok(())
+}
+
+/// The MCP call records of the runs of task `key`, oldest first: server, tool and outcome.
+pub async fn mcp_calls(
+    pool: &PgPool,
+    key: &str,
+) -> Result<Vec<(String, String, df_core::mcp::McpCallOutcome)>> {
+    let task = df_core::TaskId::from_uuid(task_id(pool, key).await?);
+    let mut calls: Vec<_> = df_db::task_views::list_runs(pool, task)
+        .await?
+        .into_iter()
+        .flat_map(|run| run.mcp_calls)
+        .collect();
+    calls.sort_by_key(|call| call.started_at);
+    Ok(calls
+        .into_iter()
+        .map(|call| (call.server_name, call.tool, call.outcome))
+        .collect())
 }

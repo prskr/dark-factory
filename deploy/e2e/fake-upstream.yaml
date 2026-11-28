@@ -1,19 +1,52 @@
 # Fake Anthropic upstream of the e2e cluster: the model provider of the e2e persona points at it.
 # It answers `POST /v1/messages` with a canned stream (including usage) and 401 unless the request
 # carries the key the gateway injects, so a sandbox with only the placeholder gets no answer. It
-# runs `fake-acp-agent --serve-fake-anthropic` from the test project image.
+# runs `fake-acp-agent --serve-fake-anthropic` from the test project image. The Secrets with the
+# expected key and token come from `setup secrets` (values of `crates/df-e2e/src/data.rs`).
 apiVersion: v1
 kind: Namespace
 metadata:
   name: fake-upstream
 ---
-apiVersion: v1
-kind: Secret
+apiVersion: apps/v1
+kind: Deployment
 metadata:
-  name: fake-upstream-key
+  name: fake-mcp
   namespace: fake-upstream
-stringData:
-  key: e2e-model-api-key
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: fake-mcp}
+  template:
+    metadata:
+      labels: {app: fake-mcp}
+    spec:
+      containers:
+        - name: fake-mcp
+          image: ghcr.io/prskr/dark-factory/test-project:e2e
+          imagePullPolicy: IfNotPresent
+          command: [/opt/harness/bin/fake-acp-agent, --serve-fake-mcp, "0.0.0.0:8081"]
+          env:
+            - name: FAKE_MCP_TOKEN
+              valueFrom:
+                secretKeyRef: {name: fake-mcp-token, key: token}
+          ports:
+            - containerPort: 8081
+          readinessProbe:
+            tcpSocket: {port: 8081}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-mcp
+  namespace: fake-upstream
+spec:
+  selector: {app: fake-mcp}
+  ports:
+    - {port: 8081, targetPort: 8081}
 ---
 apiVersion: apps/v1
 kind: Deployment
