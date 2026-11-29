@@ -255,11 +255,11 @@ _Avoid_: Connection, provider account, LLM backend
 ### Secrets
 
 **Secret store**:
-Where Dark Factory keeps secret values that an operator provides or that Dark Factory generates once, such as forge tokens, webhook secrets and signing keys. Kubernetes Secrets are the built-in secret store; others can be added.
+Where Dark Factory keeps secret values that an operator provides or that Dark Factory generates once, such as forge tokens, webhook secrets and signing keys. An instance can use more than one kind of secret store.
 _Avoid_: Vault, keystore, secret backend
 
 **Secret reference**:
-One string that names one secret value in a secret store, for example `k8s://claude/token`. Its scheme selects the secret store; the rest means something only to that store. It never holds the value.
+The name of one secret value in a secret store. It says which secret store holds the value and where in that store, and never holds the value itself.
 _Avoid_: Secret key ref, secret name and key, secret path
 
 **Credential reference**:
