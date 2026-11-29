@@ -6,6 +6,9 @@
     ":prConcurrentLimit10",
     "customManagers:githubActionsVersions"
   ],
+  "labels": [
+    "dependencies"
+  ],
   "postUpgradeTasks": {
     "commands": [
       "bazel mod tidy"
