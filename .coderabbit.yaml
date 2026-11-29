@@ -1,4 +1,10 @@
+version: 3
 reviews:
   auto_review:
-    ignore_title_keywords:
-      - "chore(deps)"
+    labels:
+      # Renovate PRs (label set in renovate.json)
+      - "!dependencies"
+  behavior:
+    path_filters:
+      # generated sqlx query metadata (`cargo sqlx prepare`)
+      - "!.sqlx/**"
