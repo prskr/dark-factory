@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = $1) AS \"ever_ran!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ever_ran!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f4d2c8365a6ac4bf75a1f1fc0f99e31e4a723388ac4f33178152d543ebae5825"
+}

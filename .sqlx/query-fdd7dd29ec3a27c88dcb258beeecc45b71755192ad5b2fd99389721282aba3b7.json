@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO model_provider_models (provider_id, model_id, wire_api, context_window_tokens, max_output_tokens) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (provider_id, model_id) DO UPDATE SET wire_api = EXCLUDED.wire_api, context_window_tokens = EXCLUDED.context_window_tokens, max_output_tokens = EXCLUDED.max_output_tokens",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fdd7dd29ec3a27c88dcb258beeecc45b71755192ad5b2fd99389721282aba3b7"
+}

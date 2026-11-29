@@ -448,9 +448,7 @@ pub async fn add_entry(
 
 /// Takes the allowlist lock (design D3) until the end of `tx`.
 pub async fn lock_allowlist(tx: &mut Transaction<'_, Postgres>) -> Result<(), DbError> {
-    // Runtime-checked: the macros cannot describe the `void` result.
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(ALLOWLIST_LOCK_KEY)
+    sqlx::query!("SELECT pg_advisory_xact_lock($1)", ALLOWLIST_LOCK_KEY)
         .execute(&mut **tx)
         .await?;
     Ok(())

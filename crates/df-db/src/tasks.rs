@@ -19,7 +19,7 @@ use crate::audit::{NewAuditEntry, write_audit_entry};
 use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::run_events::{RunEnv, apply_run_event};
-use crate::runs::active_run_of_task;
+use crate::runs::{active_run_of_task, state_list};
 use crate::task_events::{apply_task_event, execute_effects};
 use crate::task_views::status_list;
 
@@ -64,7 +64,7 @@ pub struct PrSyncJob {
 pub async fn clock_under_task_lock(
     conn: &mut sqlx::PgConnection,
 ) -> Result<Timestamp, sqlx::Error> {
-    sqlx::query_scalar::<_, jiff_sqlx::Timestamp>("SELECT clock_timestamp()")
+    sqlx::query_scalar!(r#"SELECT clock_timestamp() AS "clock!""#)
         .fetch_one(conn)
         .await
         .map(Into::into)
@@ -295,12 +295,12 @@ pub async fn create_task_on_tx(
     )
     .await?;
     for (target, kind) in resolved.targets {
-        sqlx::query(
+        sqlx::query!(
             "INSERT INTO task_dependencies (task_id, depends_on_task_id, kind) VALUES ($1, $2, $3)",
+            task_row.id.as_uuid(),
+            target,
+            kind.as_str(),
         )
-        .bind(task_row.id.as_uuid())
-        .bind(target)
-        .bind(kind.as_str())
         .execute(&mut **tx)
         .await?;
     }
@@ -329,7 +329,6 @@ pub async fn create_task_on_tx(
 }
 
 /// A dependency target as [`resolve_dependencies`] reads it.
-#[derive(sqlx::FromRow)]
 struct TargetRow {
     id: Uuid,
     key: String,
@@ -356,12 +355,13 @@ async fn resolve_dependencies(
         return Err(DbError::InvalidDependency(twice.key.to_string()));
     }
     let keys: Vec<String> = input.depends_on.iter().map(|d| d.key.to_string()).collect();
-    let rows: Vec<TargetRow> = sqlx::query_as(
+    let rows = sqlx::query_as!(
+        TargetRow,
         "SELECT id, key, first_completed_at, first_done_at FROM tasks
          WHERE project_id = $1 AND key = ANY($2) ORDER BY id FOR SHARE",
+        input.project_id.as_uuid(),
+        &keys,
     )
-    .bind(input.project_id.as_uuid())
-    .bind(&keys)
     .fetch_all(&mut **tx)
     .await?;
     let mut resolved = ResolvedDependencies {
@@ -549,15 +549,15 @@ async fn open_branch_holder(
     if branch.is_empty() {
         return Ok(None);
     }
-    let key: Option<String> = sqlx::query_scalar(
+    let key = sqlx::query_scalar!(
         "SELECT key FROM tasks
          WHERE project_id = $1 AND branch = $2 AND id IS DISTINCT FROM $3
            AND status <> ALL($4)",
+        project.as_uuid(),
+        branch,
+        except.map(|id| id.as_uuid()),
+        &status_list(TaskStatus::DONE),
     )
-    .bind(project.as_uuid())
-    .bind(branch)
-    .bind(except.map(|id| id.as_uuid()))
-    .bind(status_list(TaskStatus::DONE))
     .fetch_optional(conn)
     .await?;
     Ok(key.map(|key| key.parse()).transpose()?)
@@ -679,18 +679,26 @@ async fn reject_taken_branch(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     task_id: TaskId,
 ) -> Result<(), DbError> {
-    let task: Option<(Uuid, String, String)> =
-        sqlx::query_as("SELECT project_id, branch, status FROM tasks WHERE id = $1")
-            .bind(task_id.as_uuid())
-            .fetch_optional(&mut **tx)
-            .await?;
-    let Some((project, branch, status)) = task else {
+    let task = sqlx::query!(
+        "SELECT project_id, branch, status FROM tasks WHERE id = $1",
+        task_id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(task) = task else {
         return Ok(());
     };
-    if !matches!(status.as_str(), "completed" | "failed" | "cancelled") {
+    if !matches!(task.status.as_str(), "completed" | "failed" | "cancelled") {
         return Ok(());
     }
-    match open_branch_holder(tx, ProjectId::from_uuid(project), &branch, Some(task_id)).await? {
+    match open_branch_holder(
+        tx,
+        ProjectId::from_uuid(task.project_id),
+        &task.branch,
+        Some(task_id),
+    )
+    .await?
+    {
         Some(holder) => Err(DbError::BranchHeld { task: Some(holder) }),
         None => Ok(()),
     }
@@ -709,18 +717,18 @@ pub async fn queue_resume_prompt_tx(
 ) -> Result<bool, DbError> {
     let author = serde_json::to_value(Principal::system(system_reason::RUN_RESUMED))?;
     let content = serde_json::to_value(vec![text_block(RESUME_PROMPT.into(), false)])?;
-    let inserted = sqlx::query(
+    let inserted = sqlx::query!(
         "INSERT INTO task_messages (id, task_id, author, content)
          SELECT $1, $2, $3, $4
          WHERE NOT EXISTS (
              SELECT 1 FROM task_messages
              WHERE task_id = $2 AND undelivered
          )",
+        PromptId::new().as_uuid(),
+        task_id.as_uuid(),
+        author,
+        content,
     )
-    .bind(PromptId::new().as_uuid())
-    .bind(task_id.as_uuid())
-    .bind(author)
-    .bind(content)
     .execute(&mut **tx)
     .await?
     .rows_affected();
@@ -1031,10 +1039,12 @@ pub async fn remove_queued_message(
 ) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
     // Same lock order as `queue_message`: every later statement sees a message it committed.
-    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
-        .bind(task_id.as_uuid())
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query!(
+        "SELECT 1 AS locked FROM tasks WHERE id = $1 FOR UPDATE",
+        task_id.as_uuid()
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
     let old = sqlx::query_scalar!(
         r#"
         DELETE FROM task_messages
@@ -1108,11 +1118,13 @@ pub async fn rename_task(
         )));
     }
     let mut tx = pool.begin().await?;
-    let old: String = sqlx::query_scalar("SELECT title FROM tasks WHERE id = $1 FOR UPDATE")
-        .bind(task_id.as_uuid())
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| DbError::NotFound(format!("task `{task_id}` not found")))?;
+    let old = sqlx::query_scalar!(
+        "SELECT title FROM tasks WHERE id = $1 FOR UPDATE",
+        task_id.as_uuid()
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| DbError::NotFound(format!("task `{task_id}` not found")))?;
     set_title_in(&mut tx, task_id, title, TitleSource::User).await?;
     let new = sanitize_title(title).unwrap_or_default();
     let entry = NewAuditEntry::new(
@@ -1183,11 +1195,12 @@ pub async fn interrupt_turn(
 ) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
     lock_runs_then_task(&mut tx, task_id).await?;
-    let run: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM runs WHERE task_id = $1 AND state = 'running'")
-            .bind(task_id.as_uuid())
-            .fetch_optional(&mut *tx)
-            .await?;
+    let run = sqlx::query_scalar!(
+        "SELECT id FROM runs WHERE task_id = $1 AND state = 'running'",
+        task_id.as_uuid()
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
     let run_id = RunId::from_uuid(run.ok_or(DbError::NoTurnRunning)?);
     // The run stays `running` after `TurnEnded` while the runtime pushes: only a turn that is
     // open (its `TurnStarted` is the last turn event) can be interrupted, and only that one.
@@ -1222,16 +1235,16 @@ async fn open_turn_id(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     run_id: RunId,
 ) -> Result<Option<String>, DbError> {
-    let last: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT kind, payload ->> 'turnId' FROM transcript_events
+    let last = sqlx::query!(
+        r#"SELECT kind, payload ->> 'turnId' AS "turn_id?" FROM transcript_events
          WHERE run_id = $1 AND kind IN ('turn_started', 'turn_ended')
-         ORDER BY seq DESC LIMIT 1",
+         ORDER BY seq DESC LIMIT 1"#,
+        run_id.as_uuid()
     )
-    .bind(run_id.as_uuid())
     .fetch_optional(&mut **tx)
     .await?;
     Ok(match last {
-        Some((kind, turn_id)) if kind == "turn_started" => turn_id,
+        Some(last) if last.kind == "turn_started" => last.turn_id,
         _ => None,
     })
 }
@@ -1254,14 +1267,18 @@ pub(crate) async fn lock_runs_then_task(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     task_id: TaskId,
 ) -> Result<(), DbError> {
-    sqlx::query("SELECT 1 FROM runs WHERE task_id = $1 FOR UPDATE")
-        .bind(task_id.as_uuid())
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
-        .bind(task_id.as_uuid())
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query!(
+        "SELECT 1 AS locked FROM runs WHERE task_id = $1 FOR UPDATE",
+        task_id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "SELECT 1 AS locked FROM tasks WHERE id = $1 FOR UPDATE",
+        task_id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -1312,12 +1329,12 @@ pub(crate) async fn has_active_run(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     task_id: TaskId,
 ) -> Result<bool, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM runs
-         WHERE task_id = $1 AND state <> ALL($2))",
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM runs
+         WHERE task_id = $1 AND state <> ALL($2)) AS "active!""#,
+        task_id.as_uuid(),
+        &state_list(RunState::TERMINAL),
     )
-    .bind(task_id.as_uuid())
-    .bind(RunState::TERMINAL)
     .fetch_one(&mut **tx)
     .await?)
 }
@@ -1336,7 +1353,7 @@ async fn set_title_in(
     source: TitleSource,
 ) -> Result<bool, DbError> {
     let title = sanitize_title(title).ok_or_else(|| DbError::InvalidData("empty title".into()))?;
-    let changed = sqlx::query(
+    let changed = sqlx::query!(
         "UPDATE tasks SET title = $2, title_source = $3, updated_at = now()
          WHERE id = $1 AND CASE $3
              WHEN 'user' THEN TRUE
@@ -1344,10 +1361,10 @@ async fn set_title_in(
              WHEN 'agent' THEN title_source = 'placeholder'
              ELSE FALSE
          END",
+        task_id.as_uuid(),
+        &title,
+        source.as_str(),
     )
-    .bind(task_id.as_uuid())
-    .bind(&title)
-    .bind(source.as_str())
     .execute(&mut **tx)
     .await?
     .rows_affected()

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tasks SET first_completed_at = COALESCE(first_completed_at, now()) WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0356c6bb0196695d5e30d1cb9ebe8677cf08af7d57e88f1ab340bd89dc46c3f"
+}

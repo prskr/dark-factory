@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE\n             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND stop_requested_at IS NULL\n                          AND state <> ALL($2))\n                 THEN 'connected'\n             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND stop_requested_at IS NOT NULL\n                          AND state <> ALL($3))\n                 THEN 'stop_requested'\n             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND state = 'finalizing')\n                 THEN 'finalizing'\n             ELSE 'none'\n         END AS \"active_run!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active_run!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d14134e9ff6a369799b46e632a19c20ba7f7c9253c1afea53fd72306fce3d8b2"
+}

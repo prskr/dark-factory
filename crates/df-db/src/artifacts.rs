@@ -7,7 +7,7 @@ use df_core::artifacts::{ArtifactError, ArtifactKind, Sniffed};
 use df_core::{RunId, TaskId};
 use df_proto::transcript::v1::{self as pb, ArtifactWritten, FactoryActivity, factory_activity};
 use jiff::Timestamp;
-use sqlx::{FromRow, PgPool};
+use sqlx::PgPool;
 use thiserror::Error;
 
 use crate::blobs::sha256_hex;
@@ -15,7 +15,7 @@ use crate::pool::DbError;
 use crate::transcript::{TranscriptWriter, factory_event, lock_run_and_task};
 
 /// An artifact without its content.
-#[derive(Debug, Clone, PartialEq, Eq, FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactMeta {
     pub name: String,
     /// `text` or `image`.
@@ -25,7 +25,6 @@ pub struct ArtifactMeta {
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub sha256: String,
-    #[sqlx(try_from = "jiff_sqlx::Timestamp")]
     pub updated_at: Timestamp,
 }
 
@@ -74,21 +73,23 @@ pub async fn write_artifact(
 ) -> Result<ArtifactMeta, WriteArtifactError> {
     let mut tx = pool.begin().await?;
     let lock = lock_run_and_task(&mut tx, new.run_id, new.task_id).await?;
-    let (count, exists): (i64, bool) = sqlx::query_as(
-        "SELECT count(*), COALESCE(bool_or(name = $2), false) FROM task_artifacts WHERE task_id = $1",
+    let stored = sqlx::query!(
+        r#"SELECT count(*) AS "count!", COALESCE(bool_or(name = $2), false) AS "exists!"
+           FROM task_artifacts WHERE task_id = $1"#,
+        new.task_id.as_uuid(),
+        new.name,
     )
-    .bind(new.task_id.as_uuid())
-    .bind(new.name)
     .fetch_one(&mut *tx)
     .await?;
-    if !exists && count >= i64::from(new.max_per_task) {
+    if !stored.exists && stored.count >= i64::from(new.max_per_task) {
         return Err(ArtifactError::TooMany(new.max_per_task).into());
     }
     let (width, height) = match new.sniffed.dimensions {
         Some((w, h)) => (i32::try_from(w).ok(), i32::try_from(h).ok()),
         None => (None, None),
     };
-    let meta = sqlx::query_as::<_, ArtifactMeta>(
+    let meta = sqlx::query_as!(
+        ArtifactMeta,
         "INSERT INTO task_artifacts (task_id, name, kind, mime_type, size, width, height, content, sha256)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (task_id, name) DO UPDATE SET
@@ -96,16 +97,16 @@ pub async fn write_artifact(
              width = EXCLUDED.width, height = EXCLUDED.height, content = EXCLUDED.content,
              sha256 = EXCLUDED.sha256, updated_at = now()
          RETURNING name, kind, mime_type, size, width, height, sha256, updated_at",
+        new.task_id.as_uuid(),
+        new.name,
+        new.sniffed.kind.as_str(),
+        new.sniffed.mime_type,
+        i64::try_from(new.content.len()).unwrap_or(i64::MAX),
+        width,
+        height,
+        new.content,
+        sha256_hex(new.content),
     )
-    .bind(new.task_id.as_uuid())
-    .bind(new.name)
-    .bind(new.sniffed.kind.as_str())
-    .bind(new.sniffed.mime_type)
-    .bind(i64::try_from(new.content.len()).unwrap_or(i64::MAX))
-    .bind(width)
-    .bind(height)
-    .bind(new.content)
-    .bind(sha256_hex(new.content))
     .fetch_one(&mut *tx)
     .await?;
     let written = factory_event(FactoryActivity {
@@ -131,11 +132,12 @@ pub async fn write_artifact(
 
 /// The artifacts of a task, newest update first.
 pub async fn list_artifacts(pool: &PgPool, task_id: TaskId) -> Result<Vec<ArtifactMeta>, DbError> {
-    Ok(sqlx::query_as::<_, ArtifactMeta>(
+    Ok(sqlx::query_as!(
+        ArtifactMeta,
         "SELECT name, kind, mime_type, size, width, height, sha256, updated_at FROM task_artifacts WHERE task_id = $1
          ORDER BY updated_at DESC, name",
+        task_id.as_uuid(),
     )
-    .bind(task_id.as_uuid())
     .fetch_all(pool)
     .await?)
 }
@@ -146,14 +148,14 @@ pub async fn text_previews(
     pool: &PgPool,
     task_id: TaskId,
 ) -> Result<std::collections::HashMap<String, Vec<u8>>, DbError> {
-    let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
-        "SELECT name, substring(content FROM 1 FOR 640) FROM task_artifacts
-         WHERE task_id = $1 AND kind = 'text'",
+    let rows = sqlx::query!(
+        r#"SELECT name, substring(content FROM 1 FOR 640) AS "preview!" FROM task_artifacts
+         WHERE task_id = $1 AND kind = 'text'"#,
+        task_id.as_uuid(),
     )
-    .bind(task_id.as_uuid())
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().collect())
+    Ok(rows.into_iter().map(|r| (r.name, r.preview)).collect())
 }
 
 /// One artifact with its content, or `None` if the task has none of that name.
@@ -162,20 +164,22 @@ pub async fn read_artifact_content(
     task_id: TaskId,
     name: &str,
 ) -> Result<Option<Artifact>, DbError> {
-    let row = sqlx::query_as::<_, ArtifactMeta>(
+    let row = sqlx::query_as!(
+        ArtifactMeta,
         "SELECT name, kind, mime_type, size, width, height, sha256, updated_at FROM task_artifacts WHERE task_id = $1 AND name = $2",
+        task_id.as_uuid(),
+        name,
     )
-    .bind(task_id.as_uuid())
-    .bind(name)
     .fetch_optional(pool)
     .await?;
     let Some(meta) = row else { return Ok(None) };
-    let content: Vec<u8> =
-        sqlx::query_scalar("SELECT content FROM task_artifacts WHERE task_id = $1 AND name = $2")
-            .bind(task_id.as_uuid())
-            .bind(name)
-            .fetch_one(pool)
-            .await?;
+    let content = sqlx::query_scalar!(
+        "SELECT content FROM task_artifacts WHERE task_id = $1 AND name = $2",
+        task_id.as_uuid(),
+        name,
+    )
+    .fetch_one(pool)
+    .await?;
     Ok(Some(Artifact { meta, content }))
 }
 
@@ -187,8 +191,8 @@ pub async fn readable_task(
     reader: TaskId,
     key: &str,
 ) -> Result<Option<TaskId>, DbError> {
-    let id: Option<uuid::Uuid> = sqlx::query_scalar(
-        "WITH RECURSIVE
+    let id = sqlx::query_scalar!(
+        r#"WITH RECURSIVE
              ancestors(id) AS (
                  SELECT parent_id FROM tasks WHERE id = $1 AND parent_id IS NOT NULL
                  UNION
@@ -207,10 +211,10 @@ pub async fn readable_task(
              OR t.id IN (SELECT id FROM descendants)
              OR t.id IN (SELECT depends_on_task_id FROM task_dependencies WHERE task_id = $1)
              OR t.id = (SELECT base_task_id FROM tasks WHERE id = $1)
-         )",
+         )"#,
+        reader.as_uuid(),
+        key,
     )
-    .bind(reader.as_uuid())
-    .bind(key)
     .fetch_optional(pool)
     .await?;
     Ok(id.map(TaskId::from_uuid))

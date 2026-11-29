@@ -1,10 +1,10 @@
 //! PostgreSQL persistence, migrations, notifications, audit log, and blob storage for Dark Factory.
 
 #![expect(
-    clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "df-db is the only crate that talks SQL (AGENTS.md, \"Database access\")"
 )]
+#![cfg_attr(test, expect(clippy::disallowed_methods, reason = "test fixtures"))]
 
 use sqlx::migrate::Migrator;
 

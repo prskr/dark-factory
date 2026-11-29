@@ -29,13 +29,6 @@ use crate::tasks::{TaskRow, get_task, queue_message_tx};
 /// Pending requests one task may have at a time.
 pub const MAX_PENDING_PER_TASK: i64 = 20;
 
-macro_rules! columns {
-    () => {
-        "id, task_id, run_id, kind, approval_type, payload, reason, blocking, \
-     state, decision, decided_by, decided_at, close_reason, created_at"
-    };
-}
-
 /// Why a request operation failed. The messages are shown to agents and humans.
 #[derive(Debug, thiserror::Error)]
 pub enum RequestError {
@@ -536,17 +529,18 @@ async fn record_decision(
     (state, stored, action): (RequestState, Value, &'static str),
     approval_type: Option<&dyn ApprovalType>,
 ) -> Result<RequestRow, DbError> {
-    let record = sqlx::query_as::<_, RequestRecord>(concat!(
+    let record = sqlx::query_as!(
+        RequestRecord,
         "UPDATE agent_requests
          SET state = $2, decision = $3, decided_by = $4, decided_at = now()
-         WHERE id = $1 RETURNING ",
-        columns!(),
-        ""
-    ))
-    .bind(request_id.as_uuid())
-    .bind(state.as_str())
-    .bind(&stored)
-    .bind(serde_json::to_value(decider.principal)?)
+         WHERE id = $1
+         RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,
+                   state, decision, decided_by, decided_at, close_reason, created_at",
+        request_id.as_uuid(),
+        state.as_str(),
+        &stored,
+        serde_json::to_value(decider.principal)?,
+    )
     .fetch_one(&mut **tx)
     .await?;
     let decided: RequestRow = record.try_into()?;
@@ -587,22 +581,24 @@ pub(crate) async fn lock_request(
     tx: &mut Transaction<'_, Postgres>,
     request_id: RequestId,
 ) -> Result<Option<(TaskId, RequestRow)>, DbError> {
-    let Some(task_uuid): Option<uuid::Uuid> =
-        sqlx::query_scalar("SELECT task_id FROM agent_requests WHERE id = $1")
-            .bind(request_id.as_uuid())
-            .fetch_optional(&mut **tx)
-            .await?
+    let Some(task_uuid) = sqlx::query_scalar!(
+        "SELECT task_id FROM agent_requests WHERE id = $1",
+        request_id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?
     else {
         return Ok(None);
     };
     let task_id = TaskId::from_uuid(task_uuid);
     lock_task(tx, task_id).await?;
-    let record = sqlx::query_as::<_, RequestRecord>(concat!(
-        "SELECT ",
-        columns!(),
-        " FROM agent_requests WHERE id = $1 FOR UPDATE"
-    ))
-    .bind(request_id.as_uuid())
+    let record = sqlx::query_as!(
+        RequestRecord,
+        "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
+                state, decision, decided_by, decided_at, close_reason, created_at
+         FROM agent_requests WHERE id = $1 FOR UPDATE",
+        request_id.as_uuid(),
+    )
     .fetch_one(&mut **tx)
     .await?;
     Ok(Some((task_id, record.try_into()?)))
@@ -761,12 +757,13 @@ async fn close_pending(
 
 /// The request with `id`.
 pub async fn get_request(pool: &PgPool, id: RequestId) -> Result<Option<RequestRow>, DbError> {
-    sqlx::query_as::<_, RequestRecord>(concat!(
-        "SELECT ",
-        columns!(),
-        " FROM agent_requests WHERE id = $1"
-    ))
-    .bind(id.as_uuid())
+    sqlx::query_as!(
+        RequestRecord,
+        "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
+                state, decision, decided_by, decided_at, close_reason, created_at
+         FROM agent_requests WHERE id = $1",
+        id.as_uuid(),
+    )
     .fetch_optional(pool)
     .await?
     .map(RequestRow::try_from)
@@ -775,8 +772,10 @@ pub async fn get_request(pool: &PgPool, id: RequestId) -> Result<Option<RequestR
 
 /// All pending requests with their task key and title, newest first.
 pub async fn list_pending(pool: &PgPool) -> Result<Vec<(RequestRow, String, String)>, DbError> {
-    let rows = sqlx::query_as::<_, RequestRecord>(
-        "SELECT r.*, t.key AS task_key, t.title AS task_title
+    let rows = sqlx::query!(
+        "SELECT r.id, r.task_id, r.run_id, r.kind, r.approval_type, r.payload, r.reason,
+                r.blocking, r.state, r.decision, r.decided_by, r.decided_at, r.close_reason,
+                r.created_at, t.key AS task_key, t.title AS task_title
          FROM agent_requests r JOIN tasks t ON t.id = r.task_id
          WHERE r.state = 'pending' ORDER BY r.created_at DESC",
     )
@@ -784,23 +783,36 @@ pub async fn list_pending(pool: &PgPool) -> Result<Vec<(RequestRow, String, Stri
     .await?;
     rows.into_iter()
         .map(|r| {
-            let (key, title) = (
-                r.task_key.clone().unwrap_or_default(),
-                r.task_title.clone().unwrap_or_default(),
-            );
-            Ok((RequestRow::try_from(r)?, key, title))
+            let record = RequestRecord {
+                id: r.id,
+                task_id: r.task_id,
+                run_id: r.run_id,
+                kind: r.kind,
+                approval_type: r.approval_type,
+                payload: r.payload,
+                reason: r.reason,
+                blocking: r.blocking,
+                state: r.state,
+                decision: r.decision,
+                decided_by: r.decided_by,
+                decided_at: r.decided_at,
+                close_reason: r.close_reason,
+                created_at: r.created_at.into(),
+            };
+            Ok((RequestRow::try_from(record)?, r.task_key, r.task_title))
         })
         .collect()
 }
 
 /// The requests of a task, oldest first.
 pub async fn list_for_task(pool: &PgPool, task_id: TaskId) -> Result<Vec<RequestRow>, DbError> {
-    sqlx::query_as::<_, RequestRecord>(concat!(
-        "SELECT ",
-        columns!(),
-        " FROM agent_requests WHERE task_id = $1 ORDER BY created_at, id"
-    ))
-    .bind(task_id.as_uuid())
+    sqlx::query_as!(
+        RequestRecord,
+        "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
+                state, decision, decided_by, decided_at, close_reason, created_at
+         FROM agent_requests WHERE task_id = $1 ORDER BY created_at, id",
+        task_id.as_uuid(),
+    )
     .fetch_all(pool)
     .await?
     .into_iter()
@@ -810,11 +822,11 @@ pub async fn list_for_task(pool: &PgPool, task_id: TaskId) -> Result<Vec<Request
 
 /// Number of pending requests across tasks.
 pub async fn pending_count(pool: &PgPool) -> Result<i64, DbError> {
-    Ok(
-        sqlx::query_scalar("SELECT count(*) FROM agent_requests WHERE state = 'pending'")
-            .fetch_one(pool)
-            .await?,
+    Ok(sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM agent_requests WHERE state = 'pending'"#
     )
+    .fetch_one(pool)
+    .await?)
 }
 
 /// The text of a decision message to the agent; `approval_type` is the type of an approval.
@@ -911,27 +923,28 @@ pub(crate) async fn raise_in(
         return Err(RequestError::Refused("the chat is archived".to_owned()));
     }
 
-    let existing = sqlx::query_as::<_, RequestRecord>(concat!(
-        "SELECT ",
-        columns!(),
-        " FROM agent_requests
+    let existing = sqlx::query_as!(
+        RequestRecord,
+        "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
+                state, decision, decided_by, decided_at, close_reason, created_at
+         FROM agent_requests
          WHERE task_id = $1 AND kind = $2 AND COALESCE(approval_type, '') = COALESCE($3, '')
-           AND fingerprint = $4 AND state = 'pending'"
-    ))
-    .bind(new.from.task_id.as_uuid())
-    .bind(new.kind.as_str())
-    .bind(&new.approval_type)
-    .bind(&new.fingerprint)
+           AND fingerprint = $4 AND state = 'pending'",
+        new.from.task_id.as_uuid(),
+        new.kind.as_str(),
+        new.approval_type.as_deref(),
+        &new.fingerprint,
+    )
     .fetch_optional(&mut **tx)
     .await?;
     if let Some(existing) = existing {
         return Ok((existing.try_into()?, false));
     }
 
-    let pending: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM agent_requests WHERE task_id = $1 AND state = 'pending'",
+    let pending = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "count!" FROM agent_requests WHERE task_id = $1 AND state = 'pending'"#,
+        new.from.task_id.as_uuid(),
     )
-    .bind(new.from.task_id.as_uuid())
     .fetch_one(&mut **tx)
     .await?;
     if pending >= MAX_PENDING_PER_TASK {
@@ -939,23 +952,23 @@ pub(crate) async fn raise_in(
     }
 
     let id = RequestId::new();
-    let record = sqlx::query_as::<_, RequestRecord>(concat!(
+    let record = sqlx::query_as!(
+        RequestRecord,
         "INSERT INTO agent_requests
              (id, task_id, run_id, kind, approval_type, payload, reason, blocking, fingerprint)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING ",
-        columns!(),
-        ""
-    ))
-    .bind(id.as_uuid())
-    .bind(new.from.task_id.as_uuid())
-    .bind(new.from.run_id.map(|r| r.as_uuid()))
-    .bind(new.kind.as_str())
-    .bind(&new.approval_type)
-    .bind(&new.payload)
-    .bind(new.reason)
-    .bind(new.from.blocking)
-    .bind(&new.fingerprint)
+         RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,
+                   state, decision, decided_by, decided_at, close_reason, created_at",
+        id.as_uuid(),
+        new.from.task_id.as_uuid(),
+        new.from.run_id.map(|r| r.as_uuid()),
+        new.kind.as_str(),
+        new.approval_type.as_deref(),
+        &new.payload,
+        new.reason,
+        new.from.blocking,
+        &new.fingerprint,
+    )
     .fetch_one(&mut **tx)
     .await?;
     let row: RequestRow = record.try_into()?;
@@ -1002,14 +1015,15 @@ pub(crate) fn text_block(text: String) -> ContentBlock {
 }
 
 async fn lock_task(tx: &mut Transaction<'_, Postgres>, task_id: TaskId) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
-        .bind(task_id.as_uuid())
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query!(
+        "SELECT 1 AS locked FROM tasks WHERE id = $1 FOR UPDATE",
+        task_id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
     Ok(())
 }
 
-#[derive(sqlx::FromRow)]
 struct RequestRecord {
     id: uuid::Uuid,
     task_id: uuid::Uuid,
@@ -1024,12 +1038,7 @@ struct RequestRecord {
     decided_by: Option<Value>,
     decided_at: Option<jiff_sqlx::Timestamp>,
     close_reason: Option<String>,
-    #[sqlx(try_from = "jiff_sqlx::Timestamp")]
     created_at: Timestamp,
-    #[sqlx(default)]
-    task_key: Option<String>,
-    #[sqlx(default)]
-    task_title: Option<String>,
 }
 
 impl TryFrom<RequestRecord> for RequestRow {

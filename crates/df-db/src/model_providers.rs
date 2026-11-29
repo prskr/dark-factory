@@ -10,8 +10,8 @@ use df_core::model_provider::{
     CredentialScheme, HeaderTemplate, ModelLimits, ProviderApi, ProviderModel, WireApi,
 };
 use serde::Serialize;
+use sqlx::PgPool;
 use sqlx::types::Json;
-use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::audit::{NewAuditEntry, write_audit_entry};
@@ -64,7 +64,6 @@ pub struct RunModelProvider {
     pub model: ProviderModel,
 }
 
-#[derive(FromRow)]
 struct ProviderRow {
     id: Uuid,
     name: String,
@@ -75,7 +74,6 @@ struct ProviderRow {
     headers: Json<Vec<HeaderTemplate>>,
 }
 
-#[derive(FromRow)]
 struct ModelRow {
     provider_id: Uuid,
     model_id: String,
@@ -84,28 +82,21 @@ struct ModelRow {
     max_output_tokens: Option<i64>,
 }
 
-#[derive(FromRow)]
 struct ApiRow {
     provider_id: Uuid,
     wire_api: String,
     upstream_url: String,
 }
 
-/// `SELECT` of a provider with a trailing clause.
-macro_rules! select_provider {
-    ($tail:literal) => {
-        concat!(
-            "SELECT id, name, credential_ref_id, credential_scheme, credential_header, \
-             credential_prefix, headers FROM model_providers ",
-            $tail
-        )
-    };
-}
-
 pub async fn list_model_providers(pool: &PgPool) -> Result<Vec<ModelProviderRecord>, DbError> {
-    let rows: Vec<ProviderRow> = sqlx::query_as(select_provider!("ORDER BY name"))
-        .fetch_all(pool)
-        .await?;
+    let rows = sqlx::query_as!(
+        ProviderRow,
+        r#"SELECT id, name, credential_ref_id, credential_scheme, credential_header,
+                  credential_prefix, headers AS "headers: Json<Vec<HeaderTemplate>>"
+           FROM model_providers ORDER BY name"#
+    )
+    .fetch_all(pool)
+    .await?;
     assemble(pool, rows).await
 }
 
@@ -113,10 +104,15 @@ pub async fn get_model_provider(
     pool: &PgPool,
     id: Uuid,
 ) -> Result<Option<ModelProviderRecord>, DbError> {
-    let rows: Vec<ProviderRow> = sqlx::query_as(select_provider!("WHERE id = $1"))
-        .bind(id)
-        .fetch_all(pool)
-        .await?;
+    let rows = sqlx::query_as!(
+        ProviderRow,
+        r#"SELECT id, name, credential_ref_id, credential_scheme, credential_header,
+                  credential_prefix, headers AS "headers: Json<Vec<HeaderTemplate>>"
+           FROM model_providers WHERE id = $1"#,
+        id
+    )
+    .fetch_all(pool)
+    .await?;
     Ok(assemble(pool, rows).await?.pop())
 }
 
@@ -155,11 +151,16 @@ pub async fn save_model_provider(
         .await?;
     let before = match id {
         Some(id) => {
-            let row: ProviderRow = sqlx::query_as(select_provider!("WHERE id = $1 FOR UPDATE"))
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| DbError::NotFound(format!("model provider `{id}`")))?;
+            let row = sqlx::query_as!(
+                ProviderRow,
+                r#"SELECT id, name, credential_ref_id, credential_scheme, credential_header,
+                          credential_prefix, headers AS "headers: Json<Vec<HeaderTemplate>>"
+                   FROM model_providers WHERE id = $1 FOR UPDATE"#,
+                id
+            )
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| DbError::NotFound(format!("model provider `{id}`")))?;
             let apis = load_apis(&mut *tx, &[id]).await?;
             let models = load_models(&mut *tx, &[id]).await?;
             Some(record(row, &apis, &models)?.input)
@@ -168,30 +169,44 @@ pub async fn save_model_provider(
     };
     let id = id.unwrap_or_else(Uuid::now_v7);
     let headers = Json(&input.headers);
-    let query = if before.is_some() {
-        "UPDATE model_providers SET name = $2, credential_ref_id = $3, credential_scheme = $4, \
-         credential_header = $5, credential_prefix = $6, headers = $7, updated_at = now() \
-         WHERE id = $1"
-    } else {
-        "INSERT INTO model_providers (id, name, credential_ref_id, credential_scheme, \
-         credential_header, credential_prefix, headers) VALUES ($1, $2, $3, $4, $5, $6, $7)"
-    };
-    sqlx::query(query)
-        .bind(id)
-        .bind(&input.name)
-        .bind(input.credential_ref_id)
-        .bind(input.scheme.as_str())
-        .bind(&input.credential_header)
-        .bind(&input.credential_prefix)
-        .bind(headers)
+    let credential_header = input.credential_header.as_deref();
+    let credential_prefix = input.credential_prefix.as_deref();
+    let stored = if before.is_some() {
+        sqlx::query!(
+            "UPDATE model_providers SET name = $2, credential_ref_id = $3, credential_scheme = $4, \
+             credential_header = $5, credential_prefix = $6, headers = $7, updated_at = now() \
+             WHERE id = $1",
+            id,
+            input.name,
+            input.credential_ref_id,
+            input.scheme.as_str(),
+            credential_header,
+            credential_prefix,
+            headers as _,
+        )
         .execute(&mut *tx)
         .await
-        .map_err(|e| match &e {
-            sqlx::Error::Database(db) if db.is_unique_violation() => {
-                DbError::Conflict("a model provider with this name already exists".into())
-            }
-            _ => DbError::Sqlx(e),
-        })?;
+    } else {
+        sqlx::query!(
+            "INSERT INTO model_providers (id, name, credential_ref_id, credential_scheme, \
+             credential_header, credential_prefix, headers) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            id,
+            input.name,
+            input.credential_ref_id,
+            input.scheme.as_str(),
+            credential_header,
+            credential_prefix,
+            headers as _,
+        )
+        .execute(&mut *tx)
+        .await
+    };
+    stored.map_err(|e| match &e {
+        sqlx::Error::Database(db) if db.is_unique_violation() => {
+            DbError::Conflict("a model provider with this name already exists".into())
+        }
+        _ => DbError::Sqlx(e),
+    })?;
     replace_apis_and_models(&mut tx, id, input).await?;
     audit(
         &mut tx,
@@ -218,13 +233,13 @@ async fn replace_apis_and_models(
     id: Uuid,
     input: &ModelProviderInput,
 ) -> Result<(), DbError> {
-    let kept_models: Vec<&str> = input.models.iter().map(|m| m.model_id.as_str()).collect();
-    let removed: Vec<String> = sqlx::query_scalar(
+    let kept_models: Vec<String> = input.models.iter().map(|m| m.model_id.clone()).collect();
+    let removed = sqlx::query_scalar!(
         "SELECT model_id FROM model_provider_models \
          WHERE provider_id = $1 AND model_id <> ALL($2) ORDER BY model_id",
+        id,
+        &kept_models,
     )
-    .bind(id)
-    .bind(&kept_models)
     .fetch_all(&mut **tx)
     .await?;
     for model_id in &removed {
@@ -236,29 +251,35 @@ async fn replace_apis_and_models(
             )));
         }
     }
-    sqlx::query("DELETE FROM model_provider_models WHERE provider_id = $1 AND model_id <> ALL($2)")
-        .bind(id)
-        .bind(&kept_models)
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query!(
+        "DELETE FROM model_provider_models WHERE provider_id = $1 AND model_id <> ALL($2)",
+        id,
+        &kept_models,
+    )
+    .execute(&mut **tx)
+    .await?;
 
     for api in &input.apis {
-        sqlx::query(
+        sqlx::query!(
             "INSERT INTO model_provider_apis (provider_id, wire_api, upstream_url) \
              VALUES ($1, $2, $3) \
              ON CONFLICT (provider_id, wire_api) DO UPDATE SET upstream_url = EXCLUDED.upstream_url",
+            id,
+            api.wire_api.as_str(),
+            api.upstream_url,
         )
-        .bind(id)
-        .bind(api.wire_api.as_str())
-        .bind(&api.upstream_url)
         .execute(&mut **tx)
         .await?;
     }
-    let kept_apis: Vec<&str> = input.apis.iter().map(|api| api.wire_api.as_str()).collect();
+    let kept_apis: Vec<String> = input
+        .apis
+        .iter()
+        .map(|api| api.wire_api.as_str().to_owned())
+        .collect();
     let blocking: Vec<&str> = input
         .models
         .iter()
-        .filter(|m| !kept_apis.contains(&m.wire_api.as_str()))
+        .filter(|m| !kept_apis.iter().any(|api| api == m.wire_api.as_str()))
         .map(|m| m.model_id.as_str())
         .collect();
     if !blocking.is_empty() {
@@ -268,27 +289,29 @@ async fn replace_apis_and_models(
         )));
     }
     for model in &input.models {
-        sqlx::query(
+        sqlx::query!(
             "INSERT INTO model_provider_models \
              (provider_id, model_id, wire_api, context_window_tokens, max_output_tokens) \
              VALUES ($1, $2, $3, $4, $5) \
              ON CONFLICT (provider_id, model_id) DO UPDATE SET wire_api = EXCLUDED.wire_api, \
              context_window_tokens = EXCLUDED.context_window_tokens, \
              max_output_tokens = EXCLUDED.max_output_tokens",
+            id,
+            model.model_id,
+            model.wire_api.as_str(),
+            model.limits.map(|l| l.context_window_tokens),
+            model.limits.map(|l| l.max_output_tokens),
         )
-        .bind(id)
-        .bind(&model.model_id)
-        .bind(model.wire_api.as_str())
-        .bind(model.limits.map(|l| l.context_window_tokens))
-        .bind(model.limits.map(|l| l.max_output_tokens))
         .execute(&mut **tx)
         .await?;
     }
-    sqlx::query("DELETE FROM model_provider_apis WHERE provider_id = $1 AND wire_api <> ALL($2)")
-        .bind(id)
-        .bind(&kept_apis)
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query!(
+        "DELETE FROM model_provider_apis WHERE provider_id = $1 AND wire_api <> ALL($2)",
+        id,
+        &kept_apis,
+    )
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -314,12 +337,13 @@ pub async fn delete_model_provider(
     id: Uuid,
 ) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
-    let name: String =
-        sqlx::query_scalar("SELECT name FROM model_providers WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| DbError::NotFound(format!("model provider `{id}`")))?;
+    let name = sqlx::query_scalar!(
+        "SELECT name FROM model_providers WHERE id = $1 FOR UPDATE",
+        id
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| DbError::NotFound(format!("model provider `{id}`")))?;
     let users: Vec<String> = sqlx::query_scalar!(
         "SELECT display_name FROM personas WHERE model_provider_id = $1 ORDER BY display_name",
         id
@@ -332,8 +356,7 @@ pub async fn delete_model_provider(
             users.join(", ")
         )));
     }
-    sqlx::query("DELETE FROM model_providers WHERE id = $1")
-        .bind(id)
+    sqlx::query!("DELETE FROM model_providers WHERE id = $1", id)
         .execute(&mut *tx)
         .await?;
     let entry = NewAuditEntry::new(
@@ -355,12 +378,12 @@ pub async fn run_model_providers(
     pool: &PgPool,
     run_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, RunModelProvider>, DbError> {
-    let rows: Vec<(Uuid, String, Uuid, String)> = sqlx::query_as(
+    let rows = sqlx::query!(
         "SELECT r.id, pe.harness, pe.model_provider_id, pe.model FROM runs r \
          JOIN tasks t ON t.id = r.task_id JOIN personas pe ON pe.id = t.persona_id \
          WHERE r.id = ANY($1)",
+        run_ids,
     )
-    .bind(run_ids)
     .fetch_all(pool)
     .await?;
     let providers: HashMap<Uuid, ModelProviderRecord> = list_model_providers(pool)
@@ -370,13 +393,13 @@ pub async fn run_model_providers(
         .collect();
     Ok(rows
         .into_iter()
-        .filter_map(|(run_id, harness, provider_id, model_id)| {
-            let provider = providers.get(&provider_id)?.clone();
-            let model = provider.model(&model_id)?.clone();
+        .filter_map(|row| {
+            let provider = providers.get(&row.model_provider_id)?.clone();
+            let model = provider.model(&row.model)?.clone();
             Some((
-                run_id,
+                row.id,
                 RunModelProvider {
-                    harness,
+                    harness: row.harness,
                     provider,
                     model,
                 },
@@ -401,11 +424,12 @@ async fn load_apis<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     ids: &[Uuid],
 ) -> Result<Vec<ApiRow>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as!(
+        ApiRow,
         "SELECT provider_id, wire_api, upstream_url FROM model_provider_apis \
          WHERE provider_id = ANY($1) ORDER BY wire_api",
+        ids,
     )
-    .bind(ids)
     .fetch_all(executor)
     .await?)
 }
@@ -414,11 +438,12 @@ async fn load_models<'e>(
     executor: impl sqlx::PgExecutor<'e>,
     ids: &[Uuid],
 ) -> Result<Vec<ModelRow>, DbError> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as!(
+        ModelRow,
         "SELECT provider_id, model_id, wire_api, context_window_tokens, max_output_tokens \
          FROM model_provider_models WHERE provider_id = ANY($1) ORDER BY model_id",
+        ids,
     )
-    .bind(ids)
     .fetch_all(executor)
     .await?)
 }

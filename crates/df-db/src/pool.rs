@@ -111,6 +111,10 @@ impl From<df_core::KeyError> for DbError {
 }
 
 /// Creates a [`PgPool`] from [`DatabaseConfig`] that sets `search_path` to `cfg.schema` on every connection.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "dynamic SQL: SET search_path with a validated identifier"
+)]
 pub async fn connect_pool(cfg: &DatabaseConfig) -> Result<PgPool, DbError> {
     let schema = validate_sql_identifier(&cfg.schema)?.to_string();
     let connect_options = build_connect_options(cfg)?;

@@ -14,8 +14,9 @@ excessive-nesting-threshold = 5
 
 # Tests and tools use `tempfile` for temporary files (CODING_STANDARDS.md, "Tests").
 #
-# Database access only via `df-db` (AGENTS.md, "Database access"): `df-db`, `df-e2e` and
-# `df-test-postgres` opt out at crate level, `df-web/src/auth/store.rs` at module level, test code
+# Database access only via `df-db` (AGENTS.md, "Database access"): `df-e2e` and
+# `df-test-postgres` opt out at crate level, `df-web/src/auth/store.rs` at module level, `df-db`
+# per function (`#[expect]` with reason `dynamic SQL: ...` or `unchecked query: ...`), test code
 # with `#[cfg_attr(test, expect(...))]` (and `#![expect]` in `test-util` fixture modules and integration test files). Passing a `PgPool` or a `Transaction` stays allowed.
 disallowed-methods = [
     { path = "std::env::temp_dir", reason = "use `tempfile`; never write to fixed paths" },
@@ -26,6 +27,9 @@ disallowed-methods = [
     { path = "sqlx::query_as_with", reason = "database access only via `df-db`" },
     { path = "sqlx::query_scalar_with", reason = "database access only via `df-db`" },
     { path = "sqlx::raw_sql", reason = "database access only via `df-db`" },
+    # The checked macros expand to these hidden functions; a direct call takes SQL text.
+    { path = "sqlx::__query_with_result", reason = "hidden function behind `query!`, takes SQL text; use the macro" },
+    { path = "sqlx::__query_scalar_with_result", reason = "hidden function behind `query_scalar!`, takes SQL text; use the macro" },
     { path = "sqlx::Executor::execute", reason = "database access only via `df-db`" },
     { path = "sqlx::Executor::execute_many", reason = "database access only via `df-db`" },
     { path = "sqlx::Executor::fetch", reason = "database access only via `df-db`" },

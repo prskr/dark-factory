@@ -275,9 +275,7 @@ where
         ));
     };
     let payload = notification.to_payload_json()?;
-    sqlx::query("SELECT pg_notify($1, $2)")
-        .bind(channel)
-        .bind(payload)
+    sqlx::query!("SELECT pg_notify($1, $2)", channel, payload)
         .execute(executor)
         .await?;
     Ok(())

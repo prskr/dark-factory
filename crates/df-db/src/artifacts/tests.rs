@@ -10,7 +10,7 @@ use sqlx::PgPool;
 
 use crate::artifacts::{
     NewArtifact, WriteArtifactError, list_artifacts, read_artifact_content, readable_task,
-    write_artifact,
+    text_previews, write_artifact,
 };
 use crate::tasks::test_support::child_ended_messages;
 use crate::tasks::tests::{human, new_task, seed_project_and_persona};
@@ -367,6 +367,24 @@ async fn the_same_call_id_stores_one_event() {
         .unwrap();
 
     assert_eq!(env.written_events(task.id).await.len(), 1);
+}
+
+#[tokio::test]
+async fn text_previews_hold_the_first_640_bytes_of_text_artifacts_only() {
+    let env = env().await;
+    let task = env.task(None, &[]).await;
+    let long = "a".repeat(700);
+    env.write(task.id, "long.md", long.as_bytes(), 50)
+        .await
+        .unwrap();
+    env.write(task.id, "short.md", b"hi", 50).await.unwrap();
+    env.write(task.id, "pic.png", &png(), 50).await.unwrap();
+
+    let previews = text_previews(&env.pool, task.id).await.unwrap();
+
+    assert_eq!(previews.len(), 2);
+    assert_eq!(previews["long.md"], long.as_bytes()[..640]);
+    assert_eq!(previews["short.md"], b"hi");
 }
 
 #[tokio::test]
