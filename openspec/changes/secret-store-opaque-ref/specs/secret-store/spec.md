@@ -30,11 +30,15 @@ A secret reference SHALL be `<scheme>://<path>[#<field>]`, at most 1024 bytes. T
 - **THEN** it is rejected
 
 ### Requirement: Rejections never echo the input
-A rejected secret reference SHALL produce an error that names the broken rule and SHALL NOT contain the rejected text.
+A string rejected by the secret reference grammar SHALL produce an error that names the broken rule and SHALL NOT contain the rejected text. Errors of a secret store about a reference that passed the grammar SHALL name that reference.
 
 #### Scenario: Control characters in a reference
-- **WHEN** a reference containing a line break and `<script>` is rejected
+- **WHEN** a reference containing a line break and `<script>` is rejected by the grammar
 - **THEN** the error message contains neither the line break nor `<script>`
+
+#### Scenario: Store error names a valid reference
+- **WHEN** the Kubernetes store refuses `k8s://Claude/token`
+- **THEN** the error message contains `k8s://Claude/token`
 
 ### Requirement: References are compared as written
 Secret references SHALL be stored and compared exactly as written, without normalization. Two references SHALL name the same value only if their strings are equal.
@@ -67,6 +71,10 @@ Replace SHALL change the value of an existing reference and SHALL fail as not fo
 #### Scenario: Replace a missing value
 - **WHEN** replace is called for a reference that names nothing
 - **THEN** it fails as not found and nothing is created
+
+#### Scenario: Replace a missing Kubernetes key
+- **WHEN** replace is called for `k8s://grants/a` and Secret `grants` holds only key `b`
+- **THEN** it fails as not found and `grants` still holds only `b`
 
 ### Requirement: Delete is idempotent
 Delete SHALL remove the value a reference names. Deleting a value that does not exist SHALL succeed.

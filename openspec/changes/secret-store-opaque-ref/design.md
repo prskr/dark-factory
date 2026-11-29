@@ -19,9 +19,9 @@ See proposal.md, "Why". Current state:
 
 **Non-Goals:**
 
-- Several stores at once and dispatch by scheme: change 2 (roadmap backlog, "Secret storage plan, change 2"). In this change the one configured store answers every reference and rejects schemes it does not serve.
-- A WIT interface for stores: change 2 (same row). D2 is written so that it maps one-to-one to WIT functions.
-- Kubernetes RBAC `delete` on Secrets: change 3 (backlog, "Secret storage plan, change 3"), together with the first caller of `delete`.
+- Several stores at once and dispatch by scheme: change 2 of the secret storage plan (in progress). In this change the one configured store answers every reference and rejects schemes it does not serve.
+- A WIT interface for stores: change 2 of the secret storage plan. D2 is written so that it maps one-to-one to WIT functions.
+- Kubernetes RBAC `delete` on Secrets: change 3 of the secret storage plan (in progress), together with the first caller of `delete`.
 - Choosing the store for generated persona keys: backlog, "Configurable secret store for secrets Dark Factory generates".
 - Caching of resolved values: rejected; resolution at use time stays (`credential-resolution`).
 
@@ -65,7 +65,7 @@ field      = 1*( ALPHA / DIGIT / "-" / "." / "_" )
 - Whole string at most 1024 bytes. Checked first, before any other rule.
 - No percent-encoding, no query, no user info, no whitespace or control characters, no empty segment (`a//b`), no leading or trailing `/`, at most one `#`.
 - No normalization: the string is stored and compared as given. `K8S://a/b` is invalid, not lowered.
-- `SecretRefError` names the broken rule (and for a segment its index), never the input: the input can hold anything a form sent, and error messages reach logs and HTML.
+- `SecretRefError` names the broken rule (and for a segment its index), never the input: the input can hold anything a form sent, and error messages reach logs and HTML. This applies to grammar failures only. Once a string has parsed, it holds only grammar characters and is safe to show, so store errors (`NotFound`, `InvalidReference`, D2) name the reference.
 - `Debug` shows the string. A reference is not secret.
 
 Examples: `k8s://claude/token`, `k8s://df-persona-key-0193…/id_ed25519`, later `bao://kv/forge/github#token`, `azkv://corp-vault/github-pat`.
@@ -124,7 +124,8 @@ Alternatives: keeping `get_or_create` (store generates): rejected in ADR-0065. R
 
 - Accepts only `k8s://<secret>/<key>`: scheme `k8s`, exactly two segments, no field. `<secret>` must pass `df_core::host::is_dns_subdomain`. `<key>` passes the D1 segment grammar, which equals the Kubernetes Secret key rule (`[-._a-zA-Z0-9]+`); length at most 253. Anything else is `InvalidReference`, checked before any API call.
 - Always the instance namespace. There is no namespace segment, so a reference cannot reach another namespace.
-- `get`, `create_if_absent`, `replace`: today's `get`, `get_or_create_with` and `replace`, unchanged in behavior: timeouts, `409` on create → `get`, existing Secret without key → `NotFound` (never patched), `replace` edits `data` with the fetched `resourceVersion`.
+- `get` and `create_if_absent`: today's `get` and `get_or_create_with`, unchanged in behavior: timeouts, `409` on create → `get`, existing Secret without key → `NotFound` (never patched).
+- `replace`: today's `replace` (edits `data` with the fetched `resourceVersion`) with one change. Today it adds a missing key to an existing Secret. Now a Secret without the key is `NotFound` and nothing is written, as the trait requires. Persona key rotation is not affected: on `NotFound` it calls `create_if_absent`, as today.
 - `delete`: fetch. Missing Secret or key → `Ok(())`. Otherwise remove the key from `data` and `replace` with the fetched `resourceVersion`. If no key is left, delete the Secret instead (with a `resourceVersion` precondition). A concurrent change is `Backend`. The chart grants no `delete` yet (Non-Goals), so deleting a Secret's last key fails as `Backend` ("forbidden") until change 3 adds it. A unit test against the mocked API covers it.
 - Tracing fields: `secret_ref = %r` instead of `secret`/`key`.
 
@@ -149,6 +150,15 @@ Alternative: a store-specific "purpose" hint in the trait: this is the labels ar
 New migration `crates/df-db/migrations/<timestamp>_credential_secret_ref.sql` (timestamp after the newest one when implemented):
 
 ```sql
+DO $$
+DECLARE bad TEXT;
+BEGIN
+    SELECT string_agg(name, ', ' ORDER BY name) INTO bad
+    FROM credential_refs WHERE secret_key IN ('.', '..');
+    IF bad IS NOT NULL THEN
+        RAISE EXCEPTION 'credential references with key "." or "..": %; Kubernetes never accepts these keys, change or delete the references, then migrate again', bad;
+    END IF;
+END $$;
 ALTER TABLE credential_refs ADD COLUMN secret_ref TEXT;
 UPDATE credential_refs SET secret_ref = 'k8s://' || secret_name || '/' || secret_key;
 ALTER TABLE credential_refs
@@ -159,7 +169,8 @@ ALTER TABLE credential_refs
 ```
 
 - A new migration, not an edit of the initial schema: an edit breaks every existing development database with a checksum error (`docs/development.md` describes the last time). The backfill keeps the data.
-- Old rows passed the form's DNS-subdomain and key checks, so the backfilled strings are valid `k8s` references. Rows written by raw SQL in tests are not a concern: tests start from empty databases.
+- Old rows passed the form's checks: the Secret name is a DNS subdomain and the key uses `[-._a-zA-Z0-9]`, both at most 253 characters, so the backfilled string is at most 7 + 253 + 1 + 253 bytes. One gap: the old key check accepted `.` and `..`, which the new grammar rejects. Kubernetes rejects these keys too, so such a reference never resolved. The migration stops before any change and names these credential references. The operator changes or deletes them with the old version and runs the upgrade again. No other old row can fail `SecretRef::parse`.
+- Rows written by raw SQL in tests are not a concern: tests start from empty databases.
 - `df-db` parses the column with `SecretRef::parse`. A row that does not parse is `DbError::InvalidData` naming the credential reference id, not the value.
 - `CatalogCredentialInput` (`catalog.rs`) becomes `{ name, secret_ref: SecretRef }`. `CredentialRef` becomes `{ id, name, secret_ref: SecretRef }`, serialized as `"secret_ref": "k8s://…"`. The audit shape in `audit.rs` follows. Old audit entries keep `secret_name`/`secret_key`; they are history and are not rewritten.
 - The migration test checks the backfill (a row inserted before the migration reads `k8s://<name>/<key>` after it), in the style of `df-db/src/model_providers/migration_tests.rs`.
@@ -184,7 +195,7 @@ pub struct WebhookSecretConfig {
 
 The form has one text field `secret_ref` ("Secret reference", hint "For example `k8s://claude/token`: the Kubernetes Secret `claude`, key `token`, in the instance namespace."). It is checked with `SecretRef::parse`. A failed check shows the `SecretRefError` text at the field.
 
-Backend rules (for example a Kubernetes Secret name in upper case) are not checked when the form is saved. They fail at use time with `InvalidReference`, which names the reference. This is a small step back from today's form, which checked the DNS subdomain. Checking it here would need either Kubernetes knowledge in `df-web` or a fifth, synchronous trait method (`validate`). Change 2 has to define that check for plugin stores anyway, so it adds it there, for all stores at once (roadmap backlog, "Secret storage plan, change 2").
+Backend rules (for example a Kubernetes Secret name in upper case) are not checked when the form is saved. They fail at use time with `InvalidReference`, which names the reference. This is a small step back from today's form, which checked the DNS subdomain. Checking it here would need either Kubernetes knowledge in `df-web` or a fifth, synchronous trait method (`validate`). Change 2 has to define that check for plugin stores anyway, so it adds it there, for all stores at once (change 2 of the secret storage plan).
 
 Lists and detail pages show the reference in monospace where they showed `secret / key` today (credentials list, model provider and MCP server pages and pickers: "`context7-key (k8s://context7/key)`").
 
@@ -202,7 +213,7 @@ Lists and detail pages show the reference in monospace where they showed `secret
 
 ## Migration Plan
 
-1. `migrate` (pre-upgrade hook) adds and fills `secret_ref` and drops the old columns in one migration (PostgreSQL runs it in one transaction).
+1. `migrate` (pre-upgrade hook) adds and fills `secret_ref` and drops the old columns in one migration (PostgreSQL runs it in one transaction). A credential reference with key `.` or `..` stops it before any change, naming the references (D5): fix them with the old version first.
 2. The chart renders `webhookSecret.ref`; the new control plane reads it.
 3. Rollback: the old image cannot read the new column. Restore the database from the backup taken before the upgrade (`docs/content/operations/backup.md`). PRE MVP, no down migration.
 
