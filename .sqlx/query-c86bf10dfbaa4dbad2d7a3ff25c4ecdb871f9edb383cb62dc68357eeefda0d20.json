@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, name, credential_ref_id, credential_scheme, credential_header,\n                          credential_prefix, headers AS \"headers: Json<Vec<HeaderTemplate>>\"\n                   FROM model_providers WHERE id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_providers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_providers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "credential_ref_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_providers",
+            "name": "credential_ref_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "credential_scheme",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_providers",
+            "name": "credential_scheme"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "credential_header",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_providers",
+            "name": "credential_header"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "credential_prefix",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_providers",
+            "name": "credential_prefix"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "headers: Json<Vec<HeaderTemplate>>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "model_providers",
+            "name": "headers"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "c86bf10dfbaa4dbad2d7a3ff25c4ecdb871f9edb383cb62dc68357eeefda0d20"
+}

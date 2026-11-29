@@ -46,21 +46,25 @@ pub async fn run_migrate(cfg: &DatabaseConfig) -> Result<(), DbError> {
     let lock_opts = build_connect_options(cfg)?;
     let mut lock_conn = PgConnection::connect_with(&lock_opts).await?;
     let subkey = advisory_lock_subkey(schema);
-    sqlx::query("SELECT pg_advisory_lock($1, $2)")
-        .bind(MIGRATE_LOCK_NAMESPACE)
-        .bind(subkey)
-        .execute(&mut lock_conn)
-        .await?;
+    sqlx::query!(
+        "SELECT pg_advisory_lock($1, $2)",
+        MIGRATE_LOCK_NAMESPACE,
+        subkey
+    )
+    .execute(&mut lock_conn)
+    .await?;
 
     let pool = connect_pool(cfg).await?;
     let res = run_migrate_locked(cfg, &pool, &quoted_db_name, schema, app_role).await;
     pool.close().await;
 
-    if let Err(error) = sqlx::query("SELECT pg_advisory_unlock($1, $2)")
-        .bind(MIGRATE_LOCK_NAMESPACE)
-        .bind(subkey)
-        .execute(&mut lock_conn)
-        .await
+    if let Err(error) = sqlx::query_scalar!(
+        r#"SELECT pg_advisory_unlock($1, $2) AS "unlocked!""#,
+        MIGRATE_LOCK_NAMESPACE,
+        subkey
+    )
+    .fetch_one(&mut lock_conn)
+    .await
     {
         // Closing the connection below releases the lock as well.
         tracing::warn!(error = %error, "failed to release the migration lock");
@@ -70,6 +74,10 @@ pub async fn run_migrate(cfg: &DatabaseConfig) -> Result<(), DbError> {
     res
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "dynamic SQL: CREATE SCHEMA with a validated identifier"
+)]
 async fn run_migrate_locked(
     cfg: &DatabaseConfig,
     pool: &sqlx::PgPool,
@@ -100,13 +108,14 @@ async fn run_migrate_locked(
     }
 
     // Step 3: Re-apply grants and audit_log revocations on every run if the app role exists.
-    let role_exists: (bool,) =
-        sqlx::query_as("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $1)")
-            .bind(app_role)
-            .fetch_one(pool)
-            .await?;
+    let role_exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $1) AS "exists!""#,
+        app_role
+    )
+    .fetch_one(pool)
+    .await?;
 
-    if role_exists.0 {
+    if role_exists {
         apply_grants(pool, quoted_db_name, schema, app_role).await?;
         info!(app_role = %app_role, schema = %schema, "applied application role grants and audit_log revocations");
     }
@@ -114,6 +123,10 @@ async fn run_migrate_locked(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "dynamic SQL: CREATE/ALTER ROLE with a validated identifier"
+)]
 async fn manage_application_role(
     cfg: &DatabaseConfig,
     app_role: &str,
@@ -122,11 +135,12 @@ async fn manage_application_role(
     let opts = build_connect_options(cfg)?.disable_statement_logging();
     let mut conn = PgConnection::connect_with(&opts).await?;
 
-    let (exists,): (bool,) =
-        sqlx::query_as("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $1)")
-            .bind(app_role)
-            .fetch_one(&mut conn)
-            .await?;
+    let exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $1) AS "exists!""#,
+        app_role
+    )
+    .fetch_one(&mut conn)
+    .await?;
 
     let escaped_pw = password.replace('\'', "''");
     let ddl = if exists {
@@ -155,6 +169,10 @@ async fn manage_application_role(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "dynamic SQL: GRANT/REVOKE with validated identifiers"
+)]
 async fn apply_grants(
     pool: &sqlx::PgPool,
     quoted_db_name: &str,

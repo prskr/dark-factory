@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE\n             ancestors(id) AS (\n                 SELECT parent_id FROM tasks WHERE id = $1 AND parent_id IS NOT NULL\n                 UNION\n                 SELECT t.parent_id FROM tasks t JOIN ancestors a ON t.id = a.id\n                 WHERE t.parent_id IS NOT NULL\n             ),\n             descendants(id) AS (\n                 SELECT id FROM tasks WHERE parent_id = $1\n                 UNION\n                 SELECT t.id FROM tasks t JOIN descendants d ON t.parent_id = d.id\n             )\n         SELECT t.id FROM tasks t\n         WHERE t.key = $2 AND (\n             t.id = $1\n             OR t.id IN (SELECT id FROM ancestors)\n             OR t.id IN (SELECT id FROM descendants)\n             OR t.id IN (SELECT depends_on_task_id FROM task_dependencies WHERE task_id = $1)\n             OR t.id = (SELECT base_task_id FROM tasks WHERE id = $1)\n         )",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b9a437c53b8db8f4a5004f4b30fdf0a47b4081dc7e27b8afdc08516c64405b3d"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE task_messages SET discarded_at = now()\n         WHERE task_id = $1 AND undelivered",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "274f204e3cc089d52d3f3e27702a18a36d1f5f5de36ee91e92b28f24a7405a7a"
+}

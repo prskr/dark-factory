@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO model_provider_apis (provider_id, wire_api, upstream_url) VALUES ($1, $2, $3) ON CONFLICT (provider_id, wire_api) DO UPDATE SET upstream_url = EXCLUDED.upstream_url",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8b6c099faace2ab90656a9c0260699a65c446d7a4706e32d41f6cb68760f5924"
+}

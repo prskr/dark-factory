@@ -14,16 +14,16 @@ Runtime calls in production code, recounted by grep on `main` at `6a75601` and c
 | `artifacts.rs` | 7 | 77, 91, 134, 149, 165, 174, 190 | static |
 | `egress.rs` | 1 | 452 (`pg_advisory_xact_lock`) | static |
 | `migrate.rs` | 7 | 49, 59 (migration lock, in `run_migrate`), 104, 126 (`pg_roles`); 83, 139, 177 (`Executor::execute` with `AssertSqlSafe`) | 4 static, 3 dynamic DDL |
-| `model_providers.rs` | 14 | 106, 116, 143, 164, 207, 224, 231, 256, 272, 303, 320, 343, 389, 402 | static; 164 picks one of two literals, 106/116/143 use the `select_provider!` `concat!` macro |
+| `model_providers.rs` | 14 | 106, 116, 158, 179, 222, 239, 246, 271, 287, 318, 335, 358, 404, 417 | static; 179 picks one of two literals, 106/116/158 use the `select_provider!` `concat!` macro |
 | `model_usage.rs` | 2 | 46, 70 | static |
 | `notify.rs` | 1 | 278 (`pg_notify($1, $2)`) | static |
-| `pool.rs` | 1 | 115 (`SET search_path`, `Executor::execute`, in `connect_pool`) | dynamic |
-| `requests.rs` | 12 | 565, 617, 626, 726, 764, 778, 798, 814, 867, 884, 895, 958 | static; several use `concat!` and the `RequestRecord` `FromRow` struct |
-| `task_events.rs` | 15 | 181, 244, 255, 283, 287, 298, 302, 317, 387, 409, 428, 432, 450, 506, 537 | static; 244 picks one of two literals |
-| `tasks.rs` | 14 | 66, 297, 358, 551, 686, 715, 1040, 1117, 1193, 1231, 1263, 1267, 1321, 1345 | static |
+| `pool.rs` | 1 | 125 (`SET search_path`, `Executor::execute`, in `connect_pool`) | dynamic |
+| `requests.rs` | 11 | 539, 591, 600, 764, 778, 798, 814, 914, 931, 942, 1005 | static; several use `concat!` and the `RequestRecord` `FromRow` struct |
+| `task_events.rs` | 15 | 181, 244, 255, 283, 287, 298, 302, 317, 387, 409, 428, 432, 450, 508, 539 | static; 244 picks one of two literals |
+| `tasks.rs` | 14 | 67, 298, 359, 552, 683, 712, 1034, 1111, 1187, 1225, 1257, 1261, 1315, 1339 | static |
 | `webhooks.rs` | 1 | 121 | static |
 
-So 71 static calls in 10 files, and 4 dynamic calls in 4 functions. `index_predicates.rs` (in the handover's list) is compiled only under `#[cfg(test)]` (`lib.rs`), so it is test code. Test-only runtime calls are in many more files (for example `users.rs`, `outbox.rs`, `projects.rs`, `task_views.rs`, `chats/tests.rs`).
+Task 1.2 recounted with clippy at `1d50774b`: 74 calls (`requests.rs` has 11, line numbers moved; no `query!` is flagged). So 70 static calls in 10 files, and 4 dynamic calls in 4 functions. `index_predicates.rs` (in the handover's list) is compiled only under `#[cfg(test)]` (`lib.rs`), so it is test code. Test-only runtime calls are in many more files (for example `users.rs`, `outbox.rs`, `projects.rs`, `task_views.rs`, `chats/tests.rs`).
 
 ## Goals / Non-Goals
 
@@ -62,8 +62,8 @@ The static `pg_roles` queries in `run_migrate_locked` and `manage_application_ro
 
 Conversion rules for the static calls:
 
-- A call that picks one of two literals (`model_providers.rs:164`, `task_events.rs:244`) becomes a `match` with one macro per arm.
-- `concat!` inside a query macro (`select_provider!`, the `RequestRecord` queries in `requests.rs`): whether `sqlx` 0.9.0 accepts it is (unverified); task 1.3 checks it. If not, each query spells out its full literal.
+- A call that picks one of two literals (`model_providers.rs:179`, `task_events.rs:244`) becomes a `match` with one macro per arm.
+- `concat!` inside a query macro (`select_provider!`, the `RequestRecord` queries in `requests.rs`): `sqlx` 0.9.0 does not accept it (task 1.3: `query_as!(.., concat!("SELECT id, task_id FROM", " agent_requests WHERE id = $1"), ..)` fails with `expected string literal`, also with a nested `columns!()`), so each query spells out its full literal and the `columns!` / `select_provider!` macros go away.
 - `query_as!` does not use `FromRow`; a `#[derive(FromRow)]` row struct used only by runtime queries gets field types that fit the macro (`Option<jiff_sqlx::Timestamp>` for nullable `timestamptz`, `AS "col!"` / `"col?"` / `"col: Type"` overrides), as skill `rust` describes, or the derive goes away when nothing else needs it.
 - A static call that still cannot be a macro gets `#[expect(clippy::disallowed_methods, reason = "unchecked query: <why it cannot be a macro>")]` on its function and a row in the table above, with the reason. The review of the implementation checks each such row.
 
@@ -92,4 +92,15 @@ Each file is converted in its own commit with its `.sqlx/*.json` files, so a rev
 - [A new runtime call inside one of the four dynamic functions passes clippy] → The functions are short, change rarely, and the opt-out names what they do.
 - [Under `cfg(test)`, the crate-root `expect` becomes unfulfilled if every test fixture is converted] → Intended: the lint run then asks to delete it.
 - [The Bazel clippy aspect could read the attributes differently] → It runs the same clippy on the same sources with the same `clippy.toml`; task 4.2 checks it once.
-- [A large diff (71 queries)] → One file per commit (D6); no behavior change is intended, and the existing tests are the guard.
+- [A large diff (70 queries)] → One file per commit (D6); no behavior change is intended, and the existing tests are the guard.
+
+## Ratchet check
+
+Probes by hand after the conversion, reverted (task 4.1), each with `cargo clippy -p df-db --all-targets --all-features -- -D warnings`:
+
+- (a) `async fn probe_a(pool) { sqlx::query_scalar("SELECT 1").fetch_one(pool).await }` in `requests.rs`: `error: use of a disallowed method \`sqlx::query_scalar\`` at `requests.rs:1077:5`.
+- (b) `#[expect(clippy::disallowed_methods, reason = "probe")]` on `runs::list_active_runs` (macros only), `cargo clippy -p df-db --all-features --all-targets --keep-going -- -D warnings`: `error: this lint expectation is unfulfilled` at `runs.rs:180:10`, reported for both `could not compile \`df-db\` (lib)` and `(lib test)`, so the test target is linted too.
+- (c) a direct call `sqlx::__query_with_result::<..>(AssertSqlSafe("SELECT 1"), ..)` in `runs.rs`: `error: use of a disallowed method \`sqlx::__query_with_result\`` at `runs.rs:180:13`. No `query!` / `query_as!` / `query_scalar!` of the crate triggers it (task 1.2), so the D4 fallback was not needed.
+- (c2) a direct call `sqlx::__query_scalar_with_result::<..>(AssertSqlSafe("SELECT 1"), ..)` in `runs.rs`, same command without `--keep-going`: `error: use of a disallowed method \`sqlx::__query_scalar_with_result\`` at `runs.rs:180:10`.
+- Characterization tests: `text_previews_hold_the_first_640_bytes_of_text_artifacts_only` and `the_resume_prompt_is_queued_only_when_no_message_waits` were added after the conversion. Run on BASE `1d50774b` (temporary worktree, runtime queries) both pass, so the conversion changed no behavior they cover.
+- Bazel (task 4.2), `bazel --bazelrc=.bazelrc.agents build --config=lint //crates/df-db/...`: with probe (a) the build fails with the same two errors (disallowed `query_scalar`, unused function); without it the lint run passes, and `bazel --bazelrc=.bazelrc.agents build --lockfile_mode=error //crates/... //plugins/...` passes with the new `.sqlx/` files.

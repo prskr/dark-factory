@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.key, d.kind FROM task_dependencies d JOIN tasks t ON t.id = d.task_id\n         WHERE d.depends_on_task_id = $1 AND t.status = 'awaiting_dependencies'\n         ORDER BY t.number",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_dependencies",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "3e2af2a4548460b8065ad4fcf18c6126c8dd7dd0ed364ba633742458d200d211"
+}

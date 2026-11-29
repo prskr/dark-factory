@@ -43,34 +43,36 @@ pub enum Inserted {
 /// Stores `record` unless its request id is already stored. A record is stored for a run in any
 /// state: usage may arrive after the run ended.
 pub async fn insert_usage(pool: &PgPool, record: &UsageRecord) -> Result<Inserted, DbError> {
-    let inserted = sqlx::query(
+    let inserted = sqlx::query!(
         "INSERT INTO model_usage (request_id, run_id, recorded_at, model, wire_api, upstream_status, \
             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, usage_known) \
          SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11 \
          WHERE EXISTS (SELECT 1 FROM runs WHERE id = $2) \
          ON CONFLICT (request_id) DO NOTHING",
+        record.request_id,
+        record.run_id,
+        record.recorded_at.to_sqlx(),
+        record.model.as_deref(),
+        record.wire_api.as_str(),
+        record.upstream_status,
+        record.input_tokens,
+        record.output_tokens,
+        record.cache_read_tokens,
+        record.cache_write_tokens,
+        record.usage_known,
     )
-    .bind(record.request_id)
-    .bind(record.run_id)
-    .bind(record.recorded_at.to_sqlx())
-    .bind(&record.model)
-    .bind(record.wire_api.as_str())
-    .bind(record.upstream_status)
-    .bind(record.input_tokens)
-    .bind(record.output_tokens)
-    .bind(record.cache_read_tokens)
-    .bind(record.cache_write_tokens)
-    .bind(record.usage_known)
     .execute(pool)
     .await?
     .rows_affected();
     if inserted > 0 {
         return Ok(Inserted::New);
     }
-    let run_exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1)")
-        .bind(record.run_id)
-        .fetch_one(pool)
-        .await?;
+    let run_exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1) AS "exists!""#,
+        record.run_id
+    )
+    .fetch_one(pool)
+    .await?;
     Ok(if run_exists {
         Inserted::Duplicate
     } else {

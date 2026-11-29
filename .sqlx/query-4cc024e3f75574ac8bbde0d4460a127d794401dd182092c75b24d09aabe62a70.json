@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM model_provider_apis WHERE provider_id = $1 AND wire_api <> ALL($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4cc024e3f75574ac8bbde0d4460a127d794401dd182092c75b24d09aabe62a70"
+}

@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT provider_id, wire_api, upstream_url FROM model_provider_apis WHERE provider_id = ANY($1) ORDER BY wire_api",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "provider_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_provider_apis",
+            "name": "provider_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "wire_api",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_provider_apis",
+            "name": "wire_api"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "upstream_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_provider_apis",
+            "name": "upstream_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7e7b3748ae10f8a108fc4af28eadbf91ab8fba328365bb20cf8ddf77dabf2165"
+}

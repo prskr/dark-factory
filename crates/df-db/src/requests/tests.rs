@@ -264,6 +264,28 @@ async fn question_is_stored_and_identical_ones_merge() {
 }
 
 #[tokio::test]
+async fn pending_requests_are_listed_with_their_task_key_and_title() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let task = task(&pool).await;
+    let (raised, _) = raise_question(
+        &pool,
+        raise_by(task.id, &agent(&task), false),
+        single_choice("Use Postgres 16 or 17?"),
+    )
+    .await
+    .unwrap();
+
+    let of_task = list_for_task(&pool, task.id).await.unwrap();
+    assert_eq!(of_task.len(), 1);
+    assert_eq!(of_task[0].id, raised.id);
+    let pending = list_pending(&pool).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].0.id, raised.id);
+    assert_eq!(pending[0].1, task.key.to_string());
+    assert_eq!(pending[0].2, "T");
+}
+
+#[tokio::test]
 async fn unknown_type_and_invalid_payload_store_nothing() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let task = task(&pool).await;

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE model_providers SET name = $2, credential_ref_id = $3, credential_scheme = $4, credential_header = $5, credential_prefix = $6, headers = $7, updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a4d0affc344d22496523a5035d6c8c826f7e091e741bc78611b8667a00529727"
+}

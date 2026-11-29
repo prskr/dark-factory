@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT $2::text || '/' || name AS \"name!\" FROM task_artifacts WHERE task_id = $1\n         ORDER BY updated_at DESC, name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a27752d89c4f809ec2517c6bb8b6d6230f1e6fdf958924d774edca71d5aeb7cc"
+}

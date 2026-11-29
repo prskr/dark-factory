@@ -117,11 +117,12 @@ pub async fn complete_on_merge_as_tx(
     actor: &Principal,
 ) -> Result<bool, DbError> {
     lock_runs_then_task(tx, task_id).await?;
-    let merged: Option<bool> =
-        sqlx::query_scalar("SELECT pr_merged_at IS NOT NULL FROM tasks WHERE id = $1")
-            .bind(task_id.as_uuid())
-            .fetch_optional(&mut **tx)
-            .await?;
+    let merged = sqlx::query_scalar!(
+        r#"SELECT pr_merged_at IS NOT NULL AS "merged!" FROM tasks WHERE id = $1"#,
+        task_id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
     if merged != Some(false) {
         return Ok(false);
     }

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO model_providers (id, name, credential_ref_id, credential_scheme, credential_header, credential_prefix, headers) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0ac9fa6976c43abe9a67081dfd61bc5adc3d36992834aaa79c5a29e6bc5ed76e"
+}
