@@ -251,3 +251,17 @@ _Avoid_: Silencer, blocklist, blacklist, mute
 **Model provider**:
 An upstream model service together with the one credential Dark Factory uses for it. Two accounts at the same service are two model providers. A persona uses exactly one.
 _Avoid_: Connection, provider account, LLM backend
+
+### Secrets
+
+**Secret store**:
+Where Dark Factory keeps secret values that an operator provides or that Dark Factory generates once, such as forge tokens, webhook secrets and signing keys. Kubernetes Secrets are the built-in secret store; others can be added.
+_Avoid_: Vault, keystore, secret backend
+
+**Secret reference**:
+One string that names one secret value in a secret store, for example `k8s://claude/token`. Its scheme selects the secret store; the rest means something only to that store. It never holds the value.
+_Avoid_: Secret key ref, secret name and key, secret path
+
+**Credential reference**:
+A named secret reference that board members manage, so that projects, model providers and MCP servers can use the credential by its name.
+_Avoid_: Credential, secret, credential ref
