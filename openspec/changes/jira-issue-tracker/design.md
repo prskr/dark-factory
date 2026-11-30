@@ -104,6 +104,7 @@ Migration (expand and contract in one step, pre-MVP):
 - `tasks`: add `issue_id text`, `issue_key text`, check both null or both set; fill from `issue_number::text`; drop `issue_number`. Index `(project_id, issue_id)` where `issue_id` is not null.
 - `projects`: add `issue_tracker_credential_id`, `issue_tracker_scope text`, `mention_persona_id` (FK `personas`, nullable).
 - Key refresh: whenever `issues.get` or a webhook event returns an `issue-ref` whose key differs from a stored key for that id, `df-db` updates `issue_key` of the project's tasks with that id (one `UPDATE`).
+- `agent_requests` of type `create-issue`: the decision record's `issue_number` (`df-db/src/create_issue.rs`, `created_issue`, `outcome_recorded`) becomes `issue_key` (text); the migration rewrites existing records (`issue_number: 7` → `issue_key: "7"`), so an approved request never runs its job again.
 - `sqlx` offline metadata regenerated (`.sqlx/`).
 
 ### D5 Webhook pipeline for issue comments (trackers and forges)
@@ -169,6 +170,30 @@ POST /webhooks/<plugin> → handle-webhook (no network) → [parsed-event{source
 - Shares the HTTP transport and error mapping with the forge plugins through `plugins/forge-common` (renamed only if it gets in the way).
 - Alternative: Jira REST v2 with wiki markup instead of ADF. Rejected: v2 is the legacy API, and wiki markup is a second Markdown-like dialect to escape.
 
+### D10 Transcript record of issue comments
+
+Queued webhook messages store a `darkfactory.transcript.v1.WebhookReceived` (`task_messages.forge_event`), copied into the transcript on delivery (spec `forge-activity`). `WebhookCommentCreated` has `uint64 number` and a `url` left empty for issue comments. Additive change, `transcript.v1` stays (ADR-0017):
+
+```proto
+message WebhookCommentCreated {
+  // PR number; for issue comments only in events stored before change `jira-issue-tracker`.
+  uint64 number = 1;
+  bool is_pull_request = 2;
+  string actor = 3;
+  // Pull request or issue URL; empty for issue comments stored before the change.
+  string url = 4;
+  // Final numbers are assigned when the change is implemented.
+  // Issue key for an issue comment, e.g. `KAN-1` or `7`.
+  string issue_key = <n1>;
+  // Display name of the author when the tracker has one (Jira); shown instead of `actor`.
+  string actor_name = <n2>;
+}
+```
+
+- The row renders `issue_key` when set, else `#<number>` (old rows); it links `url` under the existing `http`/`https` rule.
+- Old stored messages and transcript rows are not rewritten.
+- Alternative: change `number` to a string. Rejected: a wire-incompatible change of a stored message for one field.
+
 ## Risks / Trade-offs
 
 - [Mentions start compute from outside Dark Factory] → opt-in per project (persona unset by default), `webhook_wake` gate, customers never members, bot comments dropped.
@@ -178,6 +203,7 @@ POST /webhooks/<plugin> → handle-webhook (no network) → [parsed-event{source
 - [Token expiry] → calls fail `unauthorized`; operators rotate the Secret (no tracking, ADR-0065).
 - [Breaking WIT, tool and schema change] → all plugins and tools in this repository change together; pre-MVP.
 - [Old key lookups after a Jira move] → `get` by an old key is (unverified); stored ids keep links working regardless, only agent-typed old keys may fail.
+- [Jira size limits] → `comment_on_issue` and `create-issue` allow 65,535 characters, Jira less (32,767 per text field, unverified). Jira's `400` becomes `invalid-input` with its message, so the agent can shorten a comment; an approved issue that is too long fails with the error on its request card. A tighter limit per tracker was rejected: it would need the plugin to publish its limits.
 
 ## Migration Plan
 

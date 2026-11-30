@@ -31,6 +31,10 @@ HTTP 404 SHALL map to `not-found`, 401 and 403 to `unauthorized`, 400 to `invali
 - **WHEN** the API token of the issue tracker credential has expired
 - **THEN** every call returns `unauthorized`
 
+#### Scenario: Comment over Jira's size limit
+- **WHEN** the agent calls `comment_on_issue` with a body longer than Jira accepts (32,767 characters, unverified)
+- **THEN** the result is an error with Jira's message, and the agent can retry with a shorter body
+
 ### Requirement: Jira scope from the URL
 The plugin SHALL read the Jira project key from an issue tracker URL of the forms `https://<site>/browse/<KEY>`, `https://<site>/browse/<KEY>-<n>` and `https://<site>/jira/<product>/projects/<KEY>/...`, and SHALL fail with `invalid-input` for any other URL.
 
