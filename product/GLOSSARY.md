@@ -216,6 +216,22 @@ _Avoid_: System event
 
 ### Integrations
 
+**Issue tracker**:
+Where a project's issues live: the project's forge, or a separate tracker such as Jira while the forge keeps the code and pull requests.
+_Avoid_: Ticket system, issue provider, backlog
+
+**Linked issue**:
+The one issue a task belongs to. An issue can have several linked tasks; the task, not the issue, is the source of truth for the work.
+_Avoid_: Ticket, source issue, parent issue
+
+**Issue key**:
+How the issue tracker names an issue, as people write it, for example `PROJ-123` in Jira or `7` on a forge. It can change when an issue moves; the issue and its linked tasks stay the same.
+_Avoid_: Issue number, issue id, ticket number
+
+**Mention**:
+A comment on an issue or pull request that names Dark Factory's account in the tracker's or forge's mention syntax. On an issue it wakes the linked tasks that are not final, or starts a new task when there is none.
+_Avoid_: Ping, tag, call-out
+
 **Lifecycle event**:
 A notification that something happened to a task's sandbox or volume, such as a sandbox being provisioned or destroyed, sent by Dark Factory to external systems after the fact. It never influences the run.
 _Avoid_: Webhook, hook, outgoing webhook
@@ -225,11 +241,11 @@ A receiver URL registered for lifecycle events, either for the whole instance or
 _Avoid_: Webhook, hook, endpoint
 
 **Webhook**:
-An HTTP request a forge sends to Dark Factory. Notifications Dark Factory sends are lifecycle events, never webhooks.
+An HTTP request a forge or issue tracker sends to Dark Factory. Notifications Dark Factory sends are lifecycle events, never webhooks.
 _Avoid_: Incoming webhook, forge event
 
 **Webhook secret**:
-The shared secret a forge signs webhooks with and Dark Factory checks them against. There is one per forge plugin, shared by every repository that plugin serves.
+The shared secret a forge or issue tracker signs webhooks with and Dark Factory checks them against. There is one per integration plugin, shared by every repository or tracker project that plugin serves.
 _Avoid_: Signing key, HMAC key, webhook token
 
 ### Network
