@@ -14,20 +14,21 @@ Change: `$ARGUMENTS`
 1. Resolve the store: if the user names an OpenSpec store or the change lives in one, run `openspec store list --json` and pick its id (`STORE`). Pass `--store <STORE>` to every store-aware `openspec` command below (`status`, `list`, `instructions`) and tell the implementer the id. Without a store, `STORE` is none.
 2. Resolve the change: `openspec status --change "<name>" --json` (with `--store`). If no name was given or the name is ambiguous, run `openspec list --json` (with `--store`) and ask. If the change is blocked or `all_done`, report that and stop.
 3. Confirm the scope (skip on a resumed run, i.e. if `openspec/changes/<name>/review-log.md` exists). Read the change's proposal, `design.md`, specs and `tasks.md`, then summarize for the user in a few bullets: the goal, the behavior the specs require, the main design decisions, and the open tasks (`n/m`). Ask with `AskUserQuestion`: "Start implementation (Recommended)" / "Update the change first (say what)" / "Stop". On an update request, suggest `/openspec-update-change` with the user's notes and stop; the user restarts this skill once the artifacts are committed.
-4. Require a clean working tree (`git status --porcelain`). If it isn't clean, the user must commit or stop; there is no "continue anyway", because pre-existing edits would enter BASE and the implementation commits.
-5. Design: read `openspec/changes/<name>/design-boards.md` and call it `DESIGN`; with status `none needed`, `DESIGN` is none. On a fresh run (no ledger yet), stop before writing anything and tell the user to run `/prepare-change <name>` first when:
+4. Tech debt gate: run `cargo xtask tech-debt for --change openspec/changes/<name>`. It prints the register entries (`TD-<n> | <title> | <path>`) for the repo paths the change's artifacts name, when the change does not mention the entry's ID, and fails when there are any. On failure stop: show the entries and suggest `/openspec-update-change` with them, so that the proposal names each entry (fixed by a task that deletes it, or under "Out of Scope" with the reason). The user restarts this skill once the artifacts are committed. Skip on a resumed run.
+5. Require a clean working tree (`git status --porcelain`). If it isn't clean, the user must commit or stop; there is no "continue anyway", because pre-existing edits would enter BASE and the implementation commits.
+6. Design: read `openspec/changes/<name>/design-boards.md` and call it `DESIGN`; with status `none needed`, `DESIGN` is none. On a fresh run (no ledger yet), stop before writing anything and tell the user to run `/prepare-change <name>` first when:
    - the file is missing and the change touches the UI (spec requirements naming UI elements or labels, tasks in `crates/df-web`, tasks naming PenPot or a board), or `tasks.md` still has open design tasks;
    - its status is `partial`;
    - the change's proposal, specs or `tasks.md` changed in a commit after the last one that changed the file (`git log --format=%h <that commit>..HEAD -- openspec/changes/<name>/proposal.md openspec/changes/<name>/specs openspec/changes/<name>/tasks.md` is not empty): the UI scope may have grown since the design was recorded.
-6. Ledger: `openspec/changes/<name>/review-log.md`.
+7. Ledger: `openspec/changes/<name>/review-log.md`.
    - If it exists, this is a resumed run. Read it and take `BASE`, the round number and the open findings from it. Continue at the step the ledger records.
    - Otherwise create it with the template below. `BASE` is the parent of the oldest `wip(<name>)` commit on the branch (the design commits of `/prepare-change`): `git rev-parse "$(git log --reverse --format=%H --grep='^wip(<name>)' origin/main..HEAD | head -1)^"`, or `HEAD` if there is no such commit.
-7. Container socket: probe for one, as described in `AGENTS.md` ("Containers and integration tests in a sandbox"): `$XDG_RUNTIME_DIR/podman/podman.sock` and `/var/run/docker.sock`, each with `curl -sf --max-time 3 --unix-socket <socket> http://d/_ping`. Remember the answering socket as `DOCKER_HOST=unix://<socket>` (`DOCKER_HOST` is none if nothing answers). Never start or install Docker or Podman.
-8. Announce: change, store, BASE, progress (`n/m tasks`), `DESIGN` (number of boards, or none), `DOCKER_HOST` (or none), resumed or fresh.
+8. Container socket: probe for one, as described in `AGENTS.md` ("Containers and integration tests in a sandbox"): `$XDG_RUNTIME_DIR/podman/podman.sock` and `/var/run/docker.sock`, each with `curl -sf --max-time 3 --unix-socket <socket> http://d/_ping`. Remember the answering socket as `DOCKER_HOST=unix://<socket>` (`DOCKER_HOST` is none if nothing answers). Never start or install Docker or Podman.
+9. Announce: change, store, BASE, progress (`n/m tasks`), `DESIGN` (number of boards, or none), `DOCKER_HOST` (or none), resumed or fresh.
 
 ## 1. Design
 
-Done before this skill by `/prepare-change` (step 0.5 checks it).
+Done before this skill by `/prepare-change` (step 0.6 checks it).
 
 ## 2. Implement
 
@@ -105,13 +106,13 @@ When no blocking finding is open, or the user chose "Stop here" (or the fix-roun
 1. **Container tests.** Reviewers only read code, so a container-backed test that never ran leaves the paths it covers unverified. If any implementer report lists skipped container-backed tests, probe the socket again. If one answers, send the implementer a fix round that runs them (cargo crate by crate and `bazel --bazelrc=.bazelrc.agents test //crates/... //plugins/...`, which runs test binaries in parallel); a failure is a blocking finding. If none answers, ask with `AskUserQuestion`: "Start the socket and retry (Recommended)" / "Finish untested". Never record `done` on "Finish untested": the status is `untested`, with the skipped tests listed.
 2. **Bazel build.** Reviewers only read code. If the change touched any `Cargo.toml` or `Cargo.lock`, run `bazel --bazelrc=.bazelrc.agents build --lockfile_mode=error //crates/... //plugins/...` (see the `rust` skill). A failure goes back to the implementer as a blocking fix round.
 3. **Docs.** Run `just docs-build` (it fails on broken links between pages) and list the docs pages the change added or changed in the report. A failed build, or a change that alters what users or operators see without a docs page, goes back to the implementer as a blocking fix round.
-4. **Tech debt.** Append every P2 entry to `docs/tech_debt.md` in its existing format:
-   - the next free ID from the header, and update the "next free ID" line
-   - an "Origin of TD-x to TD-y: code review of `<change>` (<date>)" line
-   - a summary table row and a `### TD-n (<finding IDs>). <title>` entry: what is wrong, when it matters, how to fix it
-   
+4. **Tech debt.** Write every P2 entry as a file in `docs/tech-debt/` (format: `docs/tech-debt/README.md`):
+   - the ID from `cargo xtask tech-debt next-id`, the file `TD-<id>.md`
+   - front matter with `origin = "code review of <change> (<finding IDs>), <date>"`, and a body with what is wrong, when it matters (`**Matters when:**`) and how to fix it (`**Fix:**`)
+   - then run `cargo xtask tech-debt check`
+
    Show the user the entries before you write them.
-   - **Deferred work.** Follow-ups that are not defects (out-of-scope items and non-goals of the change, features cut during the rounds) go to the Kaneo backlog, not to `docs/tech_debt.md`. Load skill `backlog` and follow "Proposing follow-ups": the user approves each `idea` task before it is created, and the change's artifacts get the `DF-<n>` keys.
+   - **Deferred work.** Follow-ups that are not defects (out-of-scope items and non-goals of the change, features cut during the rounds) go to the Kaneo backlog, not to `docs/tech-debt/`. Load skill `backlog` and follow "Proposing follow-ups": the user approves each `idea` task before it is created, and the change's artifacts get the `DF-<n>` keys.
 5. **Ledger.** Set the status to `done` only if no blocking finding is open and the container-backed tests ran (step 1). If the user stopped with blocking findings open, set `stopped` and list them; never record `done` in that case. List the TD IDs created.
 6. **Commit** the ledger, the tech debt and the `DF-<n>` keys written into the change: `wip(<change>): review log and tech debt` (the ledger status is `done`, `untested` or `stopped` as above).
 7. **Report**:

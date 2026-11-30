@@ -68,7 +68,7 @@ Look here before searching the tree; most questions are answered by one of these
 | Operator and user docs (published site) | `docs/content/`, plus `crates/{factory-agent,df-agent-channel,df-plugins}/docs` |
 | Local setup, Bazel, remote execution, coverage | `docs/development.md` |
 | Planned work | skill `backlog` (Kaneo) |
-| Known shortcuts | `docs/tech_debt.md` |
+| Known shortcuts | `docs/tech-debt/` (one file per entry; `cargo xtask tech-debt for <path>` finds the entries of a file) |
 
 Place new code in the crate that owns it per `docs/architecture.md`; a new workspace dependency or a new crate updates that file in the same change.
 

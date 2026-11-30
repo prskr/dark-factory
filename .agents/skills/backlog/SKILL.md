@@ -5,7 +5,7 @@ description: The product backlog of Dark Factory lives in Kaneo (project "Dark F
 
 # Backlog in Kaneo
 
-Work that is thought of but not implemented is a Kaneo task in project **Dark Factory**. Tech debt is separate (`docs/tech_debt.md`); this skill covers features and follow-ups only.
+Work that is thought of but not implemented is a Kaneo task in project **Dark Factory**. Tech debt is separate (`docs/tech-debt/`); this skill covers features and follow-ups only.
 
 ## Where
 

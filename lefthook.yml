@@ -49,6 +49,9 @@ pre-commit:
     check-file-length:
       run: build/with_tools.sh cargo xtask check-file-length {staged_files}
 
+    tech-debt-check:
+      run: build/with_tools.sh cargo xtask tech-debt check
+
     # The PenPot helpers run in the plugin, untested there: their rules are tested against stubs.
     penpot-helpers:
       glob: '.agents/skills/penpot/*.js'

@@ -13,6 +13,8 @@
 //!   `check_file_length.rs`).
 //! - `check-test-names [<file>...]` fails for tests named after review rounds or findings (see
 //!   `check_test_names.rs`).
+//! - `tech-debt <check|list|next-id|for ...>` works on the register `docs/tech-debt/` (see
+//!   `tech_debt.rs`).
 //! - `outdated [--since <rev>]` fails if a declared dependency requirement excludes the latest
 //!   crates.io release (see `outdated.rs`).
 //! - `update-github-spec [--commit <sha> | --check]` writes the extract of GitHub's REST API
@@ -26,6 +28,7 @@ mod common;
 mod next_version;
 mod npm_tool;
 mod outdated;
+mod tech_debt;
 mod update_github_spec;
 mod update_opencode_checksums;
 
@@ -495,13 +498,15 @@ fn main() -> Result<()> {
         ["check-crates"] => check_crates::run(Path::new("."))?,
         ["check-file-length", files @ ..] => check_file_length::run(Path::new("."), &owned(files))?,
         ["check-test-names", files @ ..] => check_test_names::run(Path::new("."), &owned(files))?,
+        ["tech-debt", args @ ..] => tech_debt::run(Path::new("."), args)?,
         ["update-github-spec"] => update_github_spec::run(Path::new("."), Mode::Update)?,
         ["update-github-spec", "--check"] => update_github_spec::run(Path::new("."), Mode::Check)?,
         ["update-github-spec", "--commit", commit] => {
             update_github_spec::run(Path::new("."), Mode::Commit(commit))?;
         }
         _ => bail!(
-            "usage: cargo xtask update-tools [--check] | update-opencode-checksums | outdated [--since <rev>] | check-crates | next-version\n       | check-file-length [<file>...]\n       | check-test-names [<file>...]\n       | update-github-spec [--commit <sha> | --check]"
+            "usage: cargo xtask update-tools [--check] | update-opencode-checksums | outdated [--since <rev>] | check-crates | next-version\n       | check-file-length [<file>...]\n       | check-test-names [<file>...]\n       | {}\n       | update-github-spec [--commit <sha> | --check]",
+            tech_debt::USAGE
         ),
     }
     Ok(())

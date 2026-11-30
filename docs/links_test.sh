@@ -60,7 +60,7 @@ expect_fail own_apex_domain '[x](http://dark-factory.eu/docs/)' 'relative link'
 # Contributor docs next to the site sources are not published (matched as path segments).
 real="$work/real"
 if real_log="$(hugo --source "$here" --destination "$real" 2>&1)"; then
-  for name in development tech_debt adr design-system releasing; do
+  for name in development tech-debt adr design-system releasing; do
     found="$(find "$real" \( -ipath "*/$name/*" -o -ipath "*/$name.html" -o -ipath "*/$name.md" \) -print -quit)"
     [[ -z "$found" ]] || fail "the docs build contains a page for $name: $found"
   done

@@ -240,7 +240,7 @@ The images transition to `linux_amd64_musl` and `linux_arm64_musl`. `host_musl` 
 
 ### Remote execution
 
-Without a flag no action is sent to a remote executor. Decision and measurements: [ADR-0058](adr/0058-hermetic-c-toolchain.md). The worker image is BuildBuddy's public `gcr.io/flame-public/rbe-ubuntu24-04`, pinned by the digest of its multi-arch index; the C toolchain comes from the repository (zig), so the image only supplies a shell, coreutils, `tar`, `file` and the glibc `rustc` needs. Container-backed tests don't run on workers (no container runtime there); running them remotely is TD-27 in [tech_debt.md](tech_debt.md).
+Without a flag no action is sent to a remote executor. Decision and measurements: [ADR-0058](adr/0058-hermetic-c-toolchain.md). The worker image is BuildBuddy's public `gcr.io/flame-public/rbe-ubuntu24-04`, pinned by the digest of its multi-arch index; the C toolchain comes from the repository (zig), so the image only supplies a shell, coreutils, `tar`, `file` and the glibc `rustc` needs. Container-backed tests don't run on workers (no container runtime there); running them remotely is [TD-27](tech-debt/TD-27.md).
 
 | Item | Value |
 |------|-------|
