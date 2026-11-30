@@ -2,11 +2,11 @@
 
 ## Why
 
-`docs/tech_debt.md` holds 72 open entries. `implement-change` writes new ones, but no workflow reads them back. Planning does not look at them, the implementer does not, and the review does not. While planning `test-waits-on-conditions` in DF-46, TD-5 and TD-101 described two of the change's fixes and were found only by chance. On top of that, the file is hard to keep in step:
+`docs/tech_debt.md` held 72 open entries when this change was proposed (69 at the migration, 2026-11-30). `implement-change` writes new ones, but no workflow reads them back. Planning does not look at them, the implementer does not, and the review does not. While planning `test-waits-on-conditions` in DF-46, TD-5 and TD-101 described two of the change's fixes and were found only by chance. On top of that, the file is hard to keep in step:
 - Each entry exists twice, as a summary row and as a section.
 - An "Origin of TD-x" prose list and a "next free ID" line are kept by hand.
 - 50 commits touched the file in November 2026, so parallel changes edit the same lines.
-- The structure has already drifted: 24 entries were appended after `## Accepted decisions` instead of under `## Entries`.
+- The structure has already drifted: 23 entries were appended after `## Accepted decisions` instead of under `## Entries`.
 
 ## What Changes
 
@@ -20,7 +20,7 @@
   - `check`: front matter valid, every path exists, file names without a leading zero, `NEXT_ID` above every ID. The file name is the ID, so two entries cannot share one. It runs in the pre-commit hook and in CI.
   - `list`: prints the summary table that the file keeps by hand today.
   - `for <path>…` / `for --since <rev>`: prints the entries whose paths match the given files, or the files changed since `<rev>`.
-  - `for --change <dir>`: takes the paths that the artifacts of an OpenSpec change name in backticks, from the repo root or with the crate name (`factory-agent/src/…`). It prints the matching entries whose ID the change's artifacts do not mention, and fails when there are any.
+  - `for --change <dir>`: takes the paths that the artifacts of an OpenSpec change name in backticks, from the repo root or with the crate name (`factory-agent/src/…`). It fails and lists, in the error, the matching entries whose ID the change's artifacts do not mention.
   - `next-id`: prints the next ID and increments `NEXT_ID`.
 - **Planning reads the register, however the plan was written.**
   - The `context` of `openspec/config.yaml` gets one sentence: write paths from the repo root or with the crate name, and when an artifact names repo paths, run `cargo xtask tech-debt for --change <dir>`. Every reported entry is then named in the proposal, either as fixed (its entry deleted by a task) or under "Out of Scope" with the reason. `context` comes with the instructions of every artifact, so new changes get it, and so do updates that load the instructions.
@@ -50,7 +50,7 @@ None.
 
 ## Impact
 
-- `docs/tech_debt.md` removed. New `docs/tech-debt/` (one file per entry, 72 on `main` today, `README.md`, `accepted.md`, `NEXT_ID`).
+- `docs/tech_debt.md` removed. New `docs/tech-debt/` (one file per entry, 69 at the migration, 2026-11-30, `README.md`, `accepted.md`, `NEXT_ID`).
 - `tools/xtask`: new module `src/tech_debt.rs` and dispatch in `src/main.rs`. It uses the existing `toml`, `serde` and `anyhow`, so no new dependency.
 - `lefthook.yml` (pre-commit `tech-debt-check`), `.github/workflows/ci.yaml` ("Repository checks").
 - `docs/links_test.sh`: the "not published" check names `tech-debt` instead of `tech_debt`.
@@ -62,7 +62,8 @@ None.
 ## Out of Scope
 
 - A Claude Code hook that shows entries when a file is edited: rejected. It brings debt to the implementer in the middle of a reviewed plan and invites changes outside it. Planning and review are where this is decided.
-- Editing the generated OpenSpec skills (`openspec-update-change`, `openspec-propose`): rejected, because `openspec update` overwrites them. If OpenSpec adds `operations` guidance for updates, the rule can move there. Backlog: "Tech-debt rule as OpenSpec update guidance" (row added by this change).
+- Editing the generated OpenSpec skills (`openspec-update-change`, `openspec-propose`): rejected, because `openspec update` overwrites them. If OpenSpec adds `operations` guidance for updates, the rule can move there. Backlog: DF-171 ("Tech-debt rule as OpenSpec update guidance").
 - `TD-n` markers in code comments: rejected. The register stays the only source, and markers go stale.
 - Keeping fixed entries with a `resolved` status: rejected. The register's rule stays "delete the entry with the fix", and git history keeps the old text.
+- TD-15, TD-22, TD-46, TD-47, TD-49, TD-66, TD-70, TD-71, TD-72, TD-76, TD-85, TD-89, TD-92, TD-97, TD-98, TD-107, TD-115, TD-116, TD-117, TD-118, TD-120, TD-122, TD-126, TD-128, TD-131, TD-132, TD-136 and TD-137 are named only through example paths in this change's scenarios and design, or through the files of the DF-46 sweep entries; this change does not touch them.
 - Matching an entry by symbol (function name) as well as by path: rejected for now. Paths are enough to find an entry, and the reviewer reads the symbols in the body.

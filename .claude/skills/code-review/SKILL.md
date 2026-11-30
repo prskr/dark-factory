@@ -36,6 +36,8 @@ Look for the originating spec, in this order:
 
 Anything in the repo that documents how code should be written, such as `CODING_STANDARDS.md` or `CONTRIBUTING.md`. Include `docs/architecture.md` when it exists: the Standards axis checks crate ownership and dependency boundaries against it.
 
+Also run `cargo xtask tech-debt for --since <fixed-point>`: it prints the tech debt entries (`TD-<n> | <title> | <path>`) of the files the diff changes. The Standards axis gets the output (step 4). No output means no entry touches the diff; skip it where the repo has no `docs/tech-debt/`.
+
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 
 - **The repo overrides.** A documented repo standard always wins; where it endorses something the baseline would flag, suppress the smell.
@@ -64,6 +66,7 @@ Spawn them in one message with `subagent_type: standards-reviewer`, `subagent_ty
 
 - The full diff command and commit list.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
+- The output of `cargo xtask tech-debt for --since <fixed-point>` from step 3, or "none".
 - The ledger of earlier findings, if the caller has one.
 
 **Spec sub-agent prompt** should include:

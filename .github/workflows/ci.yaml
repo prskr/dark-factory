@@ -83,6 +83,7 @@ jobs:
           cargo xtask check-crates
           cargo xtask check-file-length
           cargo xtask check-test-names
+          cargo xtask tech-debt check
 
       # Neither the Bazel lint run nor the workspace clippy run covers xtask.
       - name: Clippy (xtask)

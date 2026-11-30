@@ -24,7 +24,7 @@ A lookup SHALL list the entries whose paths match given files, the files changed
 
 #### Scenario: Change that does not address an entry
 - **WHEN** an OpenSpec change names `factory-agent/src/tests/connection.rs` in an artifact, an entry lists `crates/factory-agent/src/tests/connection.rs`, and no artifact of the change mentions the entry's ID
-- **THEN** the lookup with `--change` prints the entry and fails
+- **THEN** the lookup with `--change` fails and lists the entry in the error
 
 #### Scenario: Change that addresses an entry
 - **WHEN** the same change names the entry's ID in its proposal, as fixed or as out of scope
