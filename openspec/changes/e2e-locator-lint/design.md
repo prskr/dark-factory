@@ -5,7 +5,7 @@
 See proposal.md, "Why". Facts this design builds on:
 
 - `playwright-rs` 0.21.1 (`Cargo.lock`). `Locator::first`, `last` and `nth(i32)` are defined in `src/protocol/locator.rs` and re-exported as `playwright_rs::protocol::Locator` and `playwright_rs::Locator`. The task that wrote this design had no Rust toolchain and no crate source, so the path that clippy resolves is **(unverified)**. Task 1.1 verifies it first.
-- `crates/df-e2e/src/lib.rs` opts out of `clippy::disallowed_methods` and `disallowed_macros` for the whole library ("fixtures read and seed the database directly"). Only `db.rs` (`query!` macros and `Executor` methods) and `seed/demo/write.rs` (runtime `sqlx::query*` methods only) run SQL. `fixture.rs` only imports `sqlx::PgPool`. Only `browser.rs` uses `Locator`. The sets do not overlap.
+- `crates/df-e2e/src/lib.rs` opts out of `clippy::disallowed_methods` and `disallowed_macros` for the whole library ("fixtures read and seed the database directly"); after this change only `disallowed_macros` remains there (Decision 2). Only `db.rs` (`query!` macros and `Executor` methods) and `seed/demo/write.rs` (runtime `sqlx::query*` methods only) run SQL. `fixture.rs` only imports `sqlx::PgPool`. Only `browser.rs` uses `Locator`. The sets do not overlap.
 - Three integration tests (`tests/seed.rs`, `tests/demo_seed.rs`, `tests/unlanded_lookup.rs`) have their own file-wide `#![expect(clippy::disallowed_methods)]` for SQL. They use no locator.
 - `df-e2e` has no Bazel targets. CI's lint step `bazel build --config=lint //crates/... //plugins/...` therefore does not lint it. Today only the pre-push hook does (`lefthook.yml`, `cargo clippy --all-targets --all-features`). `.github/workflows/e2e.yaml` already builds `df-e2e` with cargo (with `protoc`).
 - The composer buttons have an accessible name: `create_button` in `df-web/src/components/shell.rs` renders `aria-label=(create.label)`, and a `layout.rs` test asserts "New task". The "New project" button has the visible text "New project" (`config_pages.rs`, `create_button`). Its empty `aria-label=""` from `open_modal` does not count for the accessible name. That the role locators resolve these names in the browser is **(unverified)**: task 2.1 checks it first.
@@ -15,11 +15,11 @@ See proposal.md, "Why". Facts this design builds on:
 
 ## Goals / Non-Goals
 
-**Goals:** a positional pick fails `cargo clippy` in all of `df-e2e`, locally and in CI, except in the five files that opt out of the database-access ban (`db.rs`, `seed/demo/write.rs` and three SQL integration tests). Those files use no `Locator`. Clippy does not enforce that; the skill rule and review do (Risks). The opt-out is visible at the helper that uses it.
+**Goals:** a positional pick fails `cargo clippy` in all of `df-e2e`, locally and in CI, except in the five files that opt out of the database-access method ban (`db.rs`, `seed/demo/write.rs` and three SQL integration tests). Those files use no `Locator`. Clippy does not enforce that; the skill rule and review do (Risks). The opt-out is visible at the helper that uses it.
 
 **Non-Goals:**
 - `FrameLocator`: not used. Rejected until its first use.
-- A single responsive markup for list rows. Backlog row "Single responsive markup for list rows".
+- A single responsive markup for list rows. Backlog: DF-106 "Single responsive markup for list rows".
 
 ## Decisions
 
@@ -30,9 +30,9 @@ Clippy resolves types, so `Vec::first` is not reported. The ban sits next to the
 - Rejected: a `syn`/grep xtask check. It cannot tell `Locator::first` from `slice::first`.
 - Rejected: a CodeQL query. It runs in CI only, its database build takes minutes, it adds a query language, and it needs GitHub Advanced Security on a private repository.
 
-### Decision 2: move the SQL opt-out from the crate root to the modules
+### Decision 2: move the SQL method opt-out from the crate root to the modules
 
-A crate-wide `#![expect(clippy::disallowed_methods)]` would also silence the new ban in `browser.rs`. Clippy has one lint for all `disallowed-methods` entries, so the opt-out cannot name `sqlx` alone. A module-level `#![expect(…)]` in `db.rs` (methods and macros) and `seed/demo/write.rs` (methods only) keeps the SQL exception exactly where SQL is. `expect` (not `allow`) fails when a module stops needing it.
+A crate-wide `#![expect(clippy::disallowed_methods)]` would also silence the new ban in `browser.rs`. Clippy has one lint for all `disallowed-methods` entries, so the opt-out cannot name `sqlx` alone. A module-level `#![expect(clippy::disallowed_methods)]` in `db.rs` and `seed/demo/write.rs` keeps the SQL exception exactly where SQL is. `disallowed_macros` cannot move: clippy ignores a module-level `expect` or `allow` for it (tried in `db.rs`: all 26 macro hits stayed and the expectation was unfulfilled). It stays at the crate root of `lib.rs`; the `Locator` ban is a `disallowed_methods` entry, so it is not hidden. `expect` (not `allow`) fails when a module stops needing it.
 
 - Rejected: a second `clippy.toml` for `df-e2e`. Clippy reads one file per crate, so the file would have to repeat the whole workspace list.
 
@@ -63,7 +63,7 @@ A lint cannot have a test that fails in the tree. But `#[expect(clippy::disallow
   - the empty center panel (`center_empty` in `df-web/src/chat_pages/view.rs`, inside `section[aria-label="Chat"]`);
   - the shell's create button, which `chat_layout` renders from the compose link.
 
-  The list column (`list_column`) has none, and the header action (`head_region`) exists only with a chat selected. Below `md`, the list view hides `.ws-main` and so the center section (`styles/input.css`), and the shell's create button is the phone copy. So each width is expected to show exactly one copy. After task 2.2 the helper uses `get_by_role("button", name = "New chat")` without a region scope. The role locator drops the copy that CSS hides at the current width, and strict mode fails if both are visible. No pick is needed. That the shell button is hidden from `md` up is **(unverified)**; task 2.1 checks both widths. If both copies are visible at one width, the helper scopes to the copy of that width (Decision 4, step 2).
+  The list column (`list_column`) has none, and the header action (`head_region`) exists only with a chat selected. Below `md`, the list view hides `.ws-main` and so the center section (`styles/input.css`), and the shell's create button is the phone copy. So each width is expected to show exactly one copy. After task 2.2 the helper uses `get_by_role("button", name = "New chat")` without a region scope. The role locator drops the copy that CSS hides at the current width, and strict mode fails if both are visible. No pick is needed. Task 2.1 findings (verified by the e2e runs): "New chat" has one visible copy at each width (center panel from `md`, shell below), so the role locator needs no scope. "New task" has two visible copies at desktop width (the rail's, with `aria-label`, and the empty detail panel's, with the visible text only) and one at phone width (the floating button, with `aria-label`; the rail is hidden and the empty panel's button is not found there). A role locator inside `aside` timed out on a phone (the rail is hidden), and a bare role locator matches two buttons on a desktop. `new_task_button` therefore uses `button[aria-label='New task']:visible`, which matches exactly one button at both widths.
 - Rejected: a separate lint probe crate that is expected to fail. It needs its own CI step that inverts the exit code, for what the `expect` attributes already prove.
 
 ## Risks / Trade-offs

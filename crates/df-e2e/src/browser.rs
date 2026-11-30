@@ -444,17 +444,13 @@ impl Session {
             )
             .await
             .context("open the task list")?;
-        // `.first()`: the rail and the empty detail panel each have a visible "New task" button
-        // on a desktop; both open the same composer.
-        button(&self.page, "New task")
-            .first()
+        new_task_button(&self.page)
             .click(None)
             .await
             .context("open the composer")?;
         if let Some(persona) = persona {
             self.page
-                .locator("select[name='persona']")
-                .first()
+                .locator("#composer select[name='persona']")
                 .select_option(
                     playwright_rs::protocol::SelectOption::Label(persona.to_owned()),
                     None,
@@ -541,10 +537,7 @@ impl Session {
             )
             .await
             .context("open the chat list")?;
-        // `.first()`: the page has a "New chat" button for each layout (header and phone).
-        self.page
-            .locator("button[hx-get^='/chats/compose']:visible")
-            .first()
+        button(&self.page, "New chat")
             .click(None)
             .await
             .context("open the new chat dialog")?;
@@ -595,13 +588,13 @@ impl Session {
 
     /// Unarchives the open (archived) chat with the "Unarchive" action of its overview.
     pub async fn unarchive_chat(&self) -> Result<()> {
-        // `.first()`: the notice in place of the message box has the action too.
+        // The notice in place of the message box; the overview has the action too.
         self.page
+            .locator("#archived-notice")
             .get_by_role(
                 AriaRole::Button,
                 Some(GetByRoleOptions::default().name("Unarchive").exact(true)),
             )
-            .first()
             .click(None)
             .await
             .context("unarchive the chat")
@@ -712,7 +705,6 @@ impl Session {
         page.goto(&format!("{}/personas", env.base_url), None)
             .await
             .context("open the personas")?;
-        // `.first()`: the list has the link once per layout (desktop and phone).
         page.get_by_role(
             AriaRole::Link,
             Some(
@@ -721,7 +713,6 @@ impl Session {
                     .exact(true),
             ),
         )
-        .first()
         .click(None)
         .await
         .context("edit the persona")?;
@@ -834,9 +825,7 @@ impl Session {
     /// is a live region, so screen readers announce it.
     pub async fn save_persona(&self) -> Result<()> {
         let page = &self.page;
-        // `.first()`: the page has the button in its header and again for phones.
         button(page, "Save persona")
-            .first()
             .click(None)
             .await
             .context("save the persona")?;
@@ -990,14 +979,13 @@ impl Session {
     /// Stops the active run of the open task with the "Stop run" button of its run card.
     pub async fn stop_run(&self) -> Result<()> {
         self.open_runs().await?;
-        // `.first()`: the run cards of earlier runs have the button too; the active one is first.
+        // Only a run that can still be stopped has the button.
         self.page
             .locator("#runs")
             .get_by_role(
                 AriaRole::Button,
                 Some(GetByRoleOptions::default().name("Stop run")),
             )
-            .first()
             .click(None)
             .await
             .context("stop the run")
@@ -1107,8 +1095,7 @@ impl Session {
 
     /// Waits until the open task shows `text` (a transcript line, a status).
     pub async fn expect_text(&self, text: &str, timeout: Duration) -> Result<()> {
-        // `.first()`: the text may show in the transcript and again in a summary or the list.
-        expect(self.page.get_by_text(text, false).first())
+        expect(any_occurrence_of(&self.page, text))
             .with_timeout(timeout)
             .to_be_visible()
             .await
@@ -1145,6 +1132,23 @@ pub async fn cancel_task_over_new_connection(env: &E2eEnv, cookie: &str, key: &s
         200 | 409 => Ok(()),
         status => Err(anyhow!("POST {url}: HTTP {status}")),
     }
+}
+
+/// The "New task" button of the shell: the rail's from 768 px, the floating one below. The empty
+/// detail panel has a button with the visible text too, which has no `aria-label`; all open the
+/// same composer.
+pub fn new_task_button(page: &Page) -> Locator {
+    page.locator("button[aria-label='New task']:visible")
+}
+
+/// Any occurrence of `text` on `page`. The same text can show in the transcript and again in a
+/// summary or the list; a caller waits for it to show anywhere.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "any occurrence proves the text is shown"
+)]
+fn any_occurrence_of(page: &Page, text: &str) -> Locator {
+    page.get_by_text(text, false).first()
 }
 
 /// The button of `page` with the accessible name `name` (exactly).
@@ -1286,7 +1290,41 @@ mod tests {
     use std::future::pending;
     use std::time::Duration;
 
+    use playwright_rs::protocol::Locator;
+
     use super::{check_ui_status, lands_on_the_ui, submitted_description, within, within_for};
+
+    // The probes keep the ban on a positional pick of a `Locator` honest: each carries its
+    // `expect`, which fails as unfulfilled when `clippy.toml` stops reaching the method in this
+    // module (`first` is covered by `any_occurrence_of`).
+    #[expect(
+        dead_code,
+        clippy::disallowed_methods,
+        reason = "probe: the ban on Locator::last reaches this module"
+    )]
+    fn last_probe(locator: &Locator) -> Locator {
+        locator.last()
+    }
+
+    #[expect(
+        dead_code,
+        clippy::disallowed_methods,
+        reason = "probe: the ban on Locator::nth reaches this module"
+    )]
+    fn nth_probe(locator: &Locator) -> Locator {
+        locator.nth(0)
+    }
+
+    /// Slices and iterators have methods of the same names, outside any `expect`: clippy must not
+    /// report them.
+    #[test]
+    fn the_ban_does_not_reach_the_methods_of_slices_and_iterators() {
+        let values = [1, 2, 3];
+        assert_eq!(values.first(), Some(&1));
+        assert_eq!(values.last(), Some(&3));
+        assert_eq!((1..=3).nth(1), Some(2));
+        assert_eq!((1..=3).last(), Some(3));
+    }
 
     #[test]
     fn an_error_page_of_the_ui_is_not_a_login() {

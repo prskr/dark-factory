@@ -4,7 +4,7 @@
 
 #![expect(
     clippy::disallowed_methods,
-    reason = "the test reads the database directly (AGENTS.md, \"Database access\")"
+    reason = "SQL: the test reads the database directly (AGENTS.md, \"Database access\"); no Locator in this file"
 )]
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

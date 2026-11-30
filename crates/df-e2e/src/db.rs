@@ -1,5 +1,10 @@
 //! The database of the instance, read by the tests for what the UI does not show.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "SQL: fixtures read the database directly (AGENTS.md, \"Database access\"); no Locator in this module"
+)]
+
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -82,6 +82,10 @@ jobs:
           key: df-e2e-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: df-e2e-tools-${{ runner.os }}-${{ runner.arch }}-
 
+      # df-e2e has no Bazel targets, so the lint job of ci.yaml skips it (bans on Locator picks and sqlx)
+      - name: Clippy (df-e2e)
+        run: cargo clippy -p df-e2e --all-targets --all-features -- -D warnings
+
       - name: E2E suite
         run: deploy/e2e/e2e-local.sh
         env:

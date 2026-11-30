@@ -3,7 +3,7 @@
 
 #![expect(
     clippy::disallowed_methods,
-    reason = "the test reads the seeded database directly (AGENTS.md, \"Database access\")"
+    reason = "SQL: the test reads the seeded database directly (AGENTS.md, \"Database access\"); no Locator in this file"
 )]
 
 use anyhow::Result;

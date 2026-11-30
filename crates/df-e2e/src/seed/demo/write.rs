@@ -3,6 +3,11 @@
 //! writers stamp the current time and this profile needs times in the recent past. All times are
 //! computed in SQL from `now()` of the transaction, so a task is consistent in itself.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "SQL: runtime queries seed times in the past (AGENTS.md, \"Database access\"); no Locator in this module"
+)]
+
 use std::str::FromStr;
 
 use anyhow::{Context as _, Result, bail};

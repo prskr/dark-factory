@@ -8,6 +8,9 @@
     reason = "the bodies of the tests are functions of their own, which clippy.toml does not exempt like the #[test] functions"
 )]
 
+#[path = "ui/locators.rs"]
+mod locators;
+
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -15,6 +18,7 @@ use df_e2e::browser::{Session, assert_no_sideways_scroll, button, button_in};
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RECONNECT_TIMEOUT, RUN_TIMEOUT, eventually};
 use df_e2e::{E2eEnv, data, db};
+use locators::{any_count_link, last_tab, newest_flow_details_button, newest_model_row};
 use playwright_rs::protocol::{
     AriaRole, ContinueOptions, DragToOptions, GetByRoleOptions, Locator, Position,
 };
@@ -75,11 +79,12 @@ async fn open_project_page(session: &Session, env: &E2eEnv, key: &str) -> Result
         .page
         .goto(&format!("{}/projects", env.base_url), None)
         .await?;
-    // `.first()`: the name link exists in the desktop row and in the phone card.
     session
         .page
-        .locator(format!("a[href='/projects/{key}']:visible"))
-        .first()
+        // The name link; the Edit link of a phone card has an `aria-label`.
+        .locator(format!(
+            "a[href='/projects/{key}']:not([aria-label]):visible"
+        ))
         .click(None)
         .await
         .with_context(|| format!("open the settings page of project {key}"))?;
@@ -232,11 +237,7 @@ async fn project_row_body(world: Arc<World>) -> Result<()> {
         .page
         .goto(&format!("{}/projects", env.base_url), None)
         .await?;
-    // CSS and `.first()`: the button has no accessible name of its own and exists once per layout.
-    session
-        .page
-        .locator("button[hx-get='/projects/new']:visible")
-        .first()
+    button(&session.page, "New project")
         .click(None)
         .await
         .context("open the new project form")?;
@@ -275,11 +276,8 @@ async fn project_row_body(world: Arc<World>) -> Result<()> {
     let row = format!("tr:has(a[href='/projects/{key}'])");
     assert_project_table_fits(session, &row).await?;
 
-    // The count link sits above the row's cover. `.first()`: the row has a count link per status.
-    session
-        .page
-        .locator(format!("{row} a[href^='/tasks?project={key}&status=']"))
-        .first()
+    // The count link sits above the row's cover.
+    any_count_link(session, &row, key)
         .click(None)
         .await
         .context("click a count")?;
@@ -464,14 +462,12 @@ async fn open_provider_page(session: &Session, env: &E2eEnv) -> Result<()> {
         .page
         .goto(&format!("{}/model-providers", env.base_url), None)
         .await?;
-    // `.first()`: the provider's link exists in the desktop row and in the phone card.
     session
         .page
         .locator(format!(
             "a[href^='/model-providers/']:has-text('{}'):visible",
             data::SETTINGS_PROVIDER_NAME
         ))
-        .first()
         .click(None)
         .await
         .context("open the settings page of the model provider")?;
@@ -551,12 +547,12 @@ async fn provider_save_body(world: Arc<World>) -> Result<()> {
     let before = rows.count().await?;
     button(&session.page, "+ Add model").click(None).await?;
     // The form is rendered again with the new row; filling before that would write into the
-    // old last row. `.last()`: the new row comes after the models of the provider.
+    // old last row.
     expect(rows.clone())
         .to_have_count(before + 1)
         .await
         .context("the form has a row for the new model")?;
-    rows.last().fill(&model, None).await?;
+    newest_model_row(&rows).fill(&model, None).await?;
     save_model_provider(session).await?;
     expect(session.page.locator(format!("input[value='{model}']")))
         .to_be_visible()
@@ -726,8 +722,7 @@ async fn last_tab_body(world: Arc<World>) -> Result<()> {
                 .await?;
             assert_eq!(overflows, "true", "the tab row fits at 280 px");
         }
-        // `.last()`: the test is about the last tab of the row.
-        let last = session.page.locator("[role=tab]:visible").last();
+        let last = last_tab(session);
         last.dispatch_event("click", None).await?;
         expect(last.clone())
             .to_have_attribute("aria-selected", "true")
@@ -1458,12 +1453,8 @@ async fn divider(session: &Session) -> Result<()> {
 /// The details of a row open in a panel; Escape closes it and focus returns to the row.
 async fn details(session: &Session) -> Result<()> {
     wait_for_rows(session, 1).await?;
-    // By label (host and time): a live update re-renders the rows. CSS and `.first()`: the label
-    // is not known yet, the rows are newest first.
-    let label = session
-        .page
-        .locator("#flows button[aria-label^='Request details for']:visible")
-        .first()
+    // By label (host and time): a live update re-renders the rows.
+    let label = newest_flow_details_button(session)
         .get_attribute("aria-label")
         .await?
         .context("label of the newest row's details button")?;

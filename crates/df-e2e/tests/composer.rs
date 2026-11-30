@@ -3,10 +3,11 @@
 //! tests are ignored by default.
 
 use anyhow::{Context, Result};
-use df_e2e::browser::{Session, button};
+use df_e2e::browser::{Session, new_task_button};
 use df_e2e::data;
 use df_e2e::fixture;
 use playwright_rs::expect;
+use playwright_rs::protocol::Locator;
 
 /// task-ui, "Next task in the same project": the composer preselects the project and the
 /// assignee of the last task when no project filter chose one. The task is made for a persona
@@ -162,10 +163,7 @@ async fn the_composer_ignores_a_remembered_project_that_is_not_offered() -> Resu
 /// Opens the composer from the list page at `url`.
 async fn open_composer(session: &Session, url: &str) -> Result<()> {
     session.page.goto(url, None).await?;
-    // `.first()`: the rail and the empty detail panel each have a visible "New task" button on a
-    // desktop; both open the same composer.
-    button(&session.page, "New task")
-        .first()
+    new_task_button(&session.page)
         .click(None)
         .await
         .context("open the composer")?;
@@ -199,10 +197,18 @@ async fn expect_default_assignee(session: &Session) -> Result<()> {
 
 async fn expect_first_option_chosen(session: &Session, select: &str) -> Result<()> {
     let options = format!("#composer select[name='{select}'] option");
-    // `.first()`: the default is the first option of the list.
-    let first = session.page.locator(&options).first().inner_text().await?;
+    let first = default_option(session, &options).inner_text().await?;
     expect(session.page.locator(format!("{options}:checked")))
         .to_have_text(first.trim())
         .await
         .with_context(|| format!("the composer shows its default {select}"))
+}
+
+/// The default option of a composer select: the first one of its list.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the default is the first option of the list"
+)]
+fn default_option(session: &Session, options: &str) -> Locator {
+    session.page.locator(options).first()
 }

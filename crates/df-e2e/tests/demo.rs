@@ -17,11 +17,7 @@ async fn login_shows_the_demo_project_on_the_board() -> anyhow::Result<()> {
             let session = Session::start(&world.env).await?;
             session.login(&world.env).await?;
             // The project filter of the board lists the seeded projects as `KEY · <open tasks>`.
-            button(&session.page, "All projects")
-                // `.first()`: the board has the filter once per layout (desktop and phone).
-                .first()
-                .click(None)
-                .await?;
+            button(&session.page, "All projects").click(None).await?;
             expect(
                 session
                     .page
