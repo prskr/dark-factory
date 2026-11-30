@@ -16,7 +16,7 @@ The UI so far implicitly assumed a desktop browser. Many interactions with agent
   - task detail: reading the live transcript, sending messages, answering questions and approvals (`AwaitingInput`), links to PR and issue;
   - chats with agents (ADR-0026);
   - task tree navigation (ADR-0034).
-- **Desktop-only flows** — reachable on a phone, but not designed for it and left out of the mobile navigation: workspace changes view (F8), live egress log, configuration of projects, personas, skills, tools and credentials, audit and cost views.
+- **Desktop-only flows** — reachable on a phone, but not designed for it and left out of the mobile navigation: workspace changes view (DF-42), live egress log, configuration of projects, personas, skills, tools and credentials, audit and cost views.
 - Layout rules for the phone-supported pages: mobile-first CSS, touch-sized targets, no hover-only interactions (tool-call details expand on tap), long code blocks scroll horizontally inside their block instead of widening the page.
 - **Robust live updates:** phones sleep and switch networks; SSE reconnects and replays from `Last-Event-ID` (ADR-0004), and the message form keeps its draft across reconnects.
 - *(Later)* An installable web app manifest, and push notifications (Web Push) for questions and completed tasks.

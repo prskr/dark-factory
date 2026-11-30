@@ -1,6 +1,6 @@
 # Architecture: crates and boundaries
 
-The workspace: which crate owns what and which crate may depend on which. Reviewers check changes against it (Standards axis). The column "Status" is `current` for what is built; a change that plans a crate marks it **target** with the change's name until it is built. A change that adds a workspace dependency edge or moves ownership updates this file in the same change.
+The workspace: which crate owns what and which crate may depend on which. Reviewers check changes against it (Standards axis). The column "Status" is `current` for what is built, `spike` for a prototype kept as a starting point; a change that plans a crate marks it **target** with the change's name until it is built. A change that adds a workspace dependency edge or moves ownership updates this file in the same change.
 
 ## Dependency graph
 
@@ -47,22 +47,24 @@ flowchart TD
 | `df-db` | The schema, migrations and every SQL query; sole user of `sqlx` queries. Also the lifecycle of a persona's signing key (`persona_keys`: Secret and columns change together under a row lock, through the `SecretStore` seam of `df-core`) | `df-core`, `df-proto`, `df-sandbox-contract` | current |
 | `df-proto` | Generated protobuf/gRPC wire types | none | current |
 | `df-web` | Web UI and its HTTP handlers; data access through `df-db` | `df-core`, `df-db`, `df-proto`, `df-sandbox-contract` | current |
-| `df-agent-channel` | The agent port: mTLS gRPC server, agent sessions (persistence, acks, prompts), the `Assign` message with the continuation summary, factory tools, the commit signing service (`signing`, behind the `Signer` trait), run metrics | `df-orchestrator`, `df-db`, `df-core`, `df-proto`, `df-tls`, `df-sandbox-contract` | current |
-| `df-orchestrator` | Control-plane orchestration: scheduler (including the creation of a base task's branch at every start of a task with a base task), run lifecycle (`finish_run`, teardown), run context loading, PR lifecycle, issue creation for approved `create-issue` requests (`issue.create` outbox job), webhook application, volume retention | `df-db`, `df-core`, `df-proto` (transcript payloads, rule 3) | current |
+| `df-agent-channel` | The agent port: mTLS gRPC server, agent sessions (persistence, acks, prompts), the `Assign` message with the continuation summary, factory tools, the commit signing service (`signing`, behind the `Signer` trait), run metrics (`ChannelContext` wraps `OrchestratorContext`; `test-util` feature: test server and runtime client) | `df-orchestrator`, `df-db`, `df-core`, `df-proto`, `df-tls`, `df-sandbox-contract` | current |
+| `df-orchestrator` | Control-plane orchestration: scheduler (including the creation of a base task's branch at every start of a task with a base task), run lifecycle (`finish_run`, teardown), run context loading, PR lifecycle, issue creation for approved `create-issue` requests (`issue.create` outbox job), webhook application, volume retention (`OrchestratorContext`; `test-util` feature: `testing::Env`) | `df-db`, `df-core`, `df-proto` (transcript payloads, rule 3) | current |
 | `df-gateway` | Egress data plane: proxy, git proxy, inference proxy, MCP endpoint and client, policy watch, log tail, the gateway link (`test-util` feature: `link::PlainConnector`); no database | `df-core`, `df-proto`, `df-tls`, `df-telemetry`, `df-sandbox-contract` | current |
 | `df-gateway-control` | The control plane's side of the gateway links: policy service, git/usage/MCP-call/denial records, inference routes, MCP servers in the snapshot, log relay | `df-gateway` (link and flow API, peer check, wire conversions), `df-db`, `df-core`, `df-proto` | current |
 | `df-k8s` | The Kubernetes adapter: sandbox provider, secret store, leader-election lease, `NetworkPolicy` reconciliation, startup RBAC checks | `df-core`, `df-telemetry`, `df-sandbox-contract` | current |
 | `df-plugins` | WASM plugin host for forge plugins | `df-core` | current |
 | `df-tls` | TLS and mTLS: certificate reload, mTLS listener, peer identity from client certificates, test PKI (`test-util`) | none | current |
-| `df-telemetry` | Logging setup, request spans, OpenTelemetry, log capture and metric test probe (`test-util`) | none | current |
+| `df-telemetry` | Logging setup (`LogFormat`, `RUST_LOG`) shared by the binaries; features `clap` (`ValueEnum`), `http` (request span middleware), `otel` (OpenTelemetry; control plane and gateway only), `test-util` (log capture, metric probe) | none | current |
 | `df-sandbox-contract` | The filesystem contract between control plane and sandbox: sandbox paths, hidden-path globs, `LandlockMode` | none | current |
 | `df-artifact-types` | Artifact type definitions shared by control plane and runtime | none | current |
 | `factory-agent` | The sandbox runtime: runs the harness over ACP, talks to the agent port | `df-proto`, `df-sandbox-contract`, `df-artifact-types`, `df-telemetry` | current |
-| `df-harness` | Native ACP harness spike, kept as the starting point of the custom harness | none | current |
-| `plugins/*` | Forge plugins (WASM) | `forge-common` only | current |
+| `df-harness` | Native ACP harness spike (`native-harness-spike`), the starting point of `df-native` (ADR-0045, change `full-harness-mode`) | none | spike |
+| `plugins/forgejo`, `plugins/github` | Forge plugins (WASM components, crates `forgejo-plugin`, `github-plugin`) for Forgejo and GitHub: issues, pull requests, webhooks, CI reads; specs `forgejo-integration`, `github-integration`; setup in each plugin's `README.md` | `forge-common` only | current |
+| `plugins/forge-common` | Code shared by the forge plugins: title prefixes, timestamps, warning log, the blocking `wasi:http` transport; no WIT bindings | none | current |
+| `plugins/test-probe` | Misbehaving test plugin for the plugin host tests (`crates/df-plugins/tests`) | none | current |
 | `df-test-postgres` | PostgreSQL test containers for database tests (dev-dependency only) | none | current |
 | `fake-acp-agent` | Scripted ACP agent for tests (dev-dependency only) | none | current |
-| `df-e2e` | End-to-end suite and demo seed; may run SQL (rule 2) | `df-core`, `df-db`, `df-proto` | current |
+| `df-e2e` | End-to-end suite (Playwright) and the demo seed for `just e2e-local`; cargo only, no Bazel targets; may run SQL (rule 2) | `df-core`, `df-db`, `df-proto` | current |
 
 ## Rules
 

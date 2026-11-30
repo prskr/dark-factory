@@ -290,7 +290,7 @@ The kubelet sends SIGKILL at the same moment the supervisor gives up. Today the 
 
 `.bazelrc`, `.bazelrc.agents`, `MODULE.bazel`, `build/platforms/BUILD.bazel`
 
-Remote execution is back for everything except the container-backed tests (`--config=rbe` on BuildBuddy, [ADR-0058](adr/0058-hermetic-c-toolchain.md), [remote-execution.md](remote-execution.md) §3). Tests that depend on `df-test-postgres` run on the client (tag `no-remote-exec`), and agent sandboxes use no remote execution (`.bazelrc.agents`) and have no container socket, so these tests only run in CI and on developer machines. ADR-0023, `design/agent-run.md`, `design/egress.md` and `product/context.md` still assume RBE runs them.
+Remote execution is back for everything except the container-backed tests (`--config=rbe` on BuildBuddy, [ADR-0058](adr/0058-hermetic-c-toolchain.md), [development.md](development.md#remote-execution)). Tests that depend on `df-test-postgres` run on the client (tag `no-remote-exec`), and agent sandboxes use no remote execution (`.bazelrc.agents`) and have no container socket, so these tests only run in CI and on developer machines. ADR-0023, `design/agent-run.md` and `design/egress.md` still assume RBE runs them.
 
 **Fix:** A container runtime (`dockerd`) in the executor image, so that the tag is not needed, and `--config=rbe` for agent sandboxes where BuildBuddy is reachable.
 
@@ -560,7 +560,7 @@ On each `Assign` of a follow-up run, `continuation_summary` loads every event of
 
 **Matters when:** a task's transcript grows to tens of thousands of events. `Assign` then reads megabytes and gets slow before a reconnecting runtime receives its assignment.
 
-**Fix:** store the folded summary per task with a cursor and fold only new events (planned for F3, `product/context.md`), or read newest-first in pages and stop once the kept entries exceed the cap by a margin. Test: a task with more events than the bound still produces a summary with its newest entries, and old user messages survive as before.
+**Fix:** store the folded summary per task with a cursor and fold only new events (planned for context compaction plugins, backlog DF-141), or read newest-first in pages and stop once the kept entries exceed the cap by a margin. Test: a task with more events than the bound still produces a summary with its newest entries, and old user messages survive as before.
 
 ### TD-93 (P5). The e2e review comment comes from the bot account
 

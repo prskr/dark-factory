@@ -6,14 +6,14 @@
 
 ## Context
 
-Agents produce changes as pull requests in the forge (ADR-0025), and the forge already has everything for review: line comments, review threads, approvals, suggestions, CI status. With the workspace changes view (F8) Dark Factory shows diffs itself, which invites adding review features to it — duplicating the forge and splitting feedback across two places.
+Agents produce changes as pull requests in the forge (ADR-0025), and the forge already has everything for review: line comments, review threads, approvals, suggestions, CI status. With the workspace changes view (DF-42) Dark Factory shows diffs itself, which invites adding review features to it — duplicating the forge and splitting feedback across two places.
 
 ## Decision
 
 - **Feedback on changes is out of scope for Dark Factory.** No line comments, review threads, change approvals or suggested edits in the factory UI.
 - Review happens in the forge, on the pull request. Dark Factory routes review events back to the task (ADR-0015), so a submitted review wakes the agent.
 - Agents reviewing other agents' work (agent playbook, pattern 2.2) review in the forge too, through the forge integration.
-- Views of changes in Dark Factory (F8) are read-only and link to the pull request for feedback.
+- Views of changes in Dark Factory (DF-42) are read-only and link to the pull request for feedback.
 - Free-form messages to a task or chat stay in Dark Factory — they instruct the agent; line-anchored feedback on code belongs in the forge.
 - Approvals in Dark Factory are about agent actions (ADR-0011), not about code changes.
 

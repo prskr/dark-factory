@@ -6,7 +6,7 @@
 
 ## Context
 
-`product/context.md` §4.1 described full-harness mode as an agent loop inside the sandbox runtime. The Claude Code harness costs about 450 MiB peak per sandbox (Node adapter plus CLI). The spike `native-harness-spike` built a prototype (`df-harness`, `rpi-agent` loop, ACP over stdio) that peaks at 11 MiB for the same fixed task (tree RSS; cgroup peaks of 23 MiB against up to 381 MiB are warm-cache figures and not the basis of the decision), is a static musl binary of 18 MB, and ran the factory `complete_task` tool through the existing MCP bridge to a `COMPLETED` run.
+The original requirements (former `product/context.md` §4.1) described full-harness mode as an agent loop inside the sandbox runtime. The Claude Code harness costs about 450 MiB peak per sandbox (Node adapter plus CLI). The spike `native-harness-spike` built a prototype (`df-harness`, `rpi-agent` loop, ACP over stdio) that peaks at 11 MiB for the same fixed task (tree RSS; cgroup peaks of 23 MiB against up to 381 MiB are warm-cache figures and not the basis of the decision), is a static musl binary of 18 MB, and ran the factory `complete_task` tool through the existing MCP bridge to a `COMPLETED` run.
 
 ## Decision
 

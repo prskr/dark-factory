@@ -31,4 +31,4 @@ _Avoid_: Client, buyer, account
 
 ## Location
 
-One glossary for the whole repository: `product/GLOSSARY.md`, next to `product/context.md` (which holds vision and requirements, not terms). There is no multi-context setup; do not create `GLOSSARY-MAP.md` or per-crate glossaries. When a term is backed by an ADR, link it from the definition only if the link helps a reader, never with implementation details.
+One glossary for the whole repository: `product/GLOSSARY.md`, next to `product/vision.md` (which holds the vision, not terms). There is no multi-context setup; do not create `GLOSSARY-MAP.md` or per-crate glossaries. When a term is backed by an ADR, link it from the definition only if the link helps a reader, never with implementation details.

@@ -6,7 +6,7 @@
 
 ## Context
 
-Sandboxes need network access to model providers, package registries, the forge and in-cluster services such as a Bazel RBE scheduler (NativeLink). In the existing Paperclip setup a host allowlist is maintained per environment, but the effective `CiliumNetworkPolicy` is never updated. Requiring Cilium is a heavy prerequisite for anyone else, while upstream `NetworkPolicy` has no DNS awareness. A Git proxy (F1) and an inference gateway (F5) were already planned as control-plane-side data paths.
+Sandboxes need network access to model providers, package registries, the forge and in-cluster services such as a Bazel RBE scheduler (NativeLink). In the existing Paperclip setup a host allowlist is maintained per environment, but the effective `CiliumNetworkPolicy` is never updated. Requiring Cilium is a heavy prerequisite for anyone else, while upstream `NetworkPolicy` has no DNS awareness. A Git proxy and an inference gateway were already planned as control-plane-side data paths.
 
 ## Decision
 

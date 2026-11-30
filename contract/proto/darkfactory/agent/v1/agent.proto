@@ -153,7 +153,7 @@ message TaskRef {
 
 message Workspace {
   // HTTPS remote used for fetch and push. v1: the forge; later the control
-  // plane's Git proxy (F1). The runtime never derives URLs itself.
+  // plane's Git proxy. The runtime never derives URLs itself.
   string repo_url = 1;
   string base_branch = 2;
   // The task's stored branch: "factory/task/DF-1", or an existing branch such as

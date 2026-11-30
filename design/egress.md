@@ -1,6 +1,6 @@
 # Sandbox Egress — Deep Dive
 
-> How sandboxes reach anything outside themselves: the gateway Deployment, the allowlist model, generated network policies, how allowlist changes reach running sandboxes, and the live egress log. Decision record: [ADR-0029](../docs/adr/0029-egress-gateway-and-generated-network-policies.md). Status: **design draft**.
+> How sandboxes reach anything outside themselves: the gateway Deployment, the allowlist model, generated network policies, how allowlist changes reach running sandboxes, and the live egress log. Decision record: [ADR-0029](../docs/adr/0029-egress-gateway-and-generated-network-policies.md). Status: **design of record**; sections say what is implemented, and built behaviour is specified in `openspec/specs/` (`egress-*`, `run-network-policy`, `inference-endpoint`, `mcp-endpoint`).
 
 ## 1. Goals
 
@@ -23,7 +23,7 @@
 ## 3. Gateway Deployment
 
 - A separate Deployment (`dark-factory gateway`, same binary as the control plane in a different mode), one replica by default, two or more (with a PodDisruptionBudget) for high availability, scaled independently.
-- Hosts the **egress proxy** now; the **Git smart-HTTP proxy** (F1), the **inference endpoint** (F5) and the **MCP endpoint** for third-party MCP servers (ADR-0032) later. These are the bandwidth-heavy data paths, so they stay out of the control plane process.
+- Hosts the **egress proxy**, the **Git smart-HTTP proxy**, the **inference endpoint** (§9) and the **MCP endpoint** for third-party MCP servers (§10, ADR-0032). These are the bandwidth-heavy data paths, so they stay out of the control plane process.
 - Every data path uses its native protocol (HTTP `CONNECT`, Git smart HTTP, OpenAI-compatible HTTP, MCP Streamable HTTP), not the agent protocol. The agent protocol (ADR-0007) remains the control channel between runtime and control plane only.
 - The gateway's link to the control plane is a separate internal gRPC API, `darkfactory.gateway.v1`: `PolicyWatch` (§6), `Tail` (§8) and usage/call reports (§9, §10). It gets its own contract when the gateway is built.
 - Credentials for data paths (provider keys, forge tokens, upstream MCP credentials) are pushed by the control plane over that API and kept in memory only; the gateway never reads Kubernetes Secrets.
@@ -37,7 +37,7 @@
 
 Entries are stored in the database (ADR-0020) and scoped to **instance**, **project**, **persona** or a single **task**. Harness defaults (e.g. the Claude API host for Claude Code) are instance-level entries attached to a harness. A run's effective allowlist is the union of all scopes that apply to it.
 
-Status: instance, project and task scope are implemented; task scope only for `http-host` entries, created by approving a `network-access` request (§8) or by the allow action of the live view (§8). The allowlist page lists task entries with their task key and removes them like any other entry. Persona scope follows in iteration 5.
+Status: instance, project and task scope are implemented; task scope only for `http-host` entries, created by approving a `network-access` request (§8) or by the allow action of the live view (§8). The allowlist page lists task entries with their task key and removes them like any other entry. Persona scope: backlog DF-37.
 
 | Kind | Fields | Rendered into |
 |---|---|---|
@@ -123,7 +123,7 @@ Comparable to Hubble: ephemeral, live, filterable — built for spotting missing
 - **Later:** a CLI (`dark-factory egress tail`).
 - **Blind spot:** connection attempts that bypass the proxy (tools ignoring proxy settings, wrong ports) are dropped by the network policy and never reach the gateway, so they don't appear in this log. In Cilium mode, Hubble shows them.
 
-## 9. Inference endpoint (planned for iteration 3, `iter3-inference-gateway`, ADR-0050)
+## 9. Inference endpoint (implemented: `iter3-inference-gateway`, spec `inference-endpoint`, ADR-0050)
 
 - An HTTPS endpoint `/inference` on the Git proxy's TLS listener, for the model traffic of every harness. The harness trusts the instance CA through its runtime's CA variables (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`), set on the harness process only.
 - Pass-through of three wire APIs, nothing else: Anthropic Messages (`/v1/messages`, `/v1/messages/count_tokens`, `/v1/models`), OpenAI Chat Completions (`/v1/chat/completions`, `/v1/models`) and OpenAI Responses (`/v1/responses`, `/v1/models`). Other paths and APIs the provider does not offer answer `404`. No protocol translation, no fallback routing, no body rewriting; routing features belong in an LLM router (e.g. agentgateway) configured as upstream of a model provider.
@@ -132,9 +132,9 @@ Comparable to Hubble: ephemeral, live, filterable — built for spotting missing
 - The sandbox is identified by pod IP, exactly as for the Git proxy; the run's route (upstream URL, wire API, rendered headers, credential reference) and the provider credentials come with the `PolicyWatch` snapshot. The harness gets the gateway as base URL and a placeholder credential; no provider credential enters the sandbox (ADR-0010).
 - Responses stream straight back. The gateway reads usage from a copy of the response (final SSE events or the JSON body) and reports one record per request to the control plane; a response without usage is recorded as unknown. This is the only usage source (ADR-0050). Token streams never pass through the control plane.
 - Provider hosts (e.g. `api.anthropic.com`) are no longer needed in the egress allowlist.
-- Later: provider adapters as WASI plugins (F5) if a provider needs more than header templates, token or cost budgets per request, the factory minion as a further client.
+- Later: provider adapters as WASI plugins (DF-120) if a provider needs more than header templates, token or cost budgets per request, the factory minion as a further client.
 
-## 10. MCP endpoint (slice: `iter4-mcp-gateway`; catalog, filters and grants later)
+## 10. MCP endpoint (first slice implemented: `iter4-mcp-gateway`, spec `mcp-endpoint`; catalog, filters and grants: DF-28)
 
 Built in `iter4-mcp-gateway` (design D1 to D11 there; published description: `docs/content/security/mcp-endpoint.md`):
 

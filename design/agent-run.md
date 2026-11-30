@@ -1,6 +1,6 @@
 # Agent Run — Deep Dive
 
-> Detailed design of how a single agent run executes: identity, sandbox and storage lifecycle, workspace handling, harness setup, credentials, MCP proxying and failure handling. High-level decisions live in the ADRs ([`docs/adr/`](../docs/adr/README.md), mainly ADR-0005–ADR-0010, ADR-0015–ADR-0017, ADR-0019, ADR-0022–ADR-0023); wire formats in [`contract/`](../contract/README.md). Status: **design draft**.
+> Detailed design of how a single agent run executes: identity, sandbox and storage lifecycle, workspace handling, harness setup, credentials, MCP proxying and failure handling. High-level decisions live in the ADRs ([`docs/adr/`](../docs/adr/README.md), mainly ADR-0005–ADR-0010, ADR-0015–ADR-0017, ADR-0019, ADR-0022–ADR-0023); wire formats in [`contract/`](../contract/README.md). Status: **design of record**; sections say what is implemented, built behaviour is specified in `openspec/specs/`, and the "Future option" sections (§13–§16) are backlog tasks DF-42, DF-33, DF-34 and DF-32.
 
 ## 1. Terminology
 
@@ -262,7 +262,7 @@ Trust policy for configuration found in the repository:
 - **Permission requests** (`session/request_permission`): answered by a control-plane policy — auto-approve inside the sandbox by default, escalate selected categories to a human as a `harness-permission` approval request (ADR-0038).
 - **Blocking questions and approvals** (raised via factory tools to a human or another agent, ADR-0038): the run enters `AwaitingInput`, the sandbox stays alive for a short keep-alive window. An answer within the window is delivered as the next prompt in the same run; otherwise the run finalizes as `Blocked` and the answer later starts a new run.
 - **Full-harness mode**: same tool registry, model calls through the inference gateway.
-- **Continuity across runs**: the transcript belongs to the task. The harness's session state in `/data/home` allows `session/load` where the adapter supports it; otherwise the new session is seeded with a summary from the control plane (strategy pluggable later, F3). `Assign` rebuilds the summary from all transcript events of the task except those of the run being assigned (a reconnect mid-run never sees its own half-finished run). It holds the task header (title and description, cut to 4 KiB), user text (hidden blocks left out), agent text and one line per tool call (`Tool: <title> (<status>)`, merged by tool call id); two or more consecutive completed calls collapse into `Tool: <n> calls completed`, failed or unfinished calls stay individual. The cap is 64 KiB: at the cap, tool lines and agent messages are dropped oldest first, user messages only when nothing else is left.
+- **Continuity across runs**: the transcript belongs to the task. The harness's session state in `/data/home` allows `session/load` where the adapter supports it; otherwise the new session is seeded with a summary from the control plane (strategy pluggable later, DF-141). `Assign` rebuilds the summary from all transcript events of the task except those of the run being assigned (a reconnect mid-run never sees its own half-finished run). It holds the task header (title and description, cut to 4 KiB), user text (hidden blocks left out), agent text and one line per tool call (`Tool: <title> (<status>)`, merged by tool call id); two or more consecutive completed calls collapse into `Tool: <n> calls completed`, failed or unfinished calls stay individual. The cap is 64 KiB: at the cap, tool lines and agent messages are dropped oldest first, user messages only when nothing else is left.
 - **Cancellation**: control plane sends `Cancel`; the runtime stops the harness and still finalizes.
 
 ### 6.5 Finalize
@@ -531,7 +531,7 @@ Project settings maintained in the repository as `.dark-factory/config.toml`, ac
 | Egress `http-host` entries | Project scope ([`egress.md`](egress.md)); no further approval |
 | Cluster targets | By name, from targets an admin defined |
 
-Everything else stays in the UI (and the declarative import, F4): credentials, runtime class, security context, service account, node placement, resources, PVC size, budgets, branch rewrite policy, subtask settings, push checks, MCP servers and tool grants, persona settings. Everything the file triggers runs inside the sandbox as the harness user.
+Everything else stays in the UI (and the declarative import, DF-144): credentials, runtime class, security context, service account, node placement, resources, PVC size, budgets, branch rewrite policy, subtask settings, push checks, MCP servers and tool grants, persona settings. Everything the file triggers runs inside the sandbox as the harness user.
 
 **Image allowlist** (instance setting): glob patterns over full image references. `*` matches within one path segment, `**` across segments.
 
