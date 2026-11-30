@@ -28,7 +28,7 @@ The docs SHALL contain an install guide, the logging, telemetry and Keycloak gui
 
 #### Scenario: No contributor docs
 - **WHEN** the site is built
-- **THEN** it contains no page generated from `docs/development.md`, `docs/tech_debt.md` or `docs/adr/`
+- **THEN** it contains no page generated from `docs/development.md`, `docs/tech-debt/` or `docs/adr/`
 
 ### Requirement: Single source for configuration references
 The configuration references SHALL be published from the files in the crates that the crates' documentation tests read, not from copies.
