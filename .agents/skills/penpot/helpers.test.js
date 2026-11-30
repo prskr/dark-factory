@@ -150,6 +150,40 @@ test("text sets font, weight variant, size and fill on the whole range", () => {
   assert.deepEqual([mono.name, mono.fills], ["SHA256:x", fill("#1C1917")]);
 });
 
+test("text names itself without slashes, which PenPot rejects in a name", () => {
+  const { storage } = load();
+  assert.equal(storage.text("https://bugs.webkit.org/x").name, "https: bugs.webkit.org");
+  assert.equal(storage.text("/").name, "text");
+});
+
+test("only the agent bubble makes a dark fill agent-bg, not the user bubble", () => {
+  const { storage } = load();
+  const userLine = shape({ name: "row line", type: "rectangle" });
+  shape({ name: "Message · you" }, [shape({ name: "bubble", fills: fill("#ECEBE9"), tokens: { fill: "color.me-bg" } }, [shape({ name: "table" }, [userLine])])]);
+  const agentBubble = shape({ name: "bubble", fills: fill("#1C1917") });
+  const agentLine = shape({ name: "row line", type: "rectangle" });
+  shape({ name: "Message · Linus" }, [agentBubble, shape({ name: "bubble", tokens: { fill: "color.agent-bg" } }, [agentLine])]);
+  assert.equal(storage.colourToken(userLine, "#1C1917", "fill"), "color.ink");
+  assert.equal(storage.colourToken(agentBubble, "#1C1917", "fill"), "color.agent-bg");
+  assert.equal(storage.colourToken(agentLine, "#1C1917", "fill"), "color.agent-bg");
+});
+
+test("a light fill inside the dark agent bubble is agent-fg, elsewhere app", () => {
+  const { storage } = load();
+  const rawLine = shape({ name: "row line", type: "rectangle" });
+  const boundLine = shape({ name: "row line", type: "rectangle" });
+  const rowSpacer = shape({ name: "spacer" });
+  shape({ name: "Root" }, [
+    shape({ name: "bubble", fills: fill("#1C1917") }, [shape({ name: "table" }, [rawLine])]),
+    shape({ name: "bubble", tokens: { fill: "color.agent-bg" } }, [boundLine]),
+    shape({ name: "Message · agent", fills: fill("#FAFAF9") }, [rowSpacer]),
+  ]);
+  assert.equal(storage.colourToken(rawLine, "#FAFAF9", "fill"), "color.agent-fg");
+  assert.equal(storage.colourToken(boundLine, "#FAFAF9", "fill"), "color.agent-fg");
+  assert.equal(storage.colourToken(rowSpacer, "#FAFAF9", "fill"), "color.app");
+  assert.equal(storage.colourToken(shape({ name: "plain" }), "#FAFAF9", "fill"), "color.app");
+});
+
 test("a shared value resolves by role: avatar, status badge, else accent-soft", () => {
   const { storage } = load();
   const avatar = shape({ name: "Avatar" }, [shape({ name: "bg" })]);
