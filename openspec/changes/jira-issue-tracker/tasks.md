@@ -9,7 +9,7 @@
 ## 1. Verify Jira facts
 
 - [ ] 1.1 Against a Jira Cloud site with a service account (scoped token, `bearer`) and a user account (API token, `basic`), run `/tmp/jira-check.sh` (or the same calls by hand) and record in `design.md` D9: `GET /rest/api/3/myself` through `https://api.atlassian.com/ex/jira/<cloudId>` works for both, and `user/permission/search` with *Administer Projects* returns the human. Verify: results written into `design.md`, "(unverified)" removed or a decision raised with the user
-- [ ] 1.2 Register an admin webhook with a secret for `comment_created`, mention the service account, and record the raw request (headers and body) as fixture `crates/df-plugins/tests/fixtures/jira/comment_created.json` plus its headers; confirm `X-Hub-Signature: sha256=<hex>` is the HMAC-SHA256 of the body. Verify: fixture committed, finding noted in ADR-0065 Consequences
+- [ ] 1.2 Register an admin webhook with a secret for `comment_created`, mention the service account, and record the raw request (headers and body) as fixture `crates/df-plugins/tests/fixtures/jira/comment_created.json` plus its headers; confirm `X-Hub-Signature: sha256=<hex>` is the HMAC-SHA256 of the body. Verify: fixture committed, finding noted in ADR-0069 Consequences
 - [ ] 1.3 Move an issue to another Jira project and check whether `GET /rest/api/3/issue/<old key>` returns the moved issue; record the result in the `jira-integration` scenario "Old key after a move" (drop the scenario's "(unverified)" or change the scenario). Verify: spec updated, `openspec validate jira-issue-tracker --strict` passes
 - [ ] 1.4 Post a comment and create an issue with 32,767 and 32,768 characters through the Jira API and record the limit Jira enforces and its `400` body in `design.md` (Risks, "Jira size limits") and the `jira-integration` scenario "Comment over Jira's size limit" (drop "unverified"). Verify: values recorded, `openspec validate jira-issue-tracker --strict` passes
 
@@ -77,4 +77,4 @@
 
 ## Workflow follow-up
 
-- On archive: set ADR-0065 and ADR-0066 to Accepted, mark ADR-0014, ADR-0028 and ADR-0051 "amended by" in their files and `docs/adr/README.md`, and check the roadmap rows of the proposal's out-of-scope items.
+- On archive: set ADR-0069 and ADR-0070 to Accepted, mark ADR-0014, ADR-0028 and ADR-0051 "amended by" in their files and `docs/adr/README.md`, and check the proposal's out-of-scope items against the Kaneo backlog (skill `backlog`): propose tasks for the ones without a `DF-<n>`, create those the user approves, and write their keys into the proposal and design.

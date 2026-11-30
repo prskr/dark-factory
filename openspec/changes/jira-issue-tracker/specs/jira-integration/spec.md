@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The Jira Cloud plugin: serves a project's issues from a Jira Cloud project through the Atlassian API gateway, parses Jira's comment webhooks into mentions, and tells members from outsiders (ADR-0065, ADR-0066).
+The Jira Cloud plugin: serves a project's issues from a Jira Cloud project through the Atlassian API gateway, parses Jira's comment webhooks into mentions, and tells members from outsiders (ADR-0069, ADR-0070).
 
 ## ADDED Requirements
 

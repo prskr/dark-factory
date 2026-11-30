@@ -2,6 +2,7 @@
 
 ## Context
 
+- Independent of `forge-contract-generalization` (branch `azure-devops-integration`, ADR-0067), which also changes `integrations.wit`, `forge-webhooks` and `plugin-host`, and also adds `actor-name` to `comment-created`. Whichever of the two is implemented second merges the other's contract changes; the `actor-name` field is the same in both.
 - Issue calls go through the `Forge` seam in `df-core/src/seams.rs` (`get_issue(p, number: u64)`, `list_issues`, `create_issue`, `add_issue_comment`, `whoami`, `author_role`), implemented in `df-plugins` by routing on the host of the project's `repo_url` (`df-core/src/routing.rs`, spec `forge-routing`). The project's `forge_credential_id` is the only credential a plugin call gets.
 - `tasks.issue_number` (`i64`) is the link (ADR-0014). Webhooks route issue comments to non-final tasks with that number (`df-orchestrator/src/webhooks.rs`, `df-db/src/webhooks.rs`).
 - What the webhook code handles today (checked on 2026-11-30): both forge plugins map only `issue_comment` with action `created` to `CommentCreated {number, is_pull_request, actor, mentions}`; issue opened, edited, labelled, assigned or closed events and edited comments yield nothing. The operator docs already ask for **Issue comments** (GitHub) and **Issue events → Comments** (Forgejo), so forge mentions need no new subscription. `WebhookApplier::apply_to_project` looks up target tasks first and returns before the bot, mention and wake filters when there are none, so a mention on an unlinked issue never reaches `whoami` or `author_role`. `render_message` points every comment, issue comments included, to `read_pull_request_feedback`, which cannot read issue comments: agents woken by an issue mention have no tool to read it. The normalized event carries no issue URL, so the transcript row of an issue comment has no link (`docs/content/integrations/forges/webhooks.md`).
@@ -18,10 +19,10 @@
 - The Jira plugin needs no new host capability beyond the `basic` scheme.
 
 **Non-Goals:**
-- Jira Data Center, OAuth client credentials, token expiry warnings, workflow transitions: backlog rows in `product/iterations/roadmap.md` (ADR-0065).
-- Persona by `@handle` in a comment: backlog ("Route `@handle` mentions").
-- A label as trigger: rejected (ADR-0066).
-- Pull requests, CI or branches from an issue tracker plugin: rejected, they stay with the forge (ADR-0065).
+- Jira Data Center, OAuth client credentials, token expiry warnings, workflow transitions: backlog (proposed at archive) (ADR-0069).
+- Persona by `@handle` in a comment: backlog (proposed at archive).
+- A label as trigger: rejected (ADR-0070).
+- Pull requests, CI or branches from an issue tracker plugin: rejected, they stay with the forge (ADR-0069).
 - Renaming the "Forge events" group of the project form or its PenPot boards: rejected for now, the group only gains a field.
 
 ## Decisions
@@ -131,7 +132,7 @@ POST /webhooks/<plugin> → handle-webhook (no network) → [parsed-event{source
 - Keeping the early return for projects without a mention persona means a mention on an unlinked issue costs no `whoami` or role lookup unless the project opted in.
 
 - The lock and re-check make two concurrent deliveries of one mention start one task; the second wakes it (spec scenario "Redelivered mention").
-- Forge issue mentions take the same path with `source: repository`; that is how ADR-0066 applies to forges. Only `comment_created`/`issue_comment` with action `created` count, on every tracker: a mention added by editing a comment starts and wakes nothing, as today.
+- Forge issue mentions take the same path with `source: repository`; that is how ADR-0070 applies to forges. Only `comment_created`/`issue_comment` with action `created` count, on every tracker: a mention added by editing a comment starts and wakes nothing, as today.
 - When a project's issue tracker is separate, forge `issue_comment` deliveries on its repository's issues are dropped for issue routing (the project's issues live in the tracker); pull request comments still route as today.
 - The title is `"<KEY>: <summary>"`, truncated to the title limit; the summary is untrusted text shown to humans like any issue title (`list_issues` already passes titles to agents marked as untrusted).
 
@@ -200,7 +201,7 @@ message WebhookCommentCreated {
 - [Service account needs *Administer Projects* for role lookups] → documented; without it every author is `outside` and a warning names the permission, so `members` fails closed.
 - [Untrusted issue text] → never in prompts or normalized events; only through `read_issue`, framed as untrusted. Issue summaries reach task titles.
 - [Secret exfiltration through comments] → as today for `comment_on_issue`: the tool description forbids secrets; Jira issues may be visible to more people than the repository. Docs say so.
-- [Token expiry] → calls fail `unauthorized`; operators rotate the Secret (no tracking, ADR-0065).
+- [Token expiry] → calls fail `unauthorized`; operators rotate the Secret (no tracking, ADR-0069).
 - [Breaking WIT, tool and schema change] → all plugins and tools in this repository change together; pre-MVP.
 - [Old key lookups after a Jira move] → `get` by an old key is (unverified); stored ids keep links working regardless, only agent-typed old keys may fail.
 - [Jira size limits] → `comment_on_issue` and `create-issue` allow 65,535 characters, Jira less (32,767 per text field, unverified). Jira's `400` becomes `invalid-input` with its message, so the agent can shorten a comment; an approved issue that is too long fails with the error on its request card. A tighter limit per tracker was rejected: it would need the plugin to publish its limits.

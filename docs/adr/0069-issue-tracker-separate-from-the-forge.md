@@ -1,4 +1,4 @@
-# ADR-0065: Issue tracker separate from the forge, issues identified by key
+# ADR-0069: Issue tracker separate from the forge, issues identified by key
 
 - **Status:** Proposed (change `jira-issue-tracker`)
 - **Date:** 2026-11-30

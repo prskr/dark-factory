@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Decides which tracker serves a project's issues (its forge or a separate tracker such as Jira), how a task's linked issue is identified across key changes, and which progress comments Dark Factory posts on linked issues (ADR-0014, ADR-0065).
+Decides which tracker serves a project's issues (its forge or a separate tracker such as Jira), how a task's linked issue is identified across key changes, and which progress comments Dark Factory posts on linked issues (ADR-0014, ADR-0069).
 
 ## ADDED Requirements
 

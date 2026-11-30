@@ -1,12 +1,12 @@
-# ADR-0066: A mention on an issue without a task starts one
+# ADR-0070: A mention on an issue without a task starts one
 
 - **Status:** Proposed (change `jira-issue-tracker`)
 - **Date:** 2026-11-30
-- **Related:** amends [ADR-0051](0051-webhook-wake-rules.md); [ADR-0015](0015-webhook-filtering-and-routing.md), [ADR-0065](0065-issue-tracker-separate-from-the-forge.md)
+- **Related:** amends [ADR-0051](0051-webhook-wake-rules.md); [ADR-0015](0015-webhook-filtering-and-routing.md), [ADR-0069](0069-issue-tracker-separate-from-the-forge.md)
 
 ## Context
 
-ADR-0051 drops a mention on an issue that has no active task. With Jira as issue tracker (ADR-0065) a mention is the only way to hand work to Dark Factory from the tracker: there is no label trigger and no reaction to status or assignee changes. A mention names one account, not a persona, and starting a task spends compute.
+ADR-0051 drops a mention on an issue that has no active task. With Jira as issue tracker (ADR-0069) a mention is the only way to hand work to Dark Factory from the tracker: there is no label trigger and no reaction to status or assignee changes. A mention names one account, not a persona, and starting a task spends compute.
 
 ## Decision
 
@@ -26,6 +26,6 @@ ADR-0051 drops a mention on an issue that has no active task. With Jira as issue
 ## Alternatives considered
 
 - **Label on the issue as trigger:** a second trigger next to mentions; rejected.
-- **Persona by handle in the comment text:** needs comment text in the plugin's normalized event; stays on the backlog ("Route `@handle` mentions").
+- **Persona by handle in the comment text:** needs comment text in the plugin's normalized event; stays a follow-up (backlog, proposed at archive of `jira-issue-tracker`).
 - **Jira group as member definition:** lower bot privilege, but one more project setting.
 - **Comment text in the first message:** saves a tool call, but puts untrusted text into the prompt.
