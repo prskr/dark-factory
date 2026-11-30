@@ -15,7 +15,7 @@
 
 **Goals:**
 - Every run gets `dark-factory-basics`, plus the skills of its persona and project, on a reused or a fresh `HOME`.
-- Adding a harness (F12, Generic ACP) needs only three path settings for skills, no code.
+- Adding a harness (harness registry or Generic ACP, DF-27) needs only three path settings for skills, no code.
 - Skill text written by humans is trusted; the repository cannot replace it.
 
 **Non-Goals:**
@@ -82,9 +82,9 @@ Skills of a run = `always` built-ins ∪ skills of the persona ∪ skills of the
 | `claude-code` | `.claude/skills` | none | `.claude/skills` |
 | `opencode` | `.config/opencode/skills` (spike 1.2) | `.claude/skills`, `.agents/skills` (spike 1.2) | `.opencode/skills`, `.claude/skills`, `.agents/skills` (spike 1.2) |
 
-F12 turns these into three settings of a harness registry entry (and of "Generic ACP"), next to the session state directories of `chat-emptydir-session-restore`. The control plane passes them in `Assign`; the runtime has no harness names in its code. A harness without `skills_dir` gets no skill directory (D9).
+The harness registry (DF-27) turns these into three settings of a harness registry entry (and of "Generic ACP"), next to the session state directories of `chat-emptydir-session-restore`. The control plane passes them in `Assign`; the runtime has no harness names in its code. A harness without `skills_dir` gets no skill directory (D9).
 
-Path rules, checked by a `df-core` test for every profile, by the F12 configuration validation, and again by the runtime:
+Path rules, checked by a `df-core` test for every profile, by the harness registry's configuration validation (DF-27), and again by the runtime:
 - every entry is relative with one or more normal components (no empty, `.` or `..` component);
 - `other_home_skill_dirs` is empty when `skills_dir` is empty: a harness without a skill directory gets the D9 fallback, and the runtime touches no skill directory for it;
 - `skills_dir` and `other_home_skill_dirs` are pairwise neither equal nor ancestor or descendant of each other, nor of any harness file path (`system_prompt_path`, `settings_path`, every `AcpHarness.files` path) or session state directory. So `skills_dir = .claude` is rejected, because it would remove `.claude/CLAUDE.md`.

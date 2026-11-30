@@ -12,7 +12,7 @@ Personas, harness configuration, skills, projects and routines must be stored so
 
 - The database is authoritative for this configuration; no custom resources.
 - Iteration 1: minimal UI forms; credentials are entered as references to existing Kubernetes Secrets (name + key), never as values.
-- A declarative import (F4 in `product/context.md`) comes later.
+- A declarative import (backlog DF-144) comes later.
 
 ## Consequences
 

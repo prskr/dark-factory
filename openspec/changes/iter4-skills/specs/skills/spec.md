@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Skills managed in Dark Factory: what a skill consists of, its validation, limits and versions, the built-in skills shipped with Dark Factory, the skills page, assignment per persona and project, and which skills a run gets (F13). Delivery into the harness is part of `acp-harness`.
+Skills managed in Dark Factory: what a skill consists of, its validation, limits and versions, the built-in skills shipped with Dark Factory, the skills page, assignment per persona and project, and which skills a run gets. Delivery into the harness is part of `acp-harness`.
 
 ## ADDED Requirements
 

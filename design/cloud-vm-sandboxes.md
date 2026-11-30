@@ -1,6 +1,6 @@
 # Cloud VM Sandboxes — Concept
 
-> Concept for running agent sandboxes on on-demand cloud VMs provisioned through a plugin, next to the Kubernetes provider. Covers sandbox profiles, identity, task volumes, egress, the plugin contract, how it fits the existing design and which guarantees change. Hetzner Cloud serves as the example provider throughout; nothing here is Hetzner-specific unless marked. Status: **idea, not planned** — input for a future design decision; it conflicts with current non-goals (§10).
+> Concept for running agent sandboxes on on-demand cloud VMs provisioned through a plugin, next to the Kubernetes provider. Covers sandbox profiles, identity, task volumes, egress, the plugin contract, how it fits the existing design and which guarantees change. Hetzner Cloud serves as the example provider throughout; nothing here is Hetzner-specific unless marked. Status: **idea** (backlog DF-69): input for a future design decision. It fits the vision; it still conflicts with ADR-0030 (§10).
 
 ## 1. Motivation and scope
 
@@ -315,7 +315,7 @@ world machine-provider-with-volumes {
 
 | Decision | Fit | Required change |
 |---|---|---|
-| `product/context.md` §2 non-goals ("only Kubernetes", "no cloud-provider runtimes") | **Conflicts** | Revise the non-goal; the control plane stays Kubernetes-only, sandboxes don't |
+| `product/vision.md` (VM sandboxes as optional stronger isolation, control plane on Kubernetes) | Fits | None; the vision already plans VMs as a second sandbox provider (DF-69) |
 | ADR-0030 (Kubernetes only, provider seam, no plugin provider) | Seam fits; decision conflicts | New ADR amending it: profiles, plugin-based machine providers, capability reporting; `ensure_task_volume` and network policy rendering become provider capabilities |
 | ADR-0006 (dial-back, mTLS via csi-driver, pod UID + IP) | Dial-back fits unchanged | Second identity scheme: enrollment + `CertificateRequest`, SAN `sandbox/<provider>/<id>`, serial binding; generalize `df-agent-channel` identity parsing |
 | ADR-0008 (provisioning vs protocol) | Fits | Provisioning = user-data instead of pod spec; still no secrets except the single-use token |

@@ -18,7 +18,7 @@ The control plane can't read files of a project's repository without a clone, an
 
 Out of scope:
 - **Image builder:** the active change `openspec/changes/project-image-builds`.
-- **Reading `.dark-factory/config.toml` (F11):** backlog DF-32.
+- **Reading `.dark-factory/config.toml`:** backlog DF-32.
 - **Composer path completion:** backlog DF-167.
 - **Recursive listing or fuzzy path search:** backlog DF-91.
 - **Agent tools and reads of other repositories:** backlog DF-97.

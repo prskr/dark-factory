@@ -15,7 +15,7 @@
   - The summary table, the origin list and the "next free ID" line go away. The ID counter moves to `docs/tech-debt/NEXT_ID`.
   - `docs/tech-debt/README.md` describes the format and the rules.
   - The bullets of "Accepted decisions" move to `docs/tech-debt/accepted.md`. The entries that sit below them become entry files like the others.
-  - The IDs stay the same, so existing references (`TD-27` in `docs/remote-execution.md`, archived review logs) still name the right entry.
+  - The IDs stay the same, so existing references (`TD-27` in `docs/development.md`, archived review logs) still name the right entry.
 - **New `cargo xtask tech-debt` subcommands:**
   - `check`: front matter valid, every path exists, file names without a leading zero, `NEXT_ID` above every ID. The file name is the ID, so two entries cannot share one. It runs in the pre-commit hook and in CI.
   - `list`: prints the summary table that the file keeps by hand today.
@@ -55,7 +55,7 @@ None.
 - `lefthook.yml` (pre-commit `tech-debt-check`), `.github/workflows/ci.yaml` ("Repository checks").
 - `docs/links_test.sh`: the "not published" check names `tech-debt` instead of `tech_debt`.
 - Rules for agents: `openspec/config.yaml` (`context`), `.claude/skills/implement-change/SKILL.md` (preflight gate, step 7.4), `.claude/skills/code-review/SKILL.md` (steps 3 and 4), `.claude/agents/standards-reviewer.md` (input and rules).
-- Links to the old file: `docs/remote-execution.md` (TD-27). The historical `review_findings.md`, `product/archive/` and the archived changes stay as they are.
+- Links to the old file: `docs/development.md` (TD-27, "Remote execution"). The historical `review_findings.md`, `product/archive/` and the archived changes stay as they are.
 - No production code, no published docs page (the register is contributor documentation and stays unpublished).
 - Domain model unchanged: "tech debt entry" is a contributor term, not a product term. No ADR: the format is easy to change again, and `docs/tech-debt/README.md` records it.
 

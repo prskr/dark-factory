@@ -20,7 +20,7 @@ Today only chats have a read-only workspace. The next user is a follow-up change
   - **BREAKING**: existing chat PVCs (`task-<key>-chat`) are no longer used or deleted by the control plane. The upgrade notes give a `kubectl` command to delete them.
   - No new file-system write block. A read-only workspace stays read-only because the gateway rejects every ref update of the run and the workspace is reset. Landlock keeps `/data/repo` and `/data/home` writable.
 - **Session state restore** (harness-agnostic):
-  - A harness profile declares its session state directories below `HOME` as data: `.claude/projects` for Claude Code and `.local/share/opencode` for OpenCode. `Assign` carries the list for runs with a read-only workspace. A generic ACP harness (F12) only needs this setting, no code.
+  - A harness profile declares its session state directories below `HOME` as data: `.claude/projects` for Claude Code and `.local/share/opencode` for OpenCode. `Assign` carries the list for runs with a read-only workspace. A generic ACP harness (DF-27) only needs this setting, no code.
   - At run end, after the harness has stopped, the runtime packs these directories into one zstd-compressed tar archive and sends it in `RunReport`.
   - The control plane stores one snapshot per task in PostgreSQL (`task_session_states`, keyed by task id), as an opaque blob together with the run and the harness session id, and replaces it at every run end. It never reads the content. The row is deleted with its task.
   - At the next run, `Assign.continuation` carries the snapshot. The runtime unpacks it into the empty home before the harness starts, then calls `session/load` with the recorded `harness_session_id`, as today.
@@ -34,11 +34,11 @@ Out of scope:
 - **Read-only review subtasks** (`create_task` with `read_only: true` and `base_task`, review checkout of the reviewed branch): the follow-up change that reuses this mechanism. Backlog (proposed at archive), as the next user of this mechanism. This change doesn't touch `create_task`.
 - **Deleting snapshots** with their tasks and chats (retention): the planned task retention and deletion change; the backlog task proposed at archive names it. This change deletes no snapshot by retention; the foreign key only cascades.
 - **Memory files in `/data/home`** outside the declared directories are lost at the end of each run. Memory shared across runs and tasks comes with agent memory (ADR-0040), `openspec/changes/iter6-agent-memory`.
-- **Better summary fallback**: a separate change (backlog row "Context compaction plugins", F3). This change doesn't touch `summary.rs`.
+- **Better summary fallback**: a separate change (backlog DF-141, "Context compaction plugins"). This change doesn't touch `summary.rs`.
 - **Session state for tasks with a writable workspace**: rejected. Their PVC keeps the session.
 - **Snapshots after every turn** (protects a pod lost in the keep-alive window): rejected; snapshots are taken only at run end.
 - **Sandbox pod resources** (CPU, memory, ephemeral storage): instance-wide `sandbox.resources` in the proposed change `sandbox-scheduling-resources`; values per run kind in the backlog row "Sandbox pod resources".
-- **Harness registry entries with `session_state`** for Generic ACP: iteration 4, "Harness registry and Generic ACP (F12)". This change only adds the profile field and the `Assign` field it will use.
+- **Harness registry entries with `session_state`** for Generic ACP: backlog DF-27, "Harness registry and Generic ACP". This change only adds the profile field and the `Assign` field it will use.
 
 ## Capabilities
 

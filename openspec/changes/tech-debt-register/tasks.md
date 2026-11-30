@@ -61,7 +61,7 @@ Write each test first and watch it fail (TDD). Run the xtask tests with `cargo t
   - `.claude/agents/standards-reviewer.md`: the input, and the three report rules of Decision 4.
 
   Do not edit the generated OpenSpec skills (`.agents/skills/openspec-*`). Verify by reading each against design, Decision 4 (skill `writing-for-agents`). Run `cargo xtask tech-debt for --change` on every open change in `openspec/changes/`, and list the changes that fail in the PR description, so that their owners know before the gate stops them.
-- [ ] 4.3 Update the link to the old file in `docs/remote-execution.md` (TD-27 links `tech-debt/TD-27.md`).
+- [ ] 4.3 Update the link to the old file in `docs/development.md`, "Remote execution" (TD-27 links `tech-debt/TD-27.md`).
 
   If `test-waits-on-conditions` is not merged yet, change its "delete TD-n from `docs/tech_debt.md`" steps (tasks 1.3, 4.1, 4.2) to "delete `docs/tech-debt/TD-<n>.md`". Verify: `just docs-build` passes, and the grep of task 3.3 is empty.
 

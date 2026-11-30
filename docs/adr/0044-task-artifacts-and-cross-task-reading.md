@@ -6,7 +6,7 @@
 
 ## Context
 
-Artifacts (Markdown documents an agent writes for the human or as intermediate results, `product/context.md`) were planned for iteration 5 as a UI feature. With delegation (ADR-0043) they become the way results travel between tasks: a research agent summarizes its findings, the parent reads them. Research on a repository doesn't need a commit or a PR; a document is enough. A child's `complete_task` summary is too short for that, and the child's instructions already travel as the first message (the task description).
+Artifacts (Markdown documents an agent writes for the human or as intermediate results, from the original requirements) were planned for iteration 5 as a UI feature. With delegation (ADR-0043) they become the way results travel between tasks: a research agent summarizes its findings, the parent reads them. Research on a repository doesn't need a commit or a PR; a document is enough. A child's `complete_task` summary is too short for that, and the child's instructions already travel as the first message (the task description).
 
 ## Decision
 

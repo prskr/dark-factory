@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The gateway's Git smart-HTTP proxy is the only way a sandbox reaches its project repository: it holds the forge credential, lets a run touch only its own task refs and records every push (F1, `design/agent-run.md` §11).
+The gateway's Git smart-HTTP proxy is the only way a sandbox reaches its project repository: it holds the forge credential, lets a run touch only its own task refs and records every push (`design/agent-run.md` §11).
 
 ## Requirements
 

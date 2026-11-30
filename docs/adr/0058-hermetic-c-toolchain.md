@@ -2,13 +2,13 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-14
-- **Related:** ADR-0023, [remote-execution.md](../remote-execution.md), TD-27, issue #172
+- **Related:** ADR-0023, [development.md](../development.md#remote-execution) (configuration), TD-27, issue #172
 
 ## Context
 
 Bazel linked exec tools (build scripts, proc-macros) with the host's C toolchain (`@local_config_cc`). Builds depended on the developer's `gcc` and `ld` (gold prints a deprecation warning on every link), cache hits were shared only between hosts with the same compiler, and remote execution was blocked because workers would need a matching host toolchain. Plain `cargo` on aarch64 Linux linked with GNU ld, and linking is most of a warm `cargo test` build.
 
-Tests and images are static musl on every Linux target (`toolchains_musl`). Exec tools stay glibc, because proc-macros are shared objects loaded into the glibc `rustc`. The registration order is fixed ([remote-execution.md](../remote-execution.md) 2.1): the musl toolchains come before everything that matches cpu and os only.
+Tests and images are static musl on every Linux target (`toolchains_musl`). Exec tools stay glibc, because proc-macros are shared objects loaded into the glibc `rustc`. The registration order is fixed ([development.md](../development.md#bazel-platforms-cache-and-images), "Toolchains"): the musl toolchains come before everything that matches cpu and os only.
 
 A spike on the branch `refactor/hermetic-cc-toolchain` tried two candidates and measured the build, remote execution and CI. Setup: aarch64 NixOS (nix-ld), 8 cores, `build //...` with 9,725 actions, `bazel clean` before each run, no remote cache unless stated. All runs, run links and the cases that were not measured: [the results](0058-hermetic-c-toolchain-results.md).
 

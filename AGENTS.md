@@ -51,26 +51,26 @@ This can be done either with `git absorb` if installed or otherwise with `git co
 
 ## Project Overview
 
-Dark Factory is a Rust workspace (`Cargo.toml`, members `crates/*` and `plugins/*`). Orientation:
+Dark Factory is a Rust workspace (`Cargo.toml`, members `crates/*` and `plugins/*`): a Kubernetes control plane, an in-sandbox agent runtime, an egress gateway and WASM forge plugins. Why it exists and what it deliberately doesn't do: `product/vision.md`.
 
-- `crates/dark-factory` – the main binary (control plane, `migrate` command)
-- `crates/df-core`, `crates/df-db`, `crates/df-proto`, `crates/df-web` – domain logic, PostgreSQL storage (`sqlx`, migrations), generated protobuf/gRPC types, web UI
-- `crates/df-telemetry` – logging setup (`LogFormat`, `RUST_LOG`) shared by the binaries; features `clap` (`ValueEnum`), `http` (request span middleware), `otel` (OpenTelemetry; control plane and gateway only), `test-util` (log capture, metric probe)
-- `crates/df-gateway`, `crates/df-gateway-control` – the egress gateway (data plane, no database; feature `test-util` exposes `link::PlainConnector`) and the control plane's side of its links (policy service, records, log relay; uses `df-db`)
-- `crates/df-sandbox-contract` – what control plane and sandbox runtime share about the sandbox: path constants, path globs, `LandlockMode`
-- `crates/df-tls` – mTLS acceptor with certificate reload, peer identity from client certificates; feature `test-util` (`TestPki`)
-- `crates/df-orchestrator` – control-plane orchestration: run scheduler, run end and sandbox teardown, run context loading, pull request lifecycle, issue creation for approved `create-issue` requests (`issue.create` outbox job), forge webhook application, task volume retention (`OrchestratorContext`; feature `test-util` exposes `testing::Env`); never depends on `df-agent-channel`
-- `crates/df-agent-channel` – the agent port: mTLS gRPC server, agent sessions, the `Assign` message, factory tools, run metrics; builds on `df-orchestrator` (`ChannelContext` wraps `OrchestratorContext`; feature `test-util` exposes the test server and runtime client)
-- `crates/factory-agent` – the sandbox runtime that runs a coding harness over ACP and talks to the control plane (see `crates/factory-agent/docs/`)
-- `crates/fake-acp-agent` – scripted ACP agent used in tests
-- `crates/df-e2e` – end-to-end suite (Playwright) and seed program for `just e2e-local`; cargo only, no Bazel targets
-- `contract/` – protobuf and WIT contracts; `plugins/forgejo` – WASM plugin
-- `deploy/` – Helm chart and image definitions; `design/`, `product/`, `openspec/` – design docs, specs and change proposals
-- `tools/xtask` – repo tooling (`cargo xtask update-tools`)
+### Where things are
 
-Read `docs/development.md` for the local setup (PostgreSQL, `DATABASE_URL`, coverage, pinned linters).
+Look here before searching the tree; most questions are answered by one of these.
 
-Crate ownership and allowed dependencies: `docs/architecture.md`. Place new code in the crate that owns it there; a new workspace dependency or a new crate updates that file in the same change.
+| Looking for | Read |
+|---|---|
+| Which crate or plugin owns something, allowed dependencies, crate features (`test-util`, …) | `docs/architecture.md`: every crate under `crates/` and `plugins/` (forge plugins for **Forgejo and GitHub**, `forge-common`, `test-probe`) |
+| What a feature does (requirements, scenarios) | `openspec/specs/<capability>/spec.md`, one per capability (`ls openspec/specs`, e.g. `github-integration`, `git-proxy`, `task-tree`); in-flight changes in `openspec/changes/` |
+| Why something was decided | `docs/adr/README.md` (index of all ADRs) |
+| Domain terms (persona, run, task tree, …) | `product/GLOSSARY.md` |
+| Wire contracts (protobuf, WIT, factory tools) | `contract/README.md` |
+| Run, egress and deployment design | `design/agent-run.md`, `design/egress.md`, `design/deployment.md` |
+| Operator and user docs (published site) | `docs/content/`, plus `crates/{factory-agent,df-agent-channel,df-plugins}/docs` |
+| Local setup, Bazel, remote execution, coverage | `docs/development.md` |
+| Planned work | skill `backlog` (Kaneo) |
+| Known shortcuts | `docs/tech_debt.md` |
+
+Place new code in the crate that owns it per `docs/architecture.md`; a new workspace dependency or a new crate updates that file in the same change.
 
 ### Key Technologies
 

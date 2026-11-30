@@ -33,7 +33,7 @@
 - Read-only review subtasks and any change to `create_task`: the follow-up change.
 - Task retention and deletion: the planned separate change; this change only cascades the snapshot.
 - Memory across runs and tasks: agent memory (ADR-0040), iteration 6.
-- Changing the summary fallback: separate change (backlog "Context compaction plugins", F3).
+- Changing the summary fallback: separate change (backlog DF-141, "Context compaction plugins").
 - `emptyDir` for writable workspaces: rejected; they need their uncommitted work and the WIP flow.
 - Resource requests for sandbox pods: the proposed change `sandbox-scheduling-resources` (instance-wide `sandbox.resources`); values per run kind in the backlog row "Sandbox pod resources".
 - A file-system write block for read-only workspaces: rejected; the gateway and the reset already keep them read-only.
@@ -65,7 +65,7 @@ Alternative: a generic ephemeral volume (`ephemeral.volumeClaimTemplate`). Rejec
 - `CLAUDE_CODE`: `[".claude/projects"]`
 - `OPENCODE`: `[".local/share/opencode"]`
 
-`AcpHarness` gets `repeated string session_state_dirs` (field number: see D5). `build_assign` fills it from the profile for runs with a read-only workspace; other runs get an empty list (their PVC keeps the files). The runtime validates each entry on the raw string, split at `/`: no leading `/`, and no component that is empty, `.` or `..`. Otherwise it fails the run before harness start. (`write_harness_files` uses `Path::components()`, which silently drops `.` and empty components, so it can't be reused as is.) The F12 registry will store the same list as data per registered harness; no harness-specific code exists in the runtime. The runtime packs and restores whenever the list is non-empty; it doesn't check the read-only flag itself.
+`AcpHarness` gets `repeated string session_state_dirs` (field number: see D5). `build_assign` fills it from the profile for runs with a read-only workspace; other runs get an empty list (their PVC keeps the files). The runtime validates each entry on the raw string, split at `/`: no leading `/`, and no component that is empty, `.` or `..`. Otherwise it fails the run before harness start. (`write_harness_files` uses `Path::components()`, which silently drops `.` and empty components, so it can't be reused as is.) The harness registry (DF-27) will store the same list as data per registered harness; no harness-specific code exists in the runtime. The runtime packs and restores whenever the list is non-empty; it doesn't check the read-only flag itself.
 
 `~` is not used in the data: all paths are relative to `HOME`, as for `files`.
 

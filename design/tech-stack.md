@@ -60,8 +60,8 @@
 | Live egress log | In-memory ring buffer per pod, `Tail` gRPC stream | Decided | [0029](../docs/adr/0029-egress-gateway-and-generated-network-policies.md) |
 | Git smart-HTTP proxy | Ref-enforcing proxy for task branches in the gateway | Implemented (iteration 2) | [`agent-run.md`](agent-run.md) §11 |
 | Secret scanning of pushes | In the Git proxy only: Kingfisher (embedded library or subprocess, live validation off); none in the sandbox | Later (scanner suggested) | [0009](../docs/adr/0009-agent-managed-workspaces-git-durable.md) |
-| MCP endpoint | Streamable HTTP aggregating third-party MCP servers (`rmcp` server + clients); per-run tool set, credential injection, meta-tools for large sets, call records to the control plane | Later | [0032](../docs/adr/0032-upstream-mcp-through-gateway-with-tool-catalog.md) |
-| Inference endpoint | OpenAI-compatible HTTP API with per-provider adapters; sandbox identified by pod IP; usage measured and reported to the control plane | Later | [0029](../docs/adr/0029-egress-gateway-and-generated-network-policies.md), F5 in [`product/context.md`](../product/context.md) |
+| MCP endpoint | Streamable HTTP aggregating third-party MCP servers (`rmcp` server + clients); per-run tool set, credential injection, meta-tools for large sets, call records to the control plane | Implemented (first slice, `iter4-mcp-gateway`); catalog and meta-tools: DF-28 | [0032](../docs/adr/0032-upstream-mcp-through-gateway-with-tool-catalog.md) |
+| Inference endpoint | OpenAI-compatible HTTP API with per-provider adapters; sandbox identified by pod IP; usage measured and reported to the control plane | Implemented (`iter3-inference-gateway`) | [0029](../docs/adr/0029-egress-gateway-and-generated-network-policies.md), [0050](../docs/adr/0050-model-traffic-and-usage-only-through-the-gateway.md); adapters: backlog DF-120 |
 | Link to the control plane | Internal gRPC API `darkfactory.gateway.v1` (`PolicyWatch`, `Tail`, usage reports), mTLS | Decided | [0029](../docs/adr/0029-egress-gateway-and-generated-network-policies.md) |
 
 ## Web UI
@@ -84,7 +84,7 @@
 | Build | Static musl binary, amd64 | Decided | [0005](../docs/adr/0005-agent-runtime-stack.md), [0024](../docs/adr/0024-build-tooling-and-dev-loop.md) |
 | Built-in loop (full-harness mode) | reqwest + SSE (or `async-openai`); study `rtk` and open-source harnesses (Codex CLI, goose) first | Later | [0005](../docs/adr/0005-agent-runtime-stack.md) |
 | LSP | `async-lsp` + `lsp-types` (after agent memory) | Later | [0005](../docs/adr/0005-agent-runtime-stack.md) |
-| Agent-side WASI tools | Wasmtime without compiler, AOT-precompiled components | Later | F2 in [`product/context.md`](../product/context.md) |
+| Agent-side WASI tools | Wasmtime without compiler, AOT-precompiled components | Later | backlog DF-140 |
 
 ## Harnesses
 

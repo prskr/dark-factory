@@ -15,7 +15,7 @@ This repository has a single context. Its domain documents live here:
 /
 ├── product/
 │   ├── GLOSSARY.md        ← domain terms (this skill)
-│   └── context.md         ← vision, requirements, future options (not a glossary)
+│   └── vision.md          ← why Dark Factory exists, non-goals (not a glossary)
 └── docs/
     └── adr/
         ├── README.md      ← ADR index, one row per ADR

@@ -25,7 +25,7 @@ The typical workflow is an ongoing chat with the CEO persona per project, in whi
 
 ## Consequences
 
-- Chats need context compaction earlier than tasks (F3 in `product/context.md`).
+- Chats need context compaction earlier than tasks (backlog DF-141).
 - Generalizes the "child completes → wake parent" trigger (ADR-0016).
 - One mechanism (skills) carries instructions for tasks and chats; there is no second document to edit and inject. Who changes skills depends on the ADR-0011 permissions: humans always, agents only if the instance grants it, with or without an approval request.
 
