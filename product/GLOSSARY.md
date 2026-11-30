@@ -229,8 +229,12 @@ An HTTP request a forge sends to Dark Factory. Notifications Dark Factory sends 
 _Avoid_: Incoming webhook, forge event
 
 **Webhook secret**:
-The shared secret a forge signs webhooks with and Dark Factory checks them against. There is one per forge plugin, shared by every repository that plugin serves.
+The shared secret a forge signs webhooks with, or sends along with them, and Dark Factory checks them against. There is one per forge plugin, shared by every repository that plugin serves.
 _Avoid_: Signing key, HMAC key, webhook token
+
+**Webhook registration**:
+The webhook subscriptions Dark Factory creates and keeps up to date in a forge for one project, instead of an operator entering them by hand.
+_Avoid_: Hook setup, auto-webhook
 
 ### Network
 
