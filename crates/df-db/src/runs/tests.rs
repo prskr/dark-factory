@@ -746,18 +746,7 @@ async fn message_queued_while_the_run_ends_is_not_stranded() {
         }
     });
     // The run end is now waiting for the task row.
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        if waiting > 0 {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
+    df_test_postgres::wait_for_lock_wait(&pool).await;
     queueing.commit().await.unwrap();
     ending.await.unwrap().unwrap();
 

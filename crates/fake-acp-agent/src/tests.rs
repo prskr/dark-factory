@@ -1071,9 +1071,18 @@ sessions:
     let agent = build_agent(state);
     let (transport, peer) = Channel::duplex();
 
+    let (update_tx, mut update_rx) = tokio::sync::mpsc::unbounded_channel();
     let client_task = tokio::spawn(async move {
         Client
             .v1()
+            .on_receive_notification(
+                async move |notification: SessionNotification,
+                            _cx: ConnectionTo<agent_client_protocol::role::acp::Agent>| {
+                    update_tx.send(notification.update).ok();
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
             .connect_with(transport, async move |cx| {
                 cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
                     .block_task()
@@ -1093,19 +1102,28 @@ sessions:
                     vec![ContentBlock::Text(TextContent::new("hang prompt"))],
                 ));
 
-                // Send cancel after 100ms
+                // Send cancel once the script's "Starting long task..." update arrived: the
+                // prompt is hanging after it. Without that update the timeout below ends the test.
                 let sid_cancel = sid.clone();
                 let cancel_sender = cx.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    let first = update_rx.recv().await.expect("session update");
+                    assert!(
+                        matches!(&first, SessionUpdate::AgentMessageChunk(ContentChunk {
+                            content: ContentBlock::Text(TextContent { text, .. }), ..
+                        }) if text == "Starting long task..."),
+                        "unexpected first update: {first:?}"
+                    );
                     cancel_sender
                         .send_notification(
                             agent_client_protocol::v1::schema::CancelNotification::new(sid_cancel),
                         )
                         .ok();
                 });
-
-                let res = prompt_fut.block_task().await.expect("prompt response");
+                let res = tokio::time::timeout(Duration::from_secs(10), prompt_fut.block_task())
+                    .await
+                    .expect("prompt should end after the cancel")
+                    .expect("prompt response");
                 assert_eq!(res.stop_reason, StopReason::Cancelled);
 
                 Ok(())

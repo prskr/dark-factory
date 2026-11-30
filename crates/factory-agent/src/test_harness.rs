@@ -201,6 +201,7 @@ struct MockService {
     agent_tx: mpsc::Sender<AgentMessage>,
     active_stream_tx: ActiveStreamTx,
     connection_count: Arc<std::sync::atomic::AtomicUsize>,
+    refuse: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[tonic::async_trait]
@@ -212,8 +213,13 @@ impl AgentChannel for MockService {
         &self,
         request: Request<Streaming<AgentMessage>>,
     ) -> Result<Response<Self::ConnectStream>, Status> {
+        // Decide on refusal before counting: a counted attempt is already decided.
+        let refused = self.refuse.load(std::sync::atomic::Ordering::SeqCst);
         self.connection_count
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if refused {
+            return Err(Status::unavailable("control plane refuses streams"));
+        }
         let mut inbound = request.into_inner();
         let agent_tx = self.agent_tx.clone();
 
@@ -239,6 +245,7 @@ pub struct MockControlPlane {
     pub agent_rx: mpsc::Receiver<AgentMessage>,
     active_stream_tx: ActiveStreamTx,
     pub connection_count: Arc<std::sync::atomic::AtomicUsize>,
+    refuse: Arc<std::sync::atomic::AtomicBool>,
     shutdown_tx: Option<oneshot::Sender<()>>,
 }
 
@@ -253,10 +260,12 @@ impl MockControlPlane {
         let active_stream_tx = Arc::new(tokio::sync::Mutex::new(None));
         let connection_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
+        let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let service = MockService {
             agent_tx,
             active_stream_tx: Arc::clone(&active_stream_tx),
             connection_count: Arc::clone(&connection_count),
+            refuse: Arc::clone(&refuse),
         };
 
         let server_identity =
@@ -290,6 +299,7 @@ impl MockControlPlane {
             agent_rx,
             active_stream_tx,
             connection_count,
+            refuse,
             shutdown_tx: Some(shutdown_tx),
         })
     }
@@ -314,6 +324,48 @@ impl MockControlPlane {
     pub async fn drop_active_stream(&self) {
         let mut lock = self.active_stream_tx.lock().await;
         *lock = None;
+    }
+
+    /// New streams are answered with `Status::unavailable` (each attempt is still counted).
+    pub fn refuse_streams(&self) {
+        self.refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// New streams are accepted again.
+    pub fn accept_streams(&self) {
+        self.refuse
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Starts an outage: refuses new streams, drops the active one and waits until the runtime's
+    /// reconnect attempt is counted (and refused). Call `accept_streams` to end it.
+    ///
+    /// The order matters: refusing first means the attempt that shows the runtime has seen the
+    /// drop cannot be accepted, and the baseline is read before the drop so the wait targets
+    /// that attempt.
+    pub async fn start_outage(&self) {
+        self.refuse_streams();
+        let baseline = self
+            .connection_count
+            .load(std::sync::atomic::Ordering::SeqCst);
+        self.drop_active_stream().await;
+        self.wait_for_connection_attempts(baseline + 1).await;
+    }
+
+    /// Waits until `connection_count` reaches `n`. Panics after 10 s.
+    pub async fn wait_for_connection_attempts(&self, n: usize) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while self
+            .connection_count
+            .load(std::sync::atomic::Ordering::SeqCst)
+            < n
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no connection attempt number {n} within 10 s"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
     }
 
     pub fn shutdown(mut self) {
@@ -682,5 +734,44 @@ impl MockAcpAgent {
                 },
                 agent_client_protocol::on_receive_request!(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection::{TlsFiles, connect_channel};
+
+    #[tokio::test]
+    async fn test_refused_attempts_are_counted_and_get_no_stream() {
+        let server_name = "control-plane.darkfactory.local";
+        let pki = TestPki::generate(server_name).expect("pki");
+        let server =
+            MockControlPlane::start(&pki.server_cert_pem, &pki.server_key_pem, &pki.ca_cert_pem)
+                .await
+                .expect("server start");
+        let dir = tempfile::tempdir().expect("tempdir");
+        pki.write_client_tls_dir(dir.path()).expect("write certs");
+        let tls = TlsFiles::load_from_dir(dir.path()).expect("load certs");
+        let mut client = connect_channel(&format!("https://{}", server.addr), server_name, &tls)
+            .await
+            .expect("connect");
+
+        server.refuse_streams();
+        let (_tx, rx) = mpsc::channel::<AgentMessage>(1);
+        let refused = client.connect(ReceiverStream::new(rx)).await;
+        assert_eq!(
+            refused.expect_err("refused").code(),
+            tonic::Code::Unavailable
+        );
+        server.wait_for_connection_attempts(1).await;
+
+        server.accept_streams();
+        let (_tx2, rx2) = mpsc::channel::<AgentMessage>(1);
+        client
+            .connect(ReceiverStream::new(rx2))
+            .await
+            .expect("accepted after accept_streams");
+        server.wait_for_connection_attempts(2).await;
     }
 }

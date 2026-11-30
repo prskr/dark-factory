@@ -13,7 +13,7 @@ Known shortcomings that were deferred on purpose. Each entry says what is wrong,
 - Origin of TD-43: code review of `iter1-control-plane-web` (`df-web`, 2026-10-22). The `TD-n (ID)` headings give the IDs used in that review.
 - Origin of TD-44: code review of `ui-redesign` (`df-web`, 2026-10-22). The `TD-n (ID)` headings give the IDs used in that review.
 - Origin of TD-46 to TD-47: code review of `ui-polish` (`df-web`, `df-agent-channel`, 2026-10-23). The `TD-n (ID)` headings give the IDs used in that review.
-- Origin of TD-49 to TD-50: code review of `iter1-egress-gateway` (`df-gateway`, 2026-10-23). The `TD-n (ID)` headings give the IDs used in that review.
+- Origin of TD-49: code review of `iter1-egress-gateway` (`df-gateway`, 2026-10-23). The `TD-n (ID)` headings give the IDs used in that review.
 - Origin of TD-51: first cluster run of `iter1-egress-gateway` (2026-10-24).
 - Origin of TD-52: code review of `agent-session-logging` (`factory-agent`, `dark-factory`, `df-k8s`, 2026-10-24). The `TD-n (ID)` headings give the IDs used in that review.
 - Origin of TD-55: code review of `otel-metrics-and-tracing` (`factory-agent`, 2026-10-24). The `TD-n (ID)` headings give the IDs used in that review.
@@ -51,7 +51,6 @@ Entries tracked in a GitHub issue or an OpenSpec change link it in the Issue col
 | TD-1 | medium | `factory-agent` git | One fixed 5 min timeout for every git command, including clone ([#122]) |
 | TD-3 | low    | `factory-agent` workspace | Diverged workspace: every turn sends a rejected push and a PushReport ([#122]) |
 | TD-4 | low    | `factory-agent` outbox | Failed `run.json` save in `acknowledge` leaves segment accounting inconsistent ([#122]) |
-| TD-5 | low    | `factory-agent` tests | Shutdown-while-disconnected test relies on a 100 ms sleep |
 | TD-6 | low    | `factory-agent` connection | Timed-out tool calls are still re-sent after a reconnect ([#122]) |
 | TD-7 | low    | `factory-agent` tests | Several behaviors have no test |
 | TD-8 | medium | `df-agent-channel` scheduler | Timeout and Gone handling await provider teardown inline in the scheduler loop ([#121]) |
@@ -71,7 +70,6 @@ Entries tracked in a GitHub issue or an OpenSpec change link it in the Issue col
 | TD-46 | low   | `df-web` statuses | Task statuses enumerated in parallel and compared as strings |
 | TD-47 | low   | `df-web` components | Message box and composer "+" use one-off class strings |
 | TD-49 | low   | `df-gateway` reasons | Flow reasons and rule scopes are scattered string literals |
-| TD-50 | low   | `df-gateway` tests | Proxy shutdown tests wait on the origin without a timeout |
 | TD-51 | low   | `df-gateway` resolver | IP family preference is fixed to IPv4 first |
 | TD-55 | low   | `factory-agent` timings | `RuntimeTiming` measurement boilerplate repeated per operation |
 | TD-61 | low   | `df-gateway` buffers | `FlowLog` and `Merged` repeat the cutoff, prune and unexpired steps and the max-age clamp |
@@ -98,7 +96,6 @@ Entries tracked in a GitHub issue or an OpenSpec change link it in the Issue col
 | TD-98 | low   | `df-web` egress rules | Truncated long hosts have no tooltip |
 | TD-99 | low   | `deploy/helm` values | Chart default values reference the test project image |
 | TD-100 | low   | `docs/publish.sh`, `gh-pages` | Old doc versions are never pruned |
-| TD-101 | low   | `df-db`, `df-agent-channel` tests | Lock-wait polling loop copied across tests; one copy counts server-wide |
 | TD-106 | low   | `plugins/forgejo`, `plugins/github` | Webhook parsing helpers are copied between the forge plugins |
 | TD-107 | low   | `df-db` webhooks | `complete_on_merge_tx` does task-lifecycle work outside `tasks.rs` |
 | TD-112 | low   | `plugins/forgejo` webhooks | `review` and `closed` repeat the pull request event parsing |
@@ -152,14 +149,6 @@ Tracked in [#122].
 `acknowledge` removes acked segments from `closed_segments` / `active_segment` before `save_run_state()?`. If the save fails, the segment files stay on disk but are no longer tracked, and `total_bytes` is not reduced. After a restart, `open` rescans the directory and the problem goes away.
 
 **Fix:** Collect the segments to delete without changing the in-memory lists, save, then delete the files and update the lists.
-
-### TD-5 (R66). Shutdown-while-disconnected test relies on a 100 ms sleep
-
-`crates/factory-agent/src/tests/connection.rs` (`test_final_report_is_delivered_after_shutdown_while_disconnected`)
-
-The test sleeps 100 ms so that the manager notices the dropped stream. If the manager is still in the active session at that point, it takes the other shutdown path and the test fails. AGENTS.md: avoid timing-based tests.
-
-**Fix:** Wait on a condition instead, for example an observable "disconnected" state on the handle, or the mock control plane seeing the stream close.
 
 ### TD-6 (R67). Timed-out tool calls are still re-sent after a reconnect
 
@@ -339,16 +328,6 @@ Both use hand-written class strings instead of a documented component; `docs/des
 **Matters when:** a reason is added or renamed; the proto comment, the README table and the UI filters drift without a compile error.
 
 **Fix:** One `FlowReason` enum (reason string, verdict, status) in `df-gateway` and a `Scope` enum in `df-db`.
-
-### TD-50 (S27). Proxy shutdown tests wait on the origin without a timeout
-
-`crates/df-gateway/src/proxy/tests.rs` (`listener.accept()` and the request-head read loop in `stopping_the_proxy_cuts_off_a_streaming_response_and_records_why`; the `accept` calls near lines 646 and 692)
-
-The client-side reads are bounded by 5 s, the origin-side waits are not.
-
-**Matters when:** the proxy stops forwarding after a regression; the tests hang instead of failing.
-
-**Fix:** Wrap each origin-side wait in `tokio::time::timeout(Duration::from_secs(5), …)` like the client reads.
 
 ### TD-51. IP family preference is fixed to IPv4 first
 
@@ -638,18 +617,6 @@ Every release adds a directory of about 5 MB to `gh-pages` and keeps it forever.
 **Matters when:** `gh-pages` approaches the GitHub Pages size limit (1 GB) or clones of the branch get slow.
 
 **Fix:** a `publish.sh prune <keep>` mode that removes old release directories, drops them from `versions.json` and squashes the branch history; decide which versions the docs keep supporting first.
-
-Origin of TD-101: code review of `forge-activity-transcript` (`df-db`, `df-agent-channel`, 2026-11-04). The `TD-n (ID)` heading gives the ID used in that review.
-
-### TD-101 (S17). Lock-wait polling loop copied across tests
-
-`crates/df-db/src/{git_pushes,transcript,tasks,runs}/tests.rs`, `crates/df-agent-channel/src/session/tests.rs`, `crates/df-web/src/task_pages/tests/reset_workspace.rs`
-
-Lock-order tests wait until a backend waits for a lock by polling `pg_stat_activity`, each with its own copy of the query. The copy in `crates/df-db/src/runs/tests.rs` (`message_queued_while_the_run_ends_is_not_stranded`) does not filter on `datname = current_database()`: `migrated_pool` databases share one server, so a lock wait in another test's database can end the loop early and the test can pass without exercising the lock order.
-
-**Matters when:** more lock-order tests are added, or the `runs` test passes on a broken lock order.
-
-**Fix:** one helper in `df-test-postgres` (for example `wait_until_a_backend_waits_for_a_lock(&pool)`) that filters on the current database; replace every copy.
 
 ### TD-106 (S2). Webhook parsing helpers are copied between the forge plugins
 

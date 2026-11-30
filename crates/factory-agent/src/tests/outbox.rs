@@ -139,7 +139,7 @@ async fn test_outbox_ack_trimming_deletes_segments() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_outbox_bounded_backpressure() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let runtime_dir = temp_dir.path().join("runtime");
@@ -206,8 +206,12 @@ async fn test_outbox_bounded_backpressure() {
         .await
     });
 
-    // Give it a moment to block
+    // On the paused clock the sleep returns once every task is blocked: the append waits for space.
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(
+        !append_handle.is_finished(),
+        "append must wait for space until the ack"
+    );
 
     // Acknowledge msg 1 and 2 to free space
     {
@@ -389,7 +393,7 @@ async fn test_oversized_message_does_not_block_empty_outbox() {
     assert_eq!(seq, 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_append_or_stop_appends_when_stopped_while_full() {
     use crate::outbox::Outbox;
 

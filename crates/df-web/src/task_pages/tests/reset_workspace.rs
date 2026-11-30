@@ -1,7 +1,5 @@
 //! Resetting the workspace of a task (`iter2-task-volume-lifecycle`, design D2).
 
-use std::time::Duration;
-
 use axum::http::StatusCode;
 use df_core::TaskVolumeSpec;
 use df_core::testing::SandboxCall;
@@ -28,27 +26,6 @@ async fn reset_audits(app: &TestApp) -> i64 {
         "SELECT count(*) FROM audit_log WHERE action = 'task.reset_workspace'",
     )
     .await
-}
-
-/// Returns once a session of this test's database waits for a row lock.
-async fn wait_for_a_lock_wait(app: &TestApp) {
-    let wait = async {
-        loop {
-            let waiting = count(
-                app,
-                "SELECT count(*) FROM pg_stat_activity
-                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
-            )
-            .await;
-            if waiting > 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), wait)
-        .await
-        .expect("no session waited for the task's row lock");
 }
 
 /// The status entry of the details list.
@@ -124,7 +101,7 @@ async fn resetting_a_task_deleted_meanwhile_is_not_found() {
     let (response, ()) = tokio::join!(
         app.post("/tasks/DF-1/reset-workspace", "", &cookie),
         async {
-            wait_for_a_lock_wait(&app).await;
+            df_test_postgres::wait_for_lock_wait(&app.pool).await;
             delete.commit().await.unwrap();
         }
     );
