@@ -61,7 +61,7 @@ The slice deliberately exercises the riskiest parts early: the agent protocol, t
 - **Fake ACP agent** for tests: a scripted agent built on the `agent-client-protocol` crate that emits predictable updates, tool calls and commits, so end-to-end tests run without Claude and without consuming the subscription.
 
 ## 4. Out of scope (later iterations)
-- CEO chat per (persona, project), task dependencies (`depends_on`), project context document (rejected on 2026-11-26, #146; project skills instead) → iteration 3 (see [`roadmap.md`](roadmap.md)).
+- CEO chat per (persona, project), task dependencies (`depends_on`), project context document (rejected on 2026-11-26, #146; project skills instead) → iteration 3 (see the former `roadmap.md`, now the Kaneo backlog).
 - Webhooks and event routing (ADR-0015).
 - Delegation and the task tree (ADR-0034), multiple personas working together, routines, typed approval requests and `AwaitingInput` (ADR-0038; iteration 1 has plain-text questions at the end of a turn only).
 - Full-harness mode and the inference gateway.
@@ -102,7 +102,7 @@ Deviations from the original plan, approved on 2026-10-16 (details in `contract/
 - Image volumes on the cluster's Kubernetes version with Talos' containerd **and** Kata.
 - cert-manager csi-driver volumes inside Kata sandboxes.
 - agent-sandbox `Sandbox` pod template passes through image volumes, CSI volumes, PVCs and runtime class as needed.
-- Claude ACP adapter: headless use with `CLAUDE_CODE_OAUTH_TOKEN`, `session/load` support, and whether it reports token usage (fallback: Claude Code's session JSONL). Also: whether it works with `ANTHROPIC_BASE_URL` pointing at a pass-through proxy and a placeholder value in `CLAUDE_CODE_OAUTH_TOKEN`, the proxy swapping the bearer token (`claude setup-token` yields a long-lived static bearer, not a refresh token). This is the prerequisite for moving the subscription token into the gateway ([`roadmap.md`](roadmap.md), iteration 3).
+- Claude ACP adapter: headless use with `CLAUDE_CODE_OAUTH_TOKEN`, `session/load` support, and whether it reports token usage (fallback: Claude Code's session JSONL). Also: whether it works with `ANTHROPIC_BASE_URL` pointing at a pass-through proxy and a placeholder value in `CLAUDE_CODE_OAUTH_TOKEN`, the proxy swapping the bearer token (`claude setup-token` yields a long-lived static bearer, not a refresh token). This is the prerequisite for moving the subscription token into the gateway (the former `roadmap.md`, now the Kaneo backlog, iteration 3).
 - Forgejo's draft/WIP PR mechanism via API.
 - Bazel: crates with C/asm build scripts in the cross build (prefer the `ring` crypto provider for rustls over `aws-lc-rs`), `sqlx` offline mode, `migrations/` and `rust-embed` assets as compile data, protoc for tonic/prost.
 - Wasmtime release providing WASI 0.2.12 (the contracts pin it; Wasmtime 46 ships it).
@@ -112,7 +112,7 @@ Deviations from the original plan, approved on 2026-10-16 (details in `contract/
 ## 8. Interview record (2026-10-16)
 | # | Question | Answer |
 |---|---|---|
-| 1 | End-to-end scenario | As in §2. Typical later workflow: CEO chat per project creating dependent tasks (`depends_on`) in iteration 3 (see [`roadmap.md`](roadmap.md)). Draft PR opened automatically, agent only rephrases/comments. |
+| 1 | End-to-end scenario | As in §2. Typical later workflow: CEO chat per project creating dependent tasks (`depends_on`) in iteration 3 (see the former `roadmap.md`, now the Kaneo backlog). Draft PR opened automatically, agent only rephrases/comments. |
 | 2 | WASI plugins in iteration 1 | Yes — minimal plugin world to prove the plugin system. |
 | 3 | Human auth in iteration 1 | OIDC from day one, Keycloak. |
 | 4 | Harness delivery | Baked into the project image; adapter path configurable. |

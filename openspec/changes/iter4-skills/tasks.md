@@ -44,7 +44,7 @@
 - [ ] 7.3 Write failing tests first for "Assign a skill to a project" (project settings "Skills" tab, tab in the URL like the other tabs). Implement. Verify: `cargo nextest run -p df-web project_settings`.
 - [ ] 7.4 Seed one instance skill in the demo data and the e2e seed, and add an e2e test (skill `e2e`): create a skill in the UI, assign it to a persona, run a task with the fake ACP agent, and check that the `skills.delivered` notice in the transcript lists it next to `dark-factory-basics`. Verify: `just e2e-local`.
 
-## 8. Docs and roadmap
+## 8. Docs
 
 - [ ] 8.1 Write the how-to `docs/content/using/skills.md` (create a skill, assign it to a persona or project, what a run gets, built-in skills, versions, the lookup order on a clash with a repository skill per harness, the clash warning and how to resolve it by renaming, the runtime-owned read-only skill directory, limits). Add the rollback step of design "Migration Plan" to `docs/content/operations/upgrades.md`. Update `docs/content/using/setup.md` (persona "Skills" field, project "Skills" tab), `docs/content/using/opencode.md` (skill directory), `docs/content/architecture/agent-runs.md` (skill delivery step), `docs/content/security/sandbox.md` (trusted factory skills, untrusted repository skills), and the notices `skills.delivered`, `skills.repository_skill_shadowed`, `skills.unsupported` in `crates/factory-agent/docs/configuration.md`. Verify: `just docs-build`.
-- [ ] 8.2 Mark §1 of `product/agent-playbook.md` as the source of `dark-factory-basics` (edit both together), and update the F13 line of `product/iterations/roadmap.md` to reference the archived change. Verify: the diff is reviewed, and `openspec validate iter4-skills --strict` passes.
+- [ ] 8.2 Mark §1 of `product/agent-playbook.md` as the source of `dark-factory-basics` (edit both together). Verify: the diff is reviewed, and `openspec validate iter4-skills --strict` passes.

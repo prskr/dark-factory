@@ -20,7 +20,7 @@ The typical workflow is an ongoing chat with the CEO persona per project, in whi
   Rejected 2026-11-26 (#146, change `iter3-project-context` not built):
   - There is no project context document, no `project-context` approval type and no `project:context:write` permission.
   - Chats get planning knowledge from project skills (change `iter4-skills`): skills assigned to the project are delivered to every run of the project, chats included. Skills load on demand, not always into the prompt. A harness without a skill directory gets only the built-in skills (`iter4-skills` D9). Later, agent memory (change `iter6-agent-memory`, ADR-0040) adds facts learned in earlier runs.
-  - The prompt-injection reasoning of the 2026-11-03 amendment still applies, now to skills: instructions that reach every run are a persistent prompt-injection channel. Humans write skills. Agents change skills only through the instance-management permissions of ADR-0011 (deny, requires approval, allow; roadmap iteration 4, "Full permission model (ADR-0011)").
+  - The prompt-injection reasoning of the 2026-11-03 amendment still applies, now to skills: instructions that reach every run are a persistent prompt-injection channel. Humans write skills. Agents change skills only through the instance-management permissions of ADR-0011 (deny, requires approval, allow; backlog DF-29, "Full permission model").
   - Implementation conventions still belong in the repository's `AGENTS.md`.
 
 ## Consequences

@@ -6,7 +6,7 @@ Status: **pre-MVP**. Core crates exist (control plane, agent runtime, gateway, F
 
 ## What it does
 
-You give Dark Factory a project (a Git repository, an issue tracker and a sandbox image). You then create tasks and assign them to agents. Agents work on them in isolated sandboxes and open draft pull requests in your forge. Features marked *planned* are designed but not built yet (see the [roadmap](product/iterations/roadmap.md)).
+You give Dark Factory a project (a Git repository, an issue tracker and a sandbox image). You then create tasks and assign them to agents. Agents work on them in isolated sandboxes and open draft pull requests in your forge. Features marked *planned* are designed but not built yet.
 
 - **Tasks and chats**: create tasks and follow them with a live transcript and follow-up messages. *Planned*: a "CEO" chat per agent and project, and subtasks with dependencies (an implementation task, then a review task that wakes when the first one ends).
 - **Sandboxed runs**: every run gets its own Kubernetes pod. A Rust runtime inside runs Claude Code (or another [ACP](https://agentclientprotocol.com/) harness) and connects back to the control plane over gRPC with mTLS.
@@ -31,7 +31,7 @@ Not goals: reproducing code review in the UI, multi-tenancy, other container pla
 
 Dark Factory runs untrusted agent code, so security is a design focus, not an add-on. The agent, the repository contents and everything the harness sends are treated as untrusted input.
 
-The controls below are the design targets. Sandbox isolation, network policies, gateway allowlists and approvals are planned or still being built (see the [roadmap](product/iterations/roadmap.md)) and are not yet fully enforced.
+The controls below are the design targets. Sandbox isolation, network policies, gateway allowlists and approvals are planned or still being built and are not yet fully enforced.
 
 - **Isolation**: each run is to get its own sandbox (a plain pod, Kata Containers where available). Workspaces are managed inside the sandbox and are not copied back by the control plane. Git is the only durable state for code.
 - **Network**: sandboxes get generated network policies. Outbound traffic goes through the gateway proxy, which allows only listed hosts and keeps a live egress log.
@@ -68,7 +68,6 @@ Read [`docs/development.md`](docs/development.md) for the local setup (Rust tool
 | Path | Content |
 |---|---|
 | [`product/context.md`](product/context.md) | Vision, requirements, decision index |
-| [`product/iterations/roadmap.md`](product/iterations/roadmap.md) | Planned iterations and backlog |
 | [`product/agent-playbook.md`](product/agent-playbook.md) | How agents are expected to work |
 | [`design/tech-stack.md`](design/tech-stack.md) | The tech stack in one place |
 | [`docs/adr/`](docs/adr/README.md) | Architecture Decision Records |

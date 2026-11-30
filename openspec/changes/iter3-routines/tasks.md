@@ -85,4 +85,4 @@ Container-backed tests (`df_test_postgres`) need a container socket; see `AGENTS
 
 ## Workflow follow-up
 
-- Archive the change after review; then update `product/iterations/iteration-3.md` if the scope changed during implementation.
+- Archive the change after review.

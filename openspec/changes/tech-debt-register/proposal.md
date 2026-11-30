@@ -55,7 +55,7 @@ None.
 - `lefthook.yml` (pre-commit `tech-debt-check`), `.github/workflows/ci.yaml` ("Repository checks").
 - `docs/links_test.sh`: the "not published" check names `tech-debt` instead of `tech_debt`.
 - Rules for agents: `openspec/config.yaml` (`context`), `.claude/skills/implement-change/SKILL.md` (preflight gate, step 7.4), `.claude/skills/code-review/SKILL.md` (steps 3 and 4), `.claude/agents/standards-reviewer.md` (input and rules).
-- Links to the old file: `docs/remote-execution.md` (TD-27), `product/iterations/roadmap.md` (iteration 1.1 row and the "Remaining low-severity tech debt" row), `product/iterations/iteration-3.md` (TD-91, TD-28, TD-31, TD-32). The historical `review_findings.md` and the archived changes stay as they are.
+- Links to the old file: `docs/remote-execution.md` (TD-27). The historical `review_findings.md`, `product/archive/` and the archived changes stay as they are.
 - No production code, no published docs page (the register is contributor documentation and stays unpublished).
 - Domain model unchanged: "tech debt entry" is a contributor term, not a product term. No ADR: the format is easy to change again, and `docs/tech-debt/README.md` records it.
 

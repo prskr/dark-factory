@@ -22,10 +22,10 @@ See proposal.md (Why) and ADR-0064 (draft in this change). Relevant current stat
 
 **Non-Goals:**
 - The continuation strategy that uses the summary job, and the previous summary as further job input: change `better-continuation-summary` (DF-11).
-- The PR summary for a task marked done by a human: roadmap backlog (minion row). See proposal for the reason.
-- A minion model per project: roadmap backlog (minion row), see Decisions 1.
+- The PR summary for a task marked done by a human: backlog (proposed at archive). See proposal for the reason.
+- A minion model per project: backlog (proposed at archive), see Decisions 1.
 - Streaming, tool use, multi-turn calls: rejected.
-- Budgets for minion usage: roadmap backlog "Token and cost budgets".
+- Budgets for minion usage: backlog DF-119, "Token and cost budgets".
 
 ## Decisions
 
@@ -273,7 +273,7 @@ Rollback: restore the database backup from before `migrate`.
 
 All decided by Peter Kurfer on 2026-11-23.
 
-1. **Model scope:** one instance setting, provider and model, off by default (D11). A project override stays in the roadmap backlog (minion row).
+1. **Model scope:** one instance setting, provider and model, off by default (D11). A project override stays in the backlog (proposed at archive).
 2. **Empty persona descriptions:** the outbox job fills descriptions that are still empty, next to the 🪄 button (D8, D10).
 3. **Generated title over an agent title:** kept. With the minion on, the minion makes the title, not the agent (D14).
 4. **Title request to the agent:** left out while the minion is on. A 🪄 button in the rename field generates a title on demand (D14).

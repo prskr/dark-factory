@@ -35,7 +35,7 @@ The `SecretStore` seam (`crates/df-core/src/seams.rs`) is shaped like Kubernetes
 - Secret stores as WASM plugins and routing by scheme: change 2 of the secret storage plan (in progress).
 - A static per-store check of a reference, so the form can reject `k8s://Claude/token`: change 2 of the secret storage plan. See design D7.
 - Kubernetes `delete` permission and the first `delete` caller: change 3 of the secret storage plan (in progress).
-- A configurable store for secrets Dark Factory generates without an operator-given reference (persona signing keys): backlog, "Configurable secret store for secrets Dark Factory generates".
+- A configurable store for secrets Dark Factory generates without an operator-given reference (persona signing keys): backlog DF-170.
 - New chart values that take a secret reference directly (for example `webhookSecret.ref`): rejected for now; the chart deploys on Kubernetes, and a hand-written instance config can already set any reference.
 
 ## Impact

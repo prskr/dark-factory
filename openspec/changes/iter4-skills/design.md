@@ -19,10 +19,10 @@
 - Skill text written by humans is trusted; the repository cannot replace it.
 
 **Non-Goals:**
-- Agent instance operations on skills → roadmap iteration 4, "Full permission model (ADR-0011)".
-- Memory instructions → roadmap iteration 6, agent memory (ADR-0040).
-- Per-persona tool permissions → roadmap iteration 4, "Full permission model (ADR-0011)", separate change.
-- Pattern skills from playbook §2 as built-ins, import from Git or archives, version pinning and rollback, project exclusions of persona skills, filtering of non-colliding repository skills → roadmap backlog (rows added at archive).
+- Agent instance operations on skills → backlog DF-29, "Full permission model (ADR-0011)".
+- Memory instructions → `openspec/changes/iter6-agent-memory` (ADR-0040).
+- Per-persona tool permissions → backlog DF-29, "Full permission model (ADR-0011)", separate change.
+- Pattern skills from playbook §2 as built-ins, import from Git or archives, version pinning and rollback, project exclusions of persona skills, filtering of non-colliding repository skills → backlog (proposed at archive).
 - Binary supporting files → rejected.
 - Skill support in full-harness mode (built-in loop): not needed here. Its profile has no `skills_dir`, so it gets the D9 fallback (`dark-factory-basics` in the system prompt, `skills.unsupported` for the rest). Reading a skill directory is up to the `full-harness-mode` change.
 

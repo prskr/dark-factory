@@ -18,7 +18,7 @@ ignore = [
     # `chrono` is unmaintained (no fixed release); not a vulnerability. Our crates use `jiff`; only
     # openidconnect, oauth2, rmcp, schemars and pbjson-types still pull `chrono` in (`bans` below
     # keeps it from coming back as a direct dependency). Drop this entry once those dependencies
-    # move to `jiff` or `time` (backlog row in product/iterations/roadmap.md).
+    # move to `jiff` or `time` (backlog task DF-164).
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained: required by openidconnect, oauth2, rmcp, schemars and pbjson-types" },
 ]
 

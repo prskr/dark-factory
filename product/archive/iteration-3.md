@@ -1,6 +1,6 @@
 # Iteration 3 — Team Workflow
 
-> **Draft (2026-10-23), not agreed yet; all OpenSpec changes proposed as of 2026-11-05 (`iter3-hidden-paths`, `iter3-sandbox-landlock`, `conversation-flow`, `interrupt-turn`, `sandbox-lifecycle-resilience` and `pr-forge-outbox` added that day). Archived: `iter3-inference-gateway` (2026-11-04), `iter3-opencode-harness`, `iter3-review-tools`, `iter3-webhooks` (2026-11-05).** Scope and plan for the third iteration ([`roadmap.md`](roadmap.md)). Architecture and decisions: [`product/context.md`](../context.md); runs and workspaces: [`design/agent-run.md`](../../design/agent-run.md); agent patterns: [`product/agent-playbook.md`](../agent-playbook.md).
+> **Draft (2026-10-23), not agreed yet; all OpenSpec changes proposed as of 2026-11-05 (`iter3-hidden-paths`, `iter3-sandbox-landlock`, `conversation-flow`, `interrupt-turn`, `sandbox-lifecycle-resilience` and `pr-forge-outbox` added that day). Archived: `iter3-inference-gateway` (2026-11-04), `iter3-opencode-harness`, `iter3-review-tools`, `iter3-webhooks` (2026-11-05).** Scope and plan for the third iteration (the former `roadmap.md`, now the Kaneo backlog). Architecture and decisions: [`product/context.md`](../context.md); runs and workspaces: [`design/agent-run.md`](../../design/agent-run.md); agent patterns: [`product/agent-playbook.md`](../agent-playbook.md).
 
 ## 1. Goal
 
@@ -147,7 +147,7 @@ Original order (the first four changes are archived): `iter3-review-tools` first
 - YAML import/export of model providers and personas.
 - GitHub Copilot subscriptions as a model provider (undocumented, partner-only API); GitHub Models works as an ordinary OpenAI Chat provider.
 - Generic ACP and the harness registry (F12, iteration 4).
-- Full-harness mode (`openspec/changes/full-harness-mode`, ADR-0045): not assigned to an iteration ([`roadmap.md`](roadmap.md)); needs re-scoping for model providers, since `HarnessCredentials` was removed.
+- Full-harness mode (`openspec/changes/full-harness-mode`, ADR-0045): not assigned to an iteration (the former `roadmap.md`, now the Kaneo backlog); needs re-scoping for model providers, since `HarnessCredentials` was removed.
 - Suggestions for the "Existing branch" field from the head branches of open PRs (`pull-requests.list-open`, native `<datalist>`); listing all branches would need a `list-branches` capability.
 - Waking a task on CI success or recovery.
 - Hiding content of hidden paths from the repository history (Git proxy refusing blob fetches), seccomp profiles, Landlock network rules (ADR-0054).

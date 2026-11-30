@@ -51,7 +51,7 @@ None.
 
 ## Out of Scope
 
-- **Longer client timeouts in sandboxes** (for example `PIP_DEFAULT_TIMEOUT`), so tools with short timeouts benefit from the hold. Target: backlog in `product/iterations/roadmap.md` ("Sandbox client timeouts that fit the egress hold").
+- **Longer client timeouts in sandboxes** (for example `PIP_DEFAULT_TIMEOUT`), so tools with short timeouts benefit from the hold. Target: backlog DF-60.
 - **Browser push notification when a hold starts.** Target: backlog ("Push notification when the gateway holds a connection"), together with any notification permission flow.
 - **Skipping the `request.decided` message when a held connection went through:** rejected. The message also tells the agent the scope.
 - **A per-project hold duration:** rejected for now. The instance setting with `0` covers turning it off.

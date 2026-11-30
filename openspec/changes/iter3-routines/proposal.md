@@ -36,12 +36,12 @@ Recurring work, such as a nightly dependency check or a CEO sweeping stale Renov
   - glossary term Routine (written).
 
 Out of scope:
-- **Agent tools for routines**: instance-management operations for agents, iteration 6 ("Full permission model", `roadmap.md`).
+- **Agent tools for routines**: instance-management operations for agents, backlog DF-29, "Full permission model (ADR-0011)".
 - **Firing history**: rejected. Tasks created by a routine carry it as creator, and the audit log keeps configuration changes.
 - **Minimum interval, seconds field, interval schedules** ("every 90 minutes"): rejected. The overlap rule prevents pile-ups.
 - **Backfilling several missed firings**: rejected. At most one catch-up firing.
 - **Title templates, `depends_on`, `base_task`, task-scoped egress rules per routine**: rejected until a use case shows up.
-- **Wake-ups on an existing task (monitors, heartbeats)**: backlog (`roadmap.md`, Monitors; ADR-0016).
+- **Wake-ups on an existing task (monitors, heartbeats)**: backlog DF-26 (Monitors; ADR-0016).
 
 ## Capabilities
 

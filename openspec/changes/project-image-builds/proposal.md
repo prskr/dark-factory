@@ -21,13 +21,13 @@ Every project must name a ready-made sandbox image today, built and published ou
 - **E2E:** one fake script stands in for builder and pusher.
 
 Out of scope:
-- **Agents suggesting a Containerfile and pushing it to `.dark-factory/`, and the onboarding guide:** backlog, `protected-path-approval` (`roadmap.md`).
-- **Builds triggered by a push to the base branch:** backlog (`roadmap.md`).
-- **Build log retention:** backlog (`roadmap.md`).
-- **Registry-backed layer cache:** backlog (`roadmap.md`).
-- **BuildKit or Buildah as builder:** backlog (`roadmap.md`).
-- **Image builds through `.dark-factory/config.toml` and the `project-config` approval:** iteration 5 (`roadmap.md`, F11).
-- **Image allowlist (ADR-0039):** iteration 5 (`roadmap.md`, F11). Not needed for builds, whose images live under the operator's registry prefix.
+- **Agents suggesting a Containerfile and pushing it to `.dark-factory/`, and the onboarding guide:** backlog DF-92, `protected-path-approval`.
+- **Builds triggered by a push to the base branch:** backlog DF-93.
+- **Build log retention:** backlog DF-94.
+- **Registry-backed layer cache:** backlog DF-95.
+- **BuildKit or Buildah as builder:** backlog DF-96.
+- **Image builds through `.dark-factory/config.toml` and the `project-config` approval:** backlog DF-32.
+- **Image allowlist (ADR-0039):** backlog DF-32. Not needed for builds, whose images live under the operator's registry prefix.
 - **Pull secrets for built images:** covered by `sandbox-image-pull-secrets` (dependency).
 - **File modes in the build context:** rejected. The forge reads don't expose them; Containerfiles use `COPY --chmod`.
 

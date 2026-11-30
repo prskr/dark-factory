@@ -17,15 +17,15 @@ Agents get their working rules only from the persona's system prompt and the rep
 - **Pointer in the system prompt.** When a run has skills, the system prompt tells the agent to load `dark-factory-basics` before its first action, because harnesses load skills on demand only, and says the skill directory is managed by Dark Factory. A harness without a skill directory gets `dark-factory-basics` in the system prompt instead.
 
 Out of scope:
-- Agents changing skills or assignments as an instance operation (`instance-operation` approval): roadmap iteration 4, "Full permission model (ADR-0011)". It needs the permission modes first.
-- What agents put into memory and how: roadmap iteration 6, agent memory (ADR-0040). That change adds to `dark-factory-basics` or adds a dedicated skill.
-- Per-persona tool permissions (allowed, ask, denied): roadmap iteration 4, "Full permission model (ADR-0011)", separate change.
-- The `admin` role for skill management: roadmap iteration 4, "Full permission model (ADR-0011)". Until then board members manage skills, like personas.
-- Pattern skills from playbook §2 (for example `dependency-updates`) as built-ins: roadmap backlog (row added at archive). This change provides the mechanism and `dark-factory-basics` only.
-- Import of skills from a Git repository, an archive upload or a marketplace: roadmap backlog (row added at archive).
-- Pinning a persona or project to an old skill version, and rollback from the UI: roadmap backlog (row added at archive).
-- A project removing a persona's skill (assignment exclusions): roadmap backlog (row added at archive).
-- Hiding or filtering repository skills that do not collide with a factory skill: roadmap backlog (row added at archive).
+- Agents changing skills or assignments as an instance operation (`instance-operation` approval): backlog DF-29, "Full permission model (ADR-0011)". It needs the permission modes first.
+- What agents put into memory and how: `openspec/changes/iter6-agent-memory` (ADR-0040). That change adds to `dark-factory-basics` or adds a dedicated skill.
+- Per-persona tool permissions (allowed, ask, denied): backlog DF-29, "Full permission model (ADR-0011)", separate change.
+- The `admin` role for skill management: backlog DF-29, "Full permission model (ADR-0011)". Until then board members manage skills, like personas.
+- Pattern skills from playbook §2 (for example `dependency-updates`) as built-ins: backlog (proposed at archive). This change provides the mechanism and `dark-factory-basics` only.
+- Import of skills from a Git repository, an archive upload or a marketplace: backlog (proposed at archive).
+- Pinning a persona or project to an old skill version, and rollback from the UI: backlog (proposed at archive).
+- A project removing a persona's skill (assignment exclusions): backlog (proposed at archive).
+- Hiding or filtering repository skills that do not collide with a factory skill: backlog (proposed at archive).
 - Binary supporting files (images, archives): rejected. Skills are text that reaches the model's context.
 
 ## Capabilities
@@ -48,5 +48,5 @@ Out of scope:
 - **factory-agent**: checks `HOME` and the skill paths, empties the skill directories and writes the skills with descriptor-relative no-follow operations (`rustix`), shadow check against the workspace, notices `skills.delivered` and `skills.repository_skill_shadowed`.
 - **Web** (`df-web`): skills page (list, form modal, read-only built-ins, version list), skill selection on the persona form and on the project settings page.
 - **Seeds / e2e** (`df-e2e`, demo data): a seeded instance skill; an e2e test for delivery.
-- **Docs**: new how-to `docs/content/using/skills.md`, `docs/content/using/setup.md`, `docs/content/using/opencode.md`, `crates/factory-agent/docs/` (notices), `product/agent-playbook.md` (§1 is now the source of `dark-factory-basics`), roadmap F13 line.
+- **Docs**: new how-to `docs/content/using/skills.md`, `docs/content/using/setup.md`, `docs/content/using/opencode.md`, `crates/factory-agent/docs/` (notices), `product/agent-playbook.md` (§1 is now the source of `dark-factory-basics`).
 - **Depends on** the change `markdown-editor` for the UI only: the skill form reuses its rich Markdown editor component for the body. Storage, `Assign` and runtime delivery do not depend on it. F12 (`iter4-harness-registry`) moves the two profile fields into the registry; `iter4-permissions` later maps skill management to `admin`.

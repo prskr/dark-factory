@@ -48,7 +48,7 @@ Write each test first and watch it fail (TDD). Run the xtask tests with `cargo t
 
   Every `### TD-<n>` heading becomes an entry, also the ones below `## Accepted decisions`. `docs/tech-debt/accepted.md` gets only the section's intro and its `- **…**` bullets. Write `NEXT_ID` from the "next free ID" line of the old file (TD-134 on `main` today). Recount first: entries are added and deleted while this change waits. Verify: `cargo xtask tech-debt check` passes, the number of entry files equals `grep -c '^### TD-' docs/tech_debt.md`, and `accepted.md` has as many bullets as the old section and no `### TD-` heading.
 - [ ] 3.2 Compare old and new. Every old section's prose appears in its new body (a test or a script that diffs them, normalizing only the removed heading and files lines and the approved `**Fix:**` markers of task 3.1). `cargo xtask tech-debt list` has the same IDs, severities and areas as the old summary table. If the table and the headings disagree (an entry without a row, or a row without an entry), list the differences for the user. Fix by hand any path that `check` rejects: a path that no longer exists means the entry is stale, so ask the user whether to delete it or update it. Verify: the comparison passes, and the user has decided each stale entry.
-- [ ] 3.3 Delete `docs/tech_debt.md` and the converter. Verify: `grep -rn "tech_debt.md" --include=*.md --include=*.yaml --include=*.rs . | grep -v -E "openspec/changes/archive|openspec/changes/tech-debt-register/|review_findings.md"` shows only the places that group 4 changes. This change's own artifacts name the old file on purpose and are excluded.
+- [ ] 3.3 Delete `docs/tech_debt.md` and the converter. Verify: `grep -rn "tech_debt.md" --include=*.md --include=*.yaml --include=*.rs . | grep -v -E "openspec/changes/archive|openspec/changes/tech-debt-register/|review_findings.md|product/archive/"` shows only the places that group 4 changes. This change's own artifacts name the old file on purpose and are excluded; archived iteration files keep their historical references.
 
 ## 4. Checks in hooks and CI, rules, links
 
@@ -61,10 +61,7 @@ Write each test first and watch it fail (TDD). Run the xtask tests with `cargo t
   - `.claude/agents/standards-reviewer.md`: the input, and the three report rules of Decision 4.
 
   Do not edit the generated OpenSpec skills (`.agents/skills/openspec-*`). Verify by reading each against design, Decision 4 (skill `writing-for-agents`). Run `cargo xtask tech-debt for --change` on every open change in `openspec/changes/`, and list the changes that fail in the PR description, so that their owners know before the gate stops them.
-- [ ] 4.3 Update the links to the old file:
-  - `docs/remote-execution.md` (TD-27 links `tech-debt/TD-27.md`);
-  - `product/iterations/roadmap.md` (two rows link `docs/tech-debt/`);
-  - `product/iterations/iteration-3.md` (TD-91, TD-28, TD-31, TD-32 as `docs/tech-debt/TD-<n>.md`, or "fixed" if the entry is gone).
+- [ ] 4.3 Update the link to the old file in `docs/remote-execution.md` (TD-27 links `tech-debt/TD-27.md`).
 
   If `test-waits-on-conditions` is not merged yet, change its "delete TD-n from `docs/tech_debt.md`" steps (tasks 1.3, 4.1, 4.2) to "delete `docs/tech-debt/TD-<n>.md`". Verify: `just docs-build` passes, and the grep of task 3.3 is empty.
 

@@ -17,11 +17,11 @@ The control plane can't read files of a project's repository without a clone, an
 - **Test probe plugin and fake forge client:** `contents` for tests.
 
 Out of scope:
-- **Image builder:** backlog (`roadmap.md`, decided).
-- **Reading `.dark-factory/config.toml` (F11):** iteration 5 (`roadmap.md`).
-- **Composer path completion:** backlog (`roadmap.md`, decided).
-- **Recursive listing or fuzzy path search:** backlog (`roadmap.md`).
-- **Agent tools and reads of other repositories:** backlog (`roadmap.md`).
+- **Image builder:** the active change `openspec/changes/project-image-builds`.
+- **Reading `.dark-factory/config.toml` (F11):** backlog DF-32.
+- **Composer path completion:** backlog DF-167.
+- **Recursive listing or fuzzy path search:** backlog DF-91.
+- **Agent tools and reads of other repositories:** backlog DF-97.
 - **Hidden-path filtering in the plugin or host:** rejected. Callers that show content to agents filter it themselves; humans see everything.
 - **A `default-branch` revision:** rejected. The control plane always knows the project's base branch.
 - **Paging through directories above 1,000 entries:** rejected. No consumer gets near it.
