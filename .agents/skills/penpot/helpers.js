@@ -100,12 +100,22 @@ const holdsAccent = (shape) =>
     shape,
   ).length > 0;
 
-const hasAncestor = (shape, pattern) => {
+const someAncestor = (shape, pred) => {
   for (let p = shape.parent; p && p.parent; p = p.parent) {
-    if (pattern.test(p.name) || pattern.test(p.tokens?.fill || "")) return true;
+    if (pred(p)) return true;
   }
   return false;
 };
+
+const hasAncestor = (shape, pattern) => someAncestor(shape, (p) => pattern.test(p.name) || pattern.test(p.tokens?.fill || ""));
+
+// The agent bubble: named or bound "agent", or a "bubble" filled with the dark agent colour.
+// User bubbles are also named "bubble" but filled `color.me-bg`.
+const isAgentBox = (s) =>
+  /agent/i.test(s.name) || /agent/.test(s.tokens?.fill || "") || (/bubble/i.test(s.name) && s.fills?.[0]?.fillColor?.toUpperCase() === "#1C1917");
+
+// The dark agent bubble itself: bound to `color.agent-bg`, or an agent box filled with its value.
+const isAgentBubble = (s) => s.tokens?.fill === "color.agent-bg" || (isAgentBox(s) && s.fills?.[0]?.fillColor?.toUpperCase() === "#1C1917");
 
 // The token for a raw colour, decided by value and role. Returns null for colours that stay raw
 // (translucent: scrims, like the web UI's fixed `bg-black/40`) and undefined for a colour without
@@ -116,14 +126,15 @@ storage.colourToken = (shape, hex, prop, opacity) => {
   if (RAW.has(hex)) return null;
   if (/host icon/i.test(shape.name) || hasAncestor(shape, /host icon/i)) return hostTileToken(shape, shape.type === "text" || prop === "strokeColor");
   const fg = shape.type === "text" || prop === "strokeColor";
-  const inAgent = /agent|bubble/i.test(shape.name) || hasAncestor(shape, /agent|bubble/i);
+  const inAgent = isAgentBox(shape) || someAncestor(shape, isAgentBox);
   // Persona avatars use the palette `color.avatar.N`; the user's own avatar (account, profile menu)
   // is `color.accent-soft` like the web UI's `avatar()`.
   const inAvatar = !hasAncestor(shape, /^(account|profile)/i) && (/avatar/i.test(shape.name) || hasAncestor(shape, /^avatar/i));
   const inStatus = /status|badge/i.test(shape.name) || hasAncestor(shape, /status|badge/i);
   // Values that several tokens share, or that mean another role on text.
   if (hex === "#1C1917") return fg ? "color.text" : /rail/i.test(shape.name) || holdsAccent(shape) ? "color.rail" : inAgent ? "color.agent-bg" : "color.ink";
-  if (hex === "#FAFAF9") return fg ? (inAgent ? "color.agent-fg" : "color.on-ink") : "color.app";
+  // Inside the dark bubble a light fill is content (rule lines, glyphs): `agent-fg`, not the app background.
+  if (hex === "#FAFAF9") return fg ? (inAgent ? "color.agent-fg" : "color.on-ink") : someAncestor(shape, isAgentBubble) ? "color.agent-fg" : "color.app";
   if (hex === "#F5F5F4") return "color.sunk";
   if (hex === "#E7E5E4") return inAvatar ? "color.avatar-me" : "color.border";
   if (shape.type === "text" && hex === "#292524") return "color.text"; // prose, not the rail
@@ -310,7 +321,8 @@ storage.centreLabel = async (shape) => {
 
 // A new text with font, weight and size set on the whole range: setting them on the shape alone
 // renders the default family and weight. `weight` picks the font variant (400 is "regular").
-storage.text = (characters, { size = 13, weight = 400, mono = false, colour = "#1C1917", name = characters.slice(0, 24) } = {}) => {
+// The default name drops slashes: PenPot rejects a name like "https://…" ("Value not valid").
+storage.text = (characters, { size = 13, weight = 400, mono = false, colour = "#1C1917", name = characters.slice(0, 24).replace(/\/+/g, " ").trim() || "text" } = {}) => {
   const t = penpot.createText(characters);
   const range = t.getRange(0, characters.length);
   range.fontFamily = mono ? "JetBrains Mono" : "Inter";
