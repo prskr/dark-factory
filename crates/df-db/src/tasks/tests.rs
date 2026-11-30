@@ -709,7 +709,7 @@ async fn mark_done_takes_the_run_lock_before_the_task_lock() {
         let id = task.id;
         tokio::spawn(async move { mark_task_done(&pool, id, human()).await })
     };
-    wait_for_lock_waiter(&pool).await;
+    df_test_postgres::wait_for_lock_wait(&pool).await;
 
     // Without the run lock first, `mark_task_done` now holds the task row and this deadlocks.
     sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
@@ -1053,7 +1053,7 @@ async fn removing_a_message_while_another_is_queued_keeps_the_task_queued() {
         async move { remove_queued_message(&pool, task.id, msg.id, human()).await }
     });
     // Wait until the removal waits for the row lock, then let the queueing commit.
-    wait_for_lock_waiter(&pool).await;
+    df_test_postgres::wait_for_lock_wait(&pool).await;
     queueing.commit().await.unwrap();
     remove.await.unwrap().unwrap();
 
@@ -1397,33 +1397,12 @@ where
         .await
         .unwrap();
     let blocked = tokio::spawn(op(pool.clone()));
-    wait_for_lock_waiter(pool).await;
+    df_test_postgres::wait_for_lock_wait(pool).await;
     queue_message_tx(&mut message_tx, task, human(), text("waiting"), None)
         .await
         .unwrap();
     message_tx.commit().await.unwrap();
     blocked.await.unwrap();
-}
-
-/// Waits until some session of the test database waits for a lock; fails after five seconds.
-async fn wait_for_lock_waiter(pool: &PgPool) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity
-                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
-            )
-            .fetch_one(pool)
-            .await
-            .unwrap();
-            if waiting > 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("no session waited for a lock");
 }
 
 async fn last_message_queued_at(pool: &PgPool, task: TaskId) -> Timestamp {

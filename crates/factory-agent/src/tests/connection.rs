@@ -779,11 +779,8 @@ async fn test_scenario_short_outage_events_queue_in_outbox() {
         .await
         .expect("send ack");
 
-    // Server drops stream, causing an outage
-    server.drop_active_stream().await;
-
-    // Give connection loop a moment to observe the stream drop
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    // Server drops stream, causing an outage the runtime has seen
+    server.start_outage().await;
 
     // During the outage, the runtime queues messages
     handle
@@ -811,6 +808,7 @@ async fn test_scenario_short_outage_events_queue_in_outbox() {
         })
         .await
         .expect("queue 2");
+    server.accept_streams();
 
     // Reconnect happens, Hello is received (skipping any in-flight message before the drop)
     loop {
@@ -1244,10 +1242,10 @@ async fn test_final_report_is_flushed_at_shutdown() {
 #[tokio::test]
 async fn test_final_report_is_delivered_after_shutdown_while_disconnected() {
     let (mut handle, mut server, _temp) = start_flush_test_connection("run-flush-offline").await;
-    server.drop_active_stream().await;
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    server.start_outage().await;
     handle.send(flush_test_report()).await.unwrap();
     handle.shutdown();
+    server.accept_streams();
 
     // The manager must reconnect instead of exiting
     loop {

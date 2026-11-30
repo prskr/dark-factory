@@ -210,24 +210,7 @@ async fn control_event_waits_for_the_task_lock_so_ids_become_visible_in_order() 
             id
         })
     };
-    // Wait on the condition: a backend waits for a lock.
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity
-             WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        if waiting > 0 {
-            break;
-        }
-        assert!(
-            !writer.is_finished(),
-            "writer did not wait for the task lock"
-        );
-        tokio::task::yield_now().await;
-    }
+    df_test_postgres::wait_for_lock_wait(&pool).await;
     assert_eq!(count(&pool).await, 0);
     blocker.commit().await.unwrap();
 

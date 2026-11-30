@@ -471,7 +471,9 @@ sessions:
 
 #[tokio::test]
 async fn test_scenario_outcome_cancelled_by_control_plane() {
+    use df_proto::agent::v1::agent_message::Body as AgentBody;
     use df_proto::agent::v1::{Cancel, ControlMessage, RunOutcome, control_message};
+    use df_proto::transcript::v1::event::Kind as EventKind;
     use tokio::sync::mpsc;
 
     // Agent hangs until cancelled
@@ -489,9 +491,17 @@ sessions:
     // Keep `scenario` alive: its temp directory backs the run.
     let params = scenario.params(inbound_rx, outbound_tx);
 
-    // After 100ms, send Cancel control message
+    // Once the runner sent `TurnStarted` (`begin_turn`, after the pre-turn checks; pre-turn
+    // notices are other transcript events), a turn runs: send the Cancel control message.
     let cp_task = tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        loop {
+            let msg = outbound_rx.recv().await.expect("runner starts a turn");
+            if let Some(AgentBody::TranscriptEvent(ev)) = msg.body
+                && matches!(ev.kind, Some(EventKind::TurnStarted(_)))
+            {
+                break;
+            }
+        }
         inbound_tx
             .send(ControlMessage {
                 ack: 0,
@@ -505,9 +515,14 @@ sessions:
         while let Some(_msg) = outbound_rx.recv().await {}
     });
 
-    let result = crate::runner::run_session(params)
-        .await
-        .expect("run_session should succeed");
+    // Bounded: without `TurnStarted` no Cancel is sent and the run would hang.
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        crate::runner::run_session(params),
+    )
+    .await
+    .expect("run_session should end after the cancel")
+    .expect("run_session should succeed");
     assert_eq!(result.outcome, RunOutcome::Cancelled);
     assert_eq!(result.run_report.outcome, RunOutcome::Cancelled as i32);
     cp_task.abort();

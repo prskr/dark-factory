@@ -474,28 +474,6 @@ async fn a_parent_that_is_done_gets_no_message() {
     assert_eq!(env.status(parent.id).await, TaskStatus::Completed);
 }
 
-/// Waits until some other session of the database waits for a lock; fails after 10 seconds.
-async fn wait_for_a_lock_wait(pool: &PgPool) {
-    let wait = async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity
-                 WHERE wait_event_type = 'Lock' AND datname = current_database()",
-            )
-            .fetch_one(pool)
-            .await
-            .unwrap();
-            if waiting > 0 {
-                return;
-            }
-            tokio::task::yield_now().await;
-        }
-    };
-    tokio::time::timeout(std::time::Duration::from_secs(10), wait)
-        .await
-        .expect("no session waited for a lock");
-}
-
 #[tokio::test]
 async fn the_dependent_is_released_when_its_creation_commits_first() {
     let env = env().await;
@@ -512,7 +490,7 @@ async fn the_dependent_is_released_when_its_creation_commits_first() {
     assert_eq!(dependent.status, TaskStatus::AwaitingDependencies);
     let pool = env.pool.clone();
     let event = tokio::spawn(async move { mark_task_done(&pool, target.id, human()).await });
-    wait_for_a_lock_wait(&env.pool).await;
+    df_test_postgres::wait_for_lock_wait(&env.pool).await;
     creation.commit().await.unwrap();
     event.await.unwrap().unwrap();
 
@@ -544,7 +522,7 @@ async fn the_dependent_is_queued_at_creation_when_the_target_event_commits_first
         };
         create_task(&pool, input).await
     });
-    wait_for_a_lock_wait(&env.pool).await;
+    df_test_postgres::wait_for_lock_wait(&env.pool).await;
     event.commit().await.unwrap();
     let (dependent, _) = creation.await.unwrap().unwrap();
 

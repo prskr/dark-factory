@@ -241,6 +241,19 @@ async fn live_egress(netpols: &Api<NetworkPolicy>) -> Result<serde_json::Value, 
         .map_err(|e| ProviderError::Backend(e.to_string()))
 }
 
+/// Drops all egress rules of `run-df-889-1`, as a manual edit would.
+async fn clear_egress_rules(netpols: &Api<NetworkPolicy>) -> Result<(), ProviderError> {
+    netpols
+        .patch(
+            "run-df-889-1",
+            &PatchParams::default(),
+            &Patch::Merge(serde_json::json!({ "spec": { "egress": [] } })),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| ProviderError::Backend(e.to_string()))
+}
+
 /// Waits until the egress rules of `run-df-889-1` equal `expected`, at most `within`.
 async fn wait_for_egress_rules(
     netpols: &Api<NetworkPolicy>,
@@ -279,6 +292,9 @@ async fn drive_policy_loop(
     }
     let calls_before = targets.calls.load(Ordering::SeqCst);
 
+    // Clear the rules, so the first pass's patch is visible (it restores `initial`).
+    clear_egress_rules(&netpols).await?;
+
     // The real loop, as in `serve`, with leadership forced.
     let (_leader_tx, leader_rx) = watch::channel(true);
     let (_notify_tx, notify_rx) = tokio::sync::mpsc::channel(16);
@@ -304,19 +320,12 @@ async fn drive_policy_loop(
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // The pass is a single patch after `get_targets`; give it time to land.
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // The pass is a single patch after `get_targets`; it restores the rules cleared before
+        // the loop started, so the restored rules show that it has landed.
         wait_for_egress_rules(&netpols, &initial, Duration::from_secs(5)).await?;
 
         // 1. Manual edit: drop all egress rules; the next resync must restore them.
-        netpols
-            .patch(
-                "run-df-889-1",
-                &PatchParams::default(),
-                &Patch::Merge(serde_json::json!({ "spec": { "egress": [] } })),
-            )
-            .await
-            .map_err(|e| ProviderError::Backend(e.to_string()))?;
+        clear_egress_rules(&netpols).await?;
         if live_egress(&netpols).await? == initial {
             return Err(ProviderError::Backend(
                 "the manual edit did not apply".into(),

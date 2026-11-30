@@ -57,7 +57,7 @@ Always prefer returning a `Result` over panicking. `unwrap()`, `expect()`, index
 - Use the standard assertion macros (`assert!`, `assert_eq!`, `assert_ne!`, `matches!`) and return `Result<()>` from tests that use `?` instead of unwrapping. Don't hand-write `if … { panic!(…) }` guards.
 - Use `#[tokio::test]` for async tests and `tempfile` for files and directories. Never write to fixed paths; `std::env::temp_dir` is a disallowed method (`clippy.toml`).
 - Database tests use `df_test_postgres::{migrated_pool, empty_pool, server}` (dev-dependency crate `df-test-postgres`) instead of `#[sqlx::test]`. They start a PostgreSQL container through testcontainers and therefore cannot run in a sandbox without a container socket.
-- Avoid timing-based tests (`sleep` to wait for an effect). Wait on the condition, use a channel, or use `tokio::time::pause()`.
+- Avoid timing-based tests (`sleep` to wait for an effect). Wait on the condition, use a channel, or use `tokio::time::pause()`. A sleep in a test is allowed only on a paused clock (`start_paused`, `time::pause`) or inside a poll loop with a deadline. To fake an outage, refuse in the mock instead of waiting. A database test waits for a row or table lock with `df_test_postgres::wait_for_lock_wait`; a wait for an advisory lock keeps its own `pg_locks` helper.
 - When a bug is fixed, add a test that fails without the fix.
 
 ## Concurrency (tokio)

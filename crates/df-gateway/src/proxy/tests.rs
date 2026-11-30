@@ -970,7 +970,7 @@ async fn stopping_the_proxy_answers_a_waiting_http_request_and_records_it() -> R
         .write_all(b"GET http://pypi.org/ HTTP/1.1\r\nHost: pypi.org\r\n\r\n")
         .await?;
     // The origin accepted: the proxy is waiting for response headers.
-    let (_upstream, _) = listener.accept().await?;
+    let (_upstream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await??;
 
     harness.shutdown().await;
     let mut response = String::new();
@@ -997,10 +997,11 @@ async fn stopping_the_proxy_cuts_off_a_streaming_response_and_records_why() -> R
         .write_all(b"GET http://pypi.org/ HTTP/1.1\r\nHost: pypi.org\r\n\r\n")
         .await?;
     // The origin starts a body of 10 bytes and stops after 3.
-    let (mut upstream, _) = listener.accept().await?;
+    let (mut upstream, _) =
+        tokio::time::timeout(Duration::from_secs(5), listener.accept()).await??;
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
-        head.push(upstream.read_u8().await?);
+        head.push(tokio::time::timeout(Duration::from_secs(5), upstream.read_u8()).await??);
     }
     upstream
         .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc")

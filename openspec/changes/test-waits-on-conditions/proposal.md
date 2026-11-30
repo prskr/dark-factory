@@ -55,4 +55,4 @@ None. The change touches only test code and a coding standard (`skip_specs: true
 - TD-16 (`eventually` in `df-agent-channel/tests/agent_port.rs` polls with `sleep`): its fix needs a subscription to the `Notifier`, not a test-timing change. It stays in `docs/tech_debt.md`.
 - TD-68 (keep-alive tests wait on real deadlines): its fix injects a clock into production code. It stays in `docs/tech_debt.md`.
 - TD-117 (`df-db/src/tasks/tests.rs` is at the file-length limit): this change makes the file shorter, because a private lock-wait helper goes away. It does not split the file, which is the entry's fix, so the entry stays.
-- The four copies of the fixed 100 ms accept-error backoff in production code (`df-tls`, `df-gateway` ×2, `factory-agent`): a production refactoring, not test timing. Backlog: "Shared accept loop with backoff" (row added by this change).
+- The four copies of the fixed 100 ms accept-error backoff in production code (`df-tls`, `df-gateway` ×2, `factory-agent`): a production refactoring, not test timing. Backlog: "Shared accept loop with backoff" (`DF-107`).

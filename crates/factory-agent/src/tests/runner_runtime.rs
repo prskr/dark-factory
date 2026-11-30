@@ -644,8 +644,11 @@ sessions:
     };
 
     let result2 = run_session(params2).await.expect("run 2 should succeed");
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    cp_task2.abort();
+    // `run_session` dropped the last `outbound_tx2`: the collector ends after the last message.
+    tokio::time::timeout(std::time::Duration::from_secs(5), cp_task2)
+        .await
+        .expect("collector ended")
+        .expect("collector did not panic");
 
     // Verify Run 2 outcome and reports
     assert_eq!(result2.outcome, RunOutcome::Completed);

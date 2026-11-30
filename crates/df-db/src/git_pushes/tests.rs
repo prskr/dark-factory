@@ -423,24 +423,7 @@ async fn a_final_verdict_waits_for_the_run_lock_before_it_touches_the_task_row()
                 .unwrap()
         })
     };
-    // Wait on the condition: the writer waits for a lock.
-    loop {
-        let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity
-             WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        if waiting > 0 {
-            break;
-        }
-        assert!(
-            !writer.is_finished(),
-            "the writer did not wait for the run lock"
-        );
-        tokio::task::yield_now().await;
-    }
+    df_test_postgres::wait_for_lock_wait(&pool).await;
     // The task row is still free: the writer has not touched it while it waits for the run.
     let mut probe = pool.begin().await.unwrap();
     let free = sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE NOWAIT")
