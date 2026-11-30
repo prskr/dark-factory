@@ -53,6 +53,10 @@ The wake-up message SHALL carry the event's structured fields (kind, actor, PR n
 - **WHEN** Timo Surmann mentions the service account on `KAN-1`, linked to `WEB-3`
 - **THEN** the queued message carries kind mention, actor "Timo Surmann", issue key `KAN-1` and its browse URL
 
+#### Scenario: Forge issue comment link
+- **WHEN** `alice` mentions the bot on Forgejo issue 7, linked to `DF-3`
+- **THEN** the queued message carries issue key `7` and the issue's web URL
+
 ### Requirement: Message content
 The wake-up message SHALL name, per event, its kind, the actor, the review verdict or the CI check name, and the PR number or issue key, and SHALL point to `read_pull_request_feedback` for reviews and pull request comments and to `read_issue` and `comment_on_issue` for issue comments. It SHALL NOT contain review, comment or CI log text from the payload. Its text SHALL be a hidden content block: delivered to the agent, not shown in the transcript.
 
@@ -63,6 +67,10 @@ The wake-up message SHALL name, per event, its kind, the actor, the review verdi
 #### Scenario: Issue mention message
 - **WHEN** Timo Surmann mentions the service account on `KAN-1`, linked to `WEB-3`
 - **THEN** the message says that Timo Surmann mentioned the agent on `KAN-1`, to read it with `read_issue` and to answer with `comment_on_issue`, and contains no part of the comment
+
+#### Scenario: Forge issue mention message
+- **WHEN** `alice` mentions the bot on Forgejo issue 7, linked to `DF-3`
+- **THEN** the message points to `read_issue` and `comment_on_issue`, not to `read_pull_request_feedback`
 
 #### Scenario: Text hidden in the transcript
 - **WHEN** the message is delivered and `web.showHiddenBlocks` is `false`
@@ -91,6 +99,17 @@ A comment event from a separate issue tracker SHALL only apply to projects whose
 #### Scenario: Jira project of no Dark Factory project
 - **WHEN** a signed `comment_created` delivery for `HR-5` on `acme.atlassian.net` arrives and no project's issue tracker has scope `HR` on that site
 - **THEN** the response is `202` and no task is woken or started
+
+### Requirement: Forge issue comments with a separate tracker
+A comment on a forge issue (not a pull request) SHALL NOT wake or start tasks of a project whose issue tracker is separate. Comments on its pull requests SHALL route as before.
+
+#### Scenario: GitHub issue of a Jira project
+- **WHEN** a member mentions the bot on GitHub issue 9 of `acme/web`, whose project `WEB` uses Jira, and a `WEB` task happens to be linked to an issue with id `9`
+- **THEN** no task is woken or started
+
+#### Scenario: Pull request comment of a Jira project
+- **WHEN** a member mentions the bot on the pull request of `WEB-3`
+- **THEN** `WEB-3` is woken as before
 
 ### Requirement: Issue events match by issue id
 A comment on an issue SHALL match a task's linked issue by the tracker's fixed issue id, not by its key.
@@ -128,6 +147,10 @@ An accepted mention on an issue with no non-final linked task SHALL create a tas
 #### Scenario: Redelivered mention
 - **WHEN** Jira delivers the same mention twice and the first created `WEB-4`
 - **THEN** the second delivery wakes `WEB-4` instead of creating another task
+
+#### Scenario: Mention added by an edit
+- **WHEN** a member edits an existing comment on `KAN-2` to add a mention of the service account
+- **THEN** no task is created or woken
 
 ### Requirement: First message of a task from a mention
 The assignment prompt of a task from a mention SHALL name the author, the issue key and its URL, and SHALL tell the agent to read the issue with `read_issue` and to answer on it with `comment_on_issue`. It SHALL NOT contain issue or comment text.
