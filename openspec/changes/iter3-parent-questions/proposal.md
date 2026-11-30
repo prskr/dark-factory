@@ -32,7 +32,7 @@ A question can only go to a human (iteration-2 decision 8). With delegation (`it
 
 ## Out of scope
 
-- Agents deciding approval requests: iteration 6 (`roadmap.md`).
+- Agents deciding approval requests: backlog DF-44.
 - A forward tool or a link between relayed questions: rejected (ADR-0043).
 - Removing a stale `question.asked` message after the question was readdressed or answered: rejected. `answer_question` reports the state.
 - Questions to siblings or children: rejected. Parents use `send_message` (`iter3-task-dependencies`); siblings use the forge (ADR-0036).
@@ -65,7 +65,7 @@ None.
 - **Fake agent and e2e** (`crates/fake-acp-agent`, `crates/df-e2e`):
   - demo step 5: a subtask asks its chat a blocking question, the chat's agent answers, and the subtask resumes;
   - archiving the chat with a pending question puts the question in the inbox.
-- **Docs**: ADR-0043, ADR-0038 and ADR-0053 amended, glossary term Question, `iteration-3.md` (written); `product/agent-playbook.md` (when to ask the parent, relaying).
+- **Docs**: ADR-0043, ADR-0038 and ADR-0053 amended, glossary term Question; `product/agent-playbook.md` (when to ask the parent, relaying).
 - **Depends on**:
   - `iter3-task-dependencies`: `parent_id`, the task transitions (`transition`, `apply_task_event`), the quoting format of the child-ended message;
   - `iter3-chats`: `CHAT_TOOLS`, archiving, the chat page link;

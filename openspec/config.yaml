@@ -39,13 +39,13 @@ context: |
 rules:
   proposal:
     - The Impact section names the glossary terms and ADRs the change adds or changes, or says that the domain model is unchanged.
-    - Every out-of-scope item that is a real follow-up names its target in product/iterations/roadmap.md (an iteration or the backlog); an item that is not wanted says "rejected".
+    - Every out-of-scope item that is a real follow-up names its backlog task (`DF-<n>` in Kaneo, skill `backlog`) or says "backlog (proposed at archive)" when no task exists yet; an item that is not wanted says "rejected".
     - New protobuf fields and enum values in existing messages and enums get placeholder numbers (`<n1>`, `<n2>`, …) or none, never a concrete field number or a `reserved` entry; the final numbers are assigned when the change is implemented, because parallel changes would otherwise claim the same numbers.
   specs:
     - A requirement's text stays under 500 characters, a MODIFIED requirement counted as it reads after the edit (strict validation rejects longer ones once the change is archived and synced); move examples and edge cases into scenarios, or split the requirement.
     - New protobuf fields and enum values in existing messages and enums get placeholder numbers (`<n1>`, `<n2>`, …) or none, never a concrete field number or a `reserved` entry; the final numbers are assigned when the change is implemented, because parallel changes would otherwise claim the same numbers.
   design:
-    - Every non-goal that is a real follow-up names its target in product/iterations/roadmap.md (an iteration or the backlog); a non-goal that is not wanted says "rejected".
+    - Every non-goal that is a real follow-up names its backlog task (`DF-<n>` in Kaneo, skill `backlog`) or says "backlog (proposed at archive)" when no task exists yet; a non-goal that is not wanted says "rejected".
     - New protobuf fields and enum values in existing messages and enums get placeholder numbers (`= <n1>`, `= <n2>`, …), never a concrete field number or a `reserved` entry (fields of a message the change creates may be numbered), with a comment that the final numbers are assigned when the change is implemented. Parallel changes would otherwise claim the same numbers.
   tasks:
     - Every spec scenario has a task that writes a behavioral test for it, one that fails when the code under test is removed or broken (a unit, router or e2e test that runs the code). A check of source text or rendered markup only proves that something is present or absent (for example "no inline script"), never that a scenario's behavior holds.
@@ -61,4 +61,4 @@ operations:
   archive:
     guidance:
       - Before archiving, check that the published docs (docs/content/ and the mounted crate references) describe what the change built. If a page is missing or outdated, list the gaps to the user and fix them (or have them fixed) before archiving; never archive with known documentation gaps.
-      - Before archiving, check the change's out-of-scope items and non-goals against product/iterations/roadmap.md. Add a backlog row (item, status, reference to the archived change) for every real follow-up that is neither in an iteration nor in the backlog, and show the rows to the user before writing them.
+      - Before archiving, load skill `backlog` and check the change's out-of-scope items and non-goals against the Kaneo backlog. Propose an `idea` task (state `planned`) for every real follow-up without a `DF-<n>`, create the ones the user approves, and write their keys into the change before it moves to the archive.

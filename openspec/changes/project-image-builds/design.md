@@ -16,8 +16,9 @@
 - Build state lives in PostgreSQL; any replica can serve, cancel or finish a build.
 
 **Non-Goals:**
-- Showing on the settings page that `.dark-factory/` changed since the last build: backlog with webhook-triggered builds (`roadmap.md`). It would cost forge calls on every page view.
+- Showing on the settings page that `.dark-factory/` changed since the last build: backlog with webhook-triggered builds (DF-93). It would cost forge calls on every page view.
 - Build lifecycle events for external systems: rejected for now; nobody asked for them.
+- Git LFS files in the build context (resolved through the forge plugin's repository reads), if a project's build needs them: backlog (proposed at archive).
 
 ## Decisions
 

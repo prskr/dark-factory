@@ -8,7 +8,7 @@ Three things in the control plane need a short text that only a model can write 
 - Persona descriptions. `list_personas` returns empty descriptions for most personas, so planner agents pick personas at random.
 - Continuation summaries. The mechanical summary (`df-agent-channel/src/summary.rs`) is a shortened transcript, not a summary. The change `better-continuation-summary` (DF-11, in progress) uses a model-written summary as a second strategy.
 
-The **factory minion** is one optional, tool-less model call in the control plane for these cases (roadmap backlog row "Factory minion", decided). All model traffic must go through the gateway (ADR-0050), and the control plane has no pod identity there. ADR-0064 (draft in this change) decides how the control plane calls models.
+The **factory minion** is one optional, tool-less model call in the control plane for these cases. All model traffic must go through the gateway (ADR-0050), and the control plane has no pod identity there. ADR-0064 (draft in this change) decides how the control plane calls models.
 
 ## What Changes
 
@@ -24,8 +24,8 @@ The **factory minion** is one optional, tool-less model call in the control plan
 
 Out of scope:
 - Using the summary job as a continuation strategy (project setting, stored summary updated at run end, previous summary as job input): change `better-continuation-summary` (DF-11), which depends on this change.
-- A summary posted to the PR of a task a human marked done (`iter2-cancel` D5): stays in the roadmap backlog (minion row). Reason: this is the only minion output that leaves the instance, to a forge that can be public. It needs its own output rules (mentions, links, images, secrets from the transcript) and its own review. The path is rare because `complete_task` asks agents to finish by themselves. It also needs the summary job's quality, which `better-continuation-summary` checks first.
-- A minion model per project: later (roadmap backlog, minion row). The minion uses one instance setting.
+- A summary posted to the PR of a task a human marked done (`iter2-cancel` D5): stays in the backlog (proposed at archive). Reason: this is the only minion output that leaves the instance, to a forge that can be public. It needs its own output rules (mentions, links, images, secrets from the transcript) and its own review. The path is rare because `complete_task` asks agents to finish by themselves. It also needs the summary job's quality, which `better-continuation-summary` checks first.
+- A minion model per project: later (backlog, proposed at archive). The minion uses one instance setting.
 - Budgets for minion usage: part of the backlog row "Token and cost budgets".
 - Tool use, multi-turn conversations or agents in the control plane: rejected (the minion is a single text call by definition).
 

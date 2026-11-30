@@ -4,8 +4,8 @@
 >
 > Related documents:
 > - [`design/agent-run.md`](../design/agent-run.md) — identity, sandbox/storage lifecycle, workspace handling, credentials, MCP proxying, failure modes of a single agent run.
-> - [`product/iterations/iteration-1.md`](iterations/iteration-1.md) — scope, contracts and milestones of the first iteration.
-> - [`product/iterations/roadmap.md`](iterations/roadmap.md) — grouping of planned features into iterations.
+> - [`product/archive/iteration-1.md`](archive/iteration-1.md) — archived scope, contracts and milestones of the first iteration.
+> - Backlog: Kaneo project "Dark Factory", tasks `DF-<n>` (skill `backlog`) — planned features and follow-ups.
 > - [`contract/`](../contract/README.md) — protobuf, WIT and tool contracts.
 > - [`design/tech-stack.md`](../design/tech-stack.md) — the whole stack in one place.
 > - [`docs/adr/`](../docs/adr/README.md) — Architecture Decision Records.
@@ -118,7 +118,7 @@ Original options considered:
 - Which Forgejo webhook events distinguish a submitted review from individual review comments (ADR-0015); Forgejo's draft/WIP PR mechanism via API (ADR-0025).
 - Claude Code honours `HTTPS_PROXY` when started through the ACP adapter; which hosts it contacts besides the API.
 - The CNI preserves pod source IPs for in-cluster traffic to the gateway (needed for sandbox identification).
-- Further iteration-1 spikes: [`product/iterations/iteration-1.md`](iterations/iteration-1.md) §7.
+- Further iteration-1 spikes: [`product/archive/iteration-1.md`](archive/iteration-1.md) §7.
 
 ## 8. Decisions
 
@@ -129,7 +129,7 @@ Decisions are recorded as Architecture Decision Records in [`docs/adr/`](../docs
 ### F1 — Git smart-HTTP proxy in the gateway (core planned for iteration 2)
 The sandbox's Git remote points to the gateway Deployment (ADR-0029) instead of the forge. v1 is designed so only the remote URL in `Assign` changes. Details: `design/agent-run.md` §11.
 
-- **Iteration 2** ([`iteration-2.md`](iterations/iteration-2.md)):
+- **Iteration 2** ([`iteration-2.md`](archive/iteration-2.md)):
   - the gateway identifies the sandbox, injects the forge credential and streams `upload-pack`/`receive-pack`;
   - pushes may only touch the task's branch (fast-forward only) and `factory/wip/<key>`;
   - every pushed pack is scanned for secrets (Kingfisher or similar), the single secret-scanning point;
@@ -141,7 +141,7 @@ The sandbox's Git remote points to the gateway Deployment (ADR-0029) instead of 
   - branch rewrites on the task branch per the project's branch rewrite policy (ADR-0033; with the task tree, iteration 3 or later);
   - signature verification (with F7);
   - file-type limits;
-  - project-specific checks as `push-check` WASI plugins (backlog, [`roadmap.md`](iterations/roadmap.md)).
+  - project-specific checks as `push-check` WASI plugins (backlog, DF-142).
 
 ### F2 — MCP tools as WASI components, placed by capability (idea, 2026-10-16)
 Because the harness only sees tools through Dark Factory's MCP servers, custom tools can be WASI components implementing one shared WIT `tool` world (describe tools with JSON schemas, handle calls), and run in one of three places:

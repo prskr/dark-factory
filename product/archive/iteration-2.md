@@ -1,6 +1,6 @@
 # Iteration 2 — Closed Git Boundary and Human in the Loop
 
-> Scope and plan for the second iteration, agreed on 2026-10-21 ([`roadmap.md`](roadmap.md)). Architecture and decisions: [`product/context.md`](../context.md); run details: [`design/agent-run.md`](../../design/agent-run.md) §11; egress: [`design/egress.md`](../../design/egress.md); requests and approvals: ADR-0038.
+> Scope and plan for the second iteration, agreed on 2026-10-21 (the former `roadmap.md`, now the Kaneo backlog). Architecture and decisions: [`product/context.md`](../context.md); run details: [`design/agent-run.md`](../../design/agent-run.md) §11; egress: [`design/egress.md`](../../design/egress.md); requests and approvals: ADR-0038.
 
 ## 1. Goal
 
@@ -12,7 +12,7 @@ Remove the last forge credential from sandboxes and let humans make the decision
 - Humans can stop a run or cancel a task.
 - Tasks recover from rate limits, lost sandboxes and control plane restarts without a human, so batches run through the night. Task volumes are reclaimed and can be reset.
 
-Prerequisites: iteration 1 and iteration 1.1 are done ([`roadmap.md`](roadmap.md)).
+Prerequisites: iteration 1 and iteration 1.1 are done (the former `roadmap.md`, now the Kaneo backlog).
 
 ## 2. Demo scenario (definition of done)
 

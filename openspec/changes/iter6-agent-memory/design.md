@@ -25,14 +25,14 @@
 - Memories never reach the model as instructions, and no memory can pose as reviewed or as a section of the block it is not in.
 
 **Non-Goals:**
-- Curator routine, embeddings or a selection model, entity memory (ADR-0040 phases 3, 4) → roadmap backlog, "Agent memory phases 3 and 4".
-- Automatic expiry of stale memories → roadmap backlog, "Agent memory phases 3 and 4" (curator; Q12).
-- Tool permissions per persona → roadmap iteration 4, "Full permission model (ADR-0011)".
-- Promotion of a memory into a project skill (`iter4-skills`) → roadmap backlog (row added at archive); needs agent operations on skills with approval (roadmap iteration 4, "Full permission model (ADR-0011)"). Project skills, not a project context, hold human-approved instructions per project.
-- UI search across tasks and transcripts → roadmap iteration 6, "Full-text search across tasks and transcripts" (reuses D9's index).
+- Curator routine, embeddings or a selection model, entity memory (ADR-0040 phases 3, 4) → backlog DF-51.
+- Automatic expiry of stale memories → backlog DF-51 (curator; Q12).
+- Tool permissions per persona → backlog DF-29, "Full permission model (ADR-0011)".
+- Promotion of a memory into a project skill (`iter4-skills`) → backlog (proposed at archive); needs agent operations on skills with approval (backlog DF-29, "Full permission model (ADR-0011)"). Project skills, not a project context, hold human-approved instructions per project.
+- UI search across tasks and transcripts → backlog DF-41, "Full-text search across tasks and transcripts" (reuses D9's index).
 - Import of existing harness `MEMORY.md` files → rejected.
 - Instance scope, persona memories across projects → rejected (ADR-0040).
-- Text search configuration per instance (for example `german` instead of `english`) → roadmap backlog (row added at archive; Q7 decision). The generated `tsvector` columns then become columns filled with the configured language and are rebuilt when it changes.
+- Text search configuration per instance (for example `german` instead of `english`) → backlog (proposed at archive; Q7 decision). The generated `tsvector` columns then become columns filled with the configured language and are rebuilt when it changes.
 - Disabling the harness's own auto-memory → rejected for this change: it does no harm, it just doesn't persist. The skill tells agents to use `remember` instead.
 
 ## Deviations from ADR-0040
@@ -302,7 +302,7 @@ Peter Kurfer decided all questions on 2026-11-21. No question is open.
 - **Q4: Review before a memory enters the block.** No. New memories enter the index at once, labeled unreviewed; pinning marks reviewed ones.
 - **Q5: Skill.** A dedicated `dark-factory-memory` plus a short pointer in `dark-factory-basics` (D13).
 - **Q6: Phase 1 in this change.** Yes, as its own task group (group 3).
-- **Q7: Text search configuration.** `english` now. A setting on instance level comes later (Non-Goals, roadmap backlog).
+- **Q7: Text search configuration.** `english` now. A setting on instance level comes later (Non-Goals, backlog).
 - **Q8: Cleaning up after a poisoned run.** "Undo memory changes of this run" on the Memory tab (D10).
 - **Q9: No instance scope.** Kept as in ADR-0040; `list_personas` answers who is who.
 - **Q10: Controllers.** No read access in this change; it comes with the permission model.

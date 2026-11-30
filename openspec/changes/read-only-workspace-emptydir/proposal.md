@@ -31,9 +31,9 @@ Today only chats have a read-only workspace. The next user is a follow-up change
 - **Docs**: chats, architecture (agent runs, task volumes), OpenCode session resume, configuration reference (`sandbox.readOnlyDataSizeLimit`, `runs.chatKeepAliveSeconds`), Helm README, lifecycle events, backup, security and upgrade notes.
 
 Out of scope:
-- **Read-only review subtasks** (`create_task` with `read_only: true` and `base_task`, review checkout of the reviewed branch): the follow-up change that reuses this mechanism. Roadmap: the backlog row added by this change names it as next user. This change doesn't touch `create_task`.
-- **Deleting snapshots** with their tasks and chats (retention): the planned task retention and deletion change; the roadmap row added by this change names it. This change deletes no snapshot by retention; the foreign key only cascades.
-- **Memory files in `/data/home`** outside the declared directories are lost at the end of each run. Memory shared across runs and tasks comes with agent memory (ADR-0040), iteration 6 in `product/iterations/roadmap.md`.
+- **Read-only review subtasks** (`create_task` with `read_only: true` and `base_task`, review checkout of the reviewed branch): the follow-up change that reuses this mechanism. Backlog (proposed at archive), as the next user of this mechanism. This change doesn't touch `create_task`.
+- **Deleting snapshots** with their tasks and chats (retention): the planned task retention and deletion change; the backlog task proposed at archive names it. This change deletes no snapshot by retention; the foreign key only cascades.
+- **Memory files in `/data/home`** outside the declared directories are lost at the end of each run. Memory shared across runs and tasks comes with agent memory (ADR-0040), `openspec/changes/iter6-agent-memory`.
 - **Better summary fallback**: a separate change (backlog row "Context compaction plugins", F3). This change doesn't touch `summary.rs`.
 - **Session state for tasks with a writable workspace**: rejected. Their PVC keeps the session.
 - **Snapshots after every turn** (protects a pod lost in the keep-alive window): rejected; snapshots are taken only at run end.
@@ -71,4 +71,4 @@ None.
 - `crates/factory-agent`: pack at finalize, unpack before harness start (new module `session_state.rs`); uses `tar` (already in `Cargo.lock`) and `ruzstd` (new, pure Rust: memory-safe decoding of agent-controlled data).
 - `deploy/helm`: `sandboxNamespace.readOnlyDataSizeLimit`, `runs.chatKeepAliveSeconds`.
 - `crates/fake-acp-agent`, `crates/df-e2e`: a fake session state directory and a chat that resumes after its pod was released.
-- `product/iterations/roadmap.md`: one backlog row for this change.
+- Backlog: one task for this change, proposed at archive (skill `backlog`).

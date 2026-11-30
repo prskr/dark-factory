@@ -25,7 +25,7 @@
 
 **Non-Goals:**
 - Caching reads in the host: rejected. Reads at a commit are immutable, but no consumer needs a cache yet. Consumers that do (the composer) cache themselves.
-- Git LFS resolution: backlog if the image builder needs it (`roadmap.md`, image builder row).
+- Git LFS resolution: no consumer needs it here; `project-image-builds` lists it as its follow-up.
 
 ## Decisions
 

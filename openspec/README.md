@@ -4,7 +4,7 @@ Specs (`specs/`) and in-flight changes (`changes/`) for Dark Factory. Applied ch
 
 ## Iteration 1 — order of work
 
-Scope: [`product/iterations/iteration-1.md`](../product/iterations/iteration-1.md). Crate, table, port and interface ownership per change: `iter1-foundation/design.md` ("Workstream map").
+Scope: [`product/archive/iteration-1.md`](../product/archive/iteration-1.md). Crate, table, port and interface ownership per change: `iter1-foundation/design.md` ("Workstream map").
 
 | Wave | Change | Contents | Can start when |
 |---|---|---|---|

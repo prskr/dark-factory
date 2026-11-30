@@ -22,7 +22,7 @@ See proposal.md, "Why". Current state:
 - Several stores at once and dispatch by scheme: change 2 of the secret storage plan (in progress). In this change the one configured store answers every reference and rejects schemes it does not serve.
 - A WIT interface for stores: change 2 of the secret storage plan. D2 is written so that it maps one-to-one to WIT functions.
 - Kubernetes RBAC `delete` on Secrets: change 3 of the secret storage plan (in progress), together with the first caller of `delete`.
-- Choosing the store for generated persona keys: backlog, "Configurable secret store for secrets Dark Factory generates".
+- Choosing the store for generated persona keys: backlog DF-170.
 - Caching of resolved values: rejected; resolution at use time stays (`credential-resolution`).
 
 ## Decisions

@@ -72,4 +72,4 @@ Verify against the pinned axe source (`grep -n 'equalRatio\|shortTextContent\|co
 
 ## Workflow follow-up
 
-- On archive, add backlog rows to `product/iterations/roadmap.md` for the proposal's out-of-scope follow-ups: style-guide route, htmx error handling / region IDs / inline JS, splitting large files, arbitrary spacing and size values, PenPot main components for the new code components, arrow keys for the archive's link tabs, other axe rules than `color-contrast`. Don't add the row "Automated contrast check", which this change covers.
+- On archive, propose backlog tasks (skill `backlog`) for the proposal's out-of-scope follow-ups: style-guide route, htmx error handling / region IDs / inline JS, splitting large files, arbitrary spacing and size values, PenPot main components for the new code components, arrow keys for the archive's link tabs, other axe rules than `color-contrast`. Don't propose "Automated contrast check", which this change covers.

@@ -1,6 +1,6 @@
 # Demo and end-to-end suite
 
-The iteration 1 demo (`product/iterations/iteration-1.md` §2) runs in two ways:
+The iteration 1 demo (`product/archive/iteration-1.md` §2) runs in two ways:
 
 - **Automated** with the fake ACP agent: `just e2e-local` creates a throwaway kind cluster, runs the web UI flow with Playwright and deletes the cluster. CI runs the same script on pull requests and pushes to `main` that change files outside `product/`, `design/` and `openspec/` (`.github/workflows/e2e.yaml`).
 - **By hand** with Claude Code on the homelab instance (`bazel run //deploy:dev`), partly on a phone.
@@ -428,7 +428,7 @@ Not yet checked (iteration 3, with the inference endpoint): a long interactive s
 
 ## Iteration 1 spike results
 
-The spikes of `product/iterations/iteration-1.md` §7, checked on the homelab cluster (Talos, Kata) on 2026-10-31:
+The spikes of `product/archive/iteration-1.md` §7, checked on the homelab cluster (Talos, Kata) on 2026-10-31:
 
 | Spike | Result |
 |---|---|

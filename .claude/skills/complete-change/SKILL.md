@@ -37,7 +37,7 @@ This skill rewrites local history and publishes the result. Every step that push
 
 ## 2. Archive
 
-1. Invoke the `openspec-archive-change` skill with the change name and store. Follow it. It moves the change, the ledger included, to `openspec/changes/archive/<date>-<name>/` and syncs the delta specs into `openspec/specs/`.
+1. Invoke the `openspec-archive-change` skill with the change name and store. Follow it. It moves the change, the ledger included, to `openspec/changes/archive/<date>-<name>/` and syncs the delta specs into `openspec/specs/`. Its archive guidance (`openspec/config.yaml`) proposes backlog tasks for follow-ups that have no `DF-<n>` yet (skill `backlog`); they are created only after the user approves them.
 2. Run `openspec validate --all --strict` (with `--store`). A failure stops here.
 3. Commit the archive on its own: `docs(openspec): archive <name>`, with the attribution lines.
 

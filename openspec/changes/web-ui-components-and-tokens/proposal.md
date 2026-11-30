@@ -36,10 +36,10 @@ None.
 - **Parallel work:** `task-list-tree` has landed (`ef2afad`). The plan builds on its task rows and its `needs_you_dot` (design D4, D9). Every open change that edits `df-web` markup rebases over the token rename. The rename is one mechanical commit, so redoing it is cheap.
 - **Domain model:** unchanged. No glossary term and no ADR is added. The token rename is easy to revert, so it isn't an ADR (design D5).
 - **Out of scope:**
-  - A style-guide route that renders every component: backlog (row added when this change is archived).
-  - htmx error handling, region IDs and inline JS: a separate task (backlog).
-  - Splitting large files, except where a moved component needs it: backlog.
-  - Arbitrary spacing and size values (`pl-[17px]`, `w-[3px]`, `grid-cols-[76px_…]`): backlog.
-  - Drawing PenPot main components for the new code components (confirmation dialog, tabs, status dot, count pill): backlog.
-  - Arrow-key navigation for the archive's link tabs: backlog (D3).
-  - axe rules other than `color-contrast` (labels, landmarks, ARIA): backlog.
+  - A style-guide route that renders every component: backlog (proposed at archive).
+  - htmx error handling, region IDs and inline JS: a separate task, backlog (proposed at archive).
+  - Splitting large files, except where a moved component needs it: backlog (proposed at archive).
+  - Arbitrary spacing and size values (`pl-[17px]`, `w-[3px]`, `grid-cols-[76px_…]`): backlog (proposed at archive).
+  - Drawing PenPot main components for the new code components (confirmation dialog, tabs, status dot, count pill): backlog (proposed at archive).
+  - Arrow-key navigation for the archive's link tabs: backlog (proposed at archive; D3).
+  - axe rules other than `color-contrast` (labels, landmarks, ARIA): backlog (proposed at archive).

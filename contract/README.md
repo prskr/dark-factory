@@ -1,6 +1,6 @@
 # Dark Factory contracts — draft v1
 
-Contracts for iteration 1 (milestone 2 in [`product/iterations/iteration-1.md`](../product/iterations/iteration-1.md)). Status: **draft**; the design is accepted in ADR-0027 (agent protocol) and ADR-0028 (integration plugins).
+Contracts for iteration 1 (milestone 2 in [`product/archive/iteration-1.md`](../product/archive/iteration-1.md)). Status: **draft**; the design is accepted in ADR-0027 (agent protocol) and ADR-0028 (integration plugins).
 
 | Contract | File | Version |
 |---|---|---|

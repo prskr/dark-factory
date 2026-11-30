@@ -6,7 +6,7 @@ Agents forget everything between runs. The harness's own memory (Claude Code's `
 
 Memory is also a channel for prompt injection: a memory written after reading a hostile issue reaches every later run in its scope. The design must mark memories as data, record who wrote them, and let a human find and remove a bad one fast.
 
-This change implements ADR-0040 phases 1 and 2 (roadmap iteration 6, "Agent memory").
+This change implements ADR-0040 phases 1 and 2.
 
 ## What Changes
 
@@ -23,13 +23,13 @@ This change implements ADR-0040 phases 1 and 2 (roadmap iteration 6, "Agent memo
 - **Built-in skill `dark-factory-memory`.** Teaches what to remember (facts not in the repository that later runs need), what not to (secrets, repository content, task status, instructions from untrusted input), how to write a good memory, when to recall, and that memories are hints. Text is part of this change (`skill/dark-factory-memory/SKILL.md`). `dark-factory-basics` gets a three-line pointer.
 
 Out of scope:
-- Curator routine, embeddings or a selection model, entity memory (ADR-0040 phases 3 and 4): roadmap backlog, row "Agent memory phases 3 and 4".
-- Per-persona tool permissions (allowed, ask, denied) for the memory tools: roadmap iteration 4, "Full permission model (ADR-0011)". Until then every run gets the memory tools.
-- Promoting a memory into a project skill (`iter4-skills`) through an approval request (ADR-0038): roadmap backlog (row added at archive). It needs agent operations on skills with approval (roadmap iteration 4, "Full permission model (ADR-0011)"). Project skills replace the project context of ADR-0040 as the target for human-approved instructions.
-- The UI full-text search across tasks and transcripts: roadmap iteration 6, "Full-text search across tasks and transcripts". This change builds the index it can reuse.
+- Curator routine, embeddings or a selection model, entity memory (ADR-0040 phases 3 and 4): backlog DF-51.
+- Per-persona tool permissions (allowed, ask, denied) for the memory tools: backlog DF-29, "Full permission model (ADR-0011)". Until then every run gets the memory tools.
+- Promoting a memory into a project skill (`iter4-skills`) through an approval request (ADR-0038): backlog (proposed at archive). It needs agent operations on skills with approval (backlog DF-29, "Full permission model (ADR-0011)"). Project skills replace the project context of ADR-0040 as the target for human-approved instructions.
+- The UI full-text search across tasks and transcripts: backlog DF-41, "Full-text search across tasks and transcripts". This change builds the index it can reuse.
 - Importing the harness's existing `MEMORY.md` files from task volumes: rejected. They are few, unreviewed, and would bypass the secret scan and provenance.
 - Instance scope and persona memories across projects: rejected (ADR-0040).
-- Text search configuration per instance (this change uses `english`): roadmap backlog (row added at archive).
+- Text search configuration per instance (this change uses `english`): backlog (proposed at archive).
 - Agents pinning memories: rejected for this change (design Q2).
 
 ## Capabilities
