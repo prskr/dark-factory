@@ -21,6 +21,29 @@ Text buttons SHALL be 40 px high from 1024 px (at least 44 px below) with a 10 p
 - **WHEN** a pending approval with scopes is rendered
 - **THEN** the preselected scope radio is drawn in the strong accent color, not the browser's default blue
 
+### Requirement: Failed actions show an error toast
+When an action or a partial load of the UI fails with an error answer, the UI SHALL show the error's title and message as a toast in the toast region. It SHALL leave the region the action targets unchanged and SHALL NOT change the URL. Answers to invalid forms (422) and to conflicts (409) SHALL keep showing their message in place. When the action comes from an open modal dialog, the toast SHALL show above the dialog and be announced, and the dialog SHALL stay open.
+
+#### Scenario: Action on an unknown task
+- **WHEN** the UI asks to remove a queued message of `DF-404`, a task that does not exist
+- **THEN** a toast "404 Not found" says "The task does not exist.", and the queued stack shows what it showed before
+
+#### Scenario: Server error during an action
+- **WHEN** an action fails because the database is unreachable
+- **THEN** a toast "500 Error" with "Something went wrong. Try again." appears and the targeted region is unchanged
+
+#### Scenario: Selecting a task fails
+- **WHEN** loading the detail of a task selected in the list fails with a server error
+- **THEN** a "500 Error" toast appears, the open task stays shown and marked in the list, and the URL stays the same
+
+#### Scenario: Invalid form unchanged
+- **WHEN** the composer is submitted with an empty description
+- **THEN** the composer shows its error in place and no toast appears
+
+#### Scenario: Action in an open dialog fails
+- **WHEN** the confirm button of an open modal dialog fails with "404 Not found"
+- **THEN** the toast is visible above the dialog, is announced by screen readers and has a "Dismiss" button, and the dialog stays open
+
 ## ADDED Requirements
 
 ### Requirement: Pages use only design tokens

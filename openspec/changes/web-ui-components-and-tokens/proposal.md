@@ -2,7 +2,7 @@
 
 ## Why
 
-`docs/design-system.md` promises that new views are built from components and tokens and need no new styling decisions. The code doesn't keep that promise. Confirmation dialogs, tab rows, status dots, count pills and field labels are rebuilt by hand in several places. Two PenPot components (`Task row`, `Request card`) live in page modules. 105 arbitrary type and radius values (tests and snapshots included) (`text-[13px]`, `rounded-[10px]`, …) bypass the token set. Several CSS tokens have different names from their PenPot tokens (`ink` vs `color.text`), so every comparison with the design needs a translation table that is only partly written down. The guard against raw palette colours covers only the task pages. Pre-MVP is the time for the breaking renames this needs.
+`docs/design-system.md` promises that new views are built from components and tokens and need no new styling decisions. The code doesn't keep that promise. Confirmation dialogs, tab rows, status dots, count pills and field labels are rebuilt by hand in several places. Two PenPot components (`Task row`, `Request card`) live in page modules. 105 arbitrary type and radius values (tests and snapshots included) (`text-[13px]`, `rounded-[10px]`, …) bypass the token set. Several CSS tokens have different names from their PenPot tokens (`ink` vs `color.text`), so every comparison with the design needs a translation table that is only partly written down. The guard against raw palette colours covers only the task pages. Pre-MVP is the time for the breaking renames this needs. Five tech-debt entries sit in the same files (one-off composer classes, the stylesheet size cap, icon bodies, a toast hidden by modal dialogs, a PenPot board without its surface token) and are fixed along the way.
 
 ## What Changes
 
@@ -16,6 +16,13 @@
 - **Markdown tables:** cells wrap only between words (today `overflow-wrap: anywhere` on `.md-body` breaks words mid-word inside a narrow column). Rows are separated by a faint line, the header row is bold, and a wide table scrolls in its own box, everywhere Markdown is rendered. Inline code outside an agent bubble gets the background of its own surface. Today a plain Markdown body, such as the artifact view, inherits the agent bubble's `code-on-agent`.
 - **Contrast check in the e2e suite:** axe-core's `color-contrast` rule runs over the main pages (inbox, task timeline and details, chat, artifact view, Markdown preview, settings) in light and dark mode and fails on text below 4.5:1 (3:1 for large text). The defects the `question-kinds` review found by eye are fixed: the avatar link underline (location (unverified), the check finds it), the details tab marker (non-text, which axe doesn't check; the `tabs` component fixes it) and inline code in non-bubble Markdown.
 
+- **Tech debt fixed** (design D13; each register entry is deleted with its fix):
+  - TD-47: the message box (`#message-box` and its textarea) becomes the component `message_box`, and the round "Task options" toggle of the new-task composer (the entry's "Link issue" `+`) a named constant in `components/`.
+  - TD-126: the stylesheet size test states its budget and why, and the three `focus-visible:after:ring-*` classes become one shared class, before the new components add variants.
+  - TD-129: the panel of the PenPot project settings boards ("Config - Projects") is bound to the surface token, so the Dark theme preview matches the app.
+  - TD-133: while a modal dialog is open, the toast region moves into it, so an error toast of a dialog action shows above the dialog and is announced.
+  - TD-136: the SVG bodies of `Icon` move to `crates/df-web/src/components/icons/*.svg` and are included with `include_str!`; the `too_many_lines` opt-out goes. Not `assets/icons/` as the entry suggests: everything under `assets/` is served (design D13).
+
 ## Capabilities
 
 ### New Capabilities
@@ -24,20 +31,23 @@ None.
 
 ### Modified Capabilities
 
-- `web-ui-shell`: "Controls follow the design system" names the renamed tokens (`border`, `accent-strong`). A new requirement says every page uses only design tokens for colour, type size and radius.
+- `web-ui-shell`: "Controls follow the design system" names the renamed tokens (`border`, `accent-strong`). A new requirement says every page uses only design tokens for colour, type size and radius. "Failed actions show an error toast" adds that the toast of an action in an open modal dialog is visible and announced (TD-133).
 - `markdown-rendering`: new requirement "Table layout" (wrapping, row and header lines, own scroll box, inline code background per surface).
 - `e2e-runner`: new requirement "Contrast check of the main pages" (light and dark, 4.5:1, failure names page, theme, element and ratio).
 
 ## Impact
 
-- **Code:** `crates/df-web` only: `styles/input.css`, `src/components/` (new modules `dialog`, `tabs`, `task_row`, `request_card`; additions to `badges`, `forms`, `lists`), the page modules that used the copies (`task_pages`, `config_pages`, `chat_pages`, `requests`, `artifacts`, `egress`, `project_webhook`, `project_subscriptions`), the callers of the moved `request_card` (`sse.rs`, `task_pages.rs`), `editor/markdown-editor.ts` (CSS variables by name), the tests that assert class strings, and the snapshots under `src/**/snapshots/`. No route, no database, no configuration key, no protobuf message changes.
-- **E2e suite:** `crates/df-e2e` gets the contrast test (`tests/contrast.rs`) and its browser helpers. A new pinned npm dependency, `axe-core` (MPL-2.0), goes into `crates/df-e2e/package.json` with a `pnpm-lock.yaml`. `deploy/e2e/e2e-local.sh` and `.github/workflows/e2e.yaml` install it.
+- **Code:** `crates/df-web` only: `styles/input.css`, `src/components/` (new modules `dialog`, `tabs`, `task_row`, `request_card`; additions to `badges`, `forms`, `lists`), the page modules that used the copies (`task_pages`, `config_pages`, `chat_pages`, `requests`, `artifacts`, `egress`, `project_webhook`, `project_subscriptions`), the callers of the moved `request_card` (`sse.rs`, `task_pages.rs`), `editor/markdown-editor.ts` (CSS variables by name), the tests that assert class strings, and the snapshots under `src/**/snapshots/`. For the tech debt: `scripts/htmxErrors.ts` (toast region), `components/icons.rs` with the new `src/components/icons/` (and its `compile_data` in `BUILD.bazel`), `assets.rs` (size budget), `components/table.rs` (focus ring) and `task_pages/view.rs` (message box, composer toggle). No route, no database, no configuration key, no protobuf message changes.
+- **Tech-debt register:** `docs/tech-debt/TD-47.md`, `TD-126.md`, `TD-129.md`, `TD-133.md` and `TD-136.md` are deleted with their fixes.
+- **E2e suite:** `crates/df-e2e` gets the contrast test (`tests/contrast.rs`) and its browser helpers, and a test of an error toast over an open dialog (TD-133). A new pinned npm dependency, `axe-core` (MPL-2.0), goes into `crates/df-e2e/package.json` with a `pnpm-lock.yaml`. `deploy/e2e/e2e-local.sh` and `.github/workflows/e2e.yaml` install it.
 - **Docs:** `docs/design-system.md` (mapping table, token and type tables, new components), `docs/design-workflow.md` and skill `penpot` (the token-name exception table goes away). The published docs (`docs/content/`) don't describe the UI's tokens or components, so they don't change. `docs/content/using/artifacts.md` says Markdown supports GitHub tables, which stays true. `docs/demo.md` (contributor docs) names the axe-core install of the e2e run. The backlog row for an automated contrast check isn't needed: this change covers it.
 - **Parallel work:** `task-list-tree` has landed (`ef2afad`). The plan builds on its task rows and its `needs_you_dot` (design D4, D9). Every open change that edits `df-web` markup rebases over the token rename. The rename is one mechanical commit, so redoing it is cheap.
 - **Domain model:** unchanged. No glossary term and no ADR is added. The token rename is easy to revert, so it isn't an ADR (design D5).
 - **Out of scope:**
   - A style-guide route that renders every component: backlog (proposed at archive).
-  - htmx error handling, region IDs and inline JS: a separate task, backlog (proposed at archive).
+  - htmx error handling, region IDs and inline JS, apart from TD-133: a separate task, backlog (proposed at archive).
+  - TD-137 (the e2e runner's hand-kept list of excluded tests): this change only adds the axe-core install to `e2e-local.sh`, and `tests/contrast.rs` runs against the cluster like the other e2e tests, so the list doesn't change.
+  - TD-46 (task statuses compared as strings): the fix parses statuses into `df_core::TaskStatus` at the database boundary, not in the UI components; `status_dot` takes a `Tone` and doesn't depend on it.
   - Splitting large files, except where a moved component needs it: backlog (proposed at archive).
   - Arbitrary spacing and size values (`pl-[17px]`, `w-[3px]`, `grid-cols-[76px_…]`): backlog (proposed at archive).
   - Drawing PenPot main components for the new code components (confirmation dialog, tabs, status dot, count pill): backlog (proposed at archive).

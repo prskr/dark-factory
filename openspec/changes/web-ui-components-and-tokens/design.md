@@ -32,7 +32,7 @@ See proposal.md, "Why". Current state in `crates/df-web`:
 - A CSS token and its PenPot token have the same name, so `docs/design-system.md` holds the mapping in one place and skill `penpot` needs no exception table.
 
 **Non-Goals:**
-- New behaviour in dialogs or tabs (focus handling, animations): rejected. The components keep today's behaviour.
+- New behaviour in dialogs or tabs (focus handling, animations): rejected. The components keep today's behaviour. The one exception is the toast region inside an open modal dialog (D13, TD-133).
 - Changing token values: rejected, renames only. The one exception is a value the contrast check (D12) proves to be below 4.5:1. Such a change also updates the contrast tables of `docs/design-system.md` and `TEXT_PAIRS`.
 - Other axe rules (labels, landmarks, ARIA): backlog. The check runs `color-contrast` only.
 - Guarding arbitrary spacing and size values: backlog (see proposal).
@@ -52,11 +52,13 @@ The three parts depend on each other. The mapping table (part 2) names the CSS t
 7. The token rename: one mechanical commit, late, so it touches the fewest lines and can be redone after a rebase. The contrast check from step 6 must stay green across it.
 8. The mapping table and the doc test that keeps it honest.
 
+The tech-debt fixes (D13) go into the steps whose files they touch: the stylesheet budget (TD-126) into step 2, before the components add variants; icons (TD-136), the message box (TD-47) and the toast region (TD-133) into step 3; the PenPot board (TD-129) into step 8, which writes to PenPot anyway.
+
 `task-list-tree` has landed, so the `task_row` move no longer waits (D9).
 
 While task 1.1 waits for the PenPot MCP, only work that doesn't depend on PenPot names or sizes goes ahead:
-- Tasks 2.1 and 2.3.
-- Tasks 3.1, 3.2 and 3.5.
+- Tasks 2.1, 2.3 and 2.5.
+- Tasks 3.1, 3.2, 3.5, 3.7, 3.8 and 3.9.
 - Tasks 4.1, 4.2 and 4.3.
 - Tasks 6.1 to 6.3.
 
@@ -276,6 +278,18 @@ Fixes: every violation the first run reports is fixed in this change, through a 
 Alternatives:
 - A unit test over `TEXT_PAIRS` only: it already exists, and it only knows the pairs someone listed, while the three defects were pairs nobody listed.
 - Pa11y or Lighthouse in CI: rejected. A second browser stack, while the suite already has Playwright.
+
+### D13: Tech-debt entries folded in
+
+Five register entries touch the files of this change and are fixed here. Each fix starts with a test that fails without it, and deletes its `docs/tech-debt/TD-<n>.md` in the same commit (`docs/tech-debt/README.md`).
+
+- **TD-126, stylesheet budget.** `stylesheet_contains_only_classes_from_the_sources` (`assets.rs`) caps `app.css` at 60,000 bytes, and the stylesheet is about 59 KB. The entry was written at a 52,000 cap; the cap has been raised since. The three `focus-visible:after:ring-2 ring-inset ring-ink` classes of `components/table.rs` (`ENTRY_CLASS`) and their copies become one class in `@layer components` of `styles/input.css` (for example `.row-focus`), which compiles to one rule instead of three variant rules. The test keeps 60,000 as the stated budget. Its comment says what the budget is for and that a raise needs a trim tried first. The component tests that count the three `focus-visible:after:ring` classes then assert the one class instead. Alternative: a lower cap after the trim. Rejected, because the new components still have to fit.
+- **TD-136, icon bodies.** Each arm of `Icon::body` becomes `include_str!("icons/<name>.svg")`, with the files in `crates/df-web/src/components/icons/`. The entry suggests `assets/icons/`, but `build_assets.rs` copies all of `assets/` into the served assets, which would serve the SVG fragments. `src/components/brands.json` is the precedent for data next to its module. A file holds the same inner SVG markup as the string today, so the rendered HTML stays the same (the snapshots don't change). The `#[expect(clippy::too_many_lines)]` goes, because each arm is one line. Test: every `Icon` variant has a non-empty body that starts with `<`. Bazel: add `src/components/icons/*.svg` to the `compile_data` of `df_web` in `crates/df-web/BUILD.bazel`.
+- **TD-47, message box and composer toggle.** `message_box` in `components/forms.rs` renders the rounded box (`#message-box`), the `sr-only` label and the textarea. Its caller passes the Alpine attributes and the action slot, so `composer_action` and the editing state stay in `task_pages/view.rs`. The round "Task options" toggle of the new-task composer gets a constant next to `ROUND_ACTION_CLASS`, with its open state (accent border, soft fill). Both get HTML unit tests and an entry in `docs/design-system.md` ("Message input", "New-task composer"), and join `every_component_is_documented`. The entry's "Link issue `+`" is this toggle.
+- **TD-133, toast over a modal dialog.** A modal `<dialog>` sits in the top layer and makes the rest of the page inert, so the toast region below it is neither seen nor announced. While a `dialog:modal` is open, `scripts/htmxErrors.ts` moves `#toasts` into the topmost one, and moves it back on its `close` event. `#toasts` stays the one live region, and its ID and `data-toasts` selector don't change. How the script notices a dialog opening is (unverified): the `toggle` event of `<dialog>` or a `MutationObserver` on the `open` attribute. Task 3.9 checks it in the e2e browser. Alternatives: a popover outside the dialog (rejected: it would show above the dialog but stay inert), and a second toast region in every dialog (rejected: two live regions, and every dialog builder would need it).
+- **TD-129, PenPot settings boards.** The panel fill of every board on page "Config - Projects" (the older boards and the Egress boards of `egress-rule-editing`) is bound to the surface token instead of a fixed white. This is design-file only. Check: an export in the Dark theme shows no white panel. It runs in step 8, after task 1.1 has read the token names.
+
+Not folded in: TD-137 and TD-46 (proposal, "Out of scope").
 
 ## Risks / Trade-offs
 
