@@ -14,8 +14,9 @@ excessive-nesting-threshold = 5
 
 # Tests and tools use `tempfile` for temporary files (CODING_STANDARDS.md, "Tests").
 #
-# Database access only via `df-db` (AGENTS.md, "Database access"): `df-e2e` and
-# `df-test-postgres` opt out at crate level, `df-web/src/auth/store.rs` at module level, `df-db`
+# Database access only via `df-db` (AGENTS.md, "Database access"): `df-test-postgres`
+# opts out at crate level, `df-e2e` per module for `disallowed-methods` (`db.rs`, `seed/demo/write.rs`) and at crate level in `lib.rs` for `disallowed-macros` (clippy ignores a module-level `expect` for it),
+# `df-web/src/auth/store.rs` at module level, `df-db`
 # per function (`#[expect]` with reason `dynamic SQL: ...` or `unchecked query: ...`), test code
 # with `#[cfg_attr(test, expect(...))]` (and `#![expect]` in `test-util` fixture modules and integration test files). Passing a `PgPool` or a `Transaction` stays allowed.
 disallowed-methods = [
@@ -40,6 +41,11 @@ disallowed-methods = [
     { path = "sqlx::Executor::prepare", reason = "database access only via `df-db`" },
     { path = "sqlx::Executor::prepare_with", reason = "database access only via `df-db`" },
     { path = "sqlx::Executor::describe", reason = "database access only via `df-db`" },
+    # e2e locators: skill `e2e`, "Each locator matches one element". The path
+    # `playwright_rs::protocol::locator::Locator::<method>` is the one clippy resolves.
+    { path = "playwright_rs::protocol::locator::Locator::first", reason = "scope the locator to its region (skill `e2e`); a named helper picks by position" },
+    { path = "playwright_rs::protocol::locator::Locator::last", reason = "scope the locator to its region (skill `e2e`); a named helper picks by position" },
+    { path = "playwright_rs::protocol::locator::Locator::nth", reason = "scope the locator to its region (skill `e2e`); a named helper picks by position" },
 ]
 
 disallowed-macros = [

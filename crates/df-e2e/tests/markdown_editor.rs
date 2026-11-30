@@ -103,6 +103,16 @@ fn view(page: &Page, name: &str) -> Locator {
     )
 }
 
+/// A highlighted token inside `scope`. Which tokens a fence has is up to the grammar; the tests
+/// check that it is highlighted at all.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "some highlight exists: any one of the highlighted tokens proves it"
+)]
+fn any_highlight(scope: &Locator) -> Locator {
+    scope.locator("[class*='hl-']").first()
+}
+
 /// The switch "Highlighting".
 fn highlighting(page: &Page) -> Locator {
     page.get_by_role(
@@ -299,7 +309,7 @@ async fn the_split_preview_follows_the_typed_text_and_highlights_a_fence() -> Re
                 .with_timeout(UI_TIMEOUT)
                 .to_contain_text("Rules")
                 .await?;
-            expect(page.locator(format!("{PREVIEW} [class*='hl-']")).first())
+            expect(any_highlight(&page.locator(PREVIEW)))
                 .with_timeout(UI_TIMEOUT)
                 .to_be_visible()
                 .await
@@ -834,17 +844,11 @@ async fn the_editor_highlights_a_fence_and_the_hint_names_the_indent_keys() -> R
                 .await?;
 
             expect(page.locator(TEXT_FIELD)).to_be_hidden().await?;
-            expect(
-                world
-                    .session
-                    .system_prompt_editor()
-                    .locator("[class*='hl-']")
-                    .first(),
-            )
-            .to_be_visible()
-            .await
-            .context("the fence is highlighted in the editor")?;
-            expect(page.locator(format!("{PREVIEW} [class*='hl-']")).first())
+            expect(any_highlight(&world.session.system_prompt_editor()))
+                .to_be_visible()
+                .await
+                .context("the fence is highlighted in the editor")?;
+            expect(any_highlight(&page.locator(PREVIEW)))
                 .with_timeout(UI_TIMEOUT)
                 .to_be_visible()
                 .await

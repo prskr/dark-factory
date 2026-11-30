@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use df_e2e::browser::{Session, assert_no_sideways_scroll, button, button_in};
 use df_e2e::fixture::{self, World};
 use df_e2e::{E2eEnv, data};
-use playwright_rs::protocol::SelectOption;
+use playwright_rs::protocol::{AriaRole, SelectOption};
 use playwright_rs::{Viewport, expect, expect_page};
 
 /// Narrower than the 1440 px of the design, wider than a phone: the header of the rules page used
@@ -91,9 +91,8 @@ async fn add_rule_on_tab(session: &Session, key: &str, host: &str) -> Result<()>
 async fn add_rule(session: &Session, new_url: &str, host: &str) -> Result<()> {
     session
         .page
-        .locator(format!("button[hx-get='{new_url}']:visible"))
-        // `.first()`: the page has the button in the header and in an empty state; either opens it.
-        .first()
+        // The header has the button; the empty state of the list has a second one.
+        .locator(format!("#config-list > header button[hx-get='{new_url}']"))
         .click(None)
         .await
         .context("open the New egress rule dialog")?;
@@ -437,11 +436,16 @@ async fn make_global_body(world: Arc<World>) -> Result<()> {
     let confirmation = format!(
         "Make global? The rules of {FIRST} and {SECOND} are replaced by one instance rule; every project may then reach it."
     );
-    // `.first()`: the text is in the table row and in the card of a phone; the row comes first.
-    expect(session.page.get_by_text(&confirmation, true).first())
-        .to_be_visible()
-        .await
-        .context("the row asks first")?;
+    // The card of a phone asks the same; the table row is the one on a desktop.
+    expect(
+        session
+            .page
+            .get_by_role(AriaRole::Table, None)
+            .get_by_text(&confirmation, true),
+    )
+    .to_be_visible()
+    .await
+    .context("the row asks first")?;
     button(&session.page, "Cancel").click(None).await?;
     expect(row(session, &target))
         .to_contain_text("Also allowed for project")

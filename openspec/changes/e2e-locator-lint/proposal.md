@@ -7,7 +7,7 @@ The e2e tests pick elements by position (`.first()`, `.last()`) in 46 places in 
 ## What Changes
 
 - **Lint.** `clippy.toml` bans `Locator::first`, `Locator::last` and `Locator::nth` of `playwright-rs` (`disallowed-methods`). A helper that picks by position on purpose opts out with `#[expect(clippy::disallowed_methods, reason = "<the meaning>")]`. Its name says what the position means.
-- **Narrower database opt-out in `df-e2e`.** Today `crates/df-e2e/src/lib.rs` has a crate-wide `#![expect(clippy::disallowed_methods, …)]` for the `sqlx` ban. It would also hide the new ban in `src/browser.rs`. The opt-out moves to the two modules that run SQL (`db.rs`, `seed/demo/write.rs`). `fixture.rs` only passes a `PgPool` and needs none.
+- **Narrower database opt-out in `df-e2e`.** Today `crates/df-e2e/src/lib.rs` has a crate-wide `#![expect(clippy::disallowed_methods, …)]` for the `sqlx` ban. It would also hide the new ban in `src/browser.rs`. The `disallowed_methods` opt-out moves to the two modules that run SQL (`db.rs`, `seed/demo/write.rs`). The `disallowed_macros` opt-out (the `query!` macros of `db.rs`) stays at the crate root: clippy ignores a module-level `expect` for that lint, and the ban on `Locator` picks is a `disallowed_methods` entry, so the macro opt-out does not hide it. `fixture.rs` only passes a `PgPool` and needs none.
 - **The lint runs in CI for `df-e2e`.** `df-e2e` has no Bazel targets (exempt in `[workspace.metadata.check-crates.exempt]`). The CI lint step (`bazel build --config=lint`) skips it, and only the pre-push hook lints it. That hook can be skipped. The e2e workflow gets a `cargo clippy -p df-e2e` step.
 - **Every call site is fixed.** The fix depends on the call site:
   - Scope the locator to the region that owns the control.
@@ -45,5 +45,5 @@ None.
 
 - `FrameLocator::first/last/nth`: `df-e2e` does not use `FrameLocator`. Add the ban with its first use. Rejected for now (YAGNI).
 - Lints for the other locator rules (role and accessible name, no layout chains): rejected, they stay judgement calls for the standards reviewer.
-- Rendering one responsive layout instead of a desktop and a phone copy of each list: this is the root cause of most picks, but it is a UI design question. Backlog: "Single responsive markup for list rows" (row added by this change).
+- Rendering one responsive layout instead of a desktop and a phone copy of each list: this is the root cause of most picks, but it is a UI design question. Backlog: DF-106 "Single responsive markup for list rows".
 - CodeQL or a `syn`-based xtask check: rejected (design, Decision 1).

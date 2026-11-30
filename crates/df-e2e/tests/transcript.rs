@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT};
 use df_e2e::{data, db};
-use playwright_rs::protocol::{AriaRole, GetByRoleOptions};
+use playwright_rs::protocol::{AriaRole, GetByRoleOptions, Locator};
 use playwright_rs::{Viewport, expect};
 
 const DESKTOP: Viewport = Viewport {
@@ -133,9 +133,7 @@ async fn group_body(world: Arc<World>) -> Result<()> {
         .await
         .context("an open group shows its rows")?;
     // An opened row shows its input; a closed one hides it.
-    // `.first()`: every row has its input in the page, only an opened one shows it; the opened
-    // row is the first.
-    let input = transcript.get_by_text("Input", true).first();
+    let input = opened_row_input(&transcript);
     first_row
         .click(None)
         .await
@@ -169,4 +167,14 @@ async fn group_body(world: Arc<World>) -> Result<()> {
         .await
         .context("the nested row stays open")?;
     Ok(())
+}
+
+/// The input of the opened row of `transcript`: every row has its input in the page and only an
+/// opened one shows it; the opened row is the first.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the opened row is the first of the nested rows"
+)]
+fn opened_row_input(transcript: &Locator) -> Locator {
+    transcript.get_by_text("Input", true).first()
 }

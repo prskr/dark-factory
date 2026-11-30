@@ -5,10 +5,12 @@
 //! not show from Forgejo and the database. All targets come from the environment ([`E2eEnv`]),
 //! nothing here is specific to the kind cluster of `just e2e-local`.
 
+// Clippy applies `disallowed_macros` at the crate root only (an `expect` or `allow` in a module
+// does not reach it), so this opt-out stays here. The ban on `Locator` picks is `disallowed_methods`,
+// which `db.rs` and `seed/demo/write.rs` opt out of per module.
 #![expect(
-    clippy::disallowed_methods,
     clippy::disallowed_macros,
-    reason = "fixtures read and seed the database directly (AGENTS.md, \"Database access\")"
+    reason = "`db.rs` checks the database with `sqlx::query!` macros (AGENTS.md, \"Database access\")"
 )]
 
 pub mod browser;

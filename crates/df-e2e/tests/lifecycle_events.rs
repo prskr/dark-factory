@@ -190,9 +190,7 @@ async fn edit_with_the_submit_button(session: &Session, url: &str) -> Result<()>
 
 /// Presses "New subscription" of the group.
 async fn open_new_subscription_form(session: &Session) -> Result<()> {
-    // `.first()`: the group has the button once for the desktop layout and once for the phone.
     button(&session.page, "New subscription")
-        .first()
         .click(None)
         .await?;
     Ok(())
