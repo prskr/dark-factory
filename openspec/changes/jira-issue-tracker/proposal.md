@@ -29,7 +29,7 @@ Teams keep code on GitHub or Forgejo and their issues in Jira. Today a project's
 - `plugin-host`: auth scheme `basic`, the issue tracker credential for tracker calls, capability detection of world `issue-tracker`, `whoami` and `author-role` on the serving plugin.
 - `configuration-management`: project fields issue tracker credential and persona for tasks from mentions, issue tracker feedback in the project form, grouped form.
 - `task-management`: tasks store a linked issue as key and id; cancelling posts the progress comment.
-- `task-ui`: the new-task composer takes an issue key and resolves it in the project's issue tracker.
+- `task-ui`: the new-task composer takes an issue key and resolves it in the project's issue tracker; webhook messages show the author "Webhook events" instead of "Forge events", and tasks from mentions "Issue mention".
 - `task-delegation`: delegated tasks link issues by key.
 - `agent-requests`: an approved `create-issue` creates the issue in the project's issue tracker.
 - `forgejo-integration`, `github-integration`: issue functions with scope and key, `list-comments`.
