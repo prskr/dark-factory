@@ -34,8 +34,8 @@ See proposal.md, "Why". Current state in `crates/df-web`:
 **Non-Goals:**
 - New behaviour in dialogs or tabs (focus handling, animations): rejected. The components keep today's behaviour. The one exception is the toast region inside an open modal dialog (D13, TD-133).
 - Changing token values: rejected, renames only. The one exception is a value the contrast check (D12) proves to be below 4.5:1. Such a change also updates the contrast tables of `docs/design-system.md` and `TEXT_PAIRS`.
-- Other axe rules (labels, landmarks, ARIA): backlog. The check runs `color-contrast` only.
-- Guarding arbitrary spacing and size values: backlog (see proposal).
+- Other axe rules (labels, landmarks, ARIA): backlog, DF-174. The check runs `color-contrast` only.
+- Guarding arbitrary spacing and size values: backlog, DF-174.
 
 ## Decisions
 
@@ -114,7 +114,7 @@ pub fn tab_class(style: TabsStyle) -> String;
 - `TabItem.count` renders today's count markup (`ml-1.5 text-[13px] font-normal text-muted`) inside `tabs.rs`, so 3.2 doesn't depend on PenPot. Task 3.4 later swaps that markup for `count_label` (D4).
 - Every row gets `role="tablist"`, `aria-label`, `aria-selected`, roving `tabindex`, `aria-controls` and `x-on:keydown="move($event)"`, and works with the existing Alpine component `tabs`. Tab ids become `tab-<id>` everywhere. Today `create_issue` uses `<panel>-tab`, and its test changes with it.
 - `tabbed_form` keeps its job (form, panels, footer) and calls `tabs`. `config_pages::TabsStyle` is removed and its callers pass `components::TabsStyle`.
-- The archive's link tabs keep their links (the server loads the tab's content) and take their classes from `tab_class(TabsStyle::Underline, …)`. That replaces the bright `border-accent` marker with the `accent-strong` underline of the settings pages. The bright accent is only 1.4:1 on the light panel, so it fails the 3:1 a selection marker needs. Arrow keys for these link tabs: backlog.
+- The archive's link tabs keep their links (the server loads the tab's content) and take their classes from `tab_class(TabsStyle::Underline, …)`. That replaces the bright `border-accent` marker with the `accent-strong` underline of the settings pages. The bright accent is only 1.4:1 on the light panel, so it fails the 3:1 a selection marker needs. Arrow keys for these link tabs: backlog, DF-174.
 
 Alternative: one component that also renders the panels. Rejected. The panels differ too much (a form with a footer, fragments loaded by htmx, a column of the details panel).
 
