@@ -77,11 +77,11 @@ Extra header values SHALL be templates over `task_id`, `task_key`, `run_id`, `pr
 - **THEN** the form rejects it
 
 ### Requirement: Credentials stay write-only
-A model provider SHALL reference an existing credential reference (Secret name and key) and never hold or display a secret value.
+A model provider SHALL reference an existing credential reference and never hold or display a secret value.
 
 #### Scenario: Provider page
 - **WHEN** a board member opens a model provider
-- **THEN** the page shows the credential reference's name, Secret and key but no value
+- **THEN** the page and the credential picker show the credential reference as `<name> (<secret reference>)`, for example `claude-sub (k8s://claude/token)`, but no value
 
 ### Requirement: Providers in use cannot be deleted
 Deleting a model provider that a persona references SHALL be refused, naming the personas.
