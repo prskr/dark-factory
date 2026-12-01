@@ -1,6 +1,6 @@
 # ADR-0065: Secret references are opaque strings
 
-- **Status:** Proposed (change `secret-store-opaque-ref`)
+- **Status:** Accepted
 - **Date:** 2026-11-29
 - **Related:** [ADR-0020](0020-configuration-in-database.md), [ADR-0056](0056-control-plane-generates-missing-instance-secrets.md), [ADR-0063](0063-generated-per-persona-signing-keys.md)
 

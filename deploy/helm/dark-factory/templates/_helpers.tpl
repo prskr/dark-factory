@@ -444,8 +444,7 @@ plugins:
     {{- end }}
     {{- $webhook := $plugin.webhookSecret | default dict }}
     webhookSecret:
-      name: {{ $webhook.existingSecret | default (printf "%s-webhook-%s" (include "dark-factory.fullname" $) $name) | quote }}
-      key: {{ $webhook.key | default "secret" | quote }}
+      ref: {{ printf "k8s://%s/%s" ($webhook.existingSecret | default (printf "%s-webhook-%s" (include "dark-factory.fullname" $) $name)) ($webhook.key | default "secret") | quote }}
       generate: {{ empty $webhook.existingSecret }}
   {{- end }}
 {{- end }}

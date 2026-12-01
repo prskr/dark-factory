@@ -9,15 +9,28 @@ create and edit is audited with the old and new values.
 
 ## Credential references
 
-Dark Factory never stores secret values. A **credential reference** names a Kubernetes Secret in the
-instance namespace and a key in it; the control plane reads the value when it uses it.
+Dark Factory never stores secret values. A **credential reference** is a name and a **secret
+reference** that says where a secret store holds the value; the control plane reads the value when
+it uses it. The built-in secret store is Kubernetes: its references are `k8s://<secret>/<key>`, the
+key `<key>` of the Secret `<secret>` in the instance namespace.
 
 1. Create the Secret, for example
    `kubectl -n dark-factory create secret generic claude-token --from-file=token=<file>`.
-2. **Settings → Credentials → New credential reference**: a name, the Secret name and the key.
+2. **Settings → Credentials → New credential reference**: a name and the secret reference. The form
+   shows the fixed prefix `k8s://`; enter the rest, for example `claude-token/token`.
 
-The list shows each reference as a row with its name and, below it, `secret / key`. Click the row to
-edit the reference in a dialog.
+A secret reference is `<scheme>://<path>[#<field>]`. The scheme is 1 to 32 characters of lower case
+letters, digits and `-`, starting with a letter. The path is one or more segments separated by `/`,
+each of letters, digits, `-`, `.` and `_` (not `.` and not `..`); the optional field after `#` uses
+the same characters; the whole reference has at most 1024 bytes. The form stores `k8s://` followed
+by what you enter and checks only this grammar; it rejects any other reference and names the rule.
+It does not check the rules of the secret store. The Kubernetes store takes exactly two segments,
+`k8s://<secret>/<key>`, with a lower case Secret name. A reference that breaks these rules, such as
+`a/b/c` or an upper case Secret name, is accepted when saving and fails when the reference is used,
+with an error that names the reference.
+
+The list shows each reference as a row with its name and, below it, the secret reference
+(`k8s://claude-token/token`). Click the row to edit the reference in a dialog.
 
 Two kinds of credentials are referenced:
 

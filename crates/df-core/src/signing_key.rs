@@ -3,8 +3,6 @@
 //! plane; this module holds the pure key and signature handling shared by the control plane and
 //! the gateway.
 
-use std::collections::BTreeMap;
-
 use secrecy::{ExposeSecret, SecretString};
 use ssh_key::{
     Algorithm, HashAlg, LineEnding, PrivateKey, PublicKey, SshSig, private::Ed25519Keypair,
@@ -13,7 +11,8 @@ use ssh_key::{
 use thiserror::Error;
 
 use crate::PersonaId;
-use crate::seams::{SecretError, SecretKeyRef, SecretStore};
+use crate::SecretRef;
+use crate::seams::{SecretError, SecretStore};
 
 /// The SSHSIG namespace Git uses for commit signatures.
 pub const GIT_NAMESPACE: &str = "git";
@@ -24,19 +23,12 @@ const MAX_FORGEJO_TOKEN_CHARS: usize = 256;
 /// The longest hostname.
 const MAX_DOMAIN_CHARS: usize = 253;
 
-/// Where the signing key of `persona` is stored: Secret `df-persona-key-<id>`, key `id_ed25519`.
+/// Where the signing key of `persona` is stored: `k8s://df-persona-key-<id>/id_ed25519`. Keys
+/// created before secret references keep that address.
 #[must_use]
-pub fn secret_ref(persona: PersonaId) -> SecretKeyRef {
-    SecretKeyRef {
-        name: format!("df-persona-key-{persona}"),
-        key: "id_ed25519".into(),
-    }
-}
-
-/// Labels of the persona key Secrets (backup and RBAC selection).
-#[must_use]
-pub fn secret_labels() -> BTreeMap<String, String> {
-    BTreeMap::from([("dark-factory.io/persona-key".into(), "true".into())])
+pub fn secret_ref(persona: PersonaId) -> SecretRef {
+    SecretRef::parse(&format!("k8s://df-persona-key-{persona}/id_ed25519"))
+        .expect("a persona id is hyphenated hexadecimal, which the grammar accepts")
 }
 
 /// Why a key or signature operation failed.
@@ -296,6 +288,15 @@ mod tests {
     use super::*;
 
     const COMMIT: &str = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@example.org> 1 +0000\ncommitter A <a@example.org> 1 +0000\n";
+
+    #[test]
+    fn the_secret_reference_addresses_the_existing_key_secret() {
+        let persona: PersonaId = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b".parse().unwrap();
+        assert_eq!(
+            secret_ref(persona).as_str(),
+            "k8s://df-persona-key-0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b/id_ed25519"
+        );
+    }
 
     #[test]
     fn a_signed_commit_splits_into_the_signed_payload_and_the_signature() {

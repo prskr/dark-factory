@@ -19,6 +19,7 @@ pub mod question;
 pub mod routing;
 pub mod run_transition;
 pub mod seams;
+pub mod secret_ref;
 pub mod signing_key;
 pub mod task_transition;
 #[cfg(any(test, feature = "test-util"))]
@@ -59,9 +60,10 @@ pub use seams::{
     IssueStateFilter, ListedPullRequest, NewIssue, NewPullRequest, PeerIdentity, PrComment,
     ProviderError, PullRequest, PullRequestFilter, PullRequestRef, PullRequestState,
     PullRequestUpdate, RateLimit, RepoRef, Review, ReviewComment, ReviewThread, ReviewVerdict,
-    RunSandboxSpec, SandboxEvent, SandboxProvider, SecretError, SecretKeyRef, SecretStore,
-    TaskVolumeSpec, UpstreamError,
+    RunSandboxSpec, SandboxEvent, SandboxProvider, SecretError, SecretStore, TaskVolumeSpec,
+    UpstreamError, random_hex_secret,
 };
+pub use secret_ref::{SecretRef, SecretRefError};
 pub use title::{
     FALLBACK_TITLE, TITLE_MAX_CHARS, TitleSource, placeholder_title, sanitize_title, title_too_long,
 };

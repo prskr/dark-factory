@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.repo_url, c.id AS credential_id, c.name AS credential_name,\n                c.secret_name, c.secret_key\n         FROM projects p LEFT JOIN credential_refs c ON c.id = p.forge_credential_id\n         WHERE p.id = $1",
+  "query": "SELECT p.repo_url, c.id AS credential_id, c.name AS credential_name,\n                c.secret_ref\n         FROM projects p LEFT JOIN credential_refs c ON c.id = p.forge_credential_id\n         WHERE p.id = $1",
   "describe": {
     "columns": [
       {
@@ -38,23 +38,12 @@
       },
       {
         "ordinal": 3,
-        "name": "secret_name",
+        "name": "secret_ref",
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "credential_refs",
-            "name": "secret_name"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
-        "name": "secret_key",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "credential_refs",
-            "name": "secret_key"
+            "name": "secret_ref"
           }
         }
       }
@@ -68,9 +57,8 @@
       false,
       true,
       true,
-      true,
       true
     ]
   },
-  "hash": "2856612b0ca7bab29de23af3cdccf6b37a64654837dff7f8edaab10fbab1c7bd"
+  "hash": "bd14f5123711766dafb75da9d726deb29e9e995ec321047f260c798cac575f34"
 }

@@ -182,19 +182,33 @@ fn plugin(yaml_body: &str) -> Result<PluginConfig, ConfigError> {
 #[test]
 fn plugin_webhook_secret_reference_is_optional_and_generate_defaults_to_false() {
     assert_eq!(plugin("").unwrap().webhook_secret, None);
-    let plain = plugin("    webhookSecret:\n      name: wh\n      key: secret\n").unwrap();
+    let plain = plugin("    webhookSecret:\n      ref: k8s://wh/secret\n").unwrap();
     assert_eq!(
         plain.webhook_secret,
         Some(WebhookSecretConfig {
-            name: "wh".into(),
-            key: "secret".into(),
+            reference: SecretRef::parse("k8s://wh/secret").unwrap(),
             generate: false,
         })
     );
     let generated =
-        plugin("    webhookSecret:\n      name: wh\n      key: secret\n      generate: true\n")
-            .unwrap();
+        plugin("    webhookSecret:\n      ref: k8s://wh/secret\n      generate: true\n").unwrap();
     assert!(generated.webhook_secret.unwrap().generate);
+}
+
+#[test]
+fn plugin_webhook_secret_old_form_is_rejected_naming_the_unknown_field() {
+    let err = plugin("    webhookSecret:\n      name: wh\n      key: secret\n")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("name"), "{err}");
+}
+
+#[test]
+fn plugin_webhook_secret_invalid_reference_is_rejected_naming_the_setting() {
+    let err = plugin("    webhookSecret:\n      ref: \"k8s://wh secret/secret\"\n")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("webhookSecret"), "{err}");
 }
 
 #[test]

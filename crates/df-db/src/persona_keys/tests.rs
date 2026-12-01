@@ -1,8 +1,8 @@
 use super::*;
 use crate::catalog::{PersonaInput, save_persona};
-use df_core::UserId;
 use df_core::signing_key::SigningKey;
 use df_core::testing::FakeSecretStore;
+use df_core::{SecretRef, UserId};
 use secrecy::ExposeSecret;
 
 async fn seeded() -> (PgPool, FakeSecretStore, Uuid, Principal) {
@@ -68,7 +68,6 @@ async fn a_new_persona_has_no_key_and_sync_creates_it_once() {
     let created = secrets.created();
     assert_eq!(created.len(), 1);
     assert_eq!(created[0].0, secret_ref(PersonaId::from_uuid(id)));
-    assert_eq!(created[0].1, secret_labels());
     let private = secrets.get(&created[0].0).await.unwrap();
     assert_eq!(
         SigningKey::from_openssh(&private).unwrap().public_key(),
@@ -78,6 +77,50 @@ async fn a_new_persona_has_no_key_and_sync_creates_it_once() {
         audit_details(&pool, "persona.signing_key.reconcile")
             .await
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_key_from_before_secret_references_is_kept() {
+    let (pool, secrets, id, _) = seeded().await;
+    let existing = SigningKey::generate().unwrap();
+    let old_address = SecretRef::parse(&format!("k8s://df-persona-key-{id}/id_ed25519")).unwrap();
+    secrets.insert(&old_address, existing.private_openssh().expose_secret());
+
+    let synced = sync_signing_key(&pool, &secrets, id).await.unwrap();
+
+    assert_eq!(synced.public_key, existing.public_key());
+    assert!(
+        secrets.created().is_empty(),
+        "the stored key is not replaced"
+    );
+}
+
+#[tokio::test]
+async fn rotation_of_a_persona_without_a_key_creates_it() {
+    let (pool, secrets, id, principal) = seeded().await;
+    let roles = vec!["board-member".to_string()];
+
+    let new = rotate_signing_key(
+        &pool,
+        &secrets,
+        Actor {
+            principal: &principal,
+            roles: &roles,
+        },
+        id,
+    )
+    .await
+    .unwrap();
+
+    let created = secrets.created();
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0].0, secret_ref(PersonaId::from_uuid(id)));
+    assert_eq!(
+        SigningKey::from_openssh(&created[0].1)
+            .unwrap()
+            .public_key(),
+        new.public_key
     );
 }
 

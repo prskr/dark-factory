@@ -94,7 +94,7 @@ pub(super) async fn credentials_for(
         if !wanted.contains(key.as_str()) {
             continue;
         }
-        match secrets.get(&reference.secret).await {
+        match secrets.get(&reference.secret_ref).await {
             Ok(value) => {
                 found.insert(
                     key,

@@ -119,7 +119,7 @@ async fn the_list_row_is_a_two_line_cover_link_to_the_page_with_its_own_delete()
     // Wire APIs, scheme and credential on the second line, with decorative separators.
     assert!(
         table.contains("Anthropic Messages <span aria-hidden=\"true\" class=\"mx-1\">·</span> ")
-            && table.contains("anthropic-key (llm-secret/api-key)"),
+            && table.contains("anthropic-key (k8s://llm-secret/api-key)"),
         "{table}"
     );
     // The "Used by" header stays on one line. The cell keeps a short persona list on one line
@@ -191,7 +191,7 @@ async fn the_second_line_reads_wire_apis_scheme_and_credential_in_order() {
     }
     assert_eq!(
         visible,
-        "OpenAI Chat Completions, OpenAI Responses · Authorization: Bearer · openai (llm-secret/api-key)"
+        "OpenAI Chat Completions, OpenAI Responses · Authorization: Bearer · openai (k8s://llm-secret/api-key)"
     );
 }
 

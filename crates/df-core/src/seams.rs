@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::ids::{CredentialRefId, PersonaId, ProjectId, RunId};
 use crate::keys::{ProjectKey, TaskKey};
+use crate::secret_ref::SecretRef;
 
 // ---------------------------------------------------------------------------
 // SandboxProvider
@@ -574,84 +575,93 @@ pub trait ForgeClient: Send + Sync {
 // SecretStore
 // ---------------------------------------------------------------------------
 
-/// A key within a Secret stored in the cluster (Kubernetes Secret name + key).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SecretKeyRef {
-    #[serde(rename = "secret_name")]
-    pub name: String,
-    #[serde(rename = "secret_key")]
-    pub key: String,
-}
-
-/// A named, database-backed reference to a secret stored in the cluster.
+/// A named, database-backed reference to a secret in a secret store.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CredentialRef {
     pub id: CredentialRefId,
     pub name: String,
-    #[serde(flatten)]
-    pub secret: SecretKeyRef,
+    pub secret_ref: SecretRef,
 }
 
 /// Errors returned by [`SecretStore`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SecretError {
-    #[error("secret `{}` (key `{}`) not found", .0.name, .0.key)]
-    NotFound(SecretKeyRef),
+    #[error("secret `{0}` not found")]
+    NotFound(SecretRef),
+    /// The store does not serve the scheme, or rejects the path or field. `reason` is a fixed
+    /// text of the store, never the backend's raw message.
+    #[error("secret reference `{reference}` is not valid for this secret store: {reason}")]
+    InvalidReference {
+        reference: SecretRef,
+        reason: String,
+    },
     #[error("secret store failed: {0}")]
     Backend(String),
 }
 
-/// Reads credential values from the backing secret store (Kubernetes Secrets in production).
+/// Reads and writes secret values by [`SecretRef`]. A store never generates values and takes no
+/// store-specific arguments (labels, owner).
 #[async_trait]
 pub trait SecretStore: Send + Sync {
-    async fn get(&self, r: &SecretKeyRef) -> Result<SecretString, SecretError>;
+    /// The value `r` names. [`SecretError::NotFound`] when the store has no such value.
+    async fn get(&self, r: &SecretRef) -> Result<SecretString, SecretError>;
 
-    /// Like [`get`](Self::get), but creates the Secret with a random value (64 hex characters,
-    /// `labels` set, no owner) when it does not exist. Never updates an existing Secret: one
-    /// without the key is [`SecretError::NotFound`].
-    async fn get_or_create(
+    /// Stores `value` under `r` when `r` names nothing yet, and returns the stored value: `value`,
+    /// or the value another writer stored first (a lost create race reads again). Never changes
+    /// an existing value. A store that cannot add `r` without changing other existing data (a
+    /// Kubernetes Secret that exists without the key) returns [`SecretError::NotFound`].
+    async fn create_if_absent(
         &self,
-        r: &SecretKeyRef,
-        labels: &BTreeMap<String, String>,
-    ) -> Result<SecretString, SecretError>;
-
-    /// Like [`get_or_create`](Self::get_or_create), but a missing Secret is created with `value`
-    /// (the caller generated it, for example a persona signing key). Returns the stored value.
-    async fn get_or_create_with(
-        &self,
-        r: &SecretKeyRef,
-        labels: &BTreeMap<String, String>,
+        r: &SecretRef,
         value: &SecretString,
     ) -> Result<SecretString, SecretError>;
 
-    /// Replaces the value of `r.key` in an existing Secret, keeping its other keys. A missing
-    /// Secret is [`SecretError::NotFound`]; a concurrent change of the Secret is a
-    /// [`SecretError::Backend`] error.
-    async fn replace(&self, r: &SecretKeyRef, value: &SecretString) -> Result<(), SecretError>;
+    /// Replaces the value of an existing `r`. [`SecretError::NotFound`] when it does not exist; a
+    /// concurrent change is [`SecretError::Backend`].
+    async fn replace(&self, r: &SecretRef, value: &SecretString) -> Result<(), SecretError>;
+
+    /// Removes the value `r` names. Removing a value that does not exist succeeds.
+    async fn delete(&self, r: &SecretRef) -> Result<(), SecretError>;
+}
+
+/// 32 random bytes from the operating system, hex-encoded (64 characters). A [`SecretStore`] does
+/// not generate values: the control plane does, and hands them to `create_if_absent`.
+pub fn random_hex_secret() -> Result<SecretString, SecretError> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|_unspecified| SecretError::Backend("random generator failed".into()))?;
+    Ok(SecretString::from(hex::encode(bytes)))
 }
 
 #[cfg(test)]
 mod tests {
+    use secrecy::ExposeSecret;
+
     use super::*;
 
     #[test]
-    fn credential_ref_serializes_secret_fields_flat() {
+    fn random_hex_secret_is_64_hex_characters_and_differs() {
+        let a = random_hex_secret().unwrap();
+        let b = random_hex_secret().unwrap();
+        assert_eq!(a.expose_secret().len(), 64);
+        assert!(a.expose_secret().chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a.expose_secret(), b.expose_secret());
+    }
+
+    #[test]
+    fn credential_ref_serializes_secret_ref_as_string() {
         let id = CredentialRefId::new();
         let r = CredentialRef {
             id,
             name: "claude".into(),
-            secret: SecretKeyRef {
-                name: "claude-sub".into(),
-                key: "token".into(),
-            },
+            secret_ref: SecretRef::parse("k8s://claude-sub/token").unwrap(),
         };
         assert_eq!(
             serde_json::to_value(&r).unwrap(),
             serde_json::json!({
                 "id": id,
                 "name": "claude",
-                "secret_name": "claude-sub",
-                "secret_key": "token"
+                "secret_ref": "k8s://claude-sub/token"
             })
         );
     }

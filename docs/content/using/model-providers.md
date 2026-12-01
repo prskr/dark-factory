@@ -36,7 +36,7 @@ A provider is edited on its **settings page** at `/model-providers/<id>` (click 
 | --- | --- | --- |
 | Name, Preset | yes, no | Name is unique and shown on the persona form. Preset (only when creating) prefills the form. |
 | Wire APIs and upstream URLs | at least one | Each offered API with the base URL of the upstream. The URL uses `https` and has no user info, query or fragment. A base path is kept: `https://host/inference/go/openai` receives `/v1/chat/completions` as `https://host/inference/go/openai/v1/chat/completions`. |
-| Credential reference, Credential scheme | yes | The [credential reference](setup.md#credential-references) names the Secret key that holds the provider's key or token; the page shows the reference, never the value. The scheme says how the gateway presents the credential, see below. |
+| Credential reference, Credential scheme | yes | The [credential reference](setup.md#credential-references) names the secret that holds the provider's key or token; the page and the picker show `<name> (<secret reference>)`, for example `claude (k8s://claude-token/token)`, never the value. The scheme says how the gateway presents the credential, see below. |
 | Header, Value | Header: scheme *Custom header*; prefix: no | A preview of what the gateway sends: the header name, then the prefix and an example token (`sk-…example…4f7a`, a fixed text, not your key). Both are disabled when the scheme fixes them: `x-api-key` for scheme `x-api-key`, `Authorization` with prefix `Bearer ` (with the space) for `bearer` and `claude-subscription`. With *Custom header* you set the header and an optional prefix, for example `api-key` without prefix or `Authorization` with `Token `. The name may be any valid header name except hop-by-hop headers, `Host` and `Content-Length`. |
 | Extra headers | no | One `Name: value` per line, see below. Disabled for the Claude subscription scheme, and a save with extra headers for it is rejected. |
 
@@ -134,8 +134,8 @@ refused. The messages name the personas.
 
 1. `kubectl -n dark-factory create secret generic claude-token --from-file=token=<file>` with a
    token from `claude setup-token`.
-2. **Settings → Credentials → New credential reference**: name `claude`, the Secret `claude-token`,
-   key `token`.
+2. **Settings → Credentials → New credential reference**: name `claude`, secret reference
+   `k8s://claude-token/token` (enter `claude-token/token` after the prefix).
 3. **Settings → Model providers → New model provider**, preset *Claude subscription* (header, value and extra
    headers are disabled: the scheme fixes them), name it, choose the
    credential reference, save.
@@ -170,6 +170,6 @@ Claude Code, so this traffic does not appear in the network graph.
 | --- | --- |
 | The model provider is missing on the persona form | The provider offers no wire API of the harness, or uses `claude-subscription` with another harness. |
 | The model select of the persona form is empty | The provider has no model on a wire API of the harness: add one on the provider's **Models** tab. |
-| Requests answer `502 model provider credential unavailable` | The Secret of the credential reference cannot be read: check the reference, the Secret and the key. Gateways pick up a rotated Secret within a minute. |
+| Requests answer `502 model provider credential unavailable` | The secret of the credential reference cannot be read: check the secret reference, the Secret and the key. The control plane log names the reference. Gateways pick up a rotated Secret within a minute. |
 | Requests answer `502 model provider unreachable` | The gateway cannot connect to the upstream URL. |
 | The run card shows "N requests without usage" | The provider's responses carried no usage (for example an OpenAI stream without `include_usage`). |

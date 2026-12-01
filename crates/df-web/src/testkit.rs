@@ -673,8 +673,7 @@ pub(crate) async fn seed_provider(pool: &PgPool) -> uuid::Uuid {
         None,
         &CredentialRefInput {
             name: "claude-subscription".into(),
-            secret_name: "claude".into(),
-            secret_key: "token".into(),
+            secret_ref: df_core::SecretRef::parse("k8s://claude/token").unwrap(),
         },
     )
     .await

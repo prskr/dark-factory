@@ -40,8 +40,9 @@ pub(crate) use resume::ResumeNote;
 pub(crate) use subtasks::tab_panel as subtasks_panel;
 pub(crate) use tree::{load_list, task_rows};
 pub(crate) use view::{
-    CancelNote, Choices, Filters, TaskForm, composer_action, details_region, head_region,
-    interruptible, list_column, message_area, pending_region, runs_region, status_name,
+    CancelNote, Choices, Filters, StatusFilter, TaskForm, composer_action, details_region,
+    head_region, interruptible, list_column, message_area, pending_region, runs_region,
+    status_name,
 };
 use view::{composer_dialog, composer_form, details_column};
 
@@ -932,7 +933,7 @@ async fn stack(
     Ok(pending_region(
         &task.key,
         &task.persona_display_name,
-        task.status.as_str(),
+        task.status,
         &pending,
         state.show_hidden_blocks,
         error,

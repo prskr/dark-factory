@@ -1,6 +1,6 @@
 # ADR-0020: Configuration lives in the database
 
-- **Status:** Accepted (amended by [ADR-0039](0039-repository-configuration-activated-by-approval.md): approved repository configuration as an additional project layer, stored in the database)
+- **Status:** Accepted (amended by [ADR-0039](0039-repository-configuration-activated-by-approval.md): approved repository configuration as an additional project layer, stored in the database; amended by [ADR-0065](0065-secret-references-are-opaque-strings.md): credential references hold a secret reference, not a Secret name and key)
 - **Date:** 2026-10-16
 - **Related:** [ADR-0011](0011-authentication-authorization-personas.md)
 

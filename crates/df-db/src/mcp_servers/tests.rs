@@ -1,6 +1,6 @@
 use df_core::mcp::McpCallOutcome;
 use df_core::webhooks::WebhookWake;
-use df_core::{Principal, UserId};
+use df_core::{Principal, SecretRef, UserId};
 use df_core::{RewritePolicy, SubtaskMerge};
 
 use super::*;
@@ -22,8 +22,7 @@ async fn credential(pool: &PgPool, actor: Actor<'_>, name: &str) -> Uuid {
         None,
         &CredentialRefInput {
             name: name.into(),
-            secret_name: "mcp".into(),
-            secret_key: "key".into(),
+            secret_ref: SecretRef::parse("k8s://mcp/key").unwrap(),
         },
     )
     .await

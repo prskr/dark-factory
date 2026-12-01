@@ -45,7 +45,7 @@ async fn run(pool: &PgPool) -> Uuid {
             project,
         ),
         (
-            "INSERT INTO credential_refs (id, name, secret_name, secret_key) VALUES ($1, 'c', 's', 'k')",
+            "INSERT INTO credential_refs (id, name, secret_ref) VALUES ($1, 'c', 'k8s://s/k')",
             credential,
         ),
     ] {

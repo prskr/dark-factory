@@ -12,7 +12,7 @@ audit log. Back up the database; everything else can be recreated.
 | Database | PostgreSQL, schema `dark_factory` | **yes** |
 | Code | the forge: task branches `factory/task/<KEY>` and WIP snapshots `factory/wip/<KEY>` | by the forge's own backup |
 | Secret values (forge and harness tokens, database passwords, OIDC client secret) | Kubernetes Secrets in the instance namespace | yes, with your usual Secret handling; the database only holds references |
-| Persona signing keys | Kubernetes Secrets `df-persona-key-<persona id>` (label `dark-factory.io/persona-key=true`) in the instance namespace | **yes**, together with the database: the database only holds each key's public half (see below) |
+| Persona signing keys | Kubernetes Secrets `df-persona-key-<persona id>` (labels `app.kubernetes.io/managed-by=dark-factory` and `app.kubernetes.io/instance`; Secrets created before the labels changed carry `dark-factory.io/persona-key=true`) in the instance namespace | **yes**, together with the database: the database only holds each key's public half (see below) |
 | Task volumes | PVCs in the sandbox namespace | no: a cache; the next run re-clones from the task branch and the WIP snapshot |
 | Live traffic events | gateway memory | no: ephemeral by design |
 | Helm values | your `values.yaml` | keep it in version control |
@@ -34,7 +34,11 @@ Take one before every upgrade: schema migrations cannot be undone ([Upgrades](up
 Dark Factory generates one signing key per persona into the Secret `df-persona-key-<persona id>`
 and never writes the private key to the database or to a backup of it. Back up these Secrets with
 your usual Secret handling, for example `kubectl -n dark-factory get secret -l
-dark-factory.io/persona-key=true -o yaml`, and treat the output as confidential.
+app.kubernetes.io/managed-by=dark-factory,app.kubernetes.io/instance=<instanceName> -o yaml`, and
+treat the output as confidential. The selector finds every Secret Dark Factory generated (persona
+signing keys and generated webhook secrets); all of them need a backup. Secrets created before the
+label change keep their old labels (`dark-factory.io/persona-key=true`, `app.kubernetes.io/component=webhook-secret`),
+so for them select by the old label or by name.
 
 If the Secrets are lost (the namespace was deleted without a backup), nothing breaks that a rotation
 does not repair: a persona without its Secret gets a new key before its next run, and the

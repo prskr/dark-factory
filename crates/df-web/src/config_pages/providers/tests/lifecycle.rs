@@ -194,10 +194,7 @@ async fn the_provider_page_shows_the_credential_reference_but_no_value() {
 
     for html in [&list, &edit] {
         assert!(html.contains("anthropic-key"), "{html}");
-        assert!(
-            html.contains("llm-secret") && html.contains("api-key"),
-            "{html}"
-        );
+        assert!(html.contains("k8s://llm-secret/api-key"), "{html}");
     }
     assert!(list.contains("Model providers"));
     // df-web cannot read Secret values, so the most it can guard is that no field takes one.

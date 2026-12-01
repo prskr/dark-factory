@@ -242,7 +242,7 @@ async fn forge_credentials(
         if !wanted.contains(key.as_str()) || !seen.insert(key.clone()) {
             continue;
         }
-        match secrets.get(&reference.secret).await {
+        match secrets.get(&reference.secret_ref).await {
             Ok(token) => {
                 credentials.insert(
                     key,
@@ -540,24 +540,16 @@ mod tests {
     impl SecretStore for CountingSecrets {
         async fn get(
             &self,
-            reference: &df_core::SecretKeyRef,
+            reference: &df_core::SecretRef,
         ) -> Result<secrecy::SecretString, df_core::SecretError> {
-            self.0.lock().unwrap().push(reference.name.clone());
-            Ok(reference.name.clone().into())
+            let name = reference.segments().next().unwrap_or_default();
+            self.0.lock().unwrap().push(name.to_owned());
+            Ok(name.to_owned().into())
         }
 
-        async fn get_or_create(
+        async fn create_if_absent(
             &self,
-            reference: &df_core::SecretKeyRef,
-            _labels: &std::collections::BTreeMap<String, String>,
-        ) -> Result<secrecy::SecretString, df_core::SecretError> {
-            self.get(reference).await
-        }
-
-        async fn get_or_create_with(
-            &self,
-            reference: &df_core::SecretKeyRef,
-            _labels: &std::collections::BTreeMap<String, String>,
+            reference: &df_core::SecretRef,
             _value: &secrecy::SecretString,
         ) -> Result<secrecy::SecretString, df_core::SecretError> {
             self.get(reference).await
@@ -565,21 +557,25 @@ mod tests {
 
         async fn replace(
             &self,
-            reference: &df_core::SecretKeyRef,
+            reference: &df_core::SecretRef,
             _value: &secrecy::SecretString,
         ) -> Result<(), df_core::SecretError> {
             Err(df_core::SecretError::NotFound(reference.clone()))
         }
+
+        async fn delete(
+            &self,
+            _reference: &df_core::SecretRef,
+        ) -> Result<(), df_core::SecretError> {
+            Ok(())
+        }
     }
 
-    fn credential(secret_name: &str) -> df_core::CredentialRef {
+    fn credential(name: &str) -> df_core::CredentialRef {
         df_core::CredentialRef {
             id: df_core::CredentialRefId::new(),
-            name: secret_name.into(),
-            secret: df_core::SecretKeyRef {
-                name: secret_name.into(),
-                key: "token".into(),
-            },
+            name: name.into(),
+            secret_ref: df_core::SecretRef::parse(&format!("k8s://{name}/token")).unwrap(),
         }
     }
 

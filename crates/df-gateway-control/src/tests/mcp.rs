@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use anyhow::Result;
 use df_core::mcp::{McpCallOutcome, McpCredentialScheme};
-use df_core::{Principal, SecretError, SecretKeyRef, SecretStore, UserId};
+use df_core::{Principal, SecretError, SecretRef, SecretStore, UserId};
 use df_db::catalog::{Actor, CredentialRefInput, save_credential_ref};
 use df_db::mcp_servers::{
     McpServerInput, list_mcp_calls_of_runs, save_mcp_server, set_project_mcp_servers,
@@ -24,25 +24,17 @@ struct Secrets {
 
 #[async_trait::async_trait]
 impl SecretStore for Secrets {
-    async fn get(&self, reference: &SecretKeyRef) -> Result<SecretString, SecretError> {
-        if reference.name == self.unreadable {
+    async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
+        let name = reference.segments().next().unwrap_or_default();
+        if name == self.unreadable {
             return Err(SecretError::NotFound(reference.clone()));
         }
-        Ok(SecretString::from(format!("value-of-{}", reference.name)))
+        Ok(SecretString::from(format!("value-of-{name}")))
     }
 
-    async fn get_or_create(
+    async fn create_if_absent(
         &self,
-        reference: &SecretKeyRef,
-        _labels: &BTreeMap<String, String>,
-    ) -> Result<SecretString, SecretError> {
-        self.get(reference).await
-    }
-
-    async fn get_or_create_with(
-        &self,
-        reference: &SecretKeyRef,
-        _labels: &BTreeMap<String, String>,
+        reference: &SecretRef,
         _value: &SecretString,
     ) -> Result<SecretString, SecretError> {
         self.get(reference).await
@@ -50,10 +42,14 @@ impl SecretStore for Secrets {
 
     async fn replace(
         &self,
-        reference: &SecretKeyRef,
+        reference: &SecretRef,
         _value: &SecretString,
     ) -> Result<(), SecretError> {
         Err(SecretError::NotFound(reference.clone()))
+    }
+
+    async fn delete(&self, _reference: &SecretRef) -> Result<(), SecretError> {
+        Ok(())
     }
 }
 
@@ -80,8 +76,7 @@ async fn register(pool: &PgPool, name: &str) -> Result<Uuid> {
         None,
         &CredentialRefInput {
             name: format!("{name}-key"),
-            secret_name: format!("mcp-{name}"),
-            secret_key: "key".into(),
+            secret_ref: SecretRef::parse(&format!("k8s://mcp-{name}/key")).unwrap(),
         },
     )
     .await?;

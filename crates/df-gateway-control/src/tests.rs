@@ -1,12 +1,11 @@
 //! Tests of the control plane side that need PostgreSQL (testcontainers) and mutual TLS.
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
-use df_core::{SecretError, SecretKeyRef, SecretStore};
+use df_core::{SecretError, SecretRef, SecretStore};
 use df_db::{Notification, Notifier, PgPool};
 use df_proto::gateway::v1 as pb;
 use df_proto::gateway::v1::gateway_policy_client::GatewayPolicyClient;
@@ -52,22 +51,13 @@ impl TestSecrets {
 
 #[async_trait::async_trait]
 impl SecretStore for TestSecrets {
-    async fn get(&self, _reference: &SecretKeyRef) -> Result<SecretString, SecretError> {
+    async fn get(&self, _reference: &SecretRef) -> Result<SecretString, SecretError> {
         Ok(SecretString::from(self.0.lock().unwrap().clone()))
     }
 
-    async fn get_or_create(
+    async fn create_if_absent(
         &self,
-        reference: &SecretKeyRef,
-        _labels: &BTreeMap<String, String>,
-    ) -> Result<SecretString, SecretError> {
-        self.get(reference).await
-    }
-
-    async fn get_or_create_with(
-        &self,
-        reference: &SecretKeyRef,
-        _labels: &BTreeMap<String, String>,
+        reference: &SecretRef,
         _value: &SecretString,
     ) -> Result<SecretString, SecretError> {
         self.get(reference).await
@@ -75,10 +65,14 @@ impl SecretStore for TestSecrets {
 
     async fn replace(
         &self,
-        reference: &SecretKeyRef,
+        reference: &SecretRef,
         _value: &SecretString,
     ) -> Result<(), SecretError> {
         Err(SecretError::NotFound(reference.clone()))
+    }
+
+    async fn delete(&self, _reference: &SecretRef) -> Result<(), SecretError> {
+        Ok(())
     }
 }
 
@@ -110,8 +104,8 @@ pub(crate) async fn seed(pool: &PgPool) -> Result<Seed> {
     let provider = Uuid::now_v7();
     let credential = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO credential_refs (id, name, secret_name, secret_key)
-         VALUES ($1, 'claude', 'df-claude', 'token')",
+        "INSERT INTO credential_refs (id, name, secret_ref)
+         VALUES ($1, 'claude', 'k8s://df-claude/token')",
     )
     .bind(credential)
     .execute(pool)
@@ -356,8 +350,8 @@ async fn snapshot_has_the_git_route_of_an_active_run_and_the_current_forge_crede
     let seed = seed(&pool).await?;
     let credential = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO credential_refs (id, name, secret_name, secret_key)
-         VALUES ($1, 'forge', 'df-forge', 'token')",
+        "INSERT INTO credential_refs (id, name, secret_ref)
+         VALUES ($1, 'forge', 'k8s://df-forge/token')",
     )
     .bind(credential)
     .execute(&pool)
@@ -514,25 +508,16 @@ struct SecretsExcept {
 
 #[async_trait::async_trait]
 impl SecretStore for SecretsExcept {
-    async fn get(&self, reference: &SecretKeyRef) -> Result<SecretString, SecretError> {
-        if reference.name == self.unreadable {
+    async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
+        if reference.segments().next() == Some(self.unreadable) {
             return Err(SecretError::NotFound(reference.clone()));
         }
         Ok(SecretString::from(self.value))
     }
 
-    async fn get_or_create(
+    async fn create_if_absent(
         &self,
-        reference: &SecretKeyRef,
-        _labels: &BTreeMap<String, String>,
-    ) -> Result<SecretString, SecretError> {
-        self.get(reference).await
-    }
-
-    async fn get_or_create_with(
-        &self,
-        reference: &SecretKeyRef,
-        _labels: &BTreeMap<String, String>,
+        reference: &SecretRef,
         _value: &SecretString,
     ) -> Result<SecretString, SecretError> {
         self.get(reference).await
@@ -540,10 +525,14 @@ impl SecretStore for SecretsExcept {
 
     async fn replace(
         &self,
-        reference: &SecretKeyRef,
+        reference: &SecretRef,
         _value: &SecretString,
     ) -> Result<(), SecretError> {
         Err(SecretError::NotFound(reference.clone()))
+    }
+
+    async fn delete(&self, _reference: &SecretRef) -> Result<(), SecretError> {
+        Ok(())
     }
 }
 
@@ -552,8 +541,8 @@ impl SecretStore for SecretsExcept {
 async fn seed_second_provider(pool: &PgPool, project: Uuid) -> Result<(Uuid, Uuid)> {
     let (credential, provider, persona) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     sqlx::query(
-        "INSERT INTO credential_refs (id, name, secret_name, secret_key)
-         VALUES ($1, 'other', 'df-other', 'key')",
+        "INSERT INTO credential_refs (id, name, secret_ref)
+         VALUES ($1, 'other', 'k8s://df-other/key')",
     )
     .bind(credential)
     .execute(pool)
@@ -640,6 +629,60 @@ async fn an_unreadable_provider_credential_leaves_its_route_without_credential_a
     Ok(())
 }
 
+/// A secret store that refuses every reference as invalid for it.
+struct RefusingStore;
+
+#[async_trait::async_trait]
+impl SecretStore for RefusingStore {
+    async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
+        Err(SecretError::InvalidReference {
+            reference: reference.clone(),
+            reason: "the Secret name must be a lower case DNS subdomain".into(),
+        })
+    }
+
+    async fn create_if_absent(
+        &self,
+        reference: &SecretRef,
+        _value: &SecretString,
+    ) -> Result<SecretString, SecretError> {
+        self.get(reference).await
+    }
+
+    async fn replace(
+        &self,
+        reference: &SecretRef,
+        _value: &SecretString,
+    ) -> Result<(), SecretError> {
+        Err(SecretError::NotFound(reference.clone()))
+    }
+
+    async fn delete(&self, _reference: &SecretRef) -> Result<(), SecretError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_reference_the_store_refuses_yields_no_credential_and_the_log_names_the_reference()
+-> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await?;
+    sqlx::query("UPDATE credential_refs SET secret_ref = 'k8s://Claude/token' WHERE id = $1")
+        .bind(seed.credential)
+        .execute(&pool)
+        .await?;
+    insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
+    let (logs, _guard) = df_telemetry::testing::capture("warn");
+
+    let update = snapshot::build(&pool, &RefusingStore, &git_settings()).await?;
+
+    assert!(update.snapshot.unwrap().provider_credentials.is_empty());
+    let logs = logs.text();
+    assert!(logs.contains("k8s://Claude/token"), "{logs}");
+    assert!(logs.contains("claude"), "{logs}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_task_entry_reaches_only_the_runs_of_its_task() -> Result<()> {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
@@ -700,8 +743,8 @@ async fn a_changed_forge_secret_reaches_the_watch_after_the_refresh_period() -> 
     let seed = seed(&pool).await?;
     let credential = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO credential_refs (id, name, secret_name, secret_key)
-         VALUES ($1, 'forge', 'df-forge', 'token')",
+        "INSERT INTO credential_refs (id, name, secret_ref)
+         VALUES ($1, 'forge', 'k8s://df-forge/token')",
     )
     .bind(credential)
     .execute(&pool)

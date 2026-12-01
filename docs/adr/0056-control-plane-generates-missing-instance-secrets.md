@@ -1,6 +1,6 @@
 # ADR-0056: The control plane generates missing instance secrets
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR-0065](0065-secret-references-are-opaque-strings.md): `create_if_absent` replaces `get_or_create`, the control plane generates the values, generated Secrets carry the instance labels only)
 - **Date:** 2026-11-09
 - **Related:** [ADR-0051](0051-webhook-wake-rules.md)
 

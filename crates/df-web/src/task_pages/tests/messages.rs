@@ -143,7 +143,14 @@ async fn message_form_keeps_the_draft_outside_the_streamed_regions() {
             None,
         ),
         runs_region("DF-1", &[], None),
-        pending_region("DF-1", "Linus", "queued", &[], false, None),
+        pending_region(
+            "DF-1",
+            "Linus",
+            df_core::TaskStatus::Queued,
+            &[],
+            false,
+            None,
+        ),
     ] {
         assert!(!region.into_string().contains("draft"));
     }

@@ -1,5 +1,5 @@
 use super::*;
-use df_core::UserId;
+use df_core::{SecretRef, UserId};
 
 fn actor() -> (Principal, Vec<String>) {
     (
@@ -62,15 +62,19 @@ async fn credential_refs_and_personas_are_audited_with_before_and_after() {
         None,
         &CredentialRefInput {
             name: "claude-subscription".into(),
-            secret_name: "claude".into(),
-            secret_key: "token".into(),
+            secret_ref: SecretRef::parse("k8s://claude/token").unwrap(),
         },
     )
     .await
     .unwrap();
+    // Stored as written.
+    assert_eq!(cred.secret_ref.as_str(), "k8s://claude/token");
     assert!(list_credential_refs(&pool).await.unwrap().contains(&cred));
     let created = audit_details(&pool, "credential_ref.create").await;
-    assert_eq!(created[0]["after"]["secret_name"], "claude");
+    assert_eq!(
+        created[0]["after"],
+        serde_json::json!({ "name": "claude-subscription", "secret_ref": "k8s://claude/token" })
+    );
     assert!(created[0]["before"].is_null());
 
     let p = save_persona(&pool, actor, None, &persona("old", provider))
@@ -93,6 +97,28 @@ async fn credential_refs_and_personas_are_audited_with_before_and_after() {
 
     assert_eq!(updated[0]["after"]["handle"], "linus");
     assert_eq!(updated[0]["after"]["commit_email"], "linus@example.org");
+}
+
+#[tokio::test]
+async fn a_stored_reference_that_does_not_parse_is_invalid_data_naming_the_id_not_the_text() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO credential_refs (id, name, secret_ref) VALUES ($1, 'broken', $2)")
+        .bind(id)
+        .bind("k8s://a b<script>/c")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for err in [
+        list_credential_refs(&pool).await.unwrap_err(),
+        get_credential_ref(&pool, id).await.unwrap_err(),
+    ] {
+        assert!(matches!(err, DbError::InvalidData(_)), "{err}");
+        let text = err.to_string();
+        assert!(text.contains(&id.to_string()), "{text}");
+        assert!(!text.contains("<script>"), "{text}");
+    }
 }
 
 #[tokio::test]

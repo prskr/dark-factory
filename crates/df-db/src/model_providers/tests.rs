@@ -1,4 +1,4 @@
-use df_core::{Principal, UserId};
+use df_core::{Principal, SecretRef, UserId};
 
 use super::*;
 use crate::catalog::{CredentialRefInput, PersonaInput, save_credential_ref, save_persona};
@@ -17,8 +17,7 @@ async fn credential(pool: &PgPool, actor: Actor<'_>, name: &str) -> Uuid {
         None,
         &CredentialRefInput {
             name: name.into(),
-            secret_name: "llm".into(),
-            secret_key: "key".into(),
+            secret_ref: SecretRef::parse("k8s://llm/key").unwrap(),
         },
     )
     .await
@@ -508,14 +507,26 @@ async fn run_providers_pair_each_active_run_with_its_harness_and_provider() {
 /// Makes sure the database has a model provider for tests that insert personas with plain SQL
 /// (`(SELECT id FROM model_providers LIMIT 1)`).
 pub(crate) async fn seed_provider(pool: &PgPool) -> Uuid {
-    sqlx::query(
-        "INSERT INTO credential_refs (id, name, secret_name, secret_key) \
-         VALUES ($1, 'test-llm', 'llm', 'key') ON CONFLICT (name) DO NOTHING",
+    // Migration tests seed a schema from before `credential_secret_ref`.
+    let has_secret_ref: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                        WHERE table_name = 'credential_refs' AND column_name = 'secret_ref')",
     )
-    .bind(Uuid::now_v7())
-    .execute(pool)
+    .fetch_one(pool)
     .await
     .unwrap();
+    let insert = if has_secret_ref {
+        "INSERT INTO credential_refs (id, name, secret_ref) \
+         VALUES ($1, 'test-llm', 'k8s://llm/key') ON CONFLICT (name) DO NOTHING"
+    } else {
+        "INSERT INTO credential_refs (id, name, secret_name, secret_key) \
+         VALUES ($1, 'test-llm', 'llm', 'key') ON CONFLICT (name) DO NOTHING"
+    };
+    sqlx::query(insert)
+        .bind(Uuid::now_v7())
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO model_providers (id, name, credential_ref_id, credential_scheme) \
          SELECT $1, 'test-provider', id, 'claude-subscription' FROM credential_refs \

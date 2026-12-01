@@ -108,8 +108,8 @@ configure; the chart's default values do this for every plugin.
          key: forgejo   # default: secret
    ```
 
-   The chart writes `plugins.forgejo.webhookSecret` (`name`, `key`, `generate: false`) into the
-   instance configuration. A missing Secret, a missing key or an empty value stops the control plane
+   The chart writes `plugins.forgejo.webhookSecret` (`ref: "k8s://forge-webhooks/forgejo"`,
+   `generate: false`) into the instance configuration. A missing Secret, a missing key or an empty value stops the control plane
    at startup ([Startup](configuration.md#startup)).
 
 3. Check the endpoint. Without a valid signature it answers `401`; `404` means the plugin has no
@@ -156,10 +156,14 @@ after a reinstall). Remove the Secrets of an instance with:
 
 ```bash
 kubectl -n dark-factory delete secret \
-  -l app.kubernetes.io/component=webhook-secret,app.kubernetes.io/instance=<instanceName>
+  df-webhook-forgejo df-webhook-github   # <fullname>-webhook-<plugin>, one per plugin
 ```
 
-A Secret of a removed plugin stays as well; select it additionally with `dark-factory.io/plugin=<plugin>`.
+Secrets the control plane generates carry the labels `app.kubernetes.io/name=dark-factory`,
+`app.kubernetes.io/managed-by=dark-factory` and `app.kubernetes.io/instance=<instanceName>`; the
+persona signing keys carry the same ones, so a label selector would remove them too. Remove a
+webhook Secret by name, also the one of a removed plugin. Secrets created before the change keep
+the labels `app.kubernetes.io/component=webhook-secret` and `dark-factory.io/plugin`.
 
 ### Upgrade and rollback
 
@@ -171,6 +175,9 @@ A Secret of a removed plugin stays as well; select it additionally with `dark-fa
   a generated value, either enter the old value in the forge again, or point the old chart at the
   generated Secret with `webhookSecret: {name: <fullname>-webhook-<plugin>, key: secret}`. Then
   redeliver the failed events from the forge.
+- A hand-written instance configuration that sets `plugins.<name>.webhookSecret` to `{name, key}`
+  must use `{ref: "k8s://<name>/<key>"}`; the control plane does not start with the old form and
+  names the unknown field.
 
 ## Register the webhook in Forgejo
 

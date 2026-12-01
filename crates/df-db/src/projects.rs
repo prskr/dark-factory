@@ -1,8 +1,9 @@
 //! Project lookups for the forge integration.
 
-use df_core::{CredentialRef, CredentialRefId, ProjectId, SecretKeyRef};
+use df_core::{CredentialRef, ProjectId};
 use sqlx::PgPool;
 
+use crate::catalog::credential_ref;
 use crate::pool::DbError;
 
 /// A project's repository and the credential its forge token is read with.
@@ -20,32 +21,25 @@ pub async fn forge_target(
 ) -> Result<Option<ForgeTarget>, DbError> {
     let row = sqlx::query!(
         "SELECT p.repo_url, c.id AS credential_id, c.name AS credential_name,
-                c.secret_name, c.secret_key
+                c.secret_ref
          FROM projects p LEFT JOIN credential_refs c ON c.id = p.forge_credential_id
          WHERE p.id = $1",
         project.as_uuid()
     )
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|row| ForgeTarget {
-        repo_url: row.repo_url,
-        credential: match (
-            row.credential_id,
-            row.credential_name,
-            row.secret_name,
-            row.secret_key,
-        ) {
-            (Some(id), Some(name), Some(secret_name), Some(secret_key)) => Some(CredentialRef {
-                id: CredentialRefId::from_uuid(id),
-                name,
-                secret: SecretKeyRef {
-                    name: secret_name,
-                    key: secret_key,
-                },
-            }),
-            _ => None,
-        },
-    }))
+    row.map(|row| {
+        Ok(ForgeTarget {
+            repo_url: row.repo_url,
+            credential: match (row.credential_id, row.credential_name, row.secret_ref) {
+                (Some(id), Some(name), Some(secret_ref)) => {
+                    Some(credential_ref(id, name, &secret_ref)?)
+                }
+                _ => None,
+            },
+        })
+    })
+    .transpose()
 }
 
 #[cfg(test)]
@@ -74,8 +68,8 @@ mod tests {
         let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
         let credential = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO credential_refs (id, name, secret_name, secret_key) \
-             VALUES ($1, 'forge', 'forge-token', 'token')",
+            "INSERT INTO credential_refs (id, name, secret_ref) \
+             VALUES ($1, 'forge', 'k8s://forge-token/token')",
         )
         .bind(credential)
         .execute(&pool)
@@ -86,10 +80,7 @@ mod tests {
         let target = forge_target(&pool, &with).await.unwrap().unwrap();
         assert_eq!(target.repo_url, "https://git.example.org/o/r.git");
         let c = target.credential.unwrap();
-        assert_eq!(
-            (c.secret.name.as_str(), c.secret.key.as_str()),
-            ("forge-token", "token")
-        );
+        assert_eq!(c.secret_ref.as_str(), "k8s://forge-token/token");
 
         let without = insert_project(&pool, "WITHOUT", None).await;
         let target = forge_target(&pool, &without).await.unwrap().unwrap();

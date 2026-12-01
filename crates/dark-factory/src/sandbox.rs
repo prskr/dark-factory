@@ -108,6 +108,7 @@ impl SandboxBackend for KubernetesBackend {
         let secrets: Arc<dyn df_core::SecretStore> = Arc::new(K8sSecretStore::new(
             kube_client.clone(),
             cfg.sandbox.provisioning.instance_namespace.clone(),
+            cfg.instance_name.clone(),
         ));
 
         let targets_provider: Arc<dyn ClusterTargetsProvider> =

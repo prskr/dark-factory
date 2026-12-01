@@ -7,7 +7,7 @@ An MCP server SHALL reference an existing credential reference and SHALL never h
 
 #### Scenario: Server page
 - **WHEN** an admin opens server `context7`
-- **THEN** the page shows the credential reference's name and secret reference but no value
+- **THEN** the page and the credential picker show the credential reference as `<name> (<secret reference>)`, for example `context7-key (k8s://context7/key)`, but no value
 
 #### Scenario: Delete a used credential reference
 - **WHEN** credential reference `context7-key` is deleted while `context7` uses it

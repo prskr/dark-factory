@@ -429,7 +429,8 @@ fn queued_stack_shows_readable_system_authors_without_edit_actions() {
         let mut messages = queued(1);
         messages[0].author = Principal::system(reason);
 
-        let html = pending_region("DF-1", "Linus", "queued", &messages, false, None).into_string();
+        let html = pending_region("DF-1", "Linus", TaskStatus::Queued, &messages, false, None)
+            .into_string();
         assert!(html.contains(prefix), "{html}");
         assert!(html.contains("1 queued"), "{html}");
         assert!(!html.contains(reason), "{html}");
@@ -440,7 +441,8 @@ fn queued_stack_shows_readable_system_authors_without_edit_actions() {
 
 #[test]
 fn queued_stack_prefixes_no_human_author() {
-    let html = pending_region("DF-1", "Linus", "queued", &queued(1), false, None).into_string();
+    let html =
+        pending_region("DF-1", "Linus", TaskStatus::Queued, &queued(1), false, None).into_string();
     assert!(html.contains("message 0"), "{html}");
     assert!(!html.contains("Peter"), "{html}");
     assert!(!html.contains(": </span>"), "{html}");
@@ -456,7 +458,15 @@ fn queued_stack_prefixes_agent_authors_with_the_persona_display_name_without_edi
         messages[0].task_id,
     );
 
-    let html = pending_region("DF-1", "Reviewer", "queued", &messages, false, None).into_string();
+    let html = pending_region(
+        "DF-1",
+        "Reviewer",
+        TaskStatus::Queued,
+        &messages,
+        false,
+        None,
+    )
+    .into_string();
     assert!(
         html.contains("<span class=\"text-xs text-faint\">Linus: </span>"),
         "{html}"
@@ -537,7 +547,8 @@ fn run_cards_keep_their_id_when_the_order_changes() {
 #[test]
 fn queued_stack_has_a_header_and_a_list_capped_at_three_rows() {
     let seven = queued(7);
-    let html = pending_region("DF-1", "Linus", "running", &seven, false, None).into_string();
+    let html =
+        pending_region("DF-1", "Linus", TaskStatus::Running, &seven, false, None).into_string();
     assert!(
         html.contains("7 queued · Linus reads them at the next turn"),
         "{html}"
@@ -548,12 +559,13 @@ fn queued_stack_has_a_header_and_a_list_capped_at_three_rows() {
             && html.contains("overflow-y-auto"),
         "{html}"
     );
-    let ended = pending_region("DF-1", "Linus", "failed", &queued(1), false, None).into_string();
+    let ended =
+        pending_region("DF-1", "Linus", TaskStatus::Failed, &queued(1), false, None).into_string();
     assert!(
         ended.contains("1 queued · sent with the next run"),
         "{ended}"
     );
-    let none = pending_region("DF-1", "Linus", "running", &[], false, None).into_string();
+    let none = pending_region("DF-1", "Linus", TaskStatus::Running, &[], false, None).into_string();
     assert!(!none.contains("queued"), "{none}");
 }
 
@@ -566,13 +578,21 @@ fn queued_stack_shows_hidden_text_only_with_the_option() {
     };
     let mut message = queued(1).remove(0);
     message.content = vec![block("visible text", false), block("secret text", true)];
-    let off =
-        pending_region("DF-1", "Linus", "running", &[message.clone()], false, None).into_string();
+    let off = pending_region(
+        "DF-1",
+        "Linus",
+        TaskStatus::Running,
+        &[message.clone()],
+        false,
+        None,
+    )
+    .into_string();
     assert!(
         off.contains("visible text") && !off.contains("secret text"),
         "{off}"
     );
-    let on = pending_region("DF-1", "Linus", "running", &[message], true, None).into_string();
+    let on =
+        pending_region("DF-1", "Linus", TaskStatus::Running, &[message], true, None).into_string();
     assert!(on.contains("secret text"), "{on}");
     // The hidden part is labelled and muted, as in the transcript.
     assert!(
@@ -597,16 +617,25 @@ fn queued_stack_skips_messages_with_only_hidden_blocks_unless_the_option_is_on()
     }];
     let shown = queued(1).remove(0);
     let both = [hidden_only, shown];
-    let off = pending_region("DF-1", "Linus", "running", &both, false, None).into_string();
+    let off =
+        pending_region("DF-1", "Linus", TaskStatus::Running, &both, false, None).into_string();
     assert!(
         off.contains("1 queued") && !off.contains("secret text"),
         "{off}"
     );
     assert_eq!(off.matches("data-queued-id").count(), 1, "{off}");
-    let on = pending_region("DF-1", "Linus", "running", &both, true, None).into_string();
+    let on = pending_region("DF-1", "Linus", TaskStatus::Running, &both, true, None).into_string();
     assert!(on.contains("2 queued"), "{on}");
     assert_eq!(on.matches("data-queued-id").count(), 2, "{on}");
-    let only = pending_region("DF-1", "Linus", "running", &both[..1], false, None).into_string();
+    let only = pending_region(
+        "DF-1",
+        "Linus",
+        TaskStatus::Running,
+        &both[..1],
+        false,
+        None,
+    )
+    .into_string();
     assert!(
         !only.contains("queued") && !only.contains("data-queued-id"),
         "{only}"

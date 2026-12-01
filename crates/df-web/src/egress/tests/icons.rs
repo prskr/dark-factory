@@ -58,11 +58,7 @@ async fn add_project(
 
 /// Creates a forge credential reference and returns its id.
 async fn add_credential(app: &TestApp, cookie: &str) -> String {
-    let body = form(&[
-        ("name", "forge"),
-        ("secret_name", "forge"),
-        ("secret_key", "t"),
-    ]);
+    let body = form(&[("name", "forge"), ("secret_ref", "forge/t")]);
     let response = app.post("/credentials", &body, cookie).await;
     assert_eq!(response.status(), StatusCode::OK);
     sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM credential_refs")

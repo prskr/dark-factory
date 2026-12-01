@@ -495,7 +495,7 @@ impl PluginForgeClient {
 
     async fn credential(&self, target: &RepoTarget) -> Result<SecretString, IntegrationError> {
         self.secrets
-            .get(&target.credential.secret)
+            .get(&target.credential.secret_ref)
             .await
             .map_err(|e| IntegrationError::Config(format!("reading forge credential: {e}")))
     }

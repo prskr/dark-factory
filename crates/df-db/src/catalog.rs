@@ -1,11 +1,10 @@
 //! Configuration records edited in the UI: credential references, projects and personas.
 //!
 //! Every create or update writes an audit entry with the before/after values in the same
-//! transaction. Credential references hold the name of a Kubernetes Secret and a key, never a
-//! value.
+//! transaction. Credential references hold a secret reference, never a value.
 
 use df_core::webhooks::WebhookWake;
-use df_core::{CredentialRef, CredentialRefId, Principal, SecretKeyRef};
+use df_core::{CredentialRef, CredentialRefId, Principal, SecretRef};
 use df_core::{RewritePolicy, SubtaskMerge};
 use df_sandbox_contract::glob::protected_glob;
 use serde::Serialize;
@@ -28,8 +27,7 @@ pub struct Actor<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CredentialRefInput {
     pub name: String,
-    pub secret_name: String,
-    pub secret_key: String,
+    pub secret_ref: SecretRef,
 }
 
 /// Fields of a project.
@@ -166,20 +164,33 @@ impl From<PersonaRow> for PersonaRecord {
 struct CredentialRow {
     id: Uuid,
     name: String,
-    secret_name: String,
-    secret_key: String,
+    secret_ref: String,
 }
 
-impl From<CredentialRow> for CredentialRef {
-    fn from(r: CredentialRow) -> Self {
-        Self {
-            id: CredentialRefId::from_uuid(r.id),
-            name: r.name,
-            secret: SecretKeyRef {
-                name: r.secret_name,
-                key: r.secret_key,
-            },
-        }
+/// Builds a [`CredentialRef`] from its columns. A `secret_ref` that does not parse is
+/// [`DbError::InvalidData`] naming the credential reference id, never the stored text.
+pub(crate) fn credential_ref(
+    id: Uuid,
+    name: String,
+    secret_ref: &str,
+) -> Result<CredentialRef, DbError> {
+    let secret_ref = SecretRef::parse(secret_ref).map_err(|error| {
+        DbError::InvalidData(format!(
+            "secret reference of credential reference `{id}`: {error}"
+        ))
+    })?;
+    Ok(CredentialRef {
+        id: CredentialRefId::from_uuid(id),
+        name,
+        secret_ref,
+    })
+}
+
+impl TryFrom<CredentialRow> for CredentialRef {
+    type Error = DbError;
+
+    fn try_from(r: CredentialRow) -> Result<Self, DbError> {
+        credential_ref(r.id, r.name, &r.secret_ref)
     }
 }
 
@@ -227,16 +238,16 @@ impl TryFrom<ProjectRow> for ProjectRecord {
 pub async fn list_credential_refs(pool: &PgPool) -> Result<Vec<CredentialRef>, DbError> {
     let rows = sqlx::query_as!(
         CredentialRow,
-        "SELECT id, name, secret_name, secret_key FROM credential_refs ORDER BY name",
+        "SELECT id, name, secret_ref FROM credential_refs ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(Into::into).collect())
+    rows.into_iter().map(TryInto::try_into).collect()
 }
 
 pub async fn get_credential_ref(pool: &PgPool, id: Uuid) -> Result<Option<CredentialRef>, DbError> {
     let row = get_credential_row(pool, id).await?;
-    Ok(row.map(Into::into))
+    row.map(TryInto::try_into).transpose()
 }
 
 async fn get_credential_row(
@@ -245,7 +256,7 @@ async fn get_credential_row(
 ) -> Result<Option<CredentialRow>, sqlx::Error> {
     sqlx::query_as!(
         CredentialRow,
-        "SELECT id, name, secret_name, secret_key FROM credential_refs WHERE id = $1",
+        "SELECT id, name, secret_ref FROM credential_refs WHERE id = $1",
         id
     )
     .fetch_optional(executor)
@@ -366,7 +377,7 @@ pub async fn save_credential_ref(
         Some(id) => Some(
             sqlx::query_as!(
                 CredentialRow,
-                "SELECT id, name, secret_name, secret_key FROM credential_refs WHERE id = $1 FOR UPDATE",
+                "SELECT id, name, secret_ref FROM credential_refs WHERE id = $1 FOR UPDATE",
                 id
             )
             .fetch_optional(&mut *tx)
@@ -381,15 +392,13 @@ pub async fn save_credential_ref(
                 CredentialRow,
                 r#"
                 UPDATE credential_refs
-                SET name = $2, secret_name = $3, secret_key = $4, updated_at = now()
+                SET name = $2, secret_ref = $3, updated_at = now()
                 WHERE id = $1
-                RETURNING id AS "id!", name AS "name!", secret_name AS "secret_name!",
-                          secret_key AS "secret_key!"
+                RETURNING id AS "id!", name AS "name!", secret_ref AS "secret_ref!"
                 "#,
                 b.id,
                 input.name,
-                input.secret_name,
-                input.secret_key
+                input.secret_ref.as_str()
             )
             .fetch_one(&mut *tx)
             .await
@@ -398,15 +407,13 @@ pub async fn save_credential_ref(
             sqlx::query_as!(
                 CredentialRow,
                 r#"
-                INSERT INTO credential_refs (id, name, secret_name, secret_key)
-                VALUES ($1, $2, $3, $4)
-                RETURNING id AS "id!", name AS "name!", secret_name AS "secret_name!",
-                          secret_key AS "secret_key!"
+                INSERT INTO credential_refs (id, name, secret_ref)
+                VALUES ($1, $2, $3)
+                RETURNING id AS "id!", name AS "name!", secret_ref AS "secret_ref!"
                 "#,
                 Uuid::now_v7(),
                 input.name,
-                input.secret_name,
-                input.secret_key
+                input.secret_ref.as_str()
             )
             .fetch_one(&mut *tx)
             .await
@@ -414,11 +421,14 @@ pub async fn save_credential_ref(
     }
     .map_err(|e| conflict_or(e, "a credential reference with this name already exists"))?;
 
-    let before_input = before.map(|b| CredentialRefInput {
-        name: b.name,
-        secret_name: b.secret_name,
-        secret_key: b.secret_key,
-    });
+    let before_input = before
+        .map(|b| {
+            CredentialRef::try_from(b).map(|b| CredentialRefInput {
+                name: b.name,
+                secret_ref: b.secret_ref,
+            })
+        })
+        .transpose()?;
     audit(
         &mut tx,
         actor,
@@ -430,7 +440,7 @@ pub async fn save_credential_ref(
     )
     .await?;
     tx.commit().await?;
-    Ok(row.into())
+    row.try_into()
 }
 
 /// What uses a credential reference, as the guards of the MCP servers need it.
@@ -846,6 +856,9 @@ pub(crate) async fn audit<T: Serialize>(
     write_audit_entry(&mut **tx, &entry).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod credential_migration_tests;
 
 #[cfg(test)]
 mod identity_migration_tests;

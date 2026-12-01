@@ -360,7 +360,7 @@ where
         .await?;
 
     forge_plugins
-        .resolve_webhook_secrets(secrets.as_ref(), &cfg.instance_name)
+        .resolve_webhook_secrets(secrets.as_ref())
         .await?;
     let forge_routes = forge_plugins.forge_routes();
     let forge = forge::forge_client(forge_plugins, pool.clone(), secrets.clone());
@@ -1188,6 +1188,26 @@ mod tests {
         assert!(
             path.exists(),
             "missing {}: run `cargo build --target wasm32-wasip2 -p forgejo-plugin` first",
+            path.display()
+        );
+        path
+    }
+
+    /// The prebuilt test probe that exports `issues` only: `TEST_PROBE_ISSUES_ONLY_WASM` (set by
+    /// Bazel), else the output of `cargo build --target wasm32-wasip2 --no-default-features
+    /// --features issues-only -p test-probe-plugin --target-dir target/probe-issues-only`.
+    pub(crate) fn issues_only_component() -> PathBuf {
+        let path = std::env::var_os("TEST_PROBE_ISSUES_ONLY_WASM").map_or_else(
+            || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                    "../../target/probe-issues-only/wasm32-wasip2/debug/test_probe_plugin.wasm",
+                )
+            },
+            PathBuf::from,
+        );
+        assert!(
+            path.exists(),
+            "missing {}: run `cargo build --target wasm32-wasip2 --no-default-features --features issues-only -p test-probe-plugin --target-dir target/probe-issues-only` first",
             path.display()
         );
         path

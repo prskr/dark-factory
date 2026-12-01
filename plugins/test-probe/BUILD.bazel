@@ -39,6 +39,21 @@ rust_shared_library(
     deps = all_crate_deps(normal = True),
 )
 
+# The probe as an issue tracker without pull requests (world `issue-provider`).
+rust_shared_library(
+    name = "test-probe-issues-only",
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    compile_data = ["//contract:wit_integrations"],
+    crate_features = ["issues-only"],
+    crate_name = "test_probe_plugin_issues_only",
+    edition = "2024",
+    lint_config = ":lints",
+    platform = "//build/platforms:wasm32_wasip2",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = all_crate_deps(normal = True),
+)
+
 # The probe as a plugin without CI support (world `forge-core`, no feature `ci`).
 rust_shared_library(
     name = "test-probe-without-ci",

@@ -109,7 +109,35 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'plugins:\n  "forgejo":\n    path: "/plugins/forgejo/plugin.wasm"\n    callTimeoutSeconds: 30\n    memoryMib: 64\n    settings: \{\}\n    webhookSecret:\n      name: "RELEASE-NAME-dark-factory-webhook-forgejo"\n      key: "secret"\n      generate: true\n  "github":\n    path: "/plugins/github/plugin.wasm"\n    callTimeoutSeconds: 30\n    memoryMib: 64\n    settings: \{\}\n    hosts: \[\{"apiUrl":"https://api.github.com","host":"github.com"\}\]\n    authScheme: "bearer"\n    extraHosts: \["\*.actions.githubusercontent.com","\*.blob.core.windows.net"\]\n    webhookSecret:\n      name: "RELEASE-NAME-dark-factory-webhook-github"\n      key: "secret"\n      generate: true\n'
+          pattern: 'plugins:\n  "forgejo":\n    path: "/plugins/forgejo/plugin.wasm"\n    callTimeoutSeconds: 30\n    memoryMib: 64\n    settings: \{\}\n    webhookSecret:\n      ref: "k8s://RELEASE-NAME-dark-factory-webhook-forgejo/secret"\n      generate: true\n  "github":\n    path: "/plugins/github/plugin.wasm"\n    callTimeoutSeconds: 30\n    memoryMib: 64\n    settings: \{\}\n    hosts: \[\{"apiUrl":"https://api.github.com","host":"github.com"\}\]\n    authScheme: "bearer"\n    extraHosts: \["\*.actions.githubusercontent.com","\*.blob.core.windows.net"\]\n    webhookSecret:\n      ref: "k8s://RELEASE-NAME-dark-factory-webhook-github/secret"\n      generate: true\n'
+
+  - it: renders the generated webhook secret reference of the default release and no Secret for it
+    template: configmap.yaml
+    documentIndex: 0
+    release:
+      name: dark-factory
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'webhookSecret:\n      ref: "k8s://dark-factory-webhook-forgejo/secret"\n      generate: true\n'
+
+  - it: renders no webhook Secret or webhook volume
+    template: control-plane-deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: webhook-secret
+          any: true
+
+  - it: renders the instance config the same way twice
+    template: configmap.yaml
+    documentIndex: 0
+    set:
+      plugins.forgejo.webhookSecret.existingSecret: forge-webhooks
+    asserts:
+      - matchSnapshot:
+          path: data["config.yaml"]
 
   - it: renders no GitHub plugin volume when the entry is removed
     template: control-plane-deployment.yaml
@@ -299,7 +327,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: '    webhookSecret:\n      name: "df-webhook-forgejo"\n      key: "secret"\n      generate: true\n'
+          pattern: '    webhookSecret:\n      ref: "k8s://df-webhook-forgejo/secret"\n      generate: true\n'
 
   - it: renders no Secret resource by default, so the generated webhook secret is created at runtime only
     asserts:
@@ -396,10 +424,10 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: '    webhookSecret:\n      name: "df-webhook-forgejo"\n      key: "secret"\n      generate: true\n'
+          pattern: '    webhookSecret:\n      ref: "k8s://df-webhook-forgejo/secret"\n      generate: true\n'
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'name: "df-webhook-github"'
+          pattern: 'ref: "k8s://df-webhook-github/secret"'
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: webhookSecretFile
@@ -414,7 +442,10 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: '    webhookSecret:\n      name: "forge-webhooks"\n      key: "forgejo"\n      generate: false\n'
+          pattern: '    webhookSecret:\n      ref: "k8s://forge-webhooks/forgejo"\n      generate: false\n'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '      (name|key):'
 
   - it: defaults the key of an existing webhook secret to secret
     template: configmap.yaml
@@ -425,7 +456,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'name: "forge-webhooks"\n      key: "secret"\n      generate: false'
+          pattern: 'ref: "k8s://forge-webhooks/secret"\n      generate: false'
 
   - it: rejects the former name and key reference
     template: configmap.yaml

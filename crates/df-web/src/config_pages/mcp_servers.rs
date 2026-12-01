@@ -190,12 +190,7 @@ fn validate(
 fn credential_options(credentials: &[CredentialRef]) -> Vec<(String, String)> {
     credentials
         .iter()
-        .map(|c| {
-            (
-                c.id.to_string(),
-                format!("{} ({}/{})", c.name, c.secret.name, c.secret.key),
-            )
-        })
+        .map(|c| (c.id.to_string(), format!("{} ({})", c.name, c.secret_ref)))
         .collect()
 }
 
@@ -388,7 +383,7 @@ fn row(server: &McpServerRecord, credentials: &[CredentialRef]) -> Markup {
                     (scheme_text(&input.scheme))
                     (separator("·"))
                     span class="font-mono" {
-                        @if let Some(c) = credential { (c.name) " (" (c.secret.name) "/" (c.secret.key) ")" } @else { "missing" }
+                        @if let Some(c) = credential { (c.name) " (" (c.secret_ref.as_str()) ")" } @else { "missing" }
                     }
                 },
             ))

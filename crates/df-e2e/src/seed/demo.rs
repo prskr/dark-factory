@@ -31,7 +31,8 @@ use df_db::model_providers::ModelProviderInput;
 use uuid::Uuid;
 
 use super::{
-    ensure_credential, ensure_model_provider, ensure_persona, ensure_project, project_input,
+    ensure_credential, ensure_model_provider, ensure_persona, ensure_project, k8s_ref,
+    project_input,
 };
 use data::{PERSONAS, PROJECTS};
 
@@ -67,27 +68,28 @@ pub async fn run(pool: &PgPool) -> Result<Report> {
 
 /// Credential references, model providers, personas and projects.
 async fn supporting_records(pool: &PgPool, actor: Actor<'_>) -> Result<Ids> {
-    let credential = |name: &str, secret: &str, key: &str| CredentialRefInput {
-        name: name.into(),
-        secret_name: secret.into(),
-        secret_key: key.into(),
+    let credential = |name: &str, secret: &str, key: &str| -> Result<CredentialRefInput> {
+        Ok(CredentialRefInput {
+            name: name.into(),
+            secret_ref: k8s_ref(secret, key)?,
+        })
     };
     let forge = ensure_credential(
         pool,
         actor,
-        &credential("demo-forge", "demo-forge-token", "token"),
+        &credential("demo-forge", "demo-forge-token", "token")?,
     )
     .await?;
     let anthropic_key = ensure_credential(
         pool,
         actor,
-        &credential("demo-anthropic", "demo-anthropic-key", "key"),
+        &credential("demo-anthropic", "demo-anthropic-key", "key")?,
     )
     .await?;
     let openai_key = ensure_credential(
         pool,
         actor,
-        &credential("demo-openai", "demo-openai-key", "key"),
+        &credential("demo-openai", "demo-openai-key", "key")?,
     )
     .await?;
     let providers = HashMap::from([

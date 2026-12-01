@@ -23,7 +23,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0017](0017-transcript-schema-and-versioning.md) | Own transcript schema and protocol versioning | Accepted |
 | [ADR-0018](0018-plugin-packaging-versioning-config.md) | Plugin packaging, versioning and configuration | Accepted (amended by ADR-0028) |
 | [ADR-0019](0019-identifiers.md) | Identifiers | Accepted |
-| [ADR-0020](0020-configuration-in-database.md) | Configuration lives in the database | Accepted (amended by ADR-0039) |
+| [ADR-0020](0020-configuration-in-database.md) | Configuration lives in the database | Accepted (amended by ADR-0039 and ADR-0065) |
 | [ADR-0021](0021-usage-and-cost-data.md) | Usage and cost data | Accepted (amended by ADR-0050) |
 | [ADR-0022](0022-project-images-runtime-volume-no-warm-pools.md) | Per-project sandbox images, runtime via image volume, no warm pools | Accepted |
 | [ADR-0023](0023-kata-isolation-no-nested-containers.md) | Kata isolation, no nested containers | Accepted |
@@ -59,7 +59,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0053](0053-parallel-chats-topics-and-archiving.md) | Parallel chats, topics and archiving | Accepted (planned for iteration 3) |
 | [ADR-0054](0054-filesystem-isolation-in-the-sandbox.md) | Filesystem isolation in the sandbox | Accepted (planned for iteration 3) |
 | [ADR-0055](0055-task-transitions-through-one-transition-function.md) | Task transitions through one transition function | Accepted (planned for iteration 3) |
-| [ADR-0056](0056-control-plane-generates-missing-instance-secrets.md) | The control plane generates missing instance secrets | Accepted |
+| [ADR-0056](0056-control-plane-generates-missing-instance-secrets.md) | The control plane generates missing instance secrets | Accepted (amended by ADR-0065) |
 | [ADR-0057](0057-factory-activity-in-the-transcript.md) | Factory activity in the transcript | Accepted |
 | [ADR-0058](0058-hermetic-c-toolchain.md) | Hermetic C toolchain for Linux exec tools and remote execution | Accepted |
 | [ADR-0059](0059-repository-file-reads-through-the-forge-plugin.md) | Repository file reads through the forge plugin | Accepted |
@@ -68,4 +68,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0062](0062-persona-identity.md) | Persona identity with a shared forge bot account | Accepted |
 | [ADR-0063](0063-generated-per-persona-signing-keys.md) | Generated per-persona signing keys | Accepted |
 | [ADR-0064](0064-model-calls-of-the-control-plane-go-through-the-gateway.md) | Model calls of the control plane go through the gateway | Proposed (change `factory-minion`) |
-| [ADR-0065](0065-secret-references-are-opaque-strings.md) | Secret references are opaque strings | Proposed (change `secret-store-opaque-ref`) |
+| [ADR-0065](0065-secret-references-are-opaque-strings.md) | Secret references are opaque strings | Accepted |

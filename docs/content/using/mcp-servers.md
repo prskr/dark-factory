@@ -24,7 +24,7 @@ the Git proxy's push checks and the factory's approvals.
 | --- | --- |
 | Name | 1 to 20 lowercase letters, digits and single hyphens, starting with a letter and ending with a letter or digit; unique. Agents see the tools as `<name>__<tool>`, so the name cannot change after creation. |
 | URL | The server's MCP Streamable HTTP endpoint, `https` (`http` only with `network.allowPlainHttp`), without user information or fragment. Path and query parameters are kept. **The URL is not secret**: it is stored and shown. A token belongs into the credential reference. |
-| Credential reference | The [credential reference](setup.md#credential-references) that names the Secret key with the server's token. It must not be a project's forge credential or a model provider's credential, and a project or provider cannot take one an MCP server uses. A credential reference that a server uses cannot be deleted. Deleting credential references is not offered yet; the database refuses to delete one that a server references. |
+| Credential reference | The [credential reference](setup.md#credential-references) that names the secret with the server's token; the page and the picker show `<name> (<secret reference>)`, for example `context7-key (k8s://context7/key)`, never the value. It must not be a project's forge credential or a model provider's credential, and a project or provider cannot take one an MCP server uses. A credential reference that a server uses cannot be deleted. Deleting credential references is not offered yet; the database refuses to delete one that a server references. |
 | Credential scheme | `Bearer` (`Authorization: Bearer <value>`), `Header` (a header name and an optional prefix, `<name>: <prefix><value>`) or `Query parameter` (`?<name>=<value>` after the URL's own parameters, URL-encoded). The form previews what is sent. Hop-by-hop headers, `Host`, `Content-Length`, `Content-Type`, `Accept`, `Mcp-Session-Id` and `Mcp-Protocol-Version` are refused as header names, and so is a query parameter name the URL already contains (compared after percent-decoding). |
 | Private network | Off by default. On for servers on an internal address you chose on purpose: it skips the check that refuses private, link-local and loopback addresses. Use it only for names in DNS you control; it also allows `localhost` and the gateway's own ports. See [the destination check](../security/mcp-endpoint.md#private-network-and-the-destination-check). |
 
@@ -37,8 +37,8 @@ Context7 documents `Authorization: Bearer <key>` (keys start with `ctx7sk`) and 
 `CONTEXT7_API_KEY` header. It works without a key at lower rate limits; an invalid key does not
 fail the request, it returns a tool result with `isError: true`.
 
-1. Create a [credential reference](setup.md#credential-references) `context7-key` for the Secret key
-   that holds the API key.
+1. Create a [credential reference](setup.md#credential-references) `context7-key` with the secret
+   reference of the Secret key that holds the API key, for example `k8s://context7/key`.
 2. Register `context7` with URL `https://mcp.context7.com/mcp`, credential reference `context7-key`
    and scheme **Bearer**.
 3. Enable it for a project (below). The tools `context7__resolve-library-id` and

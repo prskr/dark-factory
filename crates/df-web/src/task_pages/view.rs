@@ -95,7 +95,7 @@ impl StatusFilter {
         }
     }
 
-    const fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Active => "Active",
             Self::Waiting => "Waiting",
@@ -428,13 +428,13 @@ pub(crate) fn head_region(task: &TaskDetail, error: Option<&str>) -> Markup {
 }
 
 /// Whether the task ended (`failed`, `completed`): its queued messages go out with the next run.
-fn task_ended(status: &str) -> bool {
-    matches!(status, "failed" | "completed")
+fn task_ended(status: TaskStatus) -> bool {
+    matches!(status, TaskStatus::Failed | TaskStatus::Completed)
 }
 
 /// Where a queued message stands: held back, forwarded and waiting, or forwarded to a task that
 /// ended (`failed`, `completed`), where the next run sends it again.
-fn queued_state(message: &TaskMessageRow, task_status: &str) -> QueuedState {
+fn queued_state(message: &TaskMessageRow, task_status: TaskStatus) -> QueuedState {
     if message.is_editable() {
         QueuedState::Editable
     } else if task_ended(task_status) {
@@ -456,7 +456,7 @@ fn queued_state(message: &TaskMessageRow, task_status: &str) -> QueuedState {
 pub(crate) fn pending_region(
     key: &str,
     persona: &str,
-    task_status: &str,
+    task_status: TaskStatus,
     messages: &[TaskMessageRow],
     show_hidden: bool,
     error: Option<&str>,
@@ -521,7 +521,7 @@ pub(crate) fn message_area(
             x-data="{ draft: '', saved: '', editing: null }"
             "x-on:message-queued.window"="draft = ''"
             "x-on:message-saved.window"="editing = null; draft = ''" {
-            (pending_region(key, persona, task_status.as_str(), pending, show_hidden, None))
+            (pending_region(key, persona, task_status, pending, show_hidden, None))
             form class="p-3" {
                 div x-show="editing" x-cloak class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-accent-soft px-3 text-sm text-accent-strong" {
                     span { "Editing a queued message" }

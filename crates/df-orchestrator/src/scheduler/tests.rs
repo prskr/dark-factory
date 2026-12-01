@@ -106,8 +106,7 @@ async fn a_run_fails_to_provision_when_the_signing_key_cannot_be_created() {
     let env = Env::new(pool.clone()).await;
     let key_secret = df_core::signing_key::secret_ref(env.persona_id);
     env.secrets.insert_error(
-        key_secret.name,
-        key_secret.key,
+        &key_secret,
         df_core::SecretError::Backend("forbidden".into()),
     );
 

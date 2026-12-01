@@ -312,7 +312,7 @@ impl DetailStream {
         let pending = pending_region(
             &task.key,
             &task.persona_display_name,
-            task.status.as_str(),
+            task.status,
             &data.pending,
             self.state.show_hidden_blocks,
             None,
