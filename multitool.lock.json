@@ -200,24 +200,24 @@
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "841a5462853aefc9942e4de1e8a5d75584b6a5181941e6ad3f1d745190e03cd8",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.170.1/hugo_0.170.1_linux-amd64.tar.gz"
+        "sha256": "1529ee0f88812ade2f8b3dbea82f5947e39af2e95e1d68b2c184deb066180150",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.0/hugo_0.171.0_linux-amd64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "6f57f13bc47c000c0d36c7f5a446d6c06f7956d8e102cc2a13735e0c0225b2d2",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.170.1/hugo_0.170.1_linux-arm64.tar.gz"
+        "sha256": "73721007354eb6f56ea8945d48b7b9020c29f2a61436d24913dfd93cdd896741",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.0/hugo_0.171.0_linux-arm64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "Payload/hugo",
         "kind": "pkg",
         "os": "macos",
-        "sha256": "f7672f5e47f13c488ecd9ae96450ed9d2044629d60fe23570312e896c1918d73",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.170.1/hugo_0.170.1_darwin-universal.pkg"
+        "sha256": "432d5077cbc728e003b0b129aa4b36dc5ed6d1dff5649701ffaac2ba474e869a",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.0/hugo_0.171.0_darwin-universal.pkg"
       }
     ]
   },
@@ -482,24 +482,24 @@
         "file": "typos",
         "kind": "archive",
         "os": "linux",
-        "sha256": "3b13d1291281d39d01822e54035636487a7a0f228e70097899b1e33aeb0e7e93",
-        "url": "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-unknown-linux-musl.tar.gz"
+        "sha256": "e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681",
+        "url": "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "typos",
         "kind": "archive",
         "os": "linux",
-        "sha256": "f2f54b567f5f4688f000f1bf85c585ee22cce3b55befc9418bcdd4c5adc16595",
-        "url": "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-aarch64-unknown-linux-musl.tar.gz"
+        "sha256": "836dc050ba38f728ec8ed35ecb6d47d2959a8a6a9f22003c2dac0e08e605f7e6",
+        "url": "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-unknown-linux-musl.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "typos",
         "kind": "archive",
         "os": "macos",
-        "sha256": "b8e7b8b81f28cc808fd763b6d935536e15ba1ef72613bbb6d628b58a891da7ef",
-        "url": "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-aarch64-apple-darwin.tar.gz"
+        "sha256": "a4877e9ec7062dcd4115a65184c31452dbdc59f06e42c81e13a2230710d92717",
+        "url": "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-apple-darwin.tar.gz"
       }
     ]
   },
