@@ -255,8 +255,16 @@ _Avoid_: Connection, provider account, LLM backend
 ### Secrets
 
 **Secret store**:
-Where Dark Factory keeps secret values that an operator provides or that Dark Factory generates once, such as forge tokens, webhook secrets and signing keys. An instance can use more than one kind of secret store.
+Where Dark Factory keeps secret values that an operator provides or that Dark Factory generates once, such as forge tokens, webhook secrets and signing keys. An instance uses the built-in Kubernetes secret store and any number of secret store plugins at the same time; a secret reference's scheme says which one holds the value.
 _Avoid_: Vault, keystore, secret backend
+
+**Default secret store**:
+The one secret store of an instance that holds the secrets Dark Factory generates without an operator-given secret reference, such as persona signing keys. Without other configuration it is the Kubernetes secret store.
+_Avoid_: Primary secret store, generated store
+
+**Secret store plugin**:
+A secret store delivered as a plugin, which can be maintained outside Dark Factory, that keeps the values in an external system such as OpenBao or Azure Key Vault. It holds its own login to that system and is trusted with every secret stored through it.
+_Avoid_: Secret backend plugin, vault plugin
 
 **Secret reference**:
 The name of one secret value in a secret store. It says which secret store holds the value and where in that store, and never holds the value itself.
