@@ -22,8 +22,8 @@ The control plane SHALL write an audit entry for every state-changing action by 
 - **THEN** an audit entry with action `event_subscription.create`, roles `[board-member, admin]`, resource type `event_subscription` with the subscription ID as resource, and the project key, URL and event types in the details exists
 
 ### Requirement: Audit entries never contain secret values
-Audit details SHALL reference credentials by name only and SHALL never contain secret values.
+Audit details SHALL reference credentials by their name and secret reference only and SHALL never contain secret values.
 
 #### Scenario: Credential reference edited
 - **WHEN** a credential reference is created
-- **THEN** the audit entry contains its name, Secret name and key, and no secret value
+- **THEN** the audit entry contains its name and secret reference, and no secret value
