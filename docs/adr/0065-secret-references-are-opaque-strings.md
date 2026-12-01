@@ -1,6 +1,6 @@
 # ADR-0065: Secret references are opaque strings
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR-0067](0067-secret-store-plugins-routed-by-scheme.md), proposed: stores routed by scheme, generated secrets in the default secret store)
 - **Date:** 2026-11-29
 - **Related:** [ADR-0020](0020-configuration-in-database.md), [ADR-0056](0056-control-plane-generates-missing-instance-secrets.md), [ADR-0063](0063-generated-per-persona-signing-keys.md)
 
