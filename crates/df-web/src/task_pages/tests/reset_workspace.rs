@@ -155,7 +155,7 @@ async fn the_status_menu_offers_reset_workspace_before_cancel_with_a_confirmatio
     let item = &dl[..reset];
     let item = &item[item.rfind("<button").unwrap()..];
     assert!(
-        item.contains("text-ink") && !item.contains("text-danger") && !item.contains("disabled"),
+        item.contains("text-text") && !item.contains("text-failed") && !item.contains("disabled"),
         "{item}"
     );
     assert!(item.contains("$refs.resetDialog.showModal()"), "{item}");
@@ -179,7 +179,7 @@ async fn the_status_menu_offers_reset_workspace_before_cancel_with_a_confirmatio
         let tag = &p[..p.find('>').unwrap()];
         assert!(
             tag.contains("font-normal")
-                && tag.contains("max-md:text-[15px]")
+                && tag.contains("max-md:text-lead")
                 && !tag.contains("text-muted"),
             "{tag}"
         );

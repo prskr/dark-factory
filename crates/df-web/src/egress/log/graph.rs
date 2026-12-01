@@ -34,7 +34,7 @@ const GROUP_PAD: u32 = 12;
 /// Top of the sandbox group box above the column heading; also the heading's offset in the box.
 const GROUP_TOP: u32 = 8;
 /// Classes of a column heading.
-const HEADING: &str = "text-xs font-medium uppercase tracking-wide text-faint";
+const HEADING: &str = crate::components::lists::SMALL_HEADING_CLASS;
 /// Narrowest destination node; the graph minimum is built on it.
 pub(super) const MIN_DEST_W: u32 = 120;
 const MAX_DEST_W: u32 = 260;
@@ -47,7 +47,7 @@ pub(super) const MAX_WIDTH: u32 = 960;
 /// Width the server lays out for; the browser stretches the gutter to the real width.
 pub(super) const DEFAULT_WIDTH: u32 = 520;
 
-/// Classes of a node card (the border colour is the node's): large radius, a light shadow and
+/// Classes of a node card (the border colour is the node's): large radius, a light elevation and
 /// the `raised` fill, so that it reads as lifted off the panel in both themes.
 const CARD: &str = "rounded-xl border bg-raised shadow-sm";
 
@@ -368,7 +368,7 @@ pub(super) fn render(model: &Model, context: &Context) -> Markup {
             // and grows only as far as the nodes need, so it moves with centred sandboxes.
             @if let (Some(first), Some(last)) = (layout.sandboxes.first(), layout.sandboxes.last()) {
                 @let top = first.y - (TOP - GROUP_TOP);
-                div data-group="sandboxes" class="absolute rounded-xl border border-dashed border-line-strong bg-sunk/50"
+                div data-group="sandboxes" class="absolute rounded-xl border border-dashed border-border-strong bg-sunk/50"
                     style={"left:" (SANDBOX_X - GROUP_PAD) "px;top:" (top) "px;width:" (SANDBOX_W + 2 * GROUP_PAD) "px;height:" (last.y + SANDBOX_H + GROUP_PAD - top) "px"} {
                     span class={"absolute " (HEADING)} style={"left:" (GROUP_PAD - 1) "px;top:" (GROUP_TOP - 1) "px"} { (sandboxes) }
                 }
@@ -387,31 +387,31 @@ pub(super) fn render(model: &Model, context: &Context) -> Markup {
                 viewBox={"0 0 " (layout.gutter) " " (layout.height)}
                 style={"left:" (gutter_left) "px;width:calc(100% - " (gutter_left + RIGHT_PAD) "px - " (destination_width) ");height:" (layout.height) "px"} {
                 @for path in &layout.paths {
-                    @let class = if path.blocked { "fill-none stroke-danger [stroke-dasharray:5_4]" } else { "fill-none stroke-faint" };
+                    @let class = if path.blocked { "fill-none stroke-failed [stroke-dasharray:5_4]" } else { "fill-none stroke-faint" };
                     path d=(path.d) vector-effect="non-scaling-stroke" stroke-width="1.5"
                         class={(class) (dim(path.dimmed))} {}
                 }
             }
             @for (node, placed) in model.sandboxes.iter().zip(&layout.sandboxes) {
-                div data-node="sandbox" class={"absolute flex items-center gap-2.5 " (CARD) " border-line-strong px-2" (dim(node.dimmed))}
+                div data-node="sandbox" class={"absolute flex items-center gap-2.5 " (CARD) " border-border-strong px-2" (dim(node.dimmed))}
                     style={"left:" (SANDBOX_X) "px;top:" (placed.y) "px;width:" (SANDBOX_W) "px;height:" (SANDBOX_H) "px"} {
                     span aria-hidden="true" data-sandbox-icon class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-rail text-accent" { (icon(Icon::Box)) }
                     div class="min-w-0" {
-                        div class="truncate font-mono text-[13px] font-medium" { (node.label) }
+                        div class="truncate font-mono text-meta font-medium" { (node.label) }
                         div class="truncate text-xs text-muted" { (node.task) }
                     }
                 }
             }
             @for (node, placed) in model.destinations.iter().zip(&layout.destinations) {
                 div data-node="destination" data-blocked=[node.blocked.then_some("true")]
-                    class={"group absolute flex items-center gap-2 " (CARD) " px-2 " (if node.blocked { "border-danger" } else { "border-line-strong" }) (dim(node.dimmed))}
+                    class={"group absolute flex items-center gap-2 " (CARD) " px-2 " (if node.blocked { "border-failed" } else { "border-border-strong" }) (dim(node.dimmed))}
                     style={"right:" (RIGHT_PAD) "px;top:" (placed.y) "px;width:" (destination_width) ";height:" (DEST_H) "px"} {
                     // Where the edges arrive: the tip touches the card's outer left edge.
                     svg data-arrow class="absolute -left-[8px] top-1/2 -translate-y-1/2" aria-hidden="true" width="7" height="10" viewBox="0 0 7 10" {
-                        path d="M0 0 7 5 0 10z" class=(if node.blocked { "fill-danger" } else { "fill-faint" }) {}
+                        path d="M0 0 7 5 0 10z" class=(if node.blocked { "fill-failed" } else { "fill-faint" }) {}
                     }
                     (host_icon(&node.host, HostIconSize::Graph, &context.projects))
-                    span class="min-w-0 flex-1 truncate font-mono text-[13px]" title=(node.host) { (node.host) }
+                    span class="min-w-0 flex-1 truncate font-mono text-meta" title=(node.host) { (node.host) }
                     span class="shrink-0 rounded-md bg-sunk px-1.5 py-0.5 font-mono text-xs text-muted" { (node.port) }
                     // A denied host offers no actions.
                     @if let Some(allow) = node.allow.as_ref().filter(|_| context.deny_rule_for(&node.host).is_none()) {
@@ -426,13 +426,13 @@ pub(super) fn render(model: &Model, context: &Context) -> Markup {
                 }
             }
         }
-        div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-5 py-3 text-xs text-muted" {
+        div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-5 py-3 text-xs text-muted" {
             span class="inline-flex items-center gap-2" {
                 svg aria-hidden="true" width="24" height="6" viewBox="0 0 24 6" { path d="M0 3h24" class="stroke-faint" stroke-width="1.5" {} }
                 "Allowed"
             }
             span class="inline-flex items-center gap-2" {
-                svg aria-hidden="true" width="24" height="6" viewBox="0 0 24 6" { path d="M0 3h24" class="stroke-danger [stroke-dasharray:5_4]" stroke-width="1.5" {} }
+                svg aria-hidden="true" width="24" height="6" viewBox="0 0 24 6" { path d="M0 3h24" class="stroke-failed [stroke-dasharray:5_4]" stroke-width="1.5" {} }
                 "Blocked"
             }
             span { "Dimmed: excluded by the filters" }
@@ -445,8 +445,8 @@ pub(super) fn render(model: &Model, context: &Context) -> Markup {
 fn allow_popover(allow: &AllowTarget, tasks: &[String]) -> Markup {
     html! {
         div data-allow-popover class="pointer-events-none absolute right-0 top-full z-10 pt-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100" {
-            div class="w-max max-w-64 rounded-xl border border-line bg-panel p-3 shadow-lg" {
-                div class="font-mono text-[13px]" { (allow.destination()) }
+            div class="w-max max-w-64 rounded-xl border border-border bg-panel p-3 shadow-lg" {
+                div class="font-mono text-meta" { (allow.destination()) }
                 div class="mt-0.5 text-xs text-muted" { (blocked_for(tasks)) }
                 (allow.button(&format!("{} mt-2 [&_svg]:size-4", action_class(ButtonKind::Secondary)), html! { (icon(Icon::Plus)) "Allow" }))
             }
@@ -624,15 +624,15 @@ mod tests {
         assert_eq!(blocked, ["files.pythonhosted.org"]);
         let html = render(&model).into_string();
         assert!(
-            html.contains("[stroke-dasharray:5_4]") && html.contains("class=\"fill-danger\""),
+            html.contains("[stroke-dasharray:5_4]") && html.contains("class=\"fill-failed\""),
             "{html}"
         );
-        assert!(html.contains("border-danger") && html.contains("data-blocked=\"true\""));
+        assert!(html.contains("border-failed") && html.contains("data-blocked=\"true\""));
         // One arrowhead per destination, drawn by the node itself in the node's colour.
         assert_eq!(html.matches("data-arrow").count(), 2, "{html}");
         assert!(
             html.contains("data-arrow class=\"absolute -left-[8px]")
-                && html.contains("fill-danger")
+                && html.contains("fill-failed")
         );
     }
 
@@ -647,7 +647,7 @@ mod tests {
         let height = TOP + SANDBOX_PITCH + SANDBOX_H + 12 - 8;
         assert!(
             html.contains(&format!(
-                "data-group=\"sandboxes\" class=\"absolute rounded-xl border border-dashed border-line-strong bg-sunk/50\" style=\"left:8px;top:8px;width:200px;height:{height}px\""
+                "data-group=\"sandboxes\" class=\"absolute rounded-xl border border-dashed border-border-strong bg-sunk/50\" style=\"left:8px;top:8px;width:200px;height:{height}px\""
             )),
             "{html}"
         );
@@ -809,7 +809,7 @@ mod tests {
         assert!(node.contains(">a4c2e7f0<") && node.contains(">DF-7<"));
         assert!(node.contains("truncate"), "{node}");
         assert!(
-            node.contains("border-line-strong") && node.contains("bg-raised"),
+            node.contains("border-border-strong") && node.contains("bg-raised"),
             "{node}"
         );
         assert!(
@@ -819,7 +819,12 @@ mod tests {
         // Destination cards look alike.
         let destination = &html[html.find("data-node=\"destination\"").unwrap()..];
         let destination = &destination[..destination.find("</div>").unwrap()];
-        for class in ["rounded-xl", "shadow-sm", "border-line-strong", "bg-raised"] {
+        for class in [
+            "rounded-xl",
+            "shadow-sm",
+            "border-border-strong",
+            "bg-raised",
+        ] {
             assert!(destination.contains(class), "{class}: {destination}");
         }
     }

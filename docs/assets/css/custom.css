@@ -1,5 +1,5 @@
 /* Dark Factory theme for Hextra: the web UI's accent, neutral and text colors and its fonts.
-   Values come from crates/df-web/styles/input.css (tokens `app`, `ink`, `line`, `accent-text`);
+   Values come from crates/df-web/styles/input.css (tokens `app`, `text`, `border`, `accent-strong`);
    Hextra's own utility classes are not copied or redefined, only its CSS variables. */
 
 /* Hextra derives its primary scale (links use 600, i.e. 90 % of the lightness) from these
@@ -8,35 +8,35 @@
   --primary-hue: 135deg;
   --primary-saturation: 100%;
   --primary-lightness: 21%;
-  --df-line: #e7e5e4; /* line; the landing page screenshot frame */
+  --df-line: #e7e5e4; /* border; the landing page screenshot frame */
 }
 
 .dark {
   --primary-hue: 135deg;
   --primary-saturation: 100%;
   --primary-lightness: 68%;
-  --df-line: #2e2a27; /* line */
+  --df-line: #2e2a27; /* border */
 }
 
 /* Neutrals: page background, text and borders. */
 body {
   background-color: #fafaf9; /* app */
-  color: #1c1917; /* ink */
+  color: #1c1917; /* text */
 }
 
 .dark body {
   background-color: #0c0a09; /* app */
-  color: #f5f5f4; /* ink */
+  color: #f5f5f4; /* text */
 }
 
 .hx\:border-gray-200,
 .hx\:border-neutral-200\/70 {
-  border-color: #e7e5e4; /* line */
+  border-color: #e7e5e4; /* border */
 }
 
 .dark .hx\:dark\:border-neutral-800,
 .dark .hx\:dark\:border-primary-100\/10 {
-  border-color: #2e2a27; /* line */
+  border-color: #2e2a27; /* border */
 }
 
 /* Fonts: the files are the web UI's (mounted into static/fonts); the path is relative to this
@@ -79,12 +79,12 @@ samp {
   text-align: center;
   font-size: 0.875rem;
   background-color: #dcfce7; /* accent-soft */
-  color: #1c1917; /* ink */
+  color: #1c1917; /* text */
 }
 
 .dark .df-docs-banner {
   background-color: #052e16; /* accent-soft */
-  color: #f5f5f4; /* ink */
+  color: #f5f5f4; /* text */
 }
 
 .df-docs-banner a {

@@ -66,7 +66,7 @@ pub(crate) struct Selected {
     pub data: DetailData,
     pub base_branch: String,
     pub folder: Folder,
-    pub requests: Vec<crate::requests::CardData>,
+    pub requests: Vec<crate::components::request_card::CardData>,
     pub artifacts: Vec<crate::artifacts::ArtifactCard>,
 }
 
@@ -162,7 +162,7 @@ async fn workspace(
                     title: "No projects yet",
                     text: "A chat belongs to a project. Create a project first.",
                     phone_hint: None,
-                    action: html! { a href="/projects" class="text-sm font-medium text-accent-text underline" { "Go to projects" } },
+                    action: html! { a href="/projects" class="text-sm font-medium text-accent-strong underline" { "Go to projects" } },
                 }.render())
             }
         };

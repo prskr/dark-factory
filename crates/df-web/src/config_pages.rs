@@ -23,11 +23,11 @@ use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::forms::{INPUT_CLASS, field, form_group, select_field_with_hint};
 use crate::components::{
-    ButtonKind, Cell, DialogStyle, FormErrors, HostRole, ICON_BUTTON_CLASS, Icon, MarkerInset,
-    TAB_CLASS, Tone, action_class, data_table, dialog_with, empty_panel, entry_button, entry_link,
+    self, ButtonKind, Cell, DialogStyle, FormErrors, HostRole, ICON_BUTTON_CLASS, Icon, TabItem,
+    TabsStyle, Tone, action_class, data_table, dialog_with, empty_panel, entry_button, entry_link,
     entry_tr, faint_separator, forge_icon, form_error, icon, issue_role, name_cell,
     page_header_with_subtitle, phone_profile_menu, project_forge_kind, readonly_field, role_icon,
-    select_field, submit_button, tab_marker, td, text_field, th,
+    select_field, status_dot, submit_button, td, text_field, th,
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell, layout};
@@ -412,7 +412,7 @@ pub(crate) fn settings_page_frame(
 ) -> Markup {
     html! {
         div id=(id) class="group/page max-w-7xl" {
-            a href=(back.href) class="mb-3 inline-flex min-h-11 items-center gap-1 text-sm text-muted hover:text-ink lg:min-h-9" {
+            a href=(back.href) class="mb-3 inline-flex min-h-11 items-center gap-1 text-sm text-muted hover:text-text lg:min-h-9" {
                 (icon(Icon::ChevronLeft)) (back.label)
             }
             div class="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2" {
@@ -442,7 +442,7 @@ pub(crate) fn saved_response(
         (form)
         template hx type="partial" hx-target={"#" (heading_id)} hx-swap="outerHTML" { (heading) }
         template hx type="partial" hx-target="#save-status" hx-swap="innerHTML" {
-            span class="inline-flex items-center gap-1.5 text-accent-text" { (icon(Icon::Check)) (message) }
+            span class="inline-flex items-center gap-1.5 text-accent-strong" { (icon(Icon::Check)) (message) }
         }
     }
     .into_response()
@@ -460,7 +460,7 @@ pub(crate) fn full_row(field: Markup) -> Markup {
 
 /// Bottom right of a modal form: Cancel (closes the dialog) and the primary action.
 pub(crate) fn form_footer(submit_label: &str) -> Markup {
-    footer("mt-5 border-t border-line pt-3", submit_label)
+    footer("mt-5 border-t border-border pt-3", submit_label)
 }
 
 fn footer(class: &str, submit_label: &str) -> Markup {
@@ -482,20 +482,12 @@ pub(crate) struct Tab {
     pub(crate) panel: Markup,
 }
 
-/// Where a [`tabbed_form`] sits and how its tabs are laid out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TabsStyle {
-    /// In a wide modal: the tabs on the left (on top below 768 px) and the footer with Cancel
-    /// across the full width.
-    Dialog,
-    /// On a page: the tabs as a row on top with an underline on the open one, the open tab in the
-    /// URL (`?tab=`, see `scripts/tabs.ts`) and posted as `tab`. The submit button of the page's
-    /// header (`form="form"`) saves; below 768 px a full-width one ends the form instead.
-    Page,
-}
-
 /// A form with tabs, one panel per tab; `open` is the id of the tab shown first. The Alpine
-/// component `tabs` (`scripts/tabs.ts`) switches them. `style` is explained on [`TabsStyle`].
+/// component `tabs` (`scripts/tabs.ts`) switches them. `style` is [`TabsStyle::Underline`] on a
+/// page: the open tab is in the URL (`?tab=`, see `scripts/tabs.ts`) and posted as `tab`, the
+/// submit button of the page's header (`form="form"`) saves, and below 768 px a full-width one
+/// ends the form instead. [`TabsStyle::Side`] is a wide modal: the tabs on the left (on top below
+/// 768 px) and the footer with Cancel across the full width.
 pub(crate) fn tabbed_form(
     action: &str,
     errors: &FormErrors,
@@ -504,48 +496,33 @@ pub(crate) fn tabbed_form(
     submit: &str,
     style: TabsStyle,
 ) -> Markup {
-    let page = style == TabsStyle::Page;
-    let (form_class, list_class, tab_class, content_class) = if page {
+    let page = style == TabsStyle::Underline;
+    let (form_class, content_class) = if page {
         (
-            "md:rounded-xl md:border md:border-line md:bg-panel",
-            "flex shrink-0 gap-1 overflow-x-auto scroll-px-3 border-b border-line md:px-4",
-            format!("{TAB_CLASS} flex shrink-0 items-center px-3 text-sm hover:text-ink md:px-4"),
+            "md:rounded-xl md:border md:border-border md:bg-panel",
             "min-w-0 flex-1 space-y-4 py-5 md:px-6",
         )
     } else {
-        (
-            "",
-            "flex shrink-0 gap-1 overflow-x-auto scroll-px-3 border-b border-line px-3 py-2 md:w-42 md:flex-col md:overflow-visible md:border-r md:border-b-0 md:py-4",
-            format!(
-                "{TAB_CLASS} flex shrink-0 items-center rounded-lg px-3 text-sm hover:bg-sunk aria-selected:bg-sunk md:min-h-9"
-            ),
-            "min-w-0 flex-1 space-y-4 px-4 py-5 md:px-6",
-        )
+        ("", "min-w-0 flex-1 space-y-4 px-4 py-5 md:px-6")
     };
-    // The page tabs have the underline marker; the sidebar tabs a vertical bar of their own.
-    let marker = if page {
-        tab_marker(MarkerInset::Narrow)
-    } else {
-        html! { span aria-hidden="true" class="absolute inset-y-2 left-0 hidden w-[3px] rounded-sm bg-accent-text group-aria-selected:block" {} }
-    };
+    let panel_ids: Vec<String> = tabs.iter().map(|t| format!("panel-{}", t.id)).collect();
+    let items: Vec<TabItem<'_>> = tabs
+        .iter()
+        .zip(&panel_ids)
+        .map(|(tab, panel_id)| TabItem {
+            id: tab.id,
+            panel_id,
+            label: tab.label,
+            count: None,
+            no_save: !tab.saves,
+        })
+        .collect();
     html! {
         form id=(Region::Form.id()) class=(form_class) hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML"
             x-data={"tabs(" (serde_json::Value::from(open).to_string()) ", " (page) ")"} {
             @if page { input type="hidden" name="tab" value=(open) ":value"="tab"; }
             div class=(if page { "flex flex-col" } else { "flex flex-col md:flex-row" }) {
-                div role="tablist" aria-label="Sections" "x-on:keydown"="move($event)" class=(list_class) {
-                    @for tab in tabs {
-                        @let selected = tab.id == open;
-                        button type="button" role="tab" id={"tab-" (tab.id)} data-tab=(tab.id) data-nosave[!tab.saves] aria-controls={"panel-" (tab.id)}
-                            aria-selected=(selected) tabindex=(if selected { "0" } else { "-1" })
-                            ":aria-selected"={"tab === '" (tab.id) "'"} ":tabindex"={"tab === '" (tab.id) "' ? 0 : -1"}
-                            "x-on:click"={"tab = '" (tab.id) "'"}
-                            class=(tab_class) {
-                            (marker)
-                            (tab.label)
-                        }
-                    }
-                }
+                (components::tabs("Sections", style, &items, open))
                 div class=(content_class) {
                     (form_error(errors))
                     @for tab in tabs {
@@ -559,7 +536,7 @@ pub(crate) fn tabbed_form(
                     button type="submit" class={(action_class(ButtonKind::Primary)) " w-full " (HIDE_SAVE)} { (submit) }
                 }
             } @else {
-                (footer("border-t border-line px-4 pt-3 pb-5 md:px-6", submit))
+                (footer("border-t border-border px-4 pt-3 pb-5 md:px-6", submit))
             }
         }
     }
@@ -1029,7 +1006,14 @@ fn project_form(
     } else {
         "general"
     };
-    tabbed_form(action, errors, &tabs, open, "Save project", TabsStyle::Page)
+    tabbed_form(
+        action,
+        errors,
+        &tabs,
+        open,
+        "Save project",
+        TabsStyle::Underline,
+    )
 }
 
 /// The key: typed when a project is created, shown read-only afterwards (it never changes).
@@ -1149,7 +1133,7 @@ fn count_link_desktop(project: &str, status: &str, label: &str, count: i64) -> M
         return html! { span class="sr-only" { (name) } };
     }
     html! {
-        a href=(href) aria-label=(name) class={"relative z-10 " (COUNT_CLASS) " text-accent-text underline"} { (count) }
+        a href=(href) aria-label=(name) class={"relative z-10 " (COUNT_CLASS) " text-accent-strong underline"} { (count) }
     }
 }
 
@@ -1159,13 +1143,13 @@ fn count_link_phone(project: &str, status: &str, label: &str, count: i64, dot: T
     let tone = if count == 0 {
         "text-faint"
     } else {
-        "text-accent-text underline"
+        "text-accent-strong underline"
     };
     html! {
         a href=(href) aria-label=(name) class={(COUNT_CLASS) " " (tone)} {
-            span aria-hidden="true" class={"size-2 rounded-full " (dot.dot_class())} {}
+            (status_dot(dot))
             span { (count) }
-            span class="font-sans text-[13px]" { (label.to_lowercase()) }
+            span class="font-sans text-meta" { (label.to_lowercase()) }
         }
     }
 }
@@ -1205,7 +1189,7 @@ fn projects_region(
                         (create_button("/projects/new", "New project"))
                         p class="text-sm text-muted" {
                             "Private repositories need a forge token: add it as a "
-                            a href="/credentials" class="text-accent-text underline" { "credential reference" } " first."
+                            a href="/credentials" class="text-accent-strong underline" { "credential reference" } " first."
                         }
                     },
                 ))
@@ -1217,7 +1201,7 @@ fn projects_region(
                             @for (label, tone) in COLUMN_TONES {
                                 (th(Cell::Number, html! {
                                     span class="inline-flex items-center gap-1.5" {
-                                        span aria-hidden="true" class={"size-2 rounded-full " (tone.dot_class())} {}
+                                        (status_dot(tone))
                                         (label)
                                     }
                                 }))
@@ -1244,7 +1228,7 @@ fn projects_region(
                         },
                     ))
                 }
-                ul class="divide-y divide-line rounded-xl border border-line bg-panel md:hidden" {
+                ul class="divide-y divide-border rounded-xl border border-border bg-panel md:hidden" {
                     @for p in projects {
                         @let c = Counts::of(p, counts);
                         li class="flex items-stretch" {
@@ -1253,7 +1237,7 @@ fn projects_region(
                                     span class="rounded-md bg-sunk px-2 py-0.5 font-mono text-xs font-medium text-muted" { (p.key) }
                                     a href={"/projects/" (p.key)} class="min-w-0 flex-1 truncate text-base font-medium" { (p.name) }
                                     a href={"/tasks?status=all&project=" (p.key)} aria-label={"Tasks of " (p.name)}
-                                        class="inline-flex min-h-11 items-center gap-0.5 text-[13px] font-medium text-accent-text" { "Tasks" (icon(Icon::ChevronRight)) }
+                                        class="inline-flex min-h-11 items-center gap-0.5 text-meta font-medium text-accent-strong" { "Tasks" (icon(Icon::ChevronRight)) }
                                 }
                                 div class="flex items-center gap-2 font-mono text-xs text-muted" {
                                     (forge_icon(project_forge_kind(forges, p).as_ref()))

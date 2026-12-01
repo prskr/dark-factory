@@ -26,25 +26,26 @@
   --panel: #ffffff;
   --sunk: #f5f5f4;
   --raised: #ffffff;
-  --line: #e7e5e4;
-  --line-strong: #a8a29e;
+  --border: #e7e5e4;
+  --border-strong: #a8a29e;
+  --text: #1c1917;
   --ink: #1c1917;
   --muted: #57534e;
   --faint: #6b6560;
   --accent: #00ff41;
   --on-accent: #0c0a09;
-  --accent-text: #00691a;
+  --accent-strong: #00691a;
   --accent-soft: #dcfce7;
   --fab-shadow: rgb(12 10 9 / 0.18);
-  --danger: #b91c1c;
+  --failed: #b91c1c;
   --danger-soft: #fee2e2;
-  --bubble-me: #e7e5e4;
-  --bubble-agent: #1c1917;
-  --on-bubble-agent: #fafaf9;
+  --me-bg: #e7e5e4;
+  --agent-bg: #1c1917;
+  --agent-fg: #fafaf9;
   --code-on-agent: #44403c;
   --rail: #1c1917;
   --rail-ink: #d6d3d1;
-  --rail-hover: #292524;
+  --rail-active: #292524;
   --status-running-bg: #e0f2fe;
   --status-running-fg: #075985;
   --status-waiting-bg: #fef3c7;
@@ -86,21 +87,22 @@
     --panel: #1c1917;
     --sunk: #292524;
     --raised: #34302d;
-    --line: #2e2a27;
-    --line-strong: #57534e;
+    --border: #2e2a27;
+    --border-strong: #57534e;
+    --text: #f5f5f4;
     --ink: #f5f5f4;
     --muted: #d6d3d1;
     --faint: #a8a29e;
-    --accent-text: #5cff8a;
+    --accent-strong: #5cff8a;
     --accent-soft: #052e16;
-    --danger: #fca5a5;
+    --failed: #fca5a5;
     --danger-soft: #450a0a;
-    --bubble-me: #44403c;
-    --bubble-agent: #e7e5e4;
-    --on-bubble-agent: #1c1917;
+    --me-bg: #44403c;
+    --agent-bg: #e7e5e4;
+    --agent-fg: #1c1917;
     --code-on-agent: #d6d3d1;
     --rail: #000000;
-    --rail-hover: #1c1917;
+    --rail-active: #1c1917;
     --status-running-bg: #082f49;
     --status-running-fg: #7dd3fc;
     --status-waiting-bg: #451a03;
@@ -134,6 +136,14 @@
   }
 }
 
+/* The focus ring of the cover over a table row (`ENTRY_CLASS` of `components/table.rs`). One rule
+   instead of three `focus-visible:after:` variant rules. */
+@layer components {
+  .row-focus:focus-visible::after {
+    @apply ring-2 ring-inset ring-text;
+  }
+}
+
 /* The colors of `persona_avatar`. */
 @layer components {
   .avatar-1 { background-color: var(--avatar-1-bg); color: var(--avatar-1-fg); }
@@ -146,6 +156,21 @@
   .avatar-8 { background-color: var(--avatar-8-bg); color: var(--avatar-8-fg); }
 }
 
+/* Type and radius tokens (`docs/design-system.md`, "Type" and "Spacing, radius, breakpoints"):
+   constants, so not `inline`. The small sizes extend Tailwind's scale downwards, the in-between
+   ones are named by role. */
+@theme {
+  --text-4xs: 9px;
+  --text-3xs: 10px;
+  --text-2xs: 11px;
+  --text-meta: 13px;
+  --text-lead: 15px;
+  --text-lead-lg: 17px;
+  --text-code: 0.9em;
+  --radius-control: 10px;
+  --radius-sheet: 18px;
+}
+
 @theme inline {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", monospace;
@@ -153,25 +178,26 @@
   --color-panel: var(--panel);
   --color-sunk: var(--sunk);
   --color-raised: var(--raised);
-  --color-line: var(--line);
-  --color-line-strong: var(--line-strong);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
   --color-ink: var(--ink);
+  --color-text: var(--text);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
   --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
-  --color-accent-text: var(--accent-text);
+  --color-accent-strong: var(--accent-strong);
   --color-accent-soft: var(--accent-soft);
   --shadow-fab: 0 4px 12px var(--fab-shadow);
-  --color-danger: var(--danger);
+  --color-failed: var(--failed);
   --color-danger-soft: var(--danger-soft);
-  --color-bubble-me: var(--bubble-me);
-  --color-bubble-agent: var(--bubble-agent);
-  --color-on-bubble-agent: var(--on-bubble-agent);
+  --color-me-bg: var(--me-bg);
+  --color-agent-bg: var(--agent-bg);
+  --color-agent-fg: var(--agent-fg);
   --color-code-on-agent: var(--code-on-agent);
   --color-rail: var(--rail);
   --color-rail-ink: var(--rail-ink);
-  --color-rail-hover: var(--rail-hover);
+  --color-rail-active: var(--rail-active);
   --color-status-running-bg: var(--status-running-bg);
   --color-status-running-fg: var(--status-running-fg);
   --color-status-waiting-bg: var(--status-waiting-bg);
@@ -192,19 +218,19 @@
   html {
     font-family: var(--font-sans);
     background-color: var(--app);
-    color: var(--ink);
+    color: var(--text);
   }
   /* Checked radios and checkboxes use the accent text tone (3:1 on the panel in both themes). */
   input[type="radio"],
   input[type="checkbox"] {
-    accent-color: var(--accent-text);
+    accent-color: var(--accent-strong);
   }
   /* Visible keyboard focus everywhere. */
   :focus-visible {
-    outline: 2px solid var(--accent-text);
+    outline: 2px solid var(--accent-strong);
     outline-offset: 2px;
   }
-  /* `accent-text` is too dark on the rail (2.5:1 in light); the accent fill reaches 12.8:1. */
+  /* `accent-strong` is too dark on the rail (2.5:1 in light); the accent fill reaches 12.8:1. */
   .bg-rail :focus-visible {
     outline-color: var(--accent);
   }
@@ -225,7 +251,7 @@
     display: contents;
   }
   .ws-list {
-    @apply hidden min-w-0 flex-1 flex-col border-r border-line bg-panel md:flex md:w-80 md:flex-none xl:w-96;
+    @apply hidden min-w-0 flex-1 flex-col border-r border-border bg-panel md:flex md:w-80 md:flex-none xl:w-96;
   }
   .ws-main {
     @apply hidden min-w-0 flex-1 flex-col bg-app md:flex;
@@ -277,7 +303,7 @@
 
   /* Details: bottom sheet on phones, slide-over from 768 px, a column from 1280 px. */
   .ws-details {
-    @apply invisible fixed inset-x-0 bottom-0 z-40 flex translate-y-full flex-col overflow-hidden rounded-t-[18px] border-t border-line bg-panel;
+    @apply invisible fixed inset-x-0 bottom-0 z-40 flex translate-y-full flex-col overflow-hidden rounded-t-sheet border-t border-border bg-panel;
   }
   /* The phone sheet opens at half height; the handle drags it to full height or closes it. */
   @media (max-width: 767px) {
@@ -326,7 +352,7 @@
     }
   }
   .ws-details-head {
-    @apply flex h-16 shrink-0 items-center justify-between border-b border-line pr-3 pl-5;
+    @apply flex h-16 shrink-0 items-center justify-between border-b border-border pr-3 pl-5;
   }
   /* The strip the details collapse to is only shown in the column layout. */
   .ws-strip {
@@ -374,8 +400,8 @@
 @layer components {
   [data-tool],
   [data-system] {
-    border-top: 1px solid var(--color-line);
-    border-bottom: 1px solid var(--color-line);
+    border-top: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--color-border);
   }
   :is([data-tool], [data-system]) + :is([data-tool], [data-system]) {
     border-top-width: 0;
@@ -404,7 +430,7 @@
     rotate: 180deg;
   }
   [data-group-head]:not([data-single]) + [data-group-items] {
-    border-top: 1px solid var(--color-line);
+    border-top: 1px solid var(--color-border);
   }
   [data-group-items] > :is([data-tool], [data-system]) {
     border-top-width: 0;
@@ -446,15 +472,19 @@
     @apply overflow-x-auto rounded p-2 font-mono text-xs;
   }
   .md-body code {
-    @apply font-mono text-[0.9em];
+    @apply font-mono text-code;
   }
+  /* Inline code sits on the sunk surface by default, so a new Markdown place is right without a
+     rule of its own. The agent bubble (`md-agent`) is the exception: it is inverted. */
   .md-body :not(pre) > code {
-    @apply rounded bg-code-on-agent px-1 py-0.5;
+    @apply rounded bg-sunk px-1 py-0.5;
+  }
+  .md-agent :not(pre) > code {
+    @apply bg-code-on-agent;
   }
   /* User bubbles are light in the light theme and dark in the dark one, the reverse of the agent
-     bubbles: inline code takes the panel color (white on light, near black on dark) instead of
-     `code-on-agent`, which would be dark on dark. Request cards (`md-request`) sit on the sunk
-     background with normal text, so they take the panel color too. */
+     bubbles: inline code takes the panel color (white on light, near black on dark). Request cards
+     (`md-request`) sit on the sunk background with normal text, so they take the panel color too. */
   .md-user :not(pre) > code,
   .md-tool :not(pre) > code,
   .md-request :not(pre) > code {
@@ -484,8 +514,18 @@
   .md-body pre code {
     @apply p-0;
   }
+  /* Tables (design D11): a wide table scrolls in its own box. Cells wrap between words only (a
+     long token widens the table, which then scrolls), and every row has a faint line in the text
+     color of its surface, so one rule serves the inverted bubble, the user bubble and panels. */
   .md-body table {
-    @apply block overflow-x-auto;
+    @apply block max-w-full border-collapse overflow-x-auto text-left;
+  }
+  .md-body :is(th, td) {
+    overflow-wrap: normal;
+    @apply border-b border-current/20 px-3 py-1.5 align-top;
+  }
+  .md-body th {
+    @apply border-current/40 font-semibold;
   }
 }
 
@@ -515,10 +555,10 @@
     overflow: auto;
   }
   .md-preview-panel :not(pre) > code {
-    @apply rounded bg-sunk px-1 py-0.5 text-ink;
+    @apply rounded bg-sunk px-1 py-0.5 text-text;
   }
   .md-preview-panel .md-body a {
-    @apply text-accent-text;
+    @apply text-accent-strong;
   }
   .md-split {
     max-height: calc(100dvh - 12rem);

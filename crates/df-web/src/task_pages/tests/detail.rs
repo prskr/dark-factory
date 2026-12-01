@@ -335,7 +335,7 @@ async fn details_can_be_collapsed_to_a_strip_that_is_remembered() {
         let link = tag_around(strip, &format!("title=\"{title}\""));
         assert!(
             link.contains(crate::components::ICON_BUTTON_CLASS)
-                && link.contains("text-accent-text!"),
+                && link.contains("text-accent-strong!"),
             "{link}"
         );
     }

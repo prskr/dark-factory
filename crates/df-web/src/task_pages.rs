@@ -144,7 +144,7 @@ struct Selected {
     folder: Folder,
     show_hidden: bool,
     max_auto_resumes: u32,
-    requests: Vec<crate::requests::CardData>,
+    requests: Vec<crate::components::request_card::CardData>,
     artifacts: Vec<crate::artifacts::ArtifactCard>,
     subtasks: Vec<df_db::task_views::SubtaskItem>,
 }
@@ -247,14 +247,14 @@ pub(crate) fn transcript_scroll(transcript: Markup) -> Markup {
 
 /// The request cards of a task with the time they were raised, for the timeline.
 pub(crate) fn timeline_cards(
-    requests: &[crate::requests::CardData],
+    requests: &[crate::components::request_card::CardData],
 ) -> Vec<(jiff::Timestamp, Markup)> {
     requests
         .iter()
         .map(|card| {
             (
                 card.row.created_at,
-                crate::requests::request_card(card, None),
+                crate::components::request_card::request_card(card, None),
             )
         })
         .collect()

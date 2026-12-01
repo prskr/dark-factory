@@ -35,19 +35,19 @@ pub fn dialog_with(id: &str, title: &str, style: DialogStyle, body: Markup) -> M
     let title_id = format!("{id}-title");
     let class = match style {
         DialogStyle::Sheet => {
-            "fixed inset-x-0 bottom-0 m-0 mt-auto w-full max-w-none rounded-t-2xl border border-line bg-panel p-0 text-ink backdrop:bg-black/50 md:inset-0 md:m-auto md:h-fit md:max-w-xl md:rounded-2xl"
+            "fixed inset-x-0 bottom-0 m-0 mt-auto w-full max-w-none rounded-t-2xl border border-border bg-panel p-0 text-text backdrop:bg-black/50 md:inset-0 md:m-auto md:h-fit md:max-w-xl md:rounded-2xl"
         }
         DialogStyle::Form => {
-            "fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto border border-line bg-panel p-0 text-ink backdrop:bg-black/50 md:m-auto md:h-fit md:max-h-[90dvh] md:max-w-xl md:rounded-2xl"
+            "fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto border border-border bg-panel p-0 text-text backdrop:bg-black/50 md:m-auto md:h-fit md:max-h-[90dvh] md:max-w-xl md:rounded-2xl"
         }
         DialogStyle::Wide => {
-            "fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto border border-line bg-panel p-0 text-ink backdrop:bg-black/50 md:m-auto md:h-fit md:max-h-[90dvh] md:max-w-3xl md:rounded-2xl"
+            "fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto border border-border bg-panel p-0 text-text backdrop:bg-black/50 md:m-auto md:h-fit md:max-h-[90dvh] md:max-w-3xl md:rounded-2xl"
         }
         DialogStyle::Wider => {
-            "fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto border border-line bg-panel p-0 text-ink backdrop:bg-black/50 md:m-auto md:h-fit md:max-h-[90dvh] md:max-w-4xl md:rounded-2xl"
+            "fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto border border-border bg-panel p-0 text-text backdrop:bg-black/50 md:m-auto md:h-fit md:max-h-[90dvh] md:max-w-4xl md:rounded-2xl"
         }
         DialogStyle::Bare => {
-            "fixed inset-x-0 bottom-0 m-0 mt-auto w-full max-w-none overflow-visible bg-transparent p-3 text-ink backdrop:bg-black/50 md:inset-0 md:m-auto md:h-fit md:max-w-xl md:p-0"
+            "fixed inset-x-0 bottom-0 m-0 mt-auto w-full max-w-none overflow-visible bg-transparent p-3 text-text backdrop:bg-black/50 md:inset-0 md:m-auto md:h-fit md:max-w-xl md:p-0"
         }
     };
     html! {
@@ -57,7 +57,7 @@ pub fn dialog_with(id: &str, title: &str, style: DialogStyle, body: Markup) -> M
                 h2 id=(title_id) class="sr-only" { (title) }
                 (body)
             } @else if matches!(style, DialogStyle::Wide | DialogStyle::Wider) {
-                div class="flex items-center justify-between gap-2 border-b border-line pt-4 pr-3 pb-3 pl-4 md:pl-6" {
+                div class="flex items-center justify-between gap-2 border-b border-border pt-4 pr-3 pb-3 pl-4 md:pl-6" {
                     h2 id=(title_id) class="text-lg font-semibold" { (title) }
                     (dialog_close())
                 }
@@ -109,7 +109,7 @@ pub fn details_panel_with_heading(title: &str, heading: Markup, body: Markup) ->
                 "x-on:click"="sheetToggle()" "x-on:pointerdown"="sheetDragStart($event)" "x-on:pointermove"="sheetDragMove($event)"
                 "x-on:pointerup"="sheetDragEnd($event)" "x-on:pointercancel"="sheetDragCancel($event)"
                 class="flex min-h-11 w-full shrink-0 touch-none justify-center pt-2 pb-1 md:hidden" {
-                span aria-hidden="true" class="h-[5px] w-10 rounded-full bg-line" {}
+                span aria-hidden="true" class="h-[5px] w-10 rounded-full bg-border" {}
             }
             // No display utility on the header: the stylesheet hides it in the collapsed strip.
             div class="ws-details-head" {
@@ -200,7 +200,7 @@ mod tests {
                 && tag.contains("md:hidden"),
             "{tag}"
         );
-        assert!(tag.contains("h-[5px] w-10 rounded-full bg-line"), "{tag}");
+        assert!(tag.contains("h-[5px] w-10 rounded-full bg-border"), "{tag}");
         assert!(html.contains(":data-size=\"sheet\""));
         // The existing close paths are still there.
         assert!(
@@ -209,7 +209,8 @@ mod tests {
         );
         let css = crate::app_css().unwrap();
         assert!(
-            css.contains("border-top-left-radius:18px"),
+            css.contains("border-top-left-radius:var(--radius-sheet)")
+                && css.contains("--radius-sheet:18px"),
             "18 px top radius"
         );
         assert!(css.contains("[data-size=full]"), "full height");

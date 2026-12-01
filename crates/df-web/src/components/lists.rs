@@ -2,11 +2,15 @@
 
 use maud::{Markup, html};
 
+/// The small uppercase heading of a section, a table header row or a disclosure. A class, not a
+/// function: the element varies (`h2`, `h3`, `tr`, `summary`).
+pub const SMALL_HEADING_CLASS: &str = "text-xs font-medium uppercase tracking-wide text-faint";
+
 /// A titled block of a details panel or page.
 pub fn section(title: &str, body: Markup) -> Markup {
     html! {
-        section class="space-y-2.5 border-b border-line px-5 py-4" {
-            h2 class="text-xs font-medium uppercase tracking-wide text-faint" { (title) }
+        section class="space-y-2.5 border-b border-border px-5 py-4" {
+            h2 class=(SMALL_HEADING_CLASS) { (title) }
             (body)
         }
     }
@@ -15,7 +19,7 @@ pub fn section(title: &str, body: Markup) -> Markup {
 /// Label and value pairs in a 76 px label column, for example project, persona and branch.
 pub fn definition_list(items: &[(&str, Markup)]) -> Markup {
     html! {
-        dl class="grid grid-cols-[76px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-[13px]" {
+        dl class="grid grid-cols-[76px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-meta" {
             @for (label, value) in items {
                 dt class="text-faint" { (label) }
                 dd class="min-w-0 break-words font-medium" { (value) }
@@ -64,7 +68,7 @@ impl EmptyPanel<'_> {
             ),
             EmptySize::List => (
                 "flex flex-col items-center gap-2 px-6 py-12 text-center max-md:gap-2.5 max-md:py-16",
-                "text-[15px] font-semibold max-md:text-[17px]",
+                "text-lead font-semibold max-md:text-lead-lg",
                 "text-sm text-muted",
             ),
             EmptySize::Workspace => (
@@ -76,7 +80,7 @@ impl EmptyPanel<'_> {
         html! {
             div class=(container) {
                 @if let Some(icon) = self.icon {
-                    span aria-hidden="true" class="flex size-14 items-center justify-center rounded-full bg-accent-soft text-accent-text" { (icon) }
+                    span aria-hidden="true" class="flex size-14 items-center justify-center rounded-full bg-accent-soft text-accent-strong" { (icon) }
                 }
                 h2 class=(heading) { (self.title) }
                 @if !self.text.is_empty() || self.phone_hint.is_some() {
@@ -116,7 +120,7 @@ mod tests {
         // on the baseline of its value, also next to a taller control such as the status select.
         assert!(
             html.contains(
-                "grid grid-cols-[76px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-[13px]"
+                "grid grid-cols-[76px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-meta"
             ),
             "{html}"
         );
@@ -132,7 +136,7 @@ mod tests {
         let runs = section("Runs", html! { "x" }).into_string();
         assert!(runs.contains(">Runs</h2>"));
         // Uppercase faint 12 px header, 16 / 20 px padding and a bottom border.
-        assert!(runs.contains("border-b border-line px-5 py-4"), "{runs}");
+        assert!(runs.contains("border-b border-border px-5 py-4"), "{runs}");
         assert!(
             runs.contains("text-xs font-medium uppercase tracking-wide text-faint"),
             "{runs}"

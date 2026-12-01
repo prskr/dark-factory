@@ -249,7 +249,7 @@ fn document(
             }
             // On a phone, browser Back must show the screen of the URL again: the row click set
             // `data-view` to `task`, and history navigation does not undo that.
-            body class="bg-app font-sans text-ink antialiased" data-view=[view.map(View::as_str)]
+            body class="bg-app font-sans text-text antialiased" data-view=[view.map(View::as_str)]
                 // Without the renderer (a `cargo` build without the npm packages) the component
                 // leaves each diagram as source and says so.
                 data-mermaid-src=[get_asset(MERMAID_ASSET).map(|_| asset_url(MERMAID_ASSET))]
@@ -735,7 +735,7 @@ mod tests {
         // Other pages carry no view: the body has only its classes (and the renderer URL).
         let plain = layout("T", Nav::Tasks, &Shell::default(), html! {}).into_string();
         assert!(
-            plain.contains("<body class=\"bg-app font-sans text-ink antialiased\""),
+            plain.contains("<body class=\"bg-app font-sans text-text antialiased\""),
             "{plain}"
         );
         assert!(!plain.contains("data-view=\"") && !plain.contains("x-on:popstate"));

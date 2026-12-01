@@ -39,7 +39,7 @@ const ACTIONS_FORM: &str = "egress-actions";
 
 /// Classes of an action in a hint line: an underlined link that is a button.
 const HINT_ACTION: &str =
-    "font-medium text-ink underline underline-offset-2 hover:text-accent-text";
+    "font-medium text-text underline underline-offset-2 hover:text-accent-strong";
 
 /// The project form's panel of the tab: loads the region when the tab is first shown.
 pub(crate) fn placeholder(key: &str) -> Markup {
@@ -253,11 +253,11 @@ fn own_rules(
                 html! {
                     @for entry in own {
                         @let hint = hints.get(&entry.id);
-                        tr class="border-t border-line" x-show={"confirming !== '" (entry.id) "'"} {
+                        tr class="border-t border-border" x-show={"confirming !== '" (entry.id) "'"} {
                             (rows::cells(entry, env, hint_line(entry, hint, env, false)))
                         }
                         @if let Some(Hint::Elsewhere(others)) = hint {
-                            tr class="border-t border-line bg-sunk" x-show={"confirming === '" (entry.id) "'"} x-cloak {
+                            tr class="border-t border-border bg-sunk" x-show={"confirming === '" (entry.id) "'"} x-cloak {
                                 td colspan="5" class="px-5 py-3.5" { (confirmation(key, entry, others, env)) }
                             }
                         }
@@ -268,7 +268,7 @@ fn own_rules(
         ul class="space-y-3 md:hidden" {
             @for entry in own {
                 @let hint = hints.get(&entry.id);
-                li class="rounded-xl border border-line bg-panel" {
+                li class="rounded-xl border border-border bg-panel" {
                     div x-show={"confirming !== '" (entry.id) "'"} class="flex items-start justify-between gap-2 py-3 pr-2 pl-4" {
                         div class="min-w-0 flex-1" {
                             (rows::target_cell(entry, env.projects, html! {
@@ -346,7 +346,7 @@ fn confirmation(key: &str, entry: &EntryRecord, others: &[String], env: &RowEnv<
     html! {
         div class="flex flex-wrap items-center justify-between gap-3" {
             div class="min-w-0 space-y-0.5" {
-                p class="break-all font-mono text-[13px]" { (target(entry)) }
+                p class="break-all font-mono text-meta" { (target(entry)) }
                 p class="text-sm" {
                     "Make global? The rules of " (join_keys(&affected))
                     " are replaced by one instance rule; every project may then reach it."
@@ -365,7 +365,7 @@ fn confirmation(key: &str, entry: &EntryRecord, others: &[String], env: &RowEnv<
 /// rules page.
 fn instance_rules(instance: &[&EntryRecord], projects: &ProjectHosts) -> Markup {
     html! {
-        section id="project-egress-instance" x-data="{ open: false }" class="border-t border-line pt-5" {
+        section id="project-egress-instance" x-data="{ open: false }" class="border-t border-border pt-5" {
             button type="button" aria-expanded="false" ":aria-expanded"="open" x-on:click="open = !open"
                 class="flex min-h-11 w-full items-center gap-2 text-left lg:min-h-9" {
                 span aria-hidden="true" class="text-muted transition-transform" ":class"="open ? '' : '-rotate-90'" { (icon(Icon::ChevronDown)) }
@@ -388,7 +388,7 @@ fn instance_rules(instance: &[&EntryRecord], projects: &ProjectHosts) -> Markup 
                         },
                         html! {
                             @for entry in instance {
-                                tr class="border-t border-line" {
+                                tr class="border-t border-border" {
                                     (td(Cell::First, html! {
                                         a href=(rule_link(entry)) class="block hover:underline" {
                                             (rows::target_cell(entry, projects, html! {}))

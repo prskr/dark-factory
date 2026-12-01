@@ -15,8 +15,9 @@ use uuid::Uuid;
 
 use super::personas::{PersonaForm, agent_fields, identity_fields, persona_values};
 use super::signing_key::{Rotation, SigningKeySection, commits_group};
-use super::{SettingsBack, Tab, TabsStyle, saved_response, settings_page_frame, tabbed_form};
+use super::{SettingsBack, Tab, saved_response, settings_page_frame, tabbed_form};
 use crate::WebState;
+use crate::components::TabsStyle;
 use crate::components::{
     AvatarSize, FormErrors, MarkdownField, Preview, form_group, harness_label, markdown_field,
     persona_avatar,
@@ -237,7 +238,7 @@ fn page_form(
         &tabs,
         open.id(),
         "Save persona",
-        TabsStyle::Page,
+        TabsStyle::Underline,
     )
 }
 
@@ -248,7 +249,7 @@ fn heading(persona: &PersonaRecord) -> Markup {
             (persona_avatar(Some(persona.id), &persona.display_name, AvatarSize::Card))
             h1 class="min-w-0 truncate text-2xl font-semibold" { (persona.display_name) }
             // On a phone the line sits below the name row.
-            span class="text-[13px] text-muted max-sm:w-full max-sm:pl-13 sm:text-sm" { (harness_label(&persona.harness)) " · " (persona.model) }
+            span class="text-meta text-muted max-sm:w-full max-sm:pl-13 sm:text-sm" { (harness_label(&persona.harness)) " · " (persona.model) }
         }
     }
 }

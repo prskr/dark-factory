@@ -25,7 +25,7 @@ use crate::WebState;
 use crate::auth::{CurrentUser, require_admin};
 use crate::components::{
     ButtonKind, FormErrors, ICON_BUTTON_CLASS, Icon, action_class, empty_panel, field_error,
-    form_error, form_group, icon, mono_text_field_of_form,
+    form_error, form_group, icon, legend_label, mono_text_field_of_form,
 };
 use crate::responses::{internal_error, invalid, not_found};
 
@@ -188,7 +188,7 @@ fn editor(
         ProjectTargets::Unrestricted => "Any http or https URL (development build).",
     };
     html! {
-        div id="subscription-editor" class="space-y-4 rounded-xl border border-line-strong bg-panel p-4" {
+        div id="subscription-editor" class="space-y-4 rounded-xl border border-border-strong bg-panel p-4" {
             (form_error(errors))
             (mono_text_field_of_form("Receiver URL", "url", &values.url, errors, Some(hint), FORM_ID))
             (events_field(&values.events, errors))
@@ -206,13 +206,13 @@ fn editor(
 fn events_field(selected: &[String], errors: &FormErrors) -> Markup {
     html! {
         fieldset class="space-y-1" aria-describedby="events-hint" {
-            legend class="block text-sm font-medium text-muted" { "Event types" }
+            (legend_label("Event types"))
             div class="grid grid-cols-1 md:grid-cols-2" {
                 @for event in EventType::ALL {
                     label class="flex min-h-11 items-center gap-2 lg:min-h-9" {
                         input type="checkbox" name="events" value=(event.as_str()) form=(FORM_ID)
                             checked[selected.iter().any(|s| s == event.as_str())];
-                        span class="font-mono text-[13px]" { (event.as_str()) }
+                        span class="font-mono text-meta" { (event.as_str()) }
                     }
                 }
             }
@@ -228,20 +228,20 @@ fn events_field(selected: &[String], errors: &FormErrors) -> Markup {
 /// a warning when the URL restrictions are off (development build).
 fn key_panel(public_key: Option<&str>, targets: ProjectTargets) -> Markup {
     html! {
-        section class="rounded-xl border border-line bg-panel px-4 py-3 text-sm" {
+        section class="rounded-xl border border-border bg-panel px-4 py-3 text-sm" {
             @if targets == ProjectTargets::Unrestricted {
-                p class="mb-2 text-danger" {
+                p class="mb-2 text-failed" {
                     "Receiver URLs are unrestricted (development build): plain http and internal "
                     "addresses are accepted."
                 }
             }
             @if let Some(key) = public_key {
                 p class="text-muted" {
-                    "Receivers verify the " code class="font-mono text-[13px]" { "webhook-signature" }
+                    "Receivers verify the " code class="font-mono text-meta" { "webhook-signature" }
                     " header with the public key of this instance:"
                 }
-                p class="mt-1 font-mono text-[13px] break-all text-ink" { (key) }
-                a href=(PUBLIC_KEY_PATH) class="mt-1 inline-block text-accent-text underline" { "Public key endpoint" }
+                p class="mt-1 font-mono text-meta break-all text-text" { (key) }
+                a href=(PUBLIC_KEY_PATH) class="mt-1 inline-block text-accent-strong underline" { "Public key endpoint" }
             } @else {
                 p class="text-muted" {
                     "Lifecycle events are off on this instance: no signing key is configured. "
@@ -260,9 +260,9 @@ fn last_delivery(subscription: &Subscription) -> Markup {
             " · "
             @if let Some(status) = subscription.last_status {
                 @let failed = !StatusCode::from_u16(status).is_ok_and(|status| status.is_success());
-                span class=[failed.then_some("text-danger")] { "HTTP " (status) }
+                span class=[failed.then_some("text-failed")] { "HTTP " (status) }
             } @else if let Some(error) = &subscription.last_error {
-                span class="text-danger" { (error) }
+                span class="text-failed" { (error) }
             }
         } @else {
             span class="text-faint" { "No delivery yet" }
@@ -329,7 +329,7 @@ fn region(
                     (new)
                 }
                 (new_editor)
-                ul class="divide-y divide-line rounded-xl border border-line bg-panel" {
+                ul class="divide-y divide-border rounded-xl border border-border bg-panel" {
                     @for s in subscriptions {
                         @if open == Open::Edit(s.id) {
                             li {
@@ -361,7 +361,7 @@ fn row(base: &str, s: &Subscription) -> Markup {
         li x-data="{ confirming: false }" {
             div x-show="!confirming" class="flex items-center justify-between gap-3 px-4 py-3" {
                 div class="min-w-0 space-y-0.5" {
-                    p class="font-mono text-[13px] break-all" { (s.url) }
+                    p class="font-mono text-meta break-all" { (s.url) }
                     p class="text-xs text-muted" { (events_label(&s.events)) }
                     p class="text-xs text-muted" { (last_delivery(s)) }
                 }
@@ -378,7 +378,7 @@ fn row(base: &str, s: &Subscription) -> Markup {
             }
             div x-show="confirming" x-cloak class="flex flex-wrap items-center justify-between gap-3 rounded-b-xl bg-danger-soft px-4 py-3" {
                 div class="min-w-0 space-y-0.5" {
-                    p class="font-mono text-[13px] break-all" { (s.url) }
+                    p class="font-mono text-meta break-all" { (s.url) }
                     p class="text-xs" { "Delete this subscription? Deliveries to it stop at once." }
                 }
                 span class="flex shrink-0 gap-2" {

@@ -16,12 +16,8 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use df_core::{RequestId, TaskId};
 use df_db::Notification;
-use df_db::create_issue::CREATE_ISSUE;
-use df_db::network_access::{NETWORK_ACCESS, deny_always as deny_host_always};
-use df_db::push_checks::{ExceptionFinding, PUSH_CHECK_EXCEPTION, PushCheck, request_findings};
-use df_db::requests::{
-    ApprovalTypes, Decision, RequestError, RequestKind, RequestRow, RequestState, Scope,
-};
+use df_db::network_access::deny_always as deny_host_always;
+use df_db::requests::{Decision, RequestError, RequestRow, Scope};
 use futures::StreamExt;
 use maud::{Markup, html};
 use serde::Deserialize;
@@ -29,19 +25,14 @@ use tokio::sync::broadcast;
 
 use crate::WebState;
 use crate::auth::CurrentUser;
-use crate::components::forms::INPUT_CLASS;
-use crate::components::short_time;
-use crate::components::{ButtonKind, EmptyPanel, EmptySize, action_class, page_header, tone_badge};
-use crate::components::{Tone, chip};
+use crate::components::request_card::{
+    CardData, Rejection, Submitted, card_id, request_card, request_card_with,
+};
+use crate::components::shell::count_badge;
+use crate::components::{EmptyPanel, EmptySize, page_header};
 use crate::htmx::partial;
 use crate::layout::{Nav, Shell, layout};
-use crate::markdown;
 use crate::responses::{internal_error, not_found};
-
-mod create_issue;
-mod question;
-
-use question::{Rejection, Submitted};
 
 /// Safety net against lost notifications.
 const POLL: Duration = Duration::from_secs(5);
@@ -56,39 +47,6 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/requests/{id}/approve", post(approve))
         .route("/requests/{id}/deny", post(deny))
         .route("/requests/{id}/deny-always", post(deny_always))
-}
-
-/// A request with what its card shows besides the row.
-#[derive(Debug, Clone)]
-pub(crate) struct CardData {
-    pub row: RequestRow,
-    pub task_key: String,
-    pub task_title: String,
-    /// What an approval offers, narrowest first; empty for questions.
-    pub scopes: Vec<Scope>,
-    /// What the approval type says the request is about.
-    pub summary: String,
-}
-
-impl CardData {
-    pub(crate) fn new(
-        types: &ApprovalTypes,
-        row: RequestRow,
-        task_key: String,
-        task_title: String,
-    ) -> Self {
-        let approval_type = row
-            .approval_type
-            .as_deref()
-            .and_then(|name| types.get(name));
-        Self {
-            scopes: approval_type.map_or_default(|t| t.scopes().to_vec()),
-            summary: approval_type.map_or_default(|t| t.describe(&row)),
-            row,
-            task_key,
-            task_title,
-        }
-    }
 }
 
 /// Cards of the requests of a task (the timeline).
@@ -110,21 +68,6 @@ pub(crate) async fn task_cards(
             )
         })
         .collect())
-}
-
-/// The card's DOM id.
-pub(crate) fn card_id(id: RequestId) -> String {
-    format!("request-{id}")
-}
-
-/// The pending-count badge of the navigation entry `id`; empty at zero.
-pub(crate) fn count_badge(id: &str, count: i64) -> Markup {
-    html! {
-        span id=(id) aria-live="polite"
-            class={"absolute -right-1 -top-1 min-w-5 rounded-full bg-accent px-1 text-center text-xs font-semibold text-on-accent" @if count == 0 { " hidden" }} {
-            @if count > 0 { (count) span class="sr-only" { " pending requests" } }
-        }
-    }
 }
 
 /// The pending requests, or the empty state.
@@ -152,73 +95,6 @@ fn empty_state() -> Markup {
     }
 }
 
-/// One request: what it asks, its state and, while pending, the ways to decide it. `error`
-/// is the reason the last decision failed.
-pub(crate) fn request_card(card: &CardData, error: Option<&str>) -> Markup {
-    request_card_with(card, error, None)
-}
-
-/// [`request_card`] for a question whose last answer the server refused: the form shows
-/// `rejection` again.
-fn request_card_with(
-    card: &CardData,
-    error: Option<&str>,
-    rejection: Option<&Rejection>,
-) -> Markup {
-    let row = &card.row;
-    let id = card_id(row.id);
-    let target = format!("#{id}");
-    let pending = row.state.is_pending();
-    let is_issue = row.approval_type.as_deref() == Some(CREATE_ISSUE);
-    let kind_label = match row.kind {
-        RequestKind::Question => format!("Question · {}", row.question().kind.label()),
-        RequestKind::Approval => row.approval_type.clone().unwrap_or_default(),
-    };
-    html! {
-        article id=(id) data-state=(row.state.as_str())
-            class="min-w-0 space-y-3 rounded-xl border border-line-strong bg-sunk p-4" {
-            div class="flex flex-wrap items-center gap-2 text-xs text-faint" {
-                (chip(&kind_label))
-                @if row.blocking && pending { (tone_badge(Tone::Waiting, "Blocking")) }
-                @if !pending { (tone_badge(state_tone(row.state), row.state.as_str())) }
-                a href=(crate::layout::item_path(&card.task_key)) class="font-medium text-accent-text hover:underline" { (card.task_key) }
-                span class="min-w-0 truncate" { (card.task_title) }
-            }
-            @if is_issue {
-                (create_issue::body(card, &id))
-            } @else {
-                div id={(id) "-question"} class="md-body md-request min-w-0 break-words text-sm [&_p]:my-1" {
-                    @match row.kind {
-                        RequestKind::Question => (markdown::render(row.question_text())),
-                        RequestKind::Approval => {
-                            @if !card.summary.is_empty() { p class="font-medium" { (card.summary) } }
-                            @if !row.reason.is_empty() { (markdown::render(&row.reason)) }
-                        }
-                    }
-                }
-            }
-            @if row.approval_type.as_deref() == Some(PUSH_CHECK_EXCEPTION) {
-                (finding_list(&request_findings(&row.payload)))
-            }
-            @if pending && row.kind == RequestKind::Question {
-                (question::input(row, &id, rejection))
-            } @else if pending {
-                (actions(card, &target))
-            } @else if is_issue {
-                p class="text-sm text-muted" { (create_issue::outcome(row)) }
-            } @else if row.state == RequestState::Answered {
-                (question::answered(row))
-            } @else {
-                p class="text-sm text-muted" { (outcome(row)) }
-            }
-            @if let Some(error) = error {
-                p role="alert" class="text-sm text-danger" { (error) }
-            }
-            time class="block text-[11px] text-faint" datetime=(row.created_at.to_string()) { (short_time(row.created_at)) }
-        }
-    }
-}
-
 async fn pending_cards(state: &WebState) -> Result<Vec<CardData>, df_db::DbError> {
     Ok(df_db::requests::list_pending(&state.pool)
         .await?
@@ -243,144 +119,6 @@ async fn inbox(State(state): State<WebState>, shell: Shell) -> Response {
         },
     )
     .into_response()
-}
-
-const fn state_tone(state: RequestState) -> Tone {
-    match state {
-        RequestState::Answered | RequestState::Approved => Tone::Completed,
-        RequestState::Denied => Tone::Failed,
-        RequestState::Closed | RequestState::Pending => Tone::Queued,
-    }
-}
-
-const fn scope_label(scope: Scope) -> &'static str {
-    match scope {
-        Scope::Run => "This run",
-        Scope::Task => "This task",
-        Scope::Project => "This project",
-        Scope::Instance => "Everywhere",
-    }
-}
-
-/// The approve button: it names the scope when the type offers only one.
-const fn approve_label(scopes: &[Scope]) -> &'static str {
-    match scopes {
-        [Scope::Run] => "Approve for this run",
-        [Scope::Task] => "Approve for this task",
-        [Scope::Project] => "Approve for this project",
-        [Scope::Instance] => "Approve everywhere",
-        _ => "Approve",
-    }
-}
-
-const fn check_label(check: PushCheck) -> &'static str {
-    match check {
-        PushCheck::SecretScan => "Secret scan",
-        PushCheck::Identity => "Identity",
-        PushCheck::ProtectedPath => "Protected path",
-        PushCheck::BlobTooLarge => "Size limit",
-        PushCheck::MergeCommit => "Merge commit",
-        PushCheck::HiddenPath => "Hidden path",
-        PushCheck::Signature => "Signature",
-    }
-}
-
-/// The findings of a `push-check-exception` request, one row each: check, path and line, the
-/// rule of a secret and the masked match or blob size. Desktop: one line per row; phone: check
-/// and rule above path and preview.
-fn finding_list(findings: &[ExceptionFinding]) -> Markup {
-    html! {
-        ul class="divide-y divide-line rounded-lg border border-line bg-panel" {
-            @for finding in findings {
-                li class="flex flex-col items-start gap-1 px-3 py-2 lg:flex-row lg:items-center lg:gap-2" {
-                    div class="flex items-center gap-2 lg:contents" {
-                        span class="shrink-0 rounded-md bg-sunk px-2 py-px text-xs text-muted" { (check_label(finding.check)) }
-                        @if let Some(rule) = &finding.rule {
-                            span class="text-xs text-faint lg:order-1" { (rule) }
-                        }
-                    }
-                    div class="flex min-w-0 max-w-full items-center gap-2 lg:contents" {
-                        span class="min-w-0 break-all font-mono text-[13px] text-ink" {
-                            (finding.path)
-                            @if let Some(line) = finding.line { ":" (line) }
-                        }
-                        @if !finding.preview.is_empty() {
-                            span class="shrink-0 font-mono text-xs text-muted lg:order-2 lg:ml-auto" { (finding.preview) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn actions(card: &CardData, target: &str) -> Markup {
-    let row = &card.row;
-    let post = |action: &str| format!("/requests/{}/{action}", row.id);
-    let button_class = action_class(ButtonKind::Secondary);
-    match row.kind {
-        // A question has its own form (`question::input`).
-        RequestKind::Question => html! {},
-        RequestKind::Approval => html! {
-            form class="space-y-3" {
-                @if let [only] = card.scopes.as_slice() {
-                    input type="hidden" name="scope" value=(only.as_str());
-                } @else if !card.scopes.is_empty() {
-                    fieldset class="flex flex-wrap gap-x-4 gap-y-1" {
-                        legend class="sr-only" { "Scope" }
-                        @for (i, scope) in card.scopes.iter().enumerate() {
-                            label class="flex min-h-11 items-center gap-2 text-sm lg:min-h-9" {
-                                input type="radio" name="scope" value=(scope.as_str()) checked[i == 0];
-                                (scope_label(*scope))
-                            }
-                        }
-                    }
-                }
-                @let placeholder = if row.approval_type.as_deref() == Some(CREATE_ISSUE) {
-                    create_issue::COMMENT_PLACEHOLDER
-                } else {
-                    "Comment (optional)"
-                };
-                input type="text" name="comment" maxlength="4000" autocomplete="off"
-                    aria-label=(placeholder) placeholder=(placeholder)
-                    class=(INPUT_CLASS);
-                div class="flex flex-wrap gap-2" {
-                    // htmx 4 does not inherit target and swap from the form.
-                    button type="submit" hx-post=(post("approve")) hx-target=(target) hx-swap="outerHTML"
-                        class=(action_class(ButtonKind::Primary)) { (approve_label(&card.scopes)) }
-                    button type="submit" hx-post=(post("deny")) hx-target=(target) hx-swap="outerHTML"
-                        class=(button_class) { "Deny" }
-                    // Denies the request and the exact host for good (a deny rule).
-                    @if row.approval_type.as_deref() == Some(NETWORK_ACCESS) {
-                        button type="submit" hx-post=(post("deny-always")) hx-target=(target) hx-swap="outerHTML"
-                            class=(button_class) { "Deny always" }
-                    }
-                }
-            }
-        },
-    }
-}
-
-/// What was decided, by whom and when.
-fn outcome(row: &RequestRow) -> String {
-    let by = match &row.decided_by {
-        Some(df_core::Principal::Human { display_name, .. }) => format!(" by {display_name}"),
-        _ => String::new(),
-    };
-    match row.state {
-        // An answered question has its own view (`question::answered`).
-        RequestState::Answered => format!("Answered{by}"),
-        RequestState::Approved => format!(
-            "Approved{by} for scope {}",
-            row.scope().map_or("-", |s| s.as_str())
-        ),
-        RequestState::Denied => match row.comment() {
-            Some(comment) => format!("Denied{by}: {comment}"),
-            None => format!("Denied{by}"),
-        },
-        RequestState::Closed => format!("Closed: {}", row.close_reason.as_deref().unwrap_or("-")),
-        RequestState::Pending => String::new(),
-    }
 }
 
 #[derive(Debug, Default, Deserialize)]

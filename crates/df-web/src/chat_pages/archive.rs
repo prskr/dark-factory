@@ -15,8 +15,8 @@ use serde::Deserialize;
 use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::{
-    ButtonKind, DialogStyle, ICON_BUTTON_CLASS, Icon, action_class, avatar, dialog_with, icon,
-    initials,
+    ButtonKind, DialogStyle, ICON_BUTTON_CLASS, Icon, MarkerInset, TabsStyle, action_class, avatar,
+    dialog_with, icon, initials, tab_class, tab_marker,
 };
 use crate::htmx::Region;
 use crate::responses::{internal_error, not_found};
@@ -153,13 +153,13 @@ async fn body(
         div id=(Region::ArchiveBody.id()) x-data=(format!("archiveModal({})", serde_json::json!({ "selected": selected.is_some() })))
             class="flex h-[calc(100dvh-4.625rem)] min-h-0 md:h-[75dvh]" {
             aside ":class"="chat ? 'max-md:hidden' : ''"
-                class={"flex min-h-0 flex-col border-r border-line " (if selected.is_some() { "w-full md:w-80 md:shrink-0" } else { "w-full" })} {
-                div class="border-b border-line p-3" {
+                class={"flex min-h-0 flex-col border-r border-border " (if selected.is_some() { "w-full md:w-80 md:shrink-0" } else { "w-full" })} {
+                div class="border-b border-border p-3" {
                     label class="sr-only" for="archive-search" { "Search archived chats" }
                     input id="archive-search" name="q" type="search" value=(stand.q) placeholder="Search topic, persona and messages"
                         hx-get=(Stand { project: stand.project, q: "" }.url(current, None, None))
                         hx-trigger="input changed delay:250ms, search" hx-target=(Region::ArchiveBody.selector()) hx-swap="outerHTML"
-                        class="min-h-11 w-full rounded-[10px] border border-line-strong bg-transparent px-3 text-sm lg:min-h-9";
+                        class="min-h-11 w-full rounded-control border border-border-strong bg-transparent px-3 text-sm lg:min-h-9";
                     p class="mt-1 text-xs text-faint" { (chats.len()) " of " (total) " archived" }
                 }
                 ul class="min-h-0 flex-1 overflow-y-auto" {
@@ -169,13 +169,13 @@ async fn body(
                             a href=(url) hx-get=(url) hx-target=(Region::ArchiveBody.selector()) hx-swap="outerHTML"
                                 "x-on:click"="chat = true"
                                 aria-current=[(current == Some(chat.key.as_str())).then_some("true")]
-                                class="block border-b border-line px-4 py-3 hover:bg-sunk aria-[current=true]:bg-accent-soft" {
+                                class="block border-b border-border px-4 py-3 hover:bg-sunk aria-[current=true]:bg-accent-soft" {
                                 div class="flex items-center gap-2" {
                                     (avatar(&initials(&chat.persona_display_name)))
                                     span class="min-w-0 truncate text-sm font-medium" { (chat.persona_display_name) }
                                     span class="ml-auto shrink-0 font-mono text-xs text-faint" { (chat.key) }
                                 }
-                                div class="mt-1 truncate text-[15px] font-medium" { (chat.title) }
+                                div class="mt-1 truncate text-lead font-medium" { (chat.title) }
                                 @if !chat.last_message.is_empty() { div class="truncate text-xs text-muted" { (chat.last_message) } }
                                 div class="mt-1 flex items-center gap-2 text-xs text-faint" {
                                     span { (chat.artifacts) " artifacts" }
@@ -222,12 +222,12 @@ async fn chat_pane(
         let url = stand.url(Some(&chat.key), Some(name), None);
         html! {
             a href=(url) hx-get=(url) hx-target=(Region::ArchiveBody.selector()) hx-swap="outerHTML" role="tab" aria-selected=(tab == target)
-                class={"min-h-11 content-center border-b-2 px-1 text-sm font-medium lg:min-h-9 " (if tab == target { "border-accent text-ink" } else { "border-transparent text-muted" })} { (label) }
+                class=(tab_class(TabsStyle::Underline)) { (tab_marker(MarkerInset::Narrow)) (label) }
         }
     };
     Ok(html! {
         section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Archived chat" {
-            header class="flex items-center gap-2 border-b border-line px-3 py-2" {
+            header class="flex items-center gap-2 border-b border-border px-3 py-2" {
                 button type="button" aria-label="Back to the archived chats" "x-on:click"="chat = false" class={(ICON_BUTTON_CLASS) " md:hidden"} { (icon(Icon::ChevronLeft)) }
                 div class="min-w-0 flex-1" {
                     div class="truncate font-semibold" { (chat.title) }
@@ -236,7 +236,7 @@ async fn chat_pane(
                 button type="button" hx-post={"/chats/" (chat.key) "/unarchive"} hx-swap="none"
                     class=(action_class(ButtonKind::Secondary)) { (icon(Icon::Archive)) "Unarchive" }
             }
-            div role="tablist" aria-label="Archived chat" class="flex gap-4 border-b border-line px-4" {
+            div role="tablist" aria-label="Archived chat" class="flex gap-4 border-b border-border px-4" {
                 (tab_link("Transcript", Tab::Transcript, "transcript"))
                 (tab_link("Artifacts", Tab::Artifacts, "artifacts"))
             }
@@ -268,7 +268,7 @@ async fn artifacts_content(
         return Ok(html! {
             div class="flex min-h-0 flex-1 flex-col" {
                 a href=(back) hx-get=(back) hx-target=(Region::ArchiveBody.selector()) hx-swap="outerHTML"
-                    class="flex min-h-11 items-center gap-1 border-b border-line px-4 text-sm font-medium text-accent-text" {
+                    class="flex min-h-11 items-center gap-1 border-b border-border px-4 text-sm font-medium text-accent-strong" {
                     (icon(Icon::ArrowLeft)) "Artifacts"
                 }
                 (rendered)

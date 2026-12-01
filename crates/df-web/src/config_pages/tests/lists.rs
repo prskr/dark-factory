@@ -155,7 +155,7 @@ async fn a_zero_count_in_the_desktop_table_is_only_announced() {
     let link = &phone[phone.find(marker).unwrap()..];
     let link = &link[..link.find("</a>").unwrap()];
     assert!(
-        link.contains("<span>0</span><span class=\"font-sans text-[13px]\">running</span>"),
+        link.contains("<span>0</span><span class=\"font-sans text-meta\">running</span>"),
         "{link}"
     );
 }
@@ -213,7 +213,9 @@ async fn projects_are_a_compact_list_with_counts_on_phones_without_a_wide_table(
     let html = text(app.get("/projects", &cookie).await).await;
 
     let phone = phone_list_of(&html);
-    assert!(html.contains("divide-y divide-line rounded-xl border border-line bg-panel md:hidden"));
+    assert!(
+        html.contains("divide-y divide-border rounded-xl border border-border bg-panel md:hidden")
+    );
     assert!(
         !phone.contains("<table")
             && !phone.contains("min-w-max")
@@ -361,7 +363,7 @@ async fn projects_and_credentials_share_the_table_card_that_scrolls_inside_itsel
             "max-w-full",
             "overflow-x-auto",
             "rounded-xl",
-            "border-line",
+            "border-border",
             "bg-panel",
         ] {
             assert!(card.contains(class), "{uri}: {class} missing in {card}");
@@ -369,7 +371,7 @@ async fn projects_and_credentials_share_the_table_card_that_scrolls_inside_itsel
         // Same header row and the same row borders.
         assert!(
             html.contains(
-                "<tr class=\"group relative border-t border-line hover:bg-sunk\"><td class=\""
+                "<tr class=\"group relative border-t border-border hover:bg-sunk\"><td class=\""
             ) && html.contains("w-full max-w-0"),
             "{uri}"
         );

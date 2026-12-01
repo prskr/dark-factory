@@ -137,7 +137,7 @@ async fn page(
     let body = html! {
         div class="mx-auto flex min-h-dvh max-w-3xl flex-col" {
             nav class="flex items-center gap-2 px-4 py-3 text-sm" {
-                a href=(crate::layout::item_path(&task.key)) class="font-medium text-accent-text hover:underline" { "\u{2190} " (task.key) }
+                a href=(crate::layout::item_path(&task.key)) class="font-medium text-accent-strong hover:underline" { "\u{2190} " (task.key) }
                 span class="truncate text-muted" { (task.title) }
             }
             (view)

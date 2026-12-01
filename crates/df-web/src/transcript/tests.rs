@@ -552,7 +552,7 @@ fn accepted_push_row_shows_the_branch_and_the_short_shas_with_the_commit_icon() 
         "{html}"
     );
     assert!(
-        html.contains("text-accent-text") && !html.contains("text-danger"),
+        html.contains("text-accent-strong") && !html.contains("text-failed"),
         "{html}"
     );
 }
@@ -579,7 +579,7 @@ fn rejected_and_failed_pushes_are_tinted_as_errors_and_name_the_reason() {
             "{html}"
         );
         assert!(
-            html.contains("text-danger") && !html.contains("text-accent-text"),
+            html.contains("text-failed") && !html.contains("text-accent-strong"),
             "{html}"
         );
     }
@@ -612,7 +612,7 @@ fn pull_request_rows_have_their_own_icon_text_and_link() {
     ));
     assert!(ready.contains(&c_icon(Icon::PullRequest)), "{ready}");
     assert!(ready.contains(">#12</a> ready for review"), "{ready}");
-    assert!(ready.contains("text-accent-text"), "{ready}");
+    assert!(ready.contains("text-accent-strong"), "{ready}");
 }
 
 #[test]
@@ -1254,7 +1254,7 @@ fn a_review_webhook_row_names_the_actor_the_verdict_and_links_the_pull_request()
     assert!(html.contains("alice requested changes on PR <a "), "{html}");
     let link = tag_around(&html, "href=\"https://forge.example/pr/41\"");
     assert!(
-        link.contains("underline") && link.contains("text-accent-text"),
+        link.contains("underline") && link.contains("text-accent-strong"),
         "{link}"
     );
     assert!(html.contains(">#41</a>"), "{html}");

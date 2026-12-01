@@ -449,7 +449,8 @@ async fn highlight_marks_every_row_of_the_target_and_scrolls_to_the_first() {
         "only the first row scrolls"
     );
     assert_eq!(
-        page.matches("border-t border-line bg-accent-soft").count(),
+        page.matches("border-t border-border bg-accent-soft")
+            .count(),
         2,
         "the highlighted rows"
     );

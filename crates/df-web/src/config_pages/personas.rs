@@ -391,7 +391,7 @@ fn personas_region(personas: &[PersonaRecord], providers: &[ModelProviderRecord]
                     @for p in personas {
                         @let provider = providers.iter().find(|provider| provider.id == p.model_provider_id)
                             .map(|provider| provider.input.name.as_str());
-                        li class="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-panel p-4" {
+                        li class="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-panel p-4" {
                             div class="flex items-start gap-3" {
                                 (persona_avatar(Some(p.id), &p.display_name, AvatarSize::Card))
                                 div class="min-w-0 flex-1" {

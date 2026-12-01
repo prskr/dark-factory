@@ -21,16 +21,18 @@ use uuid::Uuid;
 
 use self::models::{ModelRow, PresetModel};
 use super::{
-    FormTarget, Tab, TabsStyle, conflict, create_button, form_grid, full_row, list_header,
-    list_page, tabbed_form, wider_modal,
+    FormTarget, Tab, conflict, create_button, form_grid, full_row, list_header, list_page,
+    tabbed_form, wider_modal,
 };
 use crate::WebState;
 use crate::auth::CurrentUser;
+use crate::components::TabsStyle;
 use crate::components::forms::invalid as invalid_attr;
 use crate::components::forms::{INPUT_CLASS, described_by, field, field_with_markup_hint};
 use crate::components::{
     Cell, FormErrors, ICON_BUTTON_CLASS, Icon, actions_cell, data_table, empty_panel, entry_link,
-    entry_tr, icon, name_cell, select_field, separator, td, text_field, th,
+    entry_tr, field_label, icon, legend_label, name_cell, select_field, separator, td, text_field,
+    th,
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell};
@@ -451,14 +453,14 @@ fn api_row(api: WireApi, values: &ProviderForm, errors: &FormErrors) -> Markup {
         div class="space-y-1" {
             div class="flex flex-wrap items-center gap-3" {
                 label class="inline-flex min-h-11 w-56 shrink-0 cursor-pointer items-center gap-2 text-sm" for=(checkbox) {
-                    input id=(checkbox) name=(checkbox) type="checkbox" value="on" checked[checked] class="size-4 accent-accent-text";
+                    input id=(checkbox) name=(checkbox) type="checkbox" value="on" checked[checked] class="size-4 accent-accent-strong";
                     (api.label())
                 }
                 input id=(url) name=(url) type="text" value=(value) placeholder="https://api.example.org"
                     aria-label={(api.label()) " upstream URL"} aria-invalid=[errors.get(url).map(|_| "true")]
                     class={(INPUT_CLASS) " min-w-0 flex-1 font-mono"};
             }
-            @if let Some(error) = errors.get(url) { p class="text-sm text-danger" role="alert" { (error) } }
+            @if let Some(error) = errors.get(url) { p class="text-sm text-failed" role="alert" { (error) } }
         }
     }
 }
@@ -486,9 +488,9 @@ fn provider_form(
                 }
                 (full_row(html! {
                     fieldset class="space-y-1" {
-                        legend class="block text-sm font-medium text-muted" { "Wire APIs and upstream URLs" }
+                        (legend_label("Wire APIs and upstream URLs"))
                         @for api in WireApi::ALL { (api_row(api, values, errors)) }
-                        @if let Some(error) = errors.get("apis") { p class="text-sm text-danger" role="alert" { (error) } }
+                        @if let Some(error) = errors.get("apis") { p class="text-sm text-failed" role="alert" { (error) } }
                         p class="text-xs text-faint" { "Dark Factory passes each API through unchanged. Upstream URLs use HTTPS." }
                     }
                 }))
@@ -521,9 +523,9 @@ fn provider_form(
     };
     // Creating happens in a modal, editing on the settings page.
     let style = if create {
-        TabsStyle::Dialog
+        TabsStyle::Side
     } else {
-        TabsStyle::Page
+        TabsStyle::Underline
     };
     tabbed_form(&target.action(), errors, &tabs, open, submit, style)
 }
@@ -632,13 +634,13 @@ fn scheme_fields(values: &ProviderForm, errors: &FormErrors) -> Markup {
                 Some("Prefix, then the secret. The token is an example."),
                 html! {
                     div class=(value_box)
-                        "x-bind:class"={"{ 'border-line-strong bg-panel': " (is_custom) ", 'border-line bg-sunk': " (not_custom) " }"} {
+                        "x-bind:class"={"{ 'border-border-strong bg-panel': " (is_custom) ", 'border-border bg-sunk': " (not_custom) " }"} {
                         input id="credential_prefix" name="credential_prefix" type="text" value=(prefix) disabled[!custom]
                             x-bind:value={(is_custom) " ? prefix : fixed[scheme].prefix"}
                             "x-on:input"="prefix = $event.target.value" "x-bind:disabled"=(not_custom)
                             aria-invalid=[invalid_attr("credential_prefix", errors)]
                             aria-describedby=[described_by("credential_prefix", true, errors)]
-                            class="w-24 shrink-0 border-0 border-r border-line bg-transparent px-3 font-mono text-base text-ink disabled:text-faint";
+                            class="w-24 shrink-0 border-0 border-r border-border bg-transparent px-3 font-mono text-base text-text disabled:text-faint";
                         span id="credential_example" class="min-w-0 flex-1 self-center truncate px-3 font-mono text-base text-faint" { (EXAMPLE_TOKEN) }
                     }
                 }))
@@ -663,7 +665,7 @@ fn preset_select() -> Markup {
         .collect();
     html! {
         div class="space-y-1" {
-            label for="preset" class="block text-sm font-medium text-muted" { "Preset" }
+            (field_label("preset", "Preset"))
             select id="preset" name="preset" class=(INPUT_CLASS)
                 hx-get="/model-providers/preset" hx-trigger="change" hx-target=(Region::Form.selector()) hx-swap="outerHTML" hx-include="#name" {
                 option value="" { "Start from a preset…" }
@@ -688,7 +690,7 @@ fn region(entries: &[ListEntry], credentials: &[CredentialRef], notice: Option<&
         div id=(Region::ConfigList.id()) {
             (list_header("Model providers", entries.len(), create_button("/model-providers/new", "New model provider"), None))
             @if let Some(notice) = notice {
-                p class="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert" { (notice) }
+                p class="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-failed" role="alert" { (notice) }
             }
             @if entries.is_empty() {
                 (empty_panel(

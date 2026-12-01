@@ -21,9 +21,9 @@ use uuid::Uuid;
 
 use crate::E2eEnv;
 use crate::browser::{Session, cancel_task_over_new_connection, report};
-use crate::db;
 use crate::forgejo::Forgejo;
 use crate::wait::{UI_TIMEOUT, eventually};
+use crate::{data, db};
 
 /// Directory of the per-test diagnostics unless `E2E_ARTIFACTS_DIR` says otherwise.
 const DEFAULT_ARTIFACTS_DIR: &str =
@@ -32,6 +32,13 @@ const DEFAULT_ARTIFACTS_DIR: &str =
 /// How long the teardown waits for the runs of a cancelled task to end before it looks for the
 /// tasks the runs created.
 const RUNS_END_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The tasks of [`World::start_research`].
+#[derive(Debug, Clone)]
+pub struct Research {
+    pub coordinator: String,
+    pub researcher: String,
+}
 
 /// What a test body can use. Shared with the body through an [`Arc`], so the body runs in a task of
 /// its own and the teardown still has the browser, the pool and the recorded tasks.
@@ -85,6 +92,26 @@ impl World {
             || db::child_described(&self.pool, coordinator, marker),
         )
         .await
+    }
+
+    /// Starts the research flow of project `RS`: the coordinator creates the researcher, which
+    /// writes `findings.md`. Returns once the researcher has finished its run.
+    pub async fn start_research(&self) -> Result<Research> {
+        let coordinator = self
+            .session
+            .create_task(
+                &self.env,
+                data::RESEARCH_PROJECT_KEY,
+                data::RESEARCH_COORDINATOR_PROMPT,
+                None,
+            )
+            .await?;
+        let researcher = self.child_of(&coordinator, data::RESEARCH_MARKER).await?;
+        self.wait_for_runs(&researcher, 1).await?;
+        Ok(Research {
+            coordinator,
+            researcher,
+        })
     }
 
     /// Waits until task `key` has ended `runs` runs and is in review; fails at once, naming the

@@ -122,7 +122,7 @@ async fn an_entered_branch_shows_as_a_chip_with_the_git_icon_and_a_remove_button
     );
     let chip = tag_around(&html, "x-show=\"branch\"");
     assert!(
-        chip.contains("rounded-[10px]") && chip.contains("bg-accent-soft"),
+        chip.contains("rounded-control") && chip.contains("bg-accent-soft"),
         "{chip}"
     );
     let chip_at = html.find("x-show=\"branch\"").unwrap();

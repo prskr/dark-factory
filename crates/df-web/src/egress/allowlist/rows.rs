@@ -83,7 +83,7 @@ pub(in crate::egress) fn target_cell(
         EntryKind::HttpHost { host, .. } | EntryKind::HttpDeny { host } => html! {
             span class="flex items-center gap-3" {
                 (host_icon(host, HostIconSize::Table, projects))
-                span class="min-w-0 truncate font-mono text-[13px]" { (host) }
+                span class="min-w-0 truncate font-mono text-meta" { (host) }
             }
         },
         EntryKind::ClusterService {
@@ -91,7 +91,7 @@ pub(in crate::egress) fn target_cell(
         } => html! {
             span class="flex items-center gap-3" {
                 span aria-hidden="true" class="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-sunk text-muted [&>svg]:size-4" { (icon(Icon::Server)) }
-                span class="min-w-0 truncate font-mono text-[13px]" { (namespace) "/" (service) }
+                span class="min-w-0 truncate font-mono text-meta" { (namespace) "/" (service) }
                 (tone_badge(Tone::Waiting, "cluster service"))
             }
         },

@@ -27,13 +27,15 @@ sessions:
       - when:
           prompt_contains: "[research]"
           steps:
-            - say: "Writing down what I found."
+            # A table with inline code and a long unbroken URL: the contrast check and the
+            # wide-table check of the e2e suite read it in the transcript.
+            - say: "Writing down what I found.\n\n| Browser | Cookie | Result |\n|---|---|---|\n| Firefox | `SameSite=Lax` | The cookie is dropped on the redirect, so the login loops. |\n| Chrome | `Secure` | https://example.org/a/very/long/path/that/keeps/going/without/any/spaces/at/all/so/the/table/has/to/scroll/in/its/own/box |"
             - mcp:
                 server: factory
                 tool: write_artifact
                 args:
                   name: findings.md
-                  content: "# Findings\n\nThe session cookie is dropped on the redirect.\n"
+                  content: "# Findings\n\nThe session cookie is dropped on the redirect.\n\n| Browser | Cookie | Source |\n|---|---|---|\n| Firefox | `SameSite=Lax` | https://example.org/a/very/long/path/that/keeps/going/without/any/spaces/at/all/so/the/table/has/to/scroll/in/its/own/box |\n"
             - mcp:
                 server: factory
                 tool: complete_task

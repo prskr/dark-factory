@@ -316,7 +316,7 @@ async fn a_rejected_answer_returns_the_card_with_the_values_and_the_message_unde
     assert!(fieldset.contains("aria-invalid=\"true\""), "{fieldset}");
     let error = tag_around(&card, "Choose at most 3 options.");
     assert!(
-        error.contains("role=\"alert\"") && error.contains("text-danger"),
+        error.contains("role=\"alert\"") && error.contains("text-failed"),
         "{error}"
     );
     let error_id = error

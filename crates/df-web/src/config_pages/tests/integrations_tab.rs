@@ -34,7 +34,7 @@ async fn an_admins_page_ends_with_a_tab_called_integrations_with_two_groups() {
     let second = tag_around(panel, "id=\"group-incoming-webhook\"");
     assert!(second.starts_with("<h3"), "{second}");
     assert!(
-        panel.contains("border-t border-line pt-5 first:border-t-0"),
+        panel.contains("border-t border-border pt-5 first:border-t-0"),
         "{panel}"
     );
 }

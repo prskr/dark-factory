@@ -168,7 +168,7 @@ fn choice_input(
         fieldset aria-labelledby={(id) "-question"} aria-describedby=[(!describedby.is_empty()).then_some(describedby)]
             aria-invalid=[selected_error.map(|_| "true")]
             x-data={"questionOther(" (serde_json::Value::from(OTHER_VALUE)) ")"} "x-on:change"="sync(true)" class="min-w-0 space-y-1" {
-            @if !hint.is_empty() { p id=(hint_id) class="text-[13px] text-muted" { (hint) } }
+            @if !hint.is_empty() { p id=(hint_id) class="text-meta text-muted" { (hint) } }
             @for option in &question.options {
                 (option_row(control, row_height, option, submitted.selected.contains(&option.id)))
             }
@@ -176,7 +176,7 @@ fn choice_input(
                 label class={(ROW_CLASS) " " (row_height)} {
                     input type=(control) name="selected" value=(OTHER_VALUE) checked[submitted.other_chosen]
                         class=(CONTROL_CLASS);
-                    span class="block text-sm text-ink" { "Other" }
+                    span class="block text-sm text-text" { "Other" }
                 }
                 // Shown while "Other" is checked; without the component it is always shown.
                 div ":hidden"="!open" class="pb-1 pl-[30px]" {
@@ -186,7 +186,7 @@ fn choice_input(
                         aria-describedby=[other_error.map(|_| format!("{id}-other-error"))]
                         class={(INPUT_CLASS) " min-h-10 lg:min-h-10"};
                     @if let Some(error) = other_error {
-                        p id={(id) "-other-error"} role="alert" class="pt-1 text-sm text-danger" { (error) }
+                        p id={(id) "-other-error"} role="alert" class="pt-1 text-sm text-failed" { (error) }
                     }
                 }
             }
@@ -200,9 +200,9 @@ fn option_row(control: &str, row_height: &str, option: &QuestionOption, checked:
         label class={(ROW_CLASS) " " (row_height)} {
             input type=(control) name="selected" value=(option.id) checked[checked] class=(CONTROL_CLASS);
             span class="min-w-0" {
-                span class="block break-words text-sm text-ink" { (option.label) }
+                span class="block break-words text-sm text-text" { (option.label) }
                 @if let Some(description) = &option.description {
-                    span class="block break-words text-[13px] text-muted" { (description) }
+                    span class="block break-words text-meta text-muted" { (description) }
                 }
             }
         }
@@ -210,7 +210,7 @@ fn option_row(control: &str, row_height: &str, option: &QuestionOption, checked:
 }
 
 fn field_error_with_id(id: &str, message: &str) -> Markup {
-    html! { p id=(id) role="alert" class="pt-1 text-sm text-danger" { (message) } }
+    html! { p id=(id) role="alert" class="pt-1 text-sm text-failed" { (message) } }
 }
 
 /// The answer of an answered question: every option with the chosen ones marked, or the answer
@@ -248,9 +248,9 @@ pub(crate) fn answered(row: &RequestRow) -> Markup {
 
 fn answered_option(glyph: Icon, label: &str, chosen: bool) -> Markup {
     html! {
-        li class={"flex items-start gap-2 " (if chosen { "text-ink" } else { "text-muted" })} {
+        li class={"flex items-start gap-2 " (if chosen { "text-text" } else { "text-muted" })} {
             @if chosen {
-                span class="mt-0.5 shrink-0 text-accent-text [&_svg]:size-4" { (icon(glyph)) }
+                span class="mt-0.5 shrink-0 text-accent-strong [&_svg]:size-4" { (icon(glyph)) }
             } @else {
                 span class="mt-0.5 size-4 shrink-0" aria-hidden="true" {}
             }

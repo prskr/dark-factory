@@ -88,7 +88,7 @@ async fn the_persona_form_has_the_groups_identity_agent_and_commits_as_labelled_
         );
         assert!(
             html.contains(&format!(
-                "id=\"group-{group}\" class=\"text-[15px] font-semibold\">{name}</h3>"
+                "id=\"group-{group}\" class=\"text-lead font-semibold\">{name}</h3>"
             )),
             "{group}: {html}"
         );
@@ -113,7 +113,7 @@ async fn the_persona_form_has_the_groups_identity_agent_and_commits_as_labelled_
     assert!(ascending(&fields), "{html}");
     // The separator is the section's top border, none above the first group.
     assert!(
-        html.contains("border-t border-line pt-5 first:border-t-0"),
+        html.contains("border-t border-border pt-5 first:border-t-0"),
         "{html}"
     );
 }
@@ -276,7 +276,7 @@ async fn the_rotate_confirmation_asks_without_runs_and_names_the_runs_with_them(
         "{idle}"
     );
     assert!(
-        idle.contains("text-danger"),
+        idle.contains("text-failed"),
         "the confirm button is the danger style: {idle}"
     );
     assert!(!idle.contains("must be re-signed"), "{idle}");

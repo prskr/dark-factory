@@ -1,0 +1,3 @@
+# axe-core is the only package: the contrast check (`tests/contrast.rs`) sends its `axe.min.js` to
+# the browser. It runs no install script.
+allowBuilds: {}

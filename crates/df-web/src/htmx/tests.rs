@@ -196,6 +196,28 @@ fn the_network_error_script_acts_only_on_requests_without_an_answer() {
 }
 
 #[test]
+fn the_toast_region_moves_into_an_open_modal_dialog_and_back_when_it_closes() {
+    let js = script_source("htmxErrors.ts");
+
+    // The selector of a modal dialog and the attribute that changes when one opens or closes.
+    assert!(js.contains("'dialog:modal'"), "{js}");
+    assert!(js.contains("attributeFilter: ['open']"), "{js}");
+    assert!(
+        js.contains("top.appendChild(region)"),
+        "moves into the dialog: {js}"
+    );
+    assert!(
+        js.contains("home.parent.insertBefore(region"),
+        "and back: {js}"
+    );
+    // A dialog that removes itself on `close` must not take the region with it.
+    assert!(
+        js.contains("addEventListener('close', placeToasts, true)"),
+        "{js}"
+    );
+}
+
+#[test]
 fn focus_moves_after_a_swap_only_when_the_request_succeeded() {
     let js = script_source("focusAfterSwap.ts");
 

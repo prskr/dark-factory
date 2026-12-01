@@ -6,10 +6,11 @@
 
 use maud::{Markup, html};
 
+use super::lists::SMALL_HEADING_CLASS;
 use crate::htmx::Region;
 
-/// The entry control that covers the row; its cover draws the focus ring.
-const ENTRY_CLASS: &str = "block truncate text-left font-medium outline-none group-hover:underline after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ink";
+/// The entry control that covers the row; its cover draws the focus indicator.
+const ENTRY_CLASS: &str = "block truncate text-left font-medium outline-none group-hover:underline after:absolute after:inset-0 row-focus";
 
 /// Kind of a table cell: padding, font and alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +46,7 @@ pub fn td(cell: Cell, content: Markup) -> Markup {
     let class = match cell {
         Cell::First => "px-5 py-3.5 font-medium",
         Cell::Text => "px-3 py-3.5",
-        Cell::Mono => "px-3 py-3.5 font-mono text-[13px] text-muted",
+        Cell::Mono => "px-3 py-3.5 font-mono text-meta text-muted",
         Cell::NoWrap => "whitespace-nowrap px-3 py-3.5",
         Cell::Number => "px-3 py-1 text-right",
         Cell::Actions => "py-2 pr-5 pl-3",
@@ -60,13 +61,13 @@ pub fn tr(cells: Markup) -> Markup {
 
 /// A body row with an element id, for rows that a live update replaces.
 pub fn tr_with_id(id: Option<&str>, cells: Markup) -> Markup {
-    html! { tr id=[id] class="border-t border-line" { (cells) } }
+    html! { tr id=[id] class="border-t border-border" { (cells) } }
 }
 
 /// A two-line row that opens its entry: `relative group`, shaded on hover. The entry control of
 /// its [`name_cell`] covers it.
 pub fn entry_tr(cells: Markup) -> Markup {
-    html! { tr class="group relative border-t border-line hover:bg-sunk" { (cells) } }
+    html! { tr class="group relative border-t border-border hover:bg-sunk" { (cells) } }
 }
 
 /// The cell of a two-line row that takes the remaining width: `entry` is the name line
@@ -76,7 +77,7 @@ pub fn name_cell(entry: Markup, details: Markup) -> Markup {
     html! {
         td class="w-full max-w-0 py-3.5 pr-3 pl-5" {
             (entry)
-            div class="mt-0.5 truncate text-[13px] text-muted" { (details) }
+            div class="mt-0.5 truncate text-meta text-muted" { (details) }
         }
     }
 }
@@ -116,9 +117,9 @@ pub fn actions_cell(content: Markup) -> Markup {
 /// inside its card (`min-w-0`, `overflow-x-auto`; `relative`, so the card clips `sr-only` and other absolutely positioned descendants) and never widens the page.
 pub fn data_table(head: Markup, rows: Markup) -> Markup {
     html! {
-        div data-table class="relative min-w-0 max-w-full overflow-x-auto rounded-xl border border-line bg-panel" {
+        div data-table class="relative min-w-0 max-w-full overflow-x-auto rounded-xl border border-border bg-panel" {
             table class="w-full border-collapse text-left text-sm" {
-                thead { tr class="text-xs font-medium uppercase tracking-wide text-faint" { (head) } }
+                thead { tr class=(SMALL_HEADING_CLASS) { (head) } }
                 tbody { (rows) }
             }
         }
@@ -136,7 +137,7 @@ mod tests {
             html! { (tr(html! { (td(Cell::First, html! { "DF" })) (td(Cell::Number, html! { "3" })) (td(Cell::Actions, html! {})) })) },
         )
         .into_string();
-        assert!(html.starts_with("<div data-table class=\"relative min-w-0 max-w-full overflow-x-auto rounded-xl border border-line bg-panel\">"), "{html}");
+        assert!(html.starts_with("<div data-table class=\"relative min-w-0 max-w-full overflow-x-auto rounded-xl border border-border bg-panel\">"), "{html}");
         assert!(
             html.contains("<th scope=\"col\" class=\"px-5 py-3 font-medium\">Name</th>"),
             "{html}"
@@ -147,7 +148,7 @@ mod tests {
         assert!(html.contains("<th scope=\"col\" class=\"w-11 py-3 pr-5 pl-3\">"));
         assert!(
             html.contains(
-                "<tr class=\"border-t border-line\"><td class=\"px-5 py-3.5 font-medium\">DF</td>"
+                "<tr class=\"border-t border-border\"><td class=\"px-5 py-3.5 font-medium\">DF</td>"
             ),
             "{html}"
         );
@@ -171,7 +172,7 @@ mod tests {
         .into_string();
         assert!(cell.contains("<td class=\"w-full max-w-0 "), "{cell}");
         assert!(
-            cell.contains("truncate text-[13px] text-muted\">details</div>"),
+            cell.contains("truncate text-meta text-muted\">details</div>"),
             "{cell}"
         );
         let row = entry_tr(html! {}).into_string();
@@ -185,9 +186,7 @@ mod tests {
             "after:inset-0",
             "group-hover:underline",
             "outline-none",
-            "focus-visible:after:ring-2",
-            "focus-visible:after:ring-inset",
-            "focus-visible:after:ring-ink",
+            "row-focus",
             "truncate",
         ] {
             assert!(link.contains(class), "{class}: {link}");
@@ -202,16 +201,12 @@ mod tests {
             (actions_cell(html! { button type="button" aria-label="Delete" { "x" } }))
         })
         .into_string();
-        assert_eq!(row.matches("focus-visible:after:ring").count(), 3, "{row}");
+        assert_eq!(row.matches("row-focus").count(), 1, "{row}");
         let actions = &row[row.find("<td class=\"py-2").unwrap()..];
-        assert!(!actions.contains("ring"), "{actions}");
+        assert!(!actions.contains("row-focus"), "{actions}");
         assert!(!actions.contains("after:"), "{actions}");
         let entry = &row[row.find("<a href").unwrap()..row.find("</a>").unwrap()];
-        assert_eq!(
-            entry.matches("focus-visible:after:ring").count(),
-            3,
-            "{entry}"
-        );
+        assert_eq!(entry.matches("row-focus").count(), 1, "{entry}");
     }
 
     #[test]

@@ -6,7 +6,7 @@ use df_db::task_views::{SubtaskItem, SubtaskProgress};
 use maud::{Markup, html};
 
 use super::view::status_name;
-use crate::components::Tone;
+use crate::components::{Tone, count_pill};
 use crate::htmx::Region;
 
 /// The `done/total` chip of a task with subtasks (done: `in_review` or `completed`; total: not
@@ -16,8 +16,8 @@ pub(crate) fn chip(progress: SubtaskProgress) -> Markup {
         @if progress.total > 0 {
             span data-subtasks={(progress.done) "/" (progress.total)}
                 title={(progress.done) " of " (progress.total) " subtasks done"}
-                class="inline-flex shrink-0 items-center rounded-full bg-sunk px-2 py-0.5 font-mono text-xs text-muted" {
-                (progress.done) "/" (progress.total)
+                class="inline-flex shrink-0" {
+                (count_pill(&format!("{}/{}", progress.done, progress.total)))
             }
         }
     }
@@ -31,7 +31,7 @@ fn percent(progress: SubtaskProgress) -> i64 {
     (progress.done * 100 + progress.total / 2) / progress.total
 }
 
-/// A ring in the tone of the status, filled for a task that is done.
+/// A hollow circle in the tone of the status, filled for a task that is done.
 fn status_ring(status: TaskStatus) -> Markup {
     let tone = Tone::of_status(status);
     let fill = if status == TaskStatus::Completed {
@@ -55,7 +55,7 @@ pub(crate) fn tab_panel(subtasks: &[SubtaskItem]) -> Markup {
         div id=(Region::PanelSubtasks.id()) role=[tabbed.then_some("tabpanel")] aria-labelledby=[tabbed.then_some("tab-subtasks")]
             class="ws-details-full ws-subtasks min-h-0 flex-1 overflow-y-auto" {
             @if tabbed {
-                div class="space-y-2 border-b border-line px-5 py-4" {
+                div class="space-y-2 border-b border-border px-5 py-4" {
                     div class="flex items-baseline justify-between text-sm" {
                         span class="font-medium" { (progress.done) " of " (progress.total) " done" }
                         span class="font-mono text-xs text-muted" { (percent(progress)) "%" }
@@ -65,7 +65,7 @@ pub(crate) fn tab_panel(subtasks: &[SubtaskItem]) -> Markup {
                         div class="h-full rounded-full bg-status-completed-fg" style={"width: " (percent(progress)) "%"} {}
                     }
                 }
-                ul class="divide-y divide-line" {
+                ul class="divide-y divide-border" {
                     @for subtask in subtasks { (row(subtask)) }
                 }
             }

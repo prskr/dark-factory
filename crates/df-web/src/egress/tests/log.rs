@@ -27,7 +27,7 @@ fn new_rows_come_newest_first_and_the_graph_marks_the_blocked_destination() {
     );
     let graph = part(&body, "#graph").unwrap();
     assert_eq!(graph.matches("data-blocked=\"true\"").count(), 2, "{graph}");
-    assert!(graph.contains(">statsig.anthropic.com<") && graph.contains("class=\"fill-danger\""));
+    assert!(graph.contains(">statsig.anthropic.com<") && graph.contains("class=\"fill-failed\""));
     assert!(!body.contains("denied-hosts"), "the summary is gone");
 }
 

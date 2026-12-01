@@ -15,25 +15,31 @@ use super::tree::{TaskList, breadcrumb, task_rows};
 use crate::components::AvatarSize;
 use crate::components::QueuedState;
 use crate::components::forms::{INPUT_CLASS, MenuItem};
+use crate::components::lists::SMALL_HEADING_CLASS;
 use crate::components::short_time;
 use crate::components::transcript::queued_message;
 use crate::components::{
-    ButtonKind, DialogStyle, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon, Tone,
-    action_class, attached_badge, chip, definition_list, details_panel_with_heading, dialog_close,
-    dialog_with, field_error, filter_chip, form_error, icon, icon_menu, persona_avatar,
-    phone_profile_menu, search_menu, section, status_badge, tone_badge,
+    ButtonKind, DialogStyle, DotSize, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon,
+    StatusDot, Tone, action_class, attached_badge, chip, definition_list,
+    details_panel_with_heading, dialog_close, dialog_with, field_error, filter_chip, form_error,
+    icon, icon_menu, persona_avatar, phone_profile_menu, search_menu, section, status_badge,
+    status_dot, tone_badge,
 };
-use crate::components::{DIALOG_CLASS, ROUND_ACTION_CLASS, ROUND_PILL_CLASS, detail_head};
+use crate::components::{
+    Confirm, DIALOG_TEXT_CLASS, DialogFrame, MESSAGE_TEXTAREA_CLASS, ROUND_ACTION_CLASS,
+    ROUND_PILL_CLASS, ROUND_TOGGLE_CLASS, confirm_dialog, detail_head, message_box,
+    round_toggle_state,
+};
 use crate::htmx::Region;
 use crate::layout::{Shell, item_path};
 use crate::transcript::block_parts;
 use crate::transcript::webhook::summary;
 
 const CHIP_SELECT: &str =
-    "min-h-11 rounded-[10px] border border-line bg-panel px-3 text-sm text-muted lg:min-h-8";
+    "min-h-11 rounded-control border border-border bg-panel px-3 text-sm text-muted lg:min-h-8";
 /// The persona picker of the composer sits in the card without a border of its own.
 const PERSONA_SELECT: &str =
-    "min-h-11 rounded-full bg-transparent px-3 text-sm text-ink lg:min-h-8";
+    "min-h-11 rounded-full bg-transparent px-3 text-sm text-text lg:min-h-8";
 /// Ctrl/Cmd+Enter in the message box: Save while editing a queued message, otherwise the Send
 /// button that `#composer-action` holds at that moment.
 fn send_shortcut() -> String {
@@ -294,7 +300,7 @@ pub(super) fn empty_list(filters: &Filters) -> Markup {
         text: sentence,
         phone_hint: Some("Tap New task to start one."),
         action: if filtered {
-            html! { a href="/tasks?status=all" class="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-accent-text underline" { "Show all tasks" } }
+            html! { a href="/tasks?status=all" class="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-accent-strong underline" { "Show all tasks" } }
         } else {
             html! {}
         },
@@ -346,7 +352,7 @@ pub(crate) fn list_column(
             div class="ws-list-strip flex-col items-center py-3" {
                 button type="button" aria-label="Expand task list" "x-on:click"="setListCollapsed(false)" class=(ICON_BUTTON_CLASS) { (icon(Icon::PanelLeft)) }
             }
-            div class="ws-list-full space-y-3 border-b border-line p-4" {
+            div class="ws-list-full space-y-3 border-b border-border p-4" {
                 div class="flex items-center justify-between gap-2" {
                     @if list.scoped {
                         (breadcrumb(list, filters, &base))
@@ -370,7 +376,7 @@ pub(crate) fn list_column(
                     @if let Some(key) = &filters.project {
                         @let name = selected.map_or(key.as_str(), |p| p.name.as_str());
                         a href=(href(&filters.with_project(None))) aria-label=(format!("Remove project filter {name}"))
-                            class="inline-flex min-h-11 items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-sm text-accent-text md:hidden" {
+                            class="inline-flex min-h-11 items-center gap-1 rounded-full bg-accent-soft pl-3 pr-2 text-sm text-accent-strong md:hidden" {
                             (name) (icon(Icon::Close))
                         }
                     }
@@ -511,31 +517,34 @@ pub(crate) fn message_area(
         // The state lives outside every region the stream swaps, so the draft survives
         // reconnects. The server clears it with `message-queued` (sent) and `message-saved`
         // (edit saved); Cancel restores the draft from before the edit.
-        div class="border-t border-line bg-panel"
+        div class="border-t border-border bg-panel"
             x-data="{ draft: '', saved: '', editing: null }"
             "x-on:message-queued.window"="draft = ''"
             "x-on:message-saved.window"="editing = null; draft = ''" {
             (pending_region(key, persona, task_status.as_str(), pending, show_hidden, None))
             form class="p-3" {
-                div x-show="editing" x-cloak class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-accent-soft px-3 text-sm text-accent-text" {
+                div x-show="editing" x-cloak class="mb-2 flex items-center justify-between gap-2 rounded-lg bg-accent-soft px-3 text-sm text-accent-strong" {
                     span { "Editing a queued message" }
                     button type="button" "x-on:click"="editing = null; draft = saved" class=(action_class(ButtonKind::Ghost)) { "Cancel" }
                 }
-                label for="message" class="sr-only" { "Message" }
                 // One rounded box holds the text and the round action, as on the canvas.
-                div id="message-box" class="group flex items-end gap-3 rounded-2xl border border-line bg-panel py-2.5 pr-2.5 pl-4 focus-within:border-line-strong" {
+                (message_box(
                     // The stream replaces `#composer-action`, which drops an `x-ref` inside it:
                     // the shortcut looks up the Send button when the key is pressed.
-                    textarea id="message" name="message" rows="2" placeholder="Message the agent" x-model="draft" x-ref="message"
-                        "x-on:keydown.ctrl.enter.prevent"=(send_shortcut())
-                        "x-on:keydown.meta.enter.prevent"=(send_shortcut())
-                        class="min-h-11 w-full min-w-0 flex-1 resize-none bg-transparent py-2 text-base text-ink placeholder:text-faint focus-visible:outline-none" {}
-                    (composer_action(key, interruptible(runs)))
-                    button type="button" x-ref="save" x-show="editing" x-cloak aria-label="Save"
-                        hx-patch={(messages) "/_"} ":hx-patch"={"'" (messages) "/' + editing"}
-                        hx-include="#message" hx-target=(Region::Pending.selector()) hx-swap="outerMorph"
-                        class=(ROUND_PILL_CLASS) { (icon(Icon::Check)) "Save" }
-                }
+                    html! {
+                        textarea id="message" name="message" rows="2" placeholder="Message the agent" x-model="draft" x-ref="message"
+                            "x-on:keydown.ctrl.enter.prevent"=(send_shortcut())
+                            "x-on:keydown.meta.enter.prevent"=(send_shortcut())
+                            class=(MESSAGE_TEXTAREA_CLASS) {}
+                    },
+                    html! {
+                        (composer_action(key, interruptible(runs)))
+                        button type="button" x-ref="save" x-show="editing" x-cloak aria-label="Save"
+                            hx-patch={(messages) "/_"} ":hx-patch"={"'" (messages) "/' + editing"}
+                            hx-include="#message" hx-target=(Region::Pending.selector()) hx-swap="outerMorph"
+                            class=(ROUND_PILL_CLASS) { (icon(Icon::Check)) "Save" }
+                    },
+                ))
             }
         }
     }
@@ -668,7 +677,7 @@ pub(crate) fn details_region(
         ("Status", status_select(task, cancel)),
         (
             "Project",
-            html! { a href={"/projects/" (task.project_key)} class="text-accent-text underline" { (task.project_name) " " (chip(&task.project_key)) } },
+            html! { a href={"/projects/" (task.project_key)} class="text-accent-strong underline" { (task.project_name) " " (chip(&task.project_key)) } },
         ),
         ("Persona", persona_value(task)),
         (
@@ -683,7 +692,7 @@ pub(crate) fn details_region(
     if let (Some(key), Some(title)) = (&task.base_task_key, &task.base_task_title) {
         properties.push((
             "Base task",
-            html! { a href={"/tasks/" (key)} class="text-accent-text hover:underline" { (key) " · " (title) } },
+            html! { a href={"/tasks/" (key)} class="text-accent-strong hover:underline" { (key) " · " (title) } },
         ));
     }
     if resume.count > 0 {
@@ -696,15 +705,14 @@ pub(crate) fn details_region(
         div id=(Region::TaskDetails.id()) class="md:shrink-0" {
             div class="ws-strip flex-col items-center gap-3 p-2" {
                 button type="button" class=(ICON_BUTTON_CLASS) aria-label="Show details" title="Show details" "x-on:click"="setCollapsed(false)" { (icon(Icon::PanelRight)) }
-                span class={"size-3 rounded-full " (Tone::of_status(task.status).dot_class())}
-                    role="img" aria-label=(format!("Status: {}", status_name(task.status))) title=(status_name(task.status)) {}
+                (StatusDot { tone: Tone::of_status(task.status), size: DotSize::Large, label: Some(&format!("Status: {}", status_name(task.status))) }.render())
                 @if let Some((url, label)) = &pr { (strip_link(url, label, Icon::PullRequest)) }
                 @if let Some((url, label)) = &issue { (strip_link(url, label, Icon::Issue)) }
             }
             div class="ws-details-full" {
                 (section("Now", html! {
                     p class="flex items-center gap-2 font-medium" {
-                        span aria-hidden="true" class={"size-2 shrink-0 rounded-full " (now_tone.dot_class())} {}
+                        (status_dot(now_tone))
                         span class="break-words" { (now_text) }
                     }
                 }))
@@ -723,7 +731,7 @@ pub(crate) fn details_region(
                         p class="text-sm text-muted" { "No pull request or issue yet." }
                     }
                 }))
-                div class="border-b border-line px-5 py-4" {
+                div class="border-b border-border px-5 py-4" {
                     (definition_list(&properties))
                     @if error.is_some() { div class="mt-3" { (field_error(error)) } }
                 }
@@ -737,7 +745,7 @@ pub(crate) fn details_region(
 /// persona list.
 fn persona_value(task: &TaskDetail) -> Markup {
     html! {
-        a href="/personas" class="inline-flex items-center gap-2 text-accent-text underline" {
+        a href="/personas" class="inline-flex items-center gap-2 text-accent-strong underline" {
             (persona_avatar(Some(task.persona_id), &task.persona_display_name, AvatarSize::Row))
             span { (task.persona_display_name) " " span class="font-normal text-muted" { "@" (task.persona_handle) } }
         }
@@ -753,9 +761,9 @@ fn parent_link(task: &TaskDetail) -> Option<Markup> {
         .as_ref()
         .filter(|_| df_core::is_chat_key(key));
     Some(if let Some(persona) = persona {
-        html! { a href=(item_path(key)) class="text-accent-text hover:underline" { (key) " · " (persona) " · " (title) } }
+        html! { a href=(item_path(key)) class="text-accent-strong hover:underline" { (key) " · " (persona) " · " (title) } }
     } else {
-        html! { a href=(item_path(key)) class="text-accent-text hover:underline" { (key) } " " span class="font-normal text-muted" { (title) } }
+        html! { a href=(item_path(key)) class="text-accent-strong hover:underline" { (key) } " " span class="font-normal text-muted" { (title) } }
     })
 }
 
@@ -764,8 +772,8 @@ fn parent_link(task: &TaskDetail) -> Option<Markup> {
 fn description_section(description: &str) -> Markup {
     html! {
         @if !description.is_empty() {
-            details class="group border-b border-line px-5 py-4 text-sm" {
-                summary class="flex min-h-11 cursor-pointer list-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-faint [&::-webkit-details-marker]:hidden" {
+            details class="group border-b border-border px-5 py-4 text-sm" {
+                summary class={"flex min-h-11 cursor-pointer list-none items-center gap-1 " (SMALL_HEADING_CLASS) " [&::-webkit-details-marker]:hidden"} {
                     span class="group-open:hidden" { (icon(Icon::ChevronRight)) }
                     span class="hidden group-open:inline" { (icon(Icon::ChevronDown)) }
                     "Description"
@@ -791,19 +799,19 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
     html! {
         div class="relative" x-data="{ open: false }" "x-on:keydown.escape"="open = false" "x-on:click.outside"="open = false" {
             button type="button" aria-haspopup="true" ":aria-expanded"="open" "x-on:click"="open = !open; if (open) sheet = 'full'"
-                class="inline-flex min-h-11 items-center gap-1 rounded-[10px] border border-line bg-panel px-3 text-sm font-medium hover:bg-sunk lg:min-h-8" {
+                class="inline-flex min-h-11 items-center gap-1 rounded-control border border-border bg-panel px-3 text-sm font-medium hover:bg-sunk lg:min-h-8" {
                 (name) (icon(Icon::ChevronDown))
             }
-            div x-show="open" x-cloak class="absolute left-0 z-20 mt-1 w-48 rounded-xl border border-line bg-panel p-2 shadow-lg" {
+            div x-show="open" x-cloak class="absolute left-0 z-20 mt-1 w-48 rounded-xl border border-border bg-panel p-2 shadow-lg" {
                 ul {
-                    li class="flex min-h-11 items-center justify-between gap-2 rounded-lg px-2 text-sm font-medium text-accent-text lg:min-h-9" aria-current="true" {
+                    li class="flex min-h-11 items-center justify-between gap-2 rounded-lg px-2 text-sm font-medium text-accent-strong lg:min-h-9" aria-current="true" {
                         span { (name) } (icon(Icon::Check))
                     }
                     @if !closed {
                         li {
                             @if task.status.can_mark_done() {
                                 button type="button" hx-post=(done) hx-target=(Region::TaskDetails.selector()) hx-swap="outerMorph"
-                                    class={(item) " text-ink hover:bg-sunk"} { "Mark done" }
+                                    class={(item) " text-text hover:bg-sunk"} { "Mark done" }
                             } @else {
                                 button type="button" disabled class={(item) " cursor-not-allowed text-faint"} { "Mark done" }
                             }
@@ -812,7 +820,7 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
                     @if cancel.stoppable {
                         li {
                             button type="button" hx-post=(stop) hx-swap="none"
-                                class={(item) " text-ink hover:bg-sunk"} { "Stop run" }
+                                class={(item) " text-text hover:bg-sunk"} { "Stop run" }
                         }
                     }
                     li {
@@ -824,13 +832,13 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
                             }
                         } @else {
                             button type="button" "x-on:click"="open = false; $refs.resetDialog.showModal()"
-                                class={(item) " text-ink hover:bg-sunk"} { "Reset workspace…" }
+                                class={(item) " text-text hover:bg-sunk"} { "Reset workspace…" }
                         }
                     }
                     @if task.status.can_cancel() {
                         li {
                             button type="button" "x-on:click"="open = false; $refs.cancelDialog.showModal()"
-                                class={(item) " text-danger hover:bg-sunk"} { "Cancel task…" }
+                                class={(item) " text-failed hover:bg-sunk"} { "Cancel task…" }
                         }
                     }
                 }
@@ -845,25 +853,27 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
 /// (design D2).
 fn reset_dialog(task: &TaskDetail) -> Markup {
     let action = format!("/tasks/{}/reset-workspace", task.key);
-    html! {
-        dialog x-ref="resetDialog" aria-labelledby="reset-title"
-            "x-on:click"="$event.target === $el && $el.close()" class=(DIALOG_CLASS) {
-            div class="rounded-2xl border border-line bg-panel p-5 shadow-lg" {
-                h2 id="reset-title" class="text-lg font-semibold" { "Reset workspace of " (task.key) "?" }
-                p class="mt-3 text-sm font-normal max-md:text-[15px]" {
-                    "This deletes the task's volume with its clone and build caches. The next run clones the repository again and restores the WIP snapshot if there is one."
-                }
-                p class="mt-3 text-sm font-normal max-md:text-[15px]" {
-                    "Lost for good: commits that were not pushed and uncommitted changes without a WIP snapshot."
-                }
-                div class="mt-5 flex flex-col-reverse gap-2 md:flex-row md:justify-end" {
-                    button type="button" "x-on:click"="$refs.resetDialog.close()" class=(action_class(ButtonKind::Secondary)) { "Keep workspace" }
-                    button type="button" hx-post=(action) hx-target=(Region::TaskDetails.selector()) hx-swap="outerMorph"
-                        "x-on:click"="$refs.resetDialog.close()" class=(action_class(ButtonKind::Danger)) { "Reset workspace" }
-                }
+    confirm_dialog(&Confirm {
+        frame: DialogFrame {
+            x_ref: "resetDialog",
+            title_id: "reset-title",
+            title: html! { "Reset workspace of " (task.key) "?" },
+            open_on_load: false,
+        },
+        body: html! {
+            p class=(DIALOG_TEXT_CLASS) {
+                "This deletes the task's volume with its clone and build caches. The next run clones the repository again and restores the WIP snapshot if there is one."
             }
-        }
-    }
+            p class=(DIALOG_TEXT_CLASS) {
+                "Lost for good: commits that were not pushed and uncommitted changes without a WIP snapshot."
+            }
+        },
+        keep_label: "Keep workspace",
+        confirm: html! {
+            button type="button" hx-post=(action) hx-target=(Region::TaskDetails.selector()) hx-swap="outerMorph"
+                "x-on:click"="$refs.resetDialog.close()" class=(action_class(ButtonKind::Danger)) { "Reset workspace" }
+        },
+    })
 }
 
 /// The confirmation of "Cancel task…": a native modal `<dialog>`, centered from `md` and anchored
@@ -879,25 +889,27 @@ fn cancel_dialog(task: &TaskDetail, cancel: &CancelNote) -> Markup {
     .flatten()
     .collect::<Vec<_>>()
     .join(" and ");
-    html! {
-        dialog x-ref="cancelDialog" aria-labelledby="cancel-title"
-            "x-on:click"="$event.target === $el && $el.close()" class=(DIALOG_CLASS) {
-            div class="rounded-2xl border border-line bg-panel p-5 shadow-lg" {
-                h2 id="cancel-title" class="text-lg font-semibold" { "Cancel " (task.key) "?" }
-                p class="mt-3 text-sm" {
-                    (cancel.effects())
-                    @if kept.is_empty() { " The pull request and the issue stay as they are." }
-                    @else { " " (kept) " stay as they are." }
-                }
-                p class="mt-3 text-sm text-muted" { "A new message reopens the task." }
-                div class="mt-5 flex flex-col-reverse gap-2 md:flex-row md:justify-end" {
-                    button type="button" "x-on:click"="$refs.cancelDialog.close()" class=(action_class(ButtonKind::Secondary)) { "Keep task" }
-                    button type="button" hx-post=(action) hx-target=(Region::TaskDetails.selector()) hx-swap="outerMorph"
-                        "x-on:click"="$refs.cancelDialog.close()" class=(action_class(ButtonKind::Danger)) { "Cancel task" }
-                }
+    confirm_dialog(&Confirm {
+        frame: DialogFrame {
+            x_ref: "cancelDialog",
+            title_id: "cancel-title",
+            title: html! { "Cancel " (task.key) "?" },
+            open_on_load: false,
+        },
+        body: html! {
+            p class=(DIALOG_TEXT_CLASS) {
+                (cancel.effects())
+                @if kept.is_empty() { " The pull request and the issue stay as they are." }
+                @else { " " (kept) " stay as they are." }
             }
-        }
-    }
+            p class={(DIALOG_TEXT_CLASS) " text-muted"} { "A new message reopens the task." }
+        },
+        keep_label: "Keep task",
+        confirm: html! {
+            button type="button" hx-post=(action) hx-target=(Region::TaskDetails.selector()) hx-swap="outerMorph"
+                "x-on:click"="$refs.cancelDialog.close()" class=(action_class(ButtonKind::Danger)) { "Cancel task" }
+        },
+    })
 }
 
 /// An icon link of the collapsed details strip; the label is its name and tooltip.
@@ -905,7 +917,7 @@ fn strip_link(url: &str, label: &str, glyph: Icon) -> Markup {
     if url.starts_with("https://") || url.starts_with("http://") {
         html! {
             a href=(url) aria-label=(label) title=(label) rel="noopener noreferrer" target="_blank"
-                class={(ICON_BUTTON_CLASS) " text-accent-text!"} { (icon(glyph)) }
+                class={(ICON_BUTTON_CLASS) " text-accent-strong!"} { (icon(glyph)) }
         }
     } else {
         html! {}
@@ -920,7 +932,7 @@ pub(crate) fn runs_region(task_key: &str, runs: &[RunView], persona_model: Optio
             @if !runs.is_empty() {
                 // Closed by default; `open` is in `morphIgnore`, so live updates keep the reader's choice.
                 details class="group space-y-2.5 px-5 py-4 md:flex md:min-h-0 md:flex-1 md:flex-col" {
-                    summary class="flex min-h-11 cursor-pointer list-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-faint lg:min-h-8 [&::-webkit-details-marker]:hidden" {
+                    summary class={"flex min-h-11 cursor-pointer list-none items-center gap-1 " (SMALL_HEADING_CLASS) " lg:min-h-8 [&::-webkit-details-marker]:hidden"} {
                         span class="group-open:hidden" { (icon(Icon::ChevronRight)) }
                         span class="hidden group-open:inline" { (icon(Icon::ChevronDown)) }
                         "Runs"
@@ -928,7 +940,7 @@ pub(crate) fn runs_region(task_key: &str, runs: &[RunView], persona_model: Optio
                     }
                     ul class="space-y-2 md:min-h-0 md:flex-1 md:overflow-y-auto" {
                         // The id keeps a card (and an open disclosure in it) with its run when morphing.
-                        @for run in runs { li id={"run-card-" (run.id)} class="space-y-2 rounded-lg border border-line p-3 text-sm" { (run_card(task_key, run, persona_model)) } }
+                        @for run in runs { li id={"run-card-" (run.id)} class="space-y-2 rounded-lg border border-border p-3 text-sm" { (run_card(task_key, run, persona_model)) } }
                     }
                 }
             }
@@ -945,14 +957,14 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Marku
             // The divider of the run in the transcript; the click also closes the details where
             // they overlay the transcript (no effect from 1280 px, where they are a column).
             a href={"#run-" (run.number)} "x-on:click"="details = false"
-                class="font-mono text-sm text-accent-text hover:underline" { "#" (run.number) }
+                class="font-mono text-sm text-accent-strong hover:underline" { "#" (run.number) }
             (tone_badge(Tone::of_run(run.state), run.state.as_str()))
             @if let Some(outcome) = &run.outcome { span class="text-xs text-muted" { (outcome_text(outcome)) } }
             time datetime=(run.started_at.to_string()) class="ml-auto font-mono text-xs text-faint" { (short_time(run.started_at)) }
             // A run that is already ending cannot be stopped again.
             @if run.state.can_stop() {
                 button type="button" hx-post={(item_path(task_key)) "/stop"} hx-swap="none"
-                    class="inline-flex min-h-11 items-center justify-center rounded-[10px] border border-line bg-panel px-3 text-sm font-medium text-ink hover:bg-sunk lg:min-h-8" { "Stop run" }
+                    class="inline-flex min-h-11 items-center justify-center rounded-control border border-border bg-panel px-3 text-sm font-medium text-text hover:bg-sunk lg:min-h-8" { "Stop run" }
             }
         }
         @if let Some(retry) = run.retry_after { p class="text-xs text-status-limited-fg" { "retry at " (format_time(retry)) } }
@@ -995,8 +1007,8 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Marku
 /// The section "Tool calls (MCP)" of a run card: one two-line entry per call, oldest first.
 fn mcp_calls(calls: &[McpCallRecord]) -> Markup {
     html! {
-        div class="space-y-2 border-t border-line pt-2" {
-            p class="text-xs font-medium uppercase tracking-wide text-faint" {
+        div class="space-y-2 border-t border-border pt-2" {
+            p class=(SMALL_HEADING_CLASS) {
                 "Tool calls (MCP)" span class="ml-1 font-mono normal-case" { (calls.len()) }
             }
             ul class="space-y-2" {
@@ -1159,22 +1171,22 @@ pub(super) fn composer_form(values: &TaskForm, errors: &FormErrors, choices: &Ch
             (form_error(errors))
             div class="flex flex-wrap items-center gap-2 px-1" {
                 (choice_select(CHIP_SELECT, "Project", "project", &choices.projects, project, !values.project.is_empty(), errors))
-                span x-show="issue" x-cloak class="inline-flex items-center gap-1 rounded-[10px] bg-accent-soft pl-3 text-xs text-accent-text" {
+                span x-show="issue" x-cloak class="inline-flex items-center gap-1 rounded-control bg-accent-soft pl-3 text-xs text-accent-strong" {
                     "Issue " span class="font-mono" { "#" span x-text="issue" {} }
                     button type="button" aria-label="Remove linked issue" "x-on:click"="issue = ''" class=(ICON_BUTTON_CLASS) { (icon(Icon::Close)) }
                 }
-                span x-show="branch" x-cloak class="inline-flex items-center gap-1 rounded-[10px] bg-accent-soft pl-3 text-xs text-accent-text" {
+                span x-show="branch" x-cloak class="inline-flex items-center gap-1 rounded-control bg-accent-soft pl-3 text-xs text-accent-strong" {
                     (icon(Icon::Git)) "Branch " span class="font-mono" x-text="branch" {}
                     button type="button" aria-label="Remove existing branch" "x-on:click"="branch = ''" class=(ICON_BUTTON_CLASS) { (icon(Icon::Close)) }
                 }
                 div class="ml-auto" { (dialog_close()) }
             }
-            div class="relative rounded-2xl border border-line bg-panel p-3 shadow-lg focus-within:border-line-strong"
+            div class="relative rounded-2xl border border-border bg-panel p-3 shadow-lg focus-within:border-border-strong"
                 "x-on:click.outside"="linking = false"
                 "x-on:keydown.escape"="if (linking) { $event.preventDefault(); $event.stopPropagation(); linking = false }" {
                 label for="description" class="sr-only" { "Description" }
                 textarea id="description" name="description" rows="5" placeholder="What should the agent do?"
-                    class="w-full resize-none bg-transparent text-base text-ink placeholder:text-faint focus-visible:outline-none" autofocus { (values.description) }
+                    class="w-full resize-none bg-transparent text-base text-text placeholder:text-faint focus-visible:outline-none" autofocus { (values.description) }
                 (field_error(errors.get("description")))
                 // The branch error stays visible with the popover closed.
                 (field_error(errors.get("branch")))
@@ -1182,12 +1194,12 @@ pub(super) fn composer_form(values: &TaskForm, errors: &FormErrors, choices: &Ch
                 // leaves no room below it) with the linked issue, then the existing branch. The
                 // field names are `issue_number` and `branch`.
                 div x-show="linking" x-cloak role="group" aria-label="Linked issue and branch"
-                    class="absolute top-[calc(100%-8px)] left-3 z-10 w-[280px] rounded-xl border border-line bg-panel p-3 shadow-lg max-md:static max-md:mt-2 max-md:w-full" {
-                    label for="issue_number" class="text-[13px] font-medium text-muted" { "Linked issue" }
-                    div class="mt-1.5 flex min-h-10 items-center overflow-hidden rounded-[10px] border border-line-strong focus-within:ring-1 focus-within:ring-line-strong" {
+                    class="absolute top-[calc(100%-8px)] left-3 z-10 w-[280px] rounded-xl border border-border bg-panel p-3 shadow-lg max-md:static max-md:mt-2 max-md:w-full" {
+                    label for="issue_number" class="text-meta font-medium text-muted" { "Linked issue" }
+                    div class="mt-1.5 flex min-h-10 items-center overflow-hidden rounded-control border border-border-strong focus-within:ring-1 focus-within:ring-border-strong" {
                         span aria-hidden="true" class="pr-1 pl-3 font-mono text-faint" { "#" }
                         input id="issue_number" name="issue_number" type="text" inputmode="numeric" x-model="issue"
-                            class="min-w-0 flex-1 bg-transparent py-2 pr-3 font-mono text-sm text-ink focus-visible:outline-none";
+                            class="min-w-0 flex-1 bg-transparent py-2 pr-3 font-mono text-sm text-text focus-visible:outline-none";
                     }
                     p class="mt-1.5 text-xs text-faint" {
                         "An existing issue in "
@@ -1195,18 +1207,18 @@ pub(super) fn composer_form(values: &TaskForm, errors: &FormErrors, choices: &Ch
                         "'s tracker that this task works on."
                     }
                     (field_error(errors.get("issue_number")))
-                    label for="branch" class="mt-3 block text-[13px] font-medium text-muted" { "Existing branch" }
+                    label for="branch" class="mt-3 block text-meta font-medium text-muted" { "Existing branch" }
                     input id="branch" name="branch" type="text" x-model="branch" spellcheck="false" autocomplete="off"
-                        class="mt-1.5 min-h-10 w-full rounded-[10px] border border-line-strong bg-transparent px-3 py-2 font-mono text-sm text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-strong";
+                        class="mt-1.5 min-h-10 w-full rounded-control border border-border-strong bg-transparent px-3 py-2 font-mono text-sm text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border-strong";
                     p class="mt-1.5 text-xs text-faint" {
                         "Work on this branch instead of a new factory/task branch. An open pull request from it is attached."
                     }
                 }
                 div class="mt-2 flex items-center gap-2" {
                     button type="button" "x-on:click"="linking = !linking" ":aria-expanded"="linking"
-                        ":class"="linking ? 'border-accent-text bg-accent-soft text-accent-text' : 'border-line text-muted hover:bg-sunk'"
+                        ":class"=(round_toggle_state("linking"))
                         aria-label="Task options" title="Task options"
-                        class="inline-flex size-11 shrink-0 items-center justify-center rounded-full border lg:size-9" { (icon(Icon::Plus)) }
+                        class=(ROUND_TOGGLE_CLASS) { (icon(Icon::Plus)) }
                     div class="ml-auto" { (choice_select(PERSONA_SELECT, "Assignee", "persona", &choices.personas, persona, !values.persona.is_empty(), errors)) }
                     button type="submit" aria-label="Create task" title="Create task"
                         class=(ROUND_ACTION_CLASS) { (icon(Icon::ArrowUp)) }
@@ -1233,7 +1245,7 @@ fn composer_args(values: &TaskForm) -> String {
 pub(super) fn composer_dialog(values: &TaskForm, errors: &FormErrors, choices: &Choices) -> Markup {
     if choices.projects.is_empty() || choices.personas.is_empty() {
         let body = html! {
-            div class="rounded-2xl border border-line bg-panel p-4 shadow-lg" {
+            div class="rounded-2xl border border-border bg-panel p-4 shadow-lg" {
                 div class="flex justify-end" { (dialog_close()) }
                 p class="py-2 text-sm text-muted" { "Create a project and a persona first." }
             }
@@ -1278,7 +1290,7 @@ fn external_link(url: &str, label: &str, subtitle: Option<&str>, glyph: Icon) ->
     // Forge URLs are rendered as links only for http(s); anything else stays inert text.
     if url.starts_with("https://") || url.starts_with("http://") {
         html! {
-            a href=(url) class="flex min-h-11 items-center gap-2.5 rounded-lg border border-line px-3 text-ink hover:bg-sunk" rel="noopener noreferrer" target="_blank" {
+            a href=(url) class="flex min-h-11 items-center gap-2.5 rounded-lg border border-border px-3 text-text hover:bg-sunk" rel="noopener noreferrer" target="_blank" {
                 (icon(glyph))
                 span class="flex min-w-0 flex-col" {
                     span class="font-medium" { (label) }

@@ -14,7 +14,6 @@ use df_e2e::{data, db};
 /// The prompt markers of `crates/fake-acp-agent/scripts/delegation.yaml` and `research.yaml`.
 const IMPLEMENTATION: &str = "[impl]";
 const REVIEW: &str = "[review]";
-const RESEARCH: &str = "[research]";
 
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
@@ -79,18 +78,8 @@ async fn a_researcher_hands_its_findings_to_the_coordinator_as_an_artifact() -> 
     fixture::run(
         "a_researcher_hands_its_findings_to_the_coordinator_as_an_artifact",
         |world| async move {
-            let coordinator = world
-                .session
-                .create_task(
-                    &world.env,
-                    data::RESEARCH_PROJECT_KEY,
-                    "[coordinator] Find out why the login loops.",
-                    None,
-                )
-                .await?;
-
-            let researcher = world.child_of(&coordinator, RESEARCH).await?;
-            world.wait_for_runs(&researcher, 1).await?;
+            let tasks = world.start_research().await?;
+            let (coordinator, researcher) = (tasks.coordinator, tasks.researcher);
             let artifact = format!("{researcher}/{}", data::RESEARCH_ARTIFACT);
             eventually(
                 "the coordinator to read the findings",

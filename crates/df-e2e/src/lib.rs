@@ -14,6 +14,7 @@
 )]
 
 pub mod browser;
+pub mod contrast;
 pub mod data;
 pub mod db;
 pub mod env;

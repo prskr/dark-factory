@@ -111,20 +111,21 @@ fn the_selected_details_tab_has_the_accent_marker_and_medium_weight_and_counts_a
         for tab in html.split("<button").skip(1) {
             let tab = &tab[..tab.find("</button>").unwrap()];
             assert!(
-                tab.contains("aria-selected:font-medium") && tab.contains("aria-selected:text-ink"),
+                tab.contains("aria-selected:font-medium")
+                    && tab.contains("aria-selected:text-text"),
                 "{tab}"
             );
             // The 2 px accent line, shown only while the tab is selected (as the page tabs).
             assert!(
                 tab.contains("h-0.5")
-                    && tab.contains("bg-accent-text")
+                    && tab.contains("bg-accent-strong")
                     && tab.contains("group-aria-selected:block"),
                 "{tab}"
             );
         }
         assert!(!html.contains("bg-sunk"), "no pill behind a count: {html}");
         assert!(
-            html.contains("<span class=\"ml-1.5 text-[13px] font-normal text-muted\">3</span>"),
+            html.contains("<span class=\"ml-1.5 text-meta font-normal text-faint\">3</span>"),
             "{html}"
         );
     }
@@ -146,9 +147,7 @@ async fn the_task_page_has_the_artifacts_tab_only_with_artifacts() {
     let two = text(app.get("/tasks/DF-1", &cookie).await).await;
     assert!(two.contains("role=\"tablist\""), "{two}");
     assert!(
-        two.contains(
-            "Artifacts <span class=\"ml-1.5 text-[13px] font-normal text-muted\">2</span>"
-        ),
+        two.contains("Artifacts <span class=\"ml-1.5 text-meta font-normal text-faint\">2</span>"),
         "{two}"
     );
     assert!(

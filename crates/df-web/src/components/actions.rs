@@ -20,33 +20,47 @@ pub enum ButtonKind {
 pub fn action_class(kind: ButtonKind) -> &'static str {
     match kind {
         ButtonKind::Primary => {
-            "inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-4 text-sm font-semibold lg:min-h-10 bg-accent text-on-accent hover:brightness-95"
+            "inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-4 text-sm font-semibold lg:min-h-10 bg-accent text-on-accent hover:brightness-95"
         }
         ButtonKind::Secondary => {
-            "inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-4 text-sm font-medium lg:min-h-10 border border-line bg-panel text-ink hover:bg-sunk disabled:cursor-not-allowed disabled:bg-sunk disabled:text-faint"
+            "inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-4 text-sm font-medium lg:min-h-10 border border-border bg-panel text-text hover:bg-sunk disabled:cursor-not-allowed disabled:bg-sunk disabled:text-faint"
         }
         ButtonKind::Ghost => {
-            "inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-4 text-sm font-medium lg:min-h-10 text-muted hover:bg-sunk hover:text-ink"
+            "inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-4 text-sm font-medium lg:min-h-10 text-muted hover:bg-sunk hover:text-text"
         }
         ButtonKind::Danger => {
-            "inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-4 text-sm font-medium lg:min-h-10 border border-danger/40 bg-panel text-danger hover:bg-danger-soft"
+            "inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-4 text-sm font-medium lg:min-h-10 border border-failed/40 bg-panel text-failed hover:bg-danger-soft"
         }
     }
 }
 
 /// Classes of a square icon-only control. It needs an `aria-label`.
-pub const ICON_BUTTON_CLASS: &str = "inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-sunk hover:text-ink lg:size-9";
+pub const ICON_BUTTON_CLASS: &str = "inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-sunk hover:text-text lg:size-9";
 
 /// Classes of the round accent action of a message box or card (Send, Create task): an icon in a
 /// 44 px circle. It needs an `aria-label`.
 pub const ROUND_ACTION_CLASS: &str = "inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent hover:brightness-95";
 
+/// Classes of the round toggle beside the round action of a card (the "Task options" `+` of the
+/// new-task composer): an outlined 44 px circle (36 px from 1024 px). Add [`ROUND_TOGGLE_CLOSED`]
+/// or [`ROUND_TOGGLE_OPEN`] by its state, as in [`round_toggle_state`].
+pub const ROUND_TOGGLE_CLASS: &str =
+    "inline-flex size-11 shrink-0 items-center justify-center rounded-full border lg:size-9";
+
+/// The round toggle while what it opens is closed.
+pub const ROUND_TOGGLE_CLOSED: &str = "border-border text-muted hover:bg-sunk";
+
+/// The round toggle while what it opens is open: the accent border and the soft accent fill.
+pub const ROUND_TOGGLE_OPEN: &str = "border-accent-strong bg-accent-soft text-accent-strong";
+
+/// The Alpine `:class` expression that picks the state of a [`ROUND_TOGGLE_CLASS`] element from
+/// the boolean expression `open`.
+pub fn round_toggle_state(open: &str) -> String {
+    format!("{open} ? '{ROUND_TOGGLE_OPEN}' : '{ROUND_TOGGLE_CLOSED}'")
+}
+
 /// The pill variant of [`ROUND_ACTION_CLASS`] for an action with a word (Save).
 pub const ROUND_PILL_CLASS: &str = "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-on-accent hover:brightness-95";
-
-/// A native modal `<dialog>` for a confirmation, centered from `md` and anchored to the bottom on
-/// a phone. Its content is a panel with a title, paragraphs and the buttons.
-pub const DIALOG_CLASS: &str = "fixed inset-x-0 bottom-0 m-0 mt-auto w-full max-w-none overflow-visible bg-transparent p-3 text-ink backdrop:bg-black/50 md:inset-0 md:m-auto md:h-fit md:max-w-md md:p-0";
 
 /// A `type=button` button.
 pub fn button(kind: ButtonKind, label: &str) -> Markup {
@@ -66,6 +80,26 @@ pub fn link_button(kind: ButtonKind, href: &str, label: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_round_toggle_is_an_outline_that_turns_accent_when_open() {
+        assert!(
+            ROUND_TOGGLE_CLASS.contains("size-11") && ROUND_TOGGLE_CLASS.contains("rounded-full")
+        );
+        assert!(ROUND_TOGGLE_CLASS.contains("border"));
+        assert!(
+            ROUND_TOGGLE_CLOSED.contains("border-border")
+                && ROUND_TOGGLE_CLOSED.contains("text-muted")
+        );
+        assert!(
+            ROUND_TOGGLE_OPEN.contains("border-accent-strong")
+                && ROUND_TOGGLE_OPEN.contains("bg-accent-soft")
+        );
+        assert_eq!(
+            round_toggle_state("linking"),
+            format!("linking ? '{ROUND_TOGGLE_OPEN}' : '{ROUND_TOGGLE_CLOSED}'")
+        );
+    }
 
     #[test]
     fn actions_are_touch_sized_and_named() {
@@ -102,12 +136,14 @@ mod tests {
             assert!(
                 class.contains("min-h-11")
                     && class.contains("lg:min-h-10")
-                    && class.contains("rounded-[10px]"),
+                    && class.contains("rounded-control"),
                 "{kind:?}"
             );
         }
         let secondary = action_class(ButtonKind::Secondary);
-        assert!(secondary.contains("border-line ") && !secondary.contains("border-line-strong"));
+        assert!(
+            secondary.contains("border-border ") && !secondary.contains("border-border-strong")
+        );
         assert!(action_class(ButtonKind::Primary).contains("font-semibold"));
         assert!(action_class(ButtonKind::Secondary).contains("font-medium"));
     }

@@ -203,7 +203,7 @@ fn flow_json(event: &FlowEvent, target: &str, context: &Context) -> String {
 pub(super) fn row(event: &FlowEvent, context: &Context) -> Markup {
     if event.gap {
         return html! {
-            tr class="border-t border-line" {
+            tr class="border-t border-border" {
                 td colspan="5" class="px-5 py-2 text-center text-sm text-faint" {
                     "Events are missing: the page could not keep up."
                 }
@@ -216,7 +216,7 @@ pub(super) fn row(event: &FlowEvent, context: &Context) -> Markup {
     let target = format!("{}:{}", event.host, event.port);
     let (edge, tint) = match outcome {
         Outcome::Blocked => (
-            "border-l-4 border-dashed border-danger",
+            "border-l-4 border-dashed border-failed",
             " bg-danger-soft/40 @[680px]:bg-transparent",
         ),
         Outcome::Allowed | Outcome::Open => {
@@ -229,10 +229,10 @@ pub(super) fn row(event: &FlowEvent, context: &Context) -> Markup {
     let allow = AllowTarget::of_event(event).filter(|_| denied.is_none());
     let deny_host = (not_allowlisted(event) && denied.is_none()).then_some(event.host.as_str());
     html! {
-        tr id=[id.as_deref()] class={"border-t border-line" (tint)} data-flow=(flow_json(event, &target, context)) data-outcome=(outcome.label().to_ascii_lowercase()) {
-            td class={"font-mono text-[13px] text-muted " (CELL) " " (edge) " @[680px]:border-l-0"} { (time) }
+        tr id=[id.as_deref()] class={"border-t border-border" (tint)} data-flow=(flow_json(event, &target, context)) data-outcome=(outcome.label().to_ascii_lowercase()) {
+            td class={"font-mono text-meta text-muted " (CELL) " " (edge) " @[680px]:border-l-0"} { (time) }
             td class=(CELL) {
-                span class="font-mono text-[13px]" { (sandbox_label(event)) }
+                span class="font-mono text-meta" { (sandbox_label(event)) }
                 @if !has_run_number(event) {
                     " " span class="text-xs text-faint" { (task_label(event)) }
                 }
@@ -240,7 +240,7 @@ pub(super) fn row(event: &FlowEvent, context: &Context) -> Markup {
             td class=(CELL) {
                 span class="flex items-center gap-2" {
                     (host_icon(&event.host, HostIconSize::Table, &context.projects))
-                    span class="min-w-0 truncate font-mono text-[13px]" { (target) }
+                    span class="min-w-0 truncate font-mono text-meta" { (target) }
                     span class="sr-only @[680px]:hidden" { (outcome.label()) }
                 }
             }
@@ -251,18 +251,18 @@ pub(super) fn row(event: &FlowEvent, context: &Context) -> Markup {
             td class="py-2 pr-4 pl-3 text-right" {
                 // Wide panel: inline actions.
                 div class="hidden items-center justify-end gap-1 @[680px]:flex" data-slot="row-actions" {
-                    (details_button(&target, &time, "inline-flex h-9 items-center rounded-lg px-3 text-sm text-muted hover:bg-sunk hover:text-ink", html! { "Details" }))
+                    (details_button(&target, &time, "inline-flex h-9 items-center rounded-lg px-3 text-sm text-muted hover:bg-sunk hover:text-text", html! { "Details" }))
                     @if let Some(allow) = &allow {
-                        (allow.button("inline-flex h-9 items-center gap-1 rounded-lg px-3 text-sm font-medium text-accent-text hover:bg-sunk [&_svg]:size-4", html! { (icon(Icon::Plus)) "Allow" }))
+                        (allow.button("inline-flex h-9 items-center gap-1 rounded-lg px-3 text-sm font-medium text-accent-strong hover:bg-sunk [&_svg]:size-4", html! { (icon(Icon::Plus)) "Allow" }))
                     }
                     @if let Some(host) = deny_host {
-                        (deny::button(host, "inline-flex h-9 items-center rounded-lg px-3 text-sm font-medium text-muted hover:bg-sunk hover:text-ink", html! { "Deny always" }))
+                        (deny::button(host, "inline-flex h-9 items-center rounded-lg px-3 text-sm font-medium text-muted hover:bg-sunk hover:text-text", html! { "Deny always" }))
                     }
                     @if let Some(pattern) = denied {
-                        a href=(deny_rule_href(pattern)) aria-label={"Deny rule " (pattern)} class="inline-flex h-9 items-center rounded-lg px-3 text-sm text-accent-text hover:bg-sunk" { "Deny rule" }
+                        a href=(deny_rule_href(pattern)) aria-label={"Deny rule " (pattern)} class="inline-flex h-9 items-center rounded-lg px-3 text-sm text-accent-strong hover:bg-sunk" { "Deny rule" }
                     }
                     @if let Some(href) = &rule {
-                        a href=(href) class="inline-flex h-9 items-center rounded-lg px-3 text-sm text-accent-text hover:bg-sunk" { "Rule" }
+                        a href=(href) class="inline-flex h-9 items-center rounded-lg px-3 text-sm text-accent-strong hover:bg-sunk" { "Rule" }
                     }
                 }
                 // Narrow panel: one menu.
@@ -272,7 +272,7 @@ pub(super) fn row(event: &FlowEvent, context: &Context) -> Markup {
                         class=(ICON_BUTTON_CLASS) {
                         (icon(Icon::Ellipsis))
                     }
-                    div x-show="menu" x-cloak class="absolute right-0 z-20 mt-1 w-44 rounded-xl border border-line bg-panel p-1 text-left shadow-lg" data-slot="row-menu" {
+                    div x-show="menu" x-cloak class="absolute right-0 z-20 mt-1 w-44 rounded-xl border border-border bg-panel p-1 text-left shadow-lg" data-slot="row-menu" {
                         (details_button(&target, &time, "flex min-h-10 w-full items-center rounded-lg px-3 text-sm hover:bg-sunk", html! { "Request details" }))
                         @if let Some(allow) = &allow {
                             (allow.button("flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-sm hover:bg-sunk [&_svg]:size-4", html! { (icon(Icon::Plus)) "Allow…" }))
@@ -431,10 +431,10 @@ mod tests {
             html.contains(">203.0.113.42:22<") && html.contains(">Blocked<"),
             "{html}"
         );
-        assert!(html.contains("border-dashed border-danger"), "{html}");
+        assert!(html.contains("border-dashed border-failed"), "{html}");
         // The whole row is tinted, in the narrow variant only.
         assert!(
-            html.contains("border-line bg-danger-soft/40 @[680px]:bg-transparent\" data-flow"),
+            html.contains("border-border bg-danger-soft/40 @[680px]:bg-transparent\" data-flow"),
             "{html}"
         );
         let first_cell = &html[html.find("<td").unwrap()..];

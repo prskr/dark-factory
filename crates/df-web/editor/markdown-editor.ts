@@ -15,7 +15,7 @@
 // Colors come from the design tokens (CSS variables of `styles/input.css`), so light and dark
 // follow `prefers-color-scheme`. Code inside fences gets the class names of the syntect themes
 // (`hl-keyword`, ...), so the configured code theme (`/assets/code-theme.css`) colors it like the
-// preview. The mapping from Lezer tags is approximate; a tag without a match stays `ink`.
+// preview. The mapping from Lezer tags is approximate; a tag without a match stays `text`.
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
@@ -80,7 +80,7 @@ const MARKDOWN_STYLE = HighlightStyle.define([
   { tag: tags.strong, fontWeight: '600' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: [tags.processingInstruction, tags.contentSeparator, tags.url], class: 'cm-md-marker' },
-  { tag: tags.link, color: 'var(--accent-text)' },
+  { tag: tags.link, color: 'var(--accent-strong)' },
   { tag: tags.quote, color: 'var(--muted)' },
   // Only `InlineCode` has the tag of its own: `tags.monospace` also styles the body of a fence
   // whose language has no highlighter, which stays plain (the code theme's code, not a chip).
@@ -107,22 +107,22 @@ const MONO = 'var(--font-mono, ui-monospace, monospace)';
 const THEME = EditorView.theme({
   '&': {
     backgroundColor: 'var(--panel)',
-    color: 'var(--ink)',
-    border: '1px solid var(--line-strong)',
+    color: 'var(--text)',
+    border: '1px solid var(--border-strong)',
     borderRadius: '0.5rem',
   },
-  '&.cm-focused': { outline: '2px solid var(--accent-text)', outlineOffset: '2px' },
+  '&.cm-focused': { outline: '2px solid var(--accent-strong)', outlineOffset: '2px' },
   '.cm-scroller': { fontFamily: MONO, lineHeight: 'inherit' },
-  '.cm-content': { padding: '10px 12px', caretColor: 'var(--ink)' },
+  '.cm-content': { padding: '10px 12px', caretColor: 'var(--text)' },
   '.cm-line': { padding: '0' },
   // A marker inside a heading also carries the heading's code theme classes, whose color and
   // (for the function-name scope) boldness are stronger than a plain class: `!important` keeps the
   // marker `faint` and the heading semibold.
   '.cm-md-marker': { color: 'var(--faint) !important' },
   '.cm-md-heading': { fontWeight: '600 !important' },
-  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ink)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': {
-    backgroundColor: 'color-mix(in srgb, var(--accent-text) 25%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--accent-strong) 25%, transparent)',
   },
 });
 

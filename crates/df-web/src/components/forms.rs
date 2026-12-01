@@ -51,19 +51,50 @@ impl FormErrors {
 }
 
 /// Classes of text inputs, selects and textareas; 16 px text so phones do not zoom on focus.
-pub const INPUT_CLASS: &str = "min-h-11 w-full rounded-lg border border-line-strong bg-panel px-3 py-1.5 text-base text-ink placeholder:text-faint disabled:border-line disabled:bg-sunk disabled:text-faint lg:min-h-10";
+pub const INPUT_CLASS: &str = "min-h-11 w-full rounded-lg border border-border-strong bg-panel px-3 py-1.5 text-base text-text placeholder:text-faint disabled:border-border disabled:bg-sunk disabled:text-faint lg:min-h-10";
 
 /// Classes of a value that is shown but cannot be changed: muted on the `sunk` surface.
-pub(crate) const READONLY_INPUT_CLASS: &str = "min-h-11 w-full rounded-lg border border-line bg-sunk px-3 py-1.5 font-mono text-base text-muted lg:min-h-10";
+pub(crate) const READONLY_INPUT_CLASS: &str = "min-h-11 w-full rounded-lg border border-border bg-sunk px-3 py-1.5 font-mono text-base text-muted lg:min-h-10";
 
 /// Classes of the text field of a [`MarkdownField`]: [`INPUT_CLASS`] without its minimum heights
 /// (`min-h-11`, `lg:min-h-10`), which would beat the one `.md-input` sets from the field's rows
 /// (`styles/input.css`), in monospace.
-const MARKDOWN_INPUT_CLASS: &str = "md-input w-full rounded-lg border border-line-strong bg-panel px-3 py-1.5 font-mono text-base text-ink placeholder:text-faint disabled:border-line disabled:bg-sunk disabled:text-faint";
+const MARKDOWN_INPUT_CLASS: &str = "md-input w-full rounded-lg border border-border-strong bg-panel px-3 py-1.5 font-mono text-base text-text placeholder:text-faint disabled:border-border disabled:bg-sunk disabled:text-faint";
 
 /// Classes of the compact read-only value of a dialog.
 const READONLY_COMPACT_CLASS: &str =
-    "h-9 w-full rounded-lg bg-sunk px-3 font-mono text-[13px] text-ink";
+    "h-9 w-full rounded-lg bg-sunk px-3 font-mono text-meta text-text";
+
+/// Classes of the label of a field.
+const FIELD_LABEL_CLASS: &str = "block text-sm font-medium text-muted";
+
+/// The label of the control `for_id`.
+pub fn field_label(for_id: &str, text: &str) -> Markup {
+    html! { label for=(for_id) class=(FIELD_LABEL_CLASS) { (text) } }
+}
+
+/// The label of a `fieldset`, for a group of controls.
+pub fn legend_label(text: &str) -> Markup {
+    html! { legend class=(FIELD_LABEL_CLASS) { (text) } }
+}
+
+/// Classes of the textarea of a [`message_box`].
+pub const MESSAGE_TEXTAREA_CLASS: &str = "min-h-11 w-full min-w-0 flex-1 resize-none bg-transparent py-2 text-base text-text placeholder:text-faint focus-visible:outline-none";
+
+/// The message box of a task: one rounded box (`#message-box`) that holds the `textarea` and the
+/// round actions after it, with a label for screen readers. The caller builds the textarea
+/// (`id="message"`, class [`MESSAGE_TEXTAREA_CLASS`]) with its Alpine attributes, and the action
+/// slot (Send or Interrupt, Save). `group` lets an action react to the textarea (its placeholder
+/// is shown while the box is empty).
+pub fn message_box(textarea: Markup, actions: Markup) -> Markup {
+    html! {
+        label for="message" class="sr-only" { "Message" }
+        div id="message-box" class="group flex items-end gap-3 rounded-2xl border border-border bg-panel py-2.5 pr-2.5 pl-4 focus-within:border-border-strong" {
+            (textarea)
+            (actions)
+        }
+    }
+}
 
 /// A labelled control with an optional hint and the field's error.
 pub fn field(
@@ -92,11 +123,11 @@ pub fn field_with_markup_hint(
 ) -> Markup {
     html! {
         div class="space-y-1" {
-            label for=(name) class="block text-sm font-medium text-muted" { (label) }
+            (field_label(name, label))
             (control)
             @if let Some(hint) = hint { p id={(name) "-hint"} class="text-xs text-faint" { (hint) } }
             @if let Some(error) = errors.get(name) {
-                p id={(name) "-error"} class="text-sm text-danger" role="alert" { (error) }
+                p id={(name) "-error"} class="text-sm text-failed" role="alert" { (error) }
             }
         }
     }
@@ -105,7 +136,7 @@ pub fn field_with_markup_hint(
 /// The error message of a field or an input group, if any.
 pub fn field_error(error: Option<&str>) -> Markup {
     html! {
-        @if let Some(error) = error { p class="text-sm text-danger" role="alert" { (error) } }
+        @if let Some(error) = error { p class="text-sm text-failed" role="alert" { (error) } }
     }
 }
 
@@ -264,7 +295,7 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
         serde_json::json!({ "split": split })
     };
     let label = html! {
-        label for=(name) id={(name) "-label"} class=(if field.label_hidden { "sr-only" } else { "block text-sm font-medium text-muted" }) { (field.label) }
+        label for=(name) id={(name) "-label"} class=(if field.label_hidden { "sr-only" } else { FIELD_LABEL_CLASS }) { (field.label) }
     };
     html! {
         div class="space-y-3" style={"--md-rows: " (field.rows)} x-data={"markdownField(" (options) ")"} {
@@ -283,7 +314,7 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
                 // Without the component Alpine cannot evaluate `enhanced`, so the row stays hidden.
                 div class="relative flex min-h-8 items-center justify-center" x-cloak "x-show"="enhanced" {
                     div role="radiogroup" aria-label="View" "x-on:keydown"="move($event)"
-                        class="inline-flex gap-0.5 rounded-lg border border-line-strong bg-panel p-0.5" {
+                        class="inline-flex gap-0.5 rounded-lg border border-border-strong bg-panel p-0.5" {
                         (view_segment("editor", Icon::Pencil, "Editor", ""))
                         @if split { (view_segment("split", Icon::Columns, "Split", "max-xl:hidden")) }
                         (view_segment("preview", Icon::Eye, "Preview", ""))
@@ -291,9 +322,9 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
                     // Only where the highlighting editor can attach (bundle embedded, from 768 px).
                     button type="button" role="switch" aria-checked="true" ":aria-checked"="highlighting"
                         x-cloak "x-show"="canEdit" "x-on:click"="toggle()"
-                        class="absolute right-0 inline-flex min-h-8 items-center gap-2 text-[13px] font-medium text-muted" {
+                        class="absolute right-0 inline-flex min-h-8 items-center gap-2 text-meta font-medium text-muted" {
                         "Highlighting"
-                        span aria-hidden="true" class="relative inline-block h-4 w-7 rounded-full" ":class"="highlighting ? 'bg-accent-text' : 'bg-muted'" {
+                        span aria-hidden="true" class="relative inline-block h-4 w-7 rounded-full" ":class"="highlighting ? 'bg-accent-strong' : 'bg-muted'" {
                             span class="absolute top-0.5 size-3 rounded-full bg-panel" ":class"="highlighting ? 'left-3.5' : 'left-0.5'" {}
                         }
                     }
@@ -309,7 +340,7 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
                         aria-invalid=[invalid(name, errors)]
                         aria-describedby=[described_by(name, field.hint.is_some(), errors)] { (field.value) }
                 }
-                div id={(name) "-preview"} class="md-preview-panel min-w-0 rounded-lg border border-line bg-panel px-4 py-3.5 text-sm"
+                div id={(name) "-preview"} class="md-preview-panel min-w-0 rounded-lg border border-border bg-panel px-4 py-3.5 text-sm"
                     role=[plain.then_some("tabpanel")] aria-labelledby=[plain.then(|| format!("{name}-tab-preview"))]
                     aria-live="polite" x-cloak "x-show"="view !== 'editor'" {
                     // The status lines: above the preview and sticky, because in Split the panel
@@ -317,14 +348,14 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
                     // would be out of view for a board member who scrolled down.
                     div data-preview-status class="sticky top-0 z-10 -mx-4 bg-panel px-4" {
                         p class="pb-2 pt-1 text-xs text-faint" x-cloak "x-show"="status === 'failed' && view === 'split'" { "Preview not up to date" }
-                        p class="pb-2 pt-1 text-sm text-danger" x-cloak "x-show"="status === 'too-long'" { "Text too long for a preview (max 256 KiB)" }
-                        p class="pb-2 pt-1 text-sm text-danger" x-cloak "x-show"="status === 'session'" { "Preview not available: your session has ended. Copy your text, then reload." }
+                        p class="pb-2 pt-1 text-sm text-failed" x-cloak "x-show"="status === 'too-long'" { "Text too long for a preview (max 256 KiB)" }
+                        p class="pb-2 pt-1 text-sm text-failed" x-cloak "x-show"="status === 'session'" { "Preview not available: your session has ended. Copy your text, then reload." }
                     }
                     div x-cloak "x-show"="status === 'ok' || view === 'split'" data-preview {
                         @if split { (crate::markdown_preview::fragment(field.value)) }
                     }
                     div x-cloak "x-show"="status === 'failed' && view !== 'split'" class="space-y-2" {
-                        p class="text-sm text-danger" { "Preview not available" }
+                        p class="text-sm text-failed" { "Preview not available" }
                         button type="button" "x-on:click"="retry()" class=(action_class(ButtonKind::Secondary)) { "Retry" }
                     }
                 }
@@ -337,7 +368,7 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
             }
             @if let Some(hint) = field.hint { p id={(name) "-hint"} class="text-xs text-faint" { (hint) } }
             @if let Some(error) = errors.get(name) {
-                p id={(name) "-error"} class="text-sm text-danger" role="alert" { (error) }
+                p id={(name) "-error"} class="text-sm text-failed" role="alert" { (error) }
             }
         }
     }
@@ -352,7 +383,7 @@ fn plain_tab(name: &str, view: &str, label: &str, selected: bool) -> Markup {
             aria-controls={(name) "-" (panel)} aria-selected=(selected) tabindex=(if selected { "0" } else { "-1" })
             ":aria-selected"={"view === '" (view) "'"} ":tabindex"={"view === '" (view) "' ? 0 : -1"}
             "x-on:click"={"select('" (view) "')"}
-            class={(TAB_CLASS) " px-1 text-[13px] lg:min-h-8"} {
+            class={(TAB_CLASS) " px-1 text-meta lg:min-h-8"} {
             (tab_marker(MarkerInset::None))
             (label)
         }
@@ -364,9 +395,9 @@ fn view_segment(view: &str, glyph: Icon, label: &str, class: &str) -> Markup {
     html! {
         button type="button" role="radio" data-view=(view) aria-checked="false" tabindex="-1"
             ":aria-checked"={"view === '" (view) "'"} ":tabindex"={"view === '" (view) "' ? 0 : -1"}
-            ":class"={"view === '" (view) "' ? 'bg-sunk font-medium text-ink' : 'text-muted'"}
+            ":class"={"view === '" (view) "' ? 'bg-sunk font-medium text-text' : 'text-muted'"}
             "x-on:click"={"select('" (view) "')"}
-            class={"inline-flex min-h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] [&_svg]:size-3.5 " (class)} {
+            class={"inline-flex min-h-7 items-center gap-1.5 rounded-md px-2.5 text-meta [&_svg]:size-3.5 " (class)} {
             (icon(glyph)) (label)
         }
     }
@@ -415,7 +446,7 @@ pub fn select_field_with_hint(
 pub fn form_error(errors: &FormErrors) -> Markup {
     html! {
         @if let Some(error) = errors.get("") {
-            p class="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert" { (error) }
+            p class="rounded-lg bg-danger-soft px-3 py-2 text-sm text-failed" role="alert" { (error) }
         }
     }
 }
@@ -436,11 +467,11 @@ pub fn search_menu(button_label: &str, items: &[MenuItem]) -> Markup {
     html! {
         div class="relative" x-data="{ open: false, q: '' }" "x-on:keydown.escape"="open = false" "x-on:click.outside"="open = false" {
             button type="button" aria-haspopup="true" ":aria-expanded"="open" "x-on:click"="open = !open"
-                class="inline-flex min-h-11 items-center gap-1 rounded-[10px] border border-line bg-panel px-3 text-sm text-muted hover:bg-sunk lg:min-h-8" {
+                class="inline-flex min-h-11 items-center gap-1 rounded-control border border-border bg-panel px-3 text-sm text-muted hover:bg-sunk lg:min-h-8" {
                 (button_label) (icon(Icon::ChevronDown))
             }
             div x-show="open" x-cloak
-                class="absolute left-0 z-20 mt-1 w-64 rounded-xl border border-line bg-panel p-2 shadow-lg" {
+                class="absolute left-0 z-20 mt-1 w-64 rounded-xl border border-border bg-panel p-2 shadow-lg" {
                 label class="sr-only" for="menu-search" { "Search" }
                 input id="menu-search" type="search" placeholder="Search" x-model="q" "x-effect"="open && $nextTick(() => $el.focus())"
                     class=(INPUT_CLASS);
@@ -449,7 +480,7 @@ pub fn search_menu(button_label: &str, items: &[MenuItem]) -> Markup {
                         li data-search=(format!("{} {}", item.label, item.hint).to_lowercase())
                             "x-show"="$el.dataset.search.includes(q.trim().toLowerCase())" {
                             a href=(item.href) aria-current=[item.current.then_some("true")]
-                                class={"flex min-h-11 items-center justify-between gap-2 rounded-lg px-2 text-sm hover:bg-sunk lg:min-h-9 " (if item.current { "text-accent-text font-medium" } else { "text-ink" })} {
+                                class={"flex min-h-11 items-center justify-between gap-2 rounded-lg px-2 text-sm hover:bg-sunk lg:min-h-9 " (if item.current { "text-accent-strong font-medium" } else { "text-text" })} {
                                 span class="truncate" { (item.label) }
                                 span class="font-mono text-xs text-faint" { (item.hint) }
                             }
@@ -471,12 +502,12 @@ pub fn icon_menu(glyph: Icon, label: &str, items: &[MenuItem]) -> Markup {
                 (icon(glyph))
             }
             div x-show="open" x-cloak role="menu" aria-label=(label)
-                class="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-line bg-panel p-2 shadow-lg md:left-0 md:right-auto" {
+                class="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-border bg-panel p-2 shadow-lg md:left-0 md:right-auto" {
                 @for item in items {
                     a href=(item.href) role="menuitemradio" aria-checked=(item.current)
-                        class={"flex min-h-11 items-center justify-between gap-2 rounded-lg px-2 text-sm hover:bg-sunk lg:min-h-9 " (if item.current { "font-medium text-ink" } else { "text-muted" })} {
+                        class={"flex min-h-11 items-center justify-between gap-2 rounded-lg px-2 text-sm hover:bg-sunk lg:min-h-9 " (if item.current { "font-medium text-text" } else { "text-muted" })} {
                         (item.label)
-                        @if item.current { span class="text-accent-text" { (icon(Icon::Check)) } }
+                        @if item.current { span class="text-accent-strong" { (icon(Icon::Check)) } }
                     }
                 }
             }
@@ -495,8 +526,8 @@ pub fn form_group(title: &str, body: Markup) -> Markup {
             .replace(|c: char| !c.is_alphanumeric(), "-")
     );
     html! {
-        section aria-labelledby=(heading_id) class="space-y-4 border-t border-line pt-5 first:border-t-0 first:pt-0" {
-            h3 id=(heading_id) class="text-[15px] font-semibold" { (title) }
+        section aria-labelledby=(heading_id) class="space-y-4 border-t border-border pt-5 first:border-t-0 first:pt-0" {
+            h3 id=(heading_id) class="text-lead font-semibold" { (title) }
             (body)
         }
     }
@@ -569,13 +600,20 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("<h3 id=\"group-forge-events\" class=\"text-[15px] font-semibold\">Forge events</h3>"),
+            html.contains(
+                "<h3 id=\"group-forge-events\" class=\"text-lead font-semibold\">Forge events</h3>"
+            ),
             "{html}"
         );
         assert!(html.contains("<p>body</p>"), "{html}");
         // The separator is a top border, removed on the first child of the parent.
         let classes = html.split("class=\"").nth(1).unwrap();
-        for class in ["border-t", "border-line", "first:border-t-0", "first:pt-0"] {
+        for class in [
+            "border-t",
+            "border-border",
+            "first:border-t-0",
+            "first:pt-0",
+        ] {
             assert!(
                 classes.split(' ').any(|c| c.starts_with(class)),
                 "{class}: {html}"
@@ -619,7 +657,7 @@ mod tests {
         assert!(
             input.contains("h-9")
                 && input.contains("bg-sunk")
-                && input.contains("font-mono text-[13px]")
+                && input.contains("font-mono text-meta")
                 && !input.contains("border"),
             "{input}"
         );
@@ -675,6 +713,49 @@ mod tests {
             errors,
         )
         .into_string()
+    }
+
+    #[test]
+    fn a_message_box_holds_the_callers_textarea_and_actions_after_an_sr_only_label() {
+        let html = message_box(
+            html! { textarea id="message" x-model="draft" class=(MESSAGE_TEXTAREA_CLASS) {} },
+            html! { button type="button" aria-label="Send" {} },
+        )
+        .into_string();
+
+        let label = html.find("<label for=\"message\" class=\"sr-only\">Message</label>");
+        let boxed = html.find("<div id=\"message-box\" class=\"group flex items-end gap-3 rounded-2xl border border-border");
+        let textarea = html.find("<textarea id=\"message\" x-model=\"draft\"");
+        let action = html.find("<button type=\"button\" aria-label=\"Send\"");
+        assert!(
+            label < boxed && boxed < textarea && textarea < action,
+            "{html}"
+        );
+        assert!(label.is_some() && action.is_some(), "{html}");
+        assert!(
+            html.ends_with("</button></div>"),
+            "the actions end the box: {html}"
+        );
+        assert!(html.contains("focus-within:border-border-strong"), "{html}");
+    }
+
+    #[test]
+    fn a_field_label_names_its_control_and_a_legend_names_its_group() {
+        assert_eq!(
+            field_label("name", "Name").into_string(),
+            "<label for=\"name\" class=\"block text-sm font-medium text-muted\">Name</label>"
+        );
+        assert_eq!(
+            legend_label("Scope").into_string(),
+            "<legend class=\"block text-sm font-medium text-muted\">Scope</legend>"
+        );
+        let field = field("Name", "name", &FormErrors::default(), None, html! {}).into_string();
+        assert!(
+            field.contains(
+                "<label for=\"name\" class=\"block text-sm font-medium text-muted\">Name</label>"
+            ),
+            "{field}"
+        );
     }
 
     #[test]
@@ -993,7 +1074,7 @@ mod tests {
         let trigger = &html[html.find("<button").unwrap()..];
         let trigger = &trigger[..trigger.find('>').unwrap()];
         assert!(
-            trigger.contains("rounded-[10px]") && !trigger.contains("rounded-full"),
+            trigger.contains("rounded-control") && !trigger.contains("rounded-full"),
             "{trigger}"
         );
     }

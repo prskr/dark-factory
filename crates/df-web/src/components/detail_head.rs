@@ -6,14 +6,14 @@ use maud::{Markup, html};
 use crate::htmx::Region;
 
 /// The head element `region` around `content`. It takes focus programmatically (`tabindex="-1"`)
-/// and shows the focus ring only after a keyboard action, drawn inset because the head spans the
+/// and shows the focus indicator only after a keyboard action, drawn inset because the head spans the
 /// column. Its first child is the `h2` that names it: `key` and `title`. The list column owns the
 /// page's `h1`, and the visible titles cannot carry the name (rename button, phone-only chat
 /// title), so the heading is for screen readers only.
 pub(crate) fn detail_head(region: Region, key: &str, title: &str, content: Markup) -> Markup {
     html! {
         header id=(region.id()) tabindex="-1" aria-labelledby="detail-title"
-            class="border-b border-line bg-panel px-2 py-2 focus-visible:-outline-offset-2 lg:px-4" {
+            class="border-b border-border bg-panel px-2 py-2 focus-visible:-outline-offset-2 lg:px-4" {
             h2 id="detail-title" class="sr-only" { (key) " " (title) }
             (content)
         }

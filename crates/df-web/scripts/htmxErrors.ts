@@ -17,6 +17,38 @@ document.addEventListener('htmx:error', (event) => {
   region.replaceChildren(template.content.cloneNode(true))
 })
 
+// A modal `<dialog>` is in the top layer and makes the rest of the page inert, so a toast in the
+// region below it would be neither seen nor announced. While a modal dialog is open, the region
+// moves into the topmost one (the last in the document; shortcut: two modal dialogs open at once
+// are not a case of this UI, so the order in which they were opened is not tracked), and goes
+// back to its place when none is open. The region stays the one live region: its ID and the
+// `data-toasts` selector do not change. The `open` attribute is what changes when a dialog opens
+// or closes (`showModal()`, `close()`, Escape).
+let home: { parent: Node; next: Node | null } | null = null
+
+function placeToasts(): void {
+  const region = selectorElement('data-toasts')
+  if (!region) return
+  const modals = document.querySelectorAll('dialog:modal')
+  const top = modals.item(modals.length - 1)
+  if (top) {
+    if (region.parentNode === top) return
+    home ??= region.parentNode ? { parent: region.parentNode, next: region.nextSibling } : null
+    top.appendChild(region)
+  } else if (home && region.parentNode !== home.parent) {
+    home.parent.insertBefore(region, home.next?.parentNode === home.parent ? home.next : null)
+  }
+}
+
+new MutationObserver(placeToasts).observe(document.documentElement, {
+  subtree: true,
+  attributes: true,
+  attributeFilter: ['open'],
+})
+// A dialog that removes itself on `close` must not take the region with it: `close` does not
+// bubble, so listen in the capture phase, before the dialog's own handler runs.
+document.addEventListener('close', placeToasts, true)
+
 function selectorElement(attribute: string): Element | null {
   const selector = document.body.getAttribute(attribute)
   return selector ? document.querySelector(selector) : null

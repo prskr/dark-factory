@@ -197,7 +197,7 @@ pub(super) fn panel(rows: &[ModelRow], errors: &FormErrors, wide: bool) -> Marku
             button type="button" hx-post="/model-providers/refresh" hx-vals=(r#"{"op":"add"}"#) hx-target=(Region::Form.selector()) hx-swap="outerHTML"
                 class={(action_class(ButtonKind::Secondary)) " shrink-0"} { "+ Add model" }
         }
-        @if let Some(error) = errors.get("models") { p class="text-sm text-danger" role="alert" { (error) } }
+        @if let Some(error) = errors.get("models") { p class="text-sm text-failed" role="alert" { (error) } }
         div class="flex gap-2 text-xs text-muted" aria-hidden="true" {
             span class="min-w-0 flex-1" { "Model ID" } span class={(layout.api_width) " shrink-0"} { "Wire API" }
             span class={(layout.limit_width) " shrink-0"} { "Context" } span class={(layout.limit_width) " shrink-0"} { "Max output" } span class="w-11 shrink-0 lg:w-9" {}
@@ -242,7 +242,7 @@ fn row_markup(index: usize, row: &ModelRow, errors: &FormErrors, layout: Layout)
                     (icon(Icon::Trash))
                 }
             }
-            @if let Some(error) = error { p class="text-sm text-danger" role="alert" { (error) } }
+            @if let Some(error) = error { p class="text-sm text-failed" role="alert" { (error) } }
         }
     }
 }

@@ -276,13 +276,13 @@ pub(super) fn empty_state(counts: &Counts, filter: &Filter) -> Markup {
             Emptiness::Rows => {}
             Emptiness::NoTraffic => {
                 div class="px-6 py-12 text-center" {
-                    p class="text-[15px] font-semibold" { "No network traffic yet" }
+                    p class="text-lead font-semibold" { "No network traffic yet" }
                     p class="mt-1 text-sm text-muted" { "Nothing has tried to reach the network yet." }
                 }
             }
             Emptiness::NoMatch => {
                 div class="px-6 py-12 text-center" {
-                    p class="text-[15px] font-semibold" { "No events match these filters" }
+                    p class="text-lead font-semibold" { "No events match these filters" }
                     @if !filter.is_empty() {
                         button type="button" "x-on:click"="clearFilters(document.getElementById('filters'))"
                             class={(action_class(ButtonKind::Secondary)) " mt-3"} { "Clear filters" }
