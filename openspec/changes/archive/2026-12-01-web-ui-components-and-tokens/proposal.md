@@ -44,12 +44,12 @@ None.
 - **Parallel work:** `task-list-tree` has landed (`ef2afad`). The plan builds on its task rows and its `needs_you_dot` (design D4, D9). Every open change that edits `df-web` markup rebases over the token rename. The rename is one mechanical commit, so redoing it is cheap.
 - **Domain model:** unchanged. No glossary term and no ADR is added. The token rename is easy to revert, so it isn't an ADR (design D5).
 - **Out of scope:**
-  - A style-guide route that renders every component: backlog (proposed at archive).
-  - htmx error handling, region IDs and inline JS, apart from TD-133: a separate task, backlog (proposed at archive).
+  - A style-guide route that renders every component: backlog, DF-173.
+  - htmx error handling, region IDs and inline JS, apart from TD-133: backlog, DF-174 (the df-web cleanup follow-up).
   - TD-137 (the e2e runner's hand-kept list of excluded tests): this change only adds the axe-core install to `e2e-local.sh`, and `tests/contrast.rs` runs against the cluster like the other e2e tests, so the list doesn't change.
   - TD-46 (task statuses compared as strings): the fix parses statuses into `df_core::TaskStatus` at the database boundary, not in the UI components; `status_dot` takes a `Tone` and doesn't depend on it.
-  - Splitting large files, except where a moved component needs it: backlog (proposed at archive).
-  - Arbitrary spacing and size values (`pl-[17px]`, `w-[3px]`, `grid-cols-[76px_…]`): backlog (proposed at archive).
-  - Drawing PenPot main components for the new code components (confirmation dialog, tabs, status dot, count pill): backlog (proposed at archive).
-  - Arrow-key navigation for the archive's link tabs: backlog (proposed at archive; D3).
-  - axe rules other than `color-contrast` (labels, landmarks, ARIA): backlog (proposed at archive).
+  - Splitting large files, except where a moved component needs it: backlog, DF-174.
+  - Arbitrary spacing and size values (`pl-[17px]`, `w-[3px]`, `grid-cols-[76px_…]`): backlog, DF-174.
+  - Drawing PenPot main components for the new code components (confirmation dialog, tabs, status dot, count pill): backlog, DF-174.
+  - Arrow-key navigation for the archive's link tabs: backlog, DF-174 (D3).
+  - axe rules other than `color-contrast` (labels, landmarks, ARIA): backlog, DF-174.
