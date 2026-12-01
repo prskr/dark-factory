@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod badges;
 pub mod detail_head;
+pub mod dialog;
 pub mod forms;
 pub mod host_icon;
 pub mod icons;
@@ -14,29 +15,38 @@ pub mod lists;
 pub mod overlay;
 pub mod persona_avatar;
 pub mod project_host;
+pub(crate) mod request_card;
 pub mod shell;
 pub mod table;
 pub mod tabs;
+pub mod task_row;
 pub mod time;
 pub mod toast;
 pub mod transcript;
 
 pub use actions::{
-    ButtonKind, DIALOG_CLASS, ICON_BUTTON_CLASS, ROUND_ACTION_CLASS, ROUND_PILL_CLASS,
-    action_class, button, link_button, submit_button,
+    ButtonKind, ICON_BUTTON_CLASS, ROUND_ACTION_CLASS, ROUND_PILL_CLASS, ROUND_TOGGLE_CLASS,
+    action_class, button, link_button, round_toggle_state, submit_button,
 };
 pub use badges::{
-    Tone, attached_badge, chip, filter_chip, harness_label, needs_you_dot, status_badge, tone_badge,
+    DotSize, StatusDot, Tone, attached_badge, chip, count_label, count_pill, filter_chip,
+    harness_label, needs_you_dot, status_badge, status_dot, tone_badge,
 };
 pub(crate) use detail_head::detail_head;
+pub use dialog::{
+    Confirm, DIALOG_CLASS, DIALOG_TEXT_CLASS, DialogFrame, confirm_dialog, ref_dialog,
+};
 pub use forms::{
-    FormErrors, MarkdownField, MenuItem, Preview, field, field_error, form_error, form_group,
-    icon_menu, markdown_field, mono_text_field_of_form, readonly_field, readonly_field_compact,
-    search_menu, select_field, text_field, textarea_field,
+    FormErrors, MESSAGE_TEXTAREA_CLASS, MarkdownField, MenuItem, Preview, field, field_error,
+    field_label, form_error, form_group, icon_menu, legend_label, markdown_field, message_box,
+    mono_text_field_of_form, readonly_field, readonly_field_compact, search_menu, select_field,
+    text_field, textarea_field,
 };
 pub use host_icon::{HostIconSize, host_icon};
 pub use icons::{Icon, forge_icon, icon, logo};
-pub use lists::{EmptyPanel, EmptySize, definition_list, empty_panel, empty_state, section};
+pub use lists::{
+    EmptyPanel, EmptySize, SMALL_HEADING_CLASS, definition_list, empty_panel, empty_state, section,
+};
 pub use overlay::{
     DialogStyle, INITIAL_DETAILS_TAB, details_panel, details_panel_with_heading, dialog,
     dialog_close, dialog_with,
@@ -51,7 +61,8 @@ pub use table::{
     Cell, actions_cell, data_table, entry_button, entry_link, entry_tr, faint_separator, name_cell,
     separator, td, th, tr, tr_with_id,
 };
-pub use tabs::{MarkerInset, TAB_CLASS, tab_marker};
+pub use tabs::{MarkerInset, TAB_CLASS, TabItem, TabsStyle, tab_class, tab_marker, tabs};
+pub use task_row::{RowLevel, TaskRow, task_row};
 pub use time::short_time;
 pub use toast::{ToastTone, error_toast, toast, toast_answer};
 pub use transcript::QueuedState;
@@ -75,11 +86,11 @@ mod tests {
         ("avatar-6-fg", "avatar-6-bg"),
         ("avatar-7-fg", "avatar-7-bg"),
         ("avatar-8-fg", "avatar-8-bg"),
-        ("ink", "app"),
-        ("ink", "panel"),
-        ("ink", "raised"),
-        ("ink", "bubble-me"),
-        ("ink", "sunk"),
+        ("text", "app"),
+        ("text", "panel"),
+        ("text", "raised"),
+        ("text", "me-bg"),
+        ("text", "sunk"),
         ("muted", "app"),
         ("muted", "panel"),
         ("muted", "sunk"),
@@ -89,15 +100,15 @@ mod tests {
         ("faint", "sunk"),
         ("faint", "raised"),
         ("faint", "accent-soft"),
-        ("danger", "raised"),
-        ("danger", "panel"),
-        ("danger", "app"),
-        ("danger", "danger-soft"),
-        ("accent-text", "panel"),
-        ("accent-text", "accent-soft"),
+        ("failed", "raised"),
+        ("failed", "panel"),
+        ("failed", "app"),
+        ("failed", "danger-soft"),
+        ("accent-strong", "panel"),
+        ("accent-strong", "accent-soft"),
         ("on-accent", "accent"),
-        ("on-bubble-agent", "bubble-agent"),
-        ("on-bubble-agent", "code-on-agent"),
+        ("agent-fg", "agent-bg"),
+        ("agent-fg", "code-on-agent"),
         ("rail-ink", "rail"),
         ("accent", "rail"),
         ("status-running-fg", "status-running-bg"),
@@ -197,6 +208,136 @@ mod tests {
         }
     }
 
+    /// The classes of the `@apply` lines of the stylesheet source, which leave no utility selector
+    /// in `app.css`.
+    fn apply_classes() -> Vec<String> {
+        CSS.split("@apply ")
+            .skip(1)
+            .filter_map(|rest| rest.split(';').next())
+            .flat_map(str::split_whitespace)
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn violations(classes: impl IntoIterator<Item = String>) -> Vec<String> {
+        classes
+            .into_iter()
+            .filter_map(|class| {
+                crate::testkit::forbidden_class(&class).map(|why| format!("{class} ({why})"))
+            })
+            .collect()
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(df_web_styles),
+        ignore = "needs compiled app.css: tailwindcss on PATH (bazel run //:bazel_env)"
+    )]
+    fn no_page_uses_a_palette_colour_or_an_arbitrary_type_or_radius_value() {
+        let css = crate::app_css().expect("app.css is embedded");
+        let mut found = violations(crate::testkit::selector_classes(&css));
+        found.sort();
+        found.dedup();
+        assert!(
+            found.is_empty(),
+            "use a token of `docs/design-system.md` instead: {found:#?}"
+        );
+    }
+
+    #[test]
+    fn no_apply_uses_a_palette_colour_or_an_arbitrary_type_or_radius_value() {
+        let found = violations(apply_classes());
+        assert!(
+            found.is_empty(),
+            "use a token of `docs/design-system.md` instead: {found:#?}"
+        );
+    }
+
+    /// The CSS tokens named in the token table of the "`PenPot` mapping" section of `doc`, one per
+    /// row: the second cell, in backticks. Rows without a CSS token say `(none)`.
+    fn mapped_tokens(doc: &str) -> Vec<String> {
+        let section = doc
+            .split("## PenPot mapping")
+            .nth(1)
+            .and_then(|s| s.split("### Tokens").nth(1))
+            .and_then(|s| s.split("\n## ").next())
+            .unwrap_or_default();
+        section
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix('|'))
+            .filter_map(|row| row.split('|').nth(1))
+            .filter_map(|cell| cell.trim().strip_prefix('`')?.strip_suffix('`'))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The tokens of the stylesheet that `mapped` lacks, and the mapped ones the stylesheet lacks.
+    fn mapping_gaps(mapped: &[String], tokens: &[String]) -> (Vec<String>, Vec<String>) {
+        let unmapped = tokens
+            .iter()
+            .filter(|t| !mapped.contains(t))
+            .cloned()
+            .collect();
+        let missing = mapped
+            .iter()
+            .filter(|m| !tokens.contains(m))
+            .cloned()
+            .collect();
+        (unmapped, missing)
+    }
+
+    #[test]
+    fn every_penpot_token_maps_to_a_stylesheet_token() {
+        let tokens = tokens();
+        let mapped = mapped_tokens(DOC);
+        assert!(mapped.len() > 40, "{mapped:?}");
+
+        let (unmapped, missing) = mapping_gaps(&mapped, &tokens);
+
+        assert!(
+            unmapped.is_empty(),
+            "not in the PenPot mapping: {unmapped:?}"
+        );
+        assert!(
+            missing.is_empty(),
+            "not a token of the stylesheet: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn the_mapping_check_fails_on_a_row_that_names_a_missing_token() {
+        let doc = "## PenPot mapping\n\n### Tokens\n\n| PenPot token | CSS token |\n|---|---|\n| `color.app` | `app` |\n| `color.x` | `no-such-token` |\n\n## Next\n";
+        let tokens = vec!["app".to_string(), "panel".to_string()];
+
+        let (unmapped, missing) = mapping_gaps(&mapped_tokens(doc), &tokens);
+
+        assert_eq!(unmapped, ["panel"]);
+        assert_eq!(missing, ["no-such-token"]);
+    }
+
+    #[test]
+    fn every_type_and_radius_token_is_documented() {
+        let theme = CSS
+            .split("@theme {")
+            .nth(1)
+            .and_then(|b| b.split('}').next())
+            .expect("`@theme` block of styles/input.css");
+        let tokens: Vec<&str> = theme
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("--"))
+            .filter_map(|line| line.split(':').next())
+            .collect();
+        assert!(tokens.len() >= 9, "{tokens:?}");
+        for token in tokens {
+            // `--text-meta` is the utility `text-meta`, `--radius-control` is `rounded-control`.
+            let utility = token.replacen("radius-", "rounded-", 1);
+            assert!(
+                DOC.contains(&format!("`{utility}`")),
+                "`{utility}` is not in docs/design-system.md"
+            );
+        }
+    }
+
     #[test]
     fn every_token_of_the_stylesheet_is_documented() {
         let tokens = tokens();
@@ -261,6 +402,22 @@ mod tests {
             "CreateAction",
             "data_table",
             "ROUND_ACTION_CLASS",
+            "confirm_dialog",
+            "ref_dialog",
+            "tabs",
+            "TabsStyle",
+            "status_dot",
+            "StatusDot",
+            "count_label",
+            "count_pill",
+            "field_label",
+            "legend_label",
+            "SMALL_HEADING_CLASS",
+            "message_box",
+            "task_row",
+            "request_card",
+            "count_badge",
+            "ROUND_TOGGLE_CLASS",
             "QueuedState",
             "profile_menu",
             "initials",

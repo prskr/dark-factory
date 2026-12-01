@@ -113,10 +113,10 @@ mod tests {
         not(df_web_styles),
         ignore = "needs compiled app.css: tailwindcss on PATH (bazel run //:bazel_env)"
     )]
-    fn radios_and_checkboxes_use_the_accent_text_color() {
+    fn radios_and_checkboxes_use_the_accent_strong_color() {
         let css = app_css().expect("app.css is embedded");
         let rule = css
-            .find("accent-color:var(--accent-text)")
+            .find("accent-color:var(--accent-strong)")
             .map(|at| &css[..at])
             .and_then(|head| head.rsplit('{').nth(1))
             .unwrap_or_default();
@@ -260,14 +260,20 @@ mod tests {
         ignore = "needs compiled app.css: tailwindcss on PATH (bazel run //:bazel_env)"
     )]
     fn stylesheet_contains_only_classes_from_the_sources() {
-        // Tailwind's automatic source detection scans the working directory, which in a Bazel
-        // sandbox is the whole execroot (~90 KB of CSS). Minified with `@source "../src"` only,
-        // the stylesheet is about 25 KB. With the pages' variants it is about 59 KB, under the
-        // 60 KB cap below: the row cover's `after:` and `focus-visible:after:` classes, the
-        // Subtasks tab and its chip, the tool call groups, the tool details, the persona
-        // avatar palette and sizes and the Markdown field.
+        // The budget keeps the stylesheet every page downloads small, and catches Tailwind
+        // scanning more than `src` (in a Bazel sandbox the working directory is the whole
+        // execroot, ~90 KB of CSS): minified with `@source "../src"` only, it is about 25 KB, and
+        // with the variants the pages use (row cover, Subtasks tab, tool call groups, persona
+        // avatar palette, Markdown field, ...) it stays under 60 KB. When a change exceeds it,
+        // trim first (a shared class in `@layer components` instead of several variants, as
+        // `row-focus`); raise the budget only when nothing is left to trim.
+        const BUDGET: usize = 60_000;
         let css = app_css().expect("app.css is embedded");
-        assert!(css.len() < 60_000, "app.css is {} bytes", css.len());
+        assert!(
+            css.len() < BUDGET,
+            "app.css is {} bytes, the budget is {BUDGET}",
+            css.len()
+        );
     }
 
     #[test]
@@ -308,12 +314,100 @@ mod tests {
         for utility in [
             ".bg-app",
             ".bg-panel",
-            ".text-ink",
-            ".border-line",
+            ".text-text",
+            ".border-border",
             ".bg-accent",
         ] {
             assert!(css.contains(utility), "{utility}");
         }
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(df_web_styles),
+        ignore = "needs compiled app.css: tailwindcss on PATH (bazel run //:bazel_env)"
+    )]
+    fn type_and_radius_tokens_keep_the_values_of_the_arbitrary_ones_they_replace() {
+        let css = app_css().expect("app.css is embedded");
+        for (token, value) in [
+            ("text-4xs", "9px"),
+            ("text-3xs", "10px"),
+            ("text-2xs", "11px"),
+            ("text-meta", "13px"),
+            ("text-lead", "15px"),
+            ("text-lead-lg", "17px"),
+            ("text-code", ".9em"),
+            ("radius-control", "10px"),
+            ("radius-sheet", "18px"),
+        ] {
+            assert!(css.contains(&format!("--{token}:{value}")), "--{token}");
+        }
+        assert!(css.contains(".text-meta{font-size:var(--text-meta)}"));
+        assert!(css.contains(".rounded-control{border-radius:var(--radius-control)}"));
+    }
+
+    /// The rules of `css` (minified) that contain `needle`, each as `selector{declarations` (the
+    /// closing brace is the split point).
+    fn rules_containing<'a>(css: &'a str, needle: &str) -> Vec<&'a str> {
+        css.split('}')
+            .filter(|rule| rule.contains(needle))
+            .collect()
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(df_web_styles),
+        ignore = "needs compiled app.css: tailwindcss on PATH (bazel run //:bazel_env)"
+    )]
+    fn markdown_table_cells_wrap_between_words_and_the_table_scrolls_in_its_own_box() {
+        let css = app_css().expect("app.css is embedded");
+
+        // Tailwind splits the cell rule by property group; the first one resets the wrapping that
+        // `.md-body` sets for the whole body.
+        assert!(
+            css.contains(".md-body :is(th,td){overflow-wrap:normal;"),
+            "cells break at spaces only"
+        );
+        let cell = rules_containing(&css, ".md-body :is(th,td){");
+        let cell = cell.join("}");
+        for declaration in [
+            "vertical-align:top",
+            "border-bottom-width:1px",
+            "currentcolor 20%",
+        ] {
+            assert!(cell.contains(declaration), "{declaration}: {cell}");
+        }
+        let table = rules_containing(&css, ".md-body table{");
+        assert!(
+            table[0].contains("overflow-x:auto") && table[0].contains("display:block"),
+            "{}",
+            table[0]
+        );
+        // The header row is bold and has the stronger line.
+        let header = rules_containing(&css, ".md-body th{").join("}");
+        assert!(
+            header.contains("font-weight:var(--font-weight-semibold)")
+                && header.contains("currentcolor 40%"),
+            "{header}"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(
+        not(df_web_styles),
+        ignore = "needs compiled app.css: tailwindcss on PATH (bazel run //:bazel_env)"
+    )]
+    fn inline_code_has_the_agent_bubble_color_only_inside_the_agent_bubble() {
+        let css = app_css().expect("app.css is embedded");
+
+        let rules = rules_containing(&css, "var(--code-on-agent)");
+        assert!(!rules.is_empty(), "the agent bubble keeps `code-on-agent`");
+        for rule in rules {
+            assert!(rule.contains(".md-agent"), "{rule}");
+        }
+        // Everywhere else inline code sits on the sunk surface.
+        let default = rules_containing(&css, ".md-body :not(pre)>code{");
+        assert!(default[0].contains("var(--sunk)"), "{}", default[0]);
     }
 
     #[test]
@@ -327,11 +421,11 @@ mod tests {
             css.contains(r"\[body\[data-view\=task\]_\&\]\:hidden"),
             "message input takes its place"
         );
-        assert!(css.contains("focus-visible"), "visible focus ring");
-        // The accent-text ring is too dark on the rail (2.5:1); the rail uses the accent fill.
+        assert!(css.contains("focus-visible"), "visible focus indicator");
+        // The accent-strong outline is too dark on the rail (2.5:1); the rail uses the accent fill.
         assert!(
             css.contains(".bg-rail :focus-visible{outline-color:var(--accent)}"),
-            "rail focus ring"
+            "rail focus outline"
         );
     }
 

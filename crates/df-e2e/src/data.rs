@@ -164,6 +164,11 @@ pub const INTERRUPT_STARTED: &str = "Starting a long task.";
 pub const INTERRUPT_NOTED: &str = "Noted the interruption.";
 pub const INTERRUPT_SWITCHED: &str = "Switched to the other API.";
 
+/// The prompt that starts the coordinator of project `RS`, and the marker of the prompt it creates
+/// the researcher with (`research.yaml`).
+pub const RESEARCH_COORDINATOR_PROMPT: &str = "[coordinator] Find out why the login loops.";
+pub const RESEARCH_MARKER: &str = "[research]";
+
 /// The artifact the researcher of project `RS` writes, and a line of it.
 pub const RESEARCH_ARTIFACT: &str = "findings.md";
 pub const RESEARCH_FINDING: &str = "The session cookie is dropped on the redirect.";

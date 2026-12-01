@@ -495,8 +495,15 @@ start_suite_build() {
   pids+=("$build_pid")
 }
 
+# Installs axe-core, which the contrast check (`tests/contrast.rs`) sends to the browser, from the
+# lockfile of `crates/df-e2e` (no install script runs, `pnpm-workspace.yaml`). Needs Node for `npx`.
+install_axe() {
+  (cd "$root/crates/df-e2e" && npx --yes pnpm install --frozen-lockfile >/dev/null)
+}
+
 # Compiles the suite while the cluster comes up; `run_suite` reuses the build.
 build_suite() {
+  install_axe
   # Excluded binaries are built too (not run), so a compile error in them shows up here.
   cargo test -q -p df-e2e --tests --no-run
   # A binary the loader cannot start (a missing shared library) fails here, not after the cluster setup.

@@ -1,6 +1,6 @@
 //! Workspace layout, phone sheet, tokens, accessibility and CSS rules.
 
-use crate::testkit::{TestApp, new_task, seed, text};
+use crate::testkit::{TestApp, forbidden_classes, new_task, seed, text};
 
 #[tokio::test]
 async fn columns_are_ordered_list_transcript_details() {
@@ -12,23 +12,6 @@ async fn columns_are_ordered_list_transcript_details() {
     let at = |needle: &str| html.find(needle).unwrap_or_else(|| panic!("{needle}"));
     assert!(at("class=\"ws-list\"") < at("class=\"ws-main\""));
     assert!(at("class=\"ws-main\"") < at("class=\"ws-details\""));
-}
-
-/// Tailwind palette utilities (`bg-slate-900`, `text-sky-400`, ...) in rendered markup.
-fn palette_classes(html: &str) -> Vec<String> {
-    const PALETTES: [&str; 17] = [
-        "slate", "gray", "zinc", "neutral", "stone", "red", "orange", "amber", "yellow", "lime",
-        "green", "emerald", "teal", "cyan", "sky", "blue", "indigo",
-    ];
-    html.split(|c: char| c.is_whitespace() || c == '"')
-        .filter(|token| {
-            let parts: Vec<&str> = token.split('-').collect();
-            parts.len() >= 3
-                && PALETTES.contains(&parts[parts.len() - 2])
-                && parts[parts.len() - 1].chars().all(|c| c.is_ascii_digit())
-        })
-        .map(str::to_string)
-        .collect()
 }
 
 #[tokio::test]
@@ -112,12 +95,17 @@ async fn pages_use_tokens_only_and_load_nothing_from_third_parties() {
         "/credentials",
         "/credentials/new",
         "/tasks/nope",
+        "/requests",
+        "/egress/log",
+        "/egress/allowlist",
+        "/chats",
+        "/model-providers",
     ] {
         let html = text(app.get_htmx(uri, &cookie).await).await;
         assert!(
-            palette_classes(&html).is_empty(),
+            forbidden_classes(&html).is_empty(),
             "{uri}: {:?}",
-            palette_classes(&html)
+            forbidden_classes(&html)
         );
         // The Docs entry of the profile menu is a link the user follows, not a loaded resource.
         let html = html.replace("href=\"https://www.dark-factory.eu/docs/", "href=\"/docs/");
@@ -269,7 +257,7 @@ async fn the_sheet_does_not_animate_while_it_is_dragged() {
 fn the_stylesheet_has_no_transition_while_the_sheet_is_dragged() {
     let css = crate::app_css().unwrap();
     assert!(
-        css.contains("[data-dragging=true]{transition:none"),
+        css.contains(concat!("[data-dragging=true]{trans", "ition:none")),
         "no lag behind the finger"
     );
 }

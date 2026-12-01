@@ -20,7 +20,7 @@ use super::toast::{self, highlight_href};
 use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::{
-    FormErrors, field_error, form_error, readonly_field_compact, toast_answer,
+    FormErrors, field_error, form_error, legend_label, readonly_field_compact, toast_answer,
 };
 use crate::config_pages::{form_footer, modal, open_modal};
 use crate::egress::allowlist::{ScopeName, validate_required_port};
@@ -228,7 +228,7 @@ fn allow_form(form: &AllowForm, errors: &FormErrors) -> Markup {
         .or_else(|| options.first().map(|(choice, _)| *choice));
     let destination = format!("{}:{}", form.host.trim(), form.port.trim());
     html! {
-        form id="allow-form" class="mt-3 space-y-4 border-t border-line pt-4" hx-post=(ALLOW) hx-target="#allow-form" hx-swap="outerHTML" {
+        form id="allow-form" class="mt-3 space-y-4 border-t border-border pt-4" hx-post=(ALLOW) hx-target="#allow-form" hx-swap="outerHTML" {
             p class="text-sm text-muted" { "Allows the destination for the chosen scope. The agent's next attempt goes through." }
             (form_error(errors))
             (readonly_field_compact("Destination", "destination", &destination, errors, None))
@@ -237,7 +237,7 @@ fn allow_form(form: &AllowForm, errors: &FormErrors) -> Markup {
             input type="hidden" name="task" value=(form.task);
             input type="hidden" name="project" value=(form.project);
             fieldset class="space-y-1" {
-                legend class="mb-1 block text-sm font-medium text-muted" { "Scope" }
+                (legend_label("Scope"))
                 div class="flex flex-wrap gap-x-4 gap-y-1" {
                     @for (choice, label) in &options {
                         label class="flex min-h-11 items-center gap-2 text-sm lg:min-h-9" {
@@ -455,14 +455,14 @@ mod tests {
     fn the_dialog_has_a_divider_a_compact_destination_and_scopes_in_one_row() {
         let html = allow_form(&form("DF-7", "DF"), &FormErrors::default()).into_string();
         let form_tag = &html[..html.find('>').unwrap()];
-        assert!(form_tag.contains("border-t border-line"), "{form_tag}");
+        assert!(form_tag.contains("border-t border-border"), "{form_tag}");
         let at = html.find("name=\"destination\"").unwrap();
         let input = &html[html[..at].rfind("<input").unwrap()..];
         let input = &input[..input.find('>').unwrap()];
         assert!(
             input.contains("h-9")
                 && input.contains("bg-sunk")
-                && input.contains("font-mono text-[13px]")
+                && input.contains("font-mono text-meta")
                 && !input.contains("border"),
             "{input}"
         );

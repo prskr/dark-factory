@@ -447,7 +447,7 @@ async fn both_message_boxes_signal_focus_neutrally() {
         (
             "composer",
             &compose,
-            "rounded-2xl border border-line bg-panel",
+            "rounded-2xl border border-border bg-panel",
             "id=\"description\"",
         ),
     ] {
@@ -455,11 +455,11 @@ async fn both_message_boxes_signal_focus_neutrally() {
         let textarea = tag_around(html, textarea_marker);
         // Rest: line; focus inside: the stronger neutral line; never an accent.
         assert!(
-            frame.contains("border-line ") && frame.contains("focus-within:border-line-strong"),
+            frame.contains("border-border ") && frame.contains("focus-within:border-border-strong"),
             "{what}: {frame}"
         );
         assert!(
-            !frame.contains("border-line-strong bg-panel"),
+            !frame.contains("border-border-strong bg-panel"),
             "{what} is not strong at rest: {frame}"
         );
         assert!(

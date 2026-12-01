@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use maud::{Markup, html};
 
 use crate::components::{
-    ICON_BUTTON_CLASS, INITIAL_DETAILS_TAB, Icon, MarkerInset, TAB_CLASS, icon, tab_marker,
+    ICON_BUTTON_CLASS, INITIAL_DETAILS_TAB, Icon, TabItem, TabsStyle, icon, tabs,
 };
 use crate::htmx::Region;
 use crate::markdown::{ImageArtifacts, highlight_by_extension, render_with_images};
@@ -111,7 +111,7 @@ pub(crate) fn cards(task_key: &str, artifacts: &[ArtifactCard]) -> Markup {
             @for card in artifacts {
                 li {
                     a href=(artifact_url(task_key, &card.meta.name)) "x-on:click.prevent"={"open('" (card.meta.name) "')"}
-                        class="block overflow-hidden rounded-xl border border-line bg-panel hover:border-line-strong" {
+                        class="block overflow-hidden rounded-xl border border-border bg-panel hover:border-border-strong" {
                         (card_body(task_key, card))
                     }
                 }
@@ -133,7 +133,7 @@ pub(crate) fn card_grid(
                 @let url = open_url(&card.meta.name);
                 li {
                     a href=(url) hx-get=(url) hx-target=(Region::ArchiveBody.selector()) hx-swap="outerHTML"
-                        class="block overflow-hidden rounded-xl border border-line bg-panel hover:border-line-strong" {
+                        class="block overflow-hidden rounded-xl border border-border bg-panel hover:border-border-strong" {
                         (card_body(task_key, card))
                     }
                 }
@@ -174,15 +174,7 @@ pub(crate) fn details_heading(subtasks: usize, artifacts: usize, oob: bool) -> M
                 h2 class="text-base font-semibold" { "Details" }
             } @else {
                 // The `tabs` component sits on the details panel (`details_panel_with_heading`).
-                div role="tablist" aria-label="Details" "x-on:keydown"="move($event)" x-init="adopt()" class="flex items-center gap-4 text-sm" {
-                    (tab_button("overview", "panel-overview", html! { "Overview" }))
-                    @if subtasks > 0 {
-                        (tab_button("subtasks", "panel-subtasks", html! { "Subtasks " (count(subtasks)) }))
-                    }
-                    @if artifacts > 0 {
-                        (tab_button("artifacts", "panel-artifacts", html! { "Artifacts " (count(artifacts)) }))
-                    }
-                }
+                (details_tabs((subtasks > 0).then_some(subtasks), (artifacts > 0).then_some(artifacts)))
             }
         }
     }
@@ -193,36 +185,30 @@ pub(crate) fn details_heading(subtasks: usize, artifacts: usize, oob: bool) -> M
 pub(crate) fn chat_details_heading(subtasks: usize, artifacts: usize, oob: bool) -> Markup {
     html! {
         div id=(Region::WsDetailsHeading.id()) hx-swap-oob=[oob.then_some("outerHTML")] class="min-w-0" {
-            div role="tablist" aria-label="Details" "x-on:keydown"="move($event)" x-init="adopt()" class="flex items-center gap-4 text-sm" {
-                (tab_button("overview", "panel-overview", html! { "Overview" }))
-                (tab_button("subtasks", "panel-subtasks", html! { "Subtasks " (count(subtasks)) }))
-                (tab_button("artifacts", "panel-artifacts", html! { "Artifacts " (count(artifacts)) }))
-            }
+            (details_tabs(Some(subtasks), Some(artifacts)))
         }
     }
 }
 
-/// A tab of the details column, for the `tabs` component (`scripts/tabs.ts`): the first one is
-/// selected until Alpine takes over.
-fn tab_button(id: &str, panel: &str, label: Markup) -> Markup {
-    let first = id == INITIAL_DETAILS_TAB;
-    html! {
-        // The selected tab: medium weight and a 2 px accent line, like the settings page tabs
-        // (`marker_class` in `config_pages.rs`); the others are muted and regular.
-        button type="button" role="tab" id={"tab-" (id)} data-tab=(id) aria-controls=(panel)
-            class={(TAB_CLASS) " px-2 lg:min-h-8"}
-            aria-selected=(first) tabindex=(if first { "0" } else { "-1" })
-            ":aria-selected"={"tab === '" (id) "'"} ":tabindex"={"tab === '" (id) "' ? 0 : -1"}
-            "x-on:click"={"tab = '" (id) "'"} {
-            (tab_marker(MarkerInset::Narrow))
-            (label)
-        }
+/// The tab bar of the details column for the `tabs` component (`scripts/tabs.ts`): Overview, and
+/// Subtasks and Artifacts with their counts where shown. The first tab is open until Alpine takes
+/// over.
+fn details_tabs(subtasks: Option<usize>, artifacts: Option<usize>) -> Markup {
+    let item = |id, panel_id, label, count| TabItem {
+        id,
+        panel_id,
+        label,
+        count,
+        no_save: false,
+    };
+    let mut items = vec![item("overview", "panel-overview", "Overview", None)];
+    if subtasks.is_some() {
+        items.push(item("subtasks", "panel-subtasks", "Subtasks", subtasks));
     }
-}
-
-/// The count after a tab label: a plain muted number.
-fn count(n: usize) -> Markup {
-    html! { span class="ml-1.5 text-[13px] font-normal text-muted" { (n) } }
+    if artifacts.is_some() {
+        items.push(item("artifacts", "panel-artifacts", "Artifacts", artifacts));
+    }
+    tabs("Details", TabsStyle::Inline, &items, INITIAL_DETAILS_TAB)
 }
 
 /// The Artifacts tab: the cards. It reloads itself on `artifacts-changed` (a `write_artifact` row
@@ -252,7 +238,7 @@ pub(super) fn artifact_view(
     let text = String::from_utf8_lossy(content);
     html! {
         div class="flex min-h-0 flex-1 flex-col" x-data="{ source: false }" {
-            div class="flex items-center gap-2 border-b border-line px-4 py-3" {
+            div class="flex items-center gap-2 border-b border-border px-4 py-3" {
                 div class="min-w-0 flex-1" {
                     h2 class="truncate text-base font-semibold" { (meta.name) }
                     p class="truncate text-xs text-faint" {
@@ -264,9 +250,9 @@ pub(super) fn artifact_view(
                 @if is_markdown(meta) {
                     div role="group" aria-label="View" class="flex rounded-lg bg-sunk p-0.5 text-sm" {
                         button type="button" "x-on:click"="source = false" ":aria-pressed"="!source"
-                            ":class"="source ? 'text-muted' : 'rounded-md bg-panel text-ink'" class="px-2.5 py-1" { "Preview" }
+                            ":class"="source ? 'text-muted' : 'rounded-md bg-panel text-text'" class="px-2.5 py-1" { "Preview" }
                         button type="button" "x-on:click"="source = true" ":aria-pressed"="source"
-                            ":class"="source ? 'rounded-md bg-panel text-ink' : 'text-muted'" class="px-2.5 py-1" { "Source" }
+                            ":class"="source ? 'rounded-md bg-panel text-text' : 'text-muted'" class="px-2.5 py-1" { "Source" }
                     }
                 }
                 @if place == Place::Split {
@@ -312,7 +298,7 @@ pub(crate) fn split_pane() -> Markup {
         div role="separator" aria-orientation="vertical" aria-label="Resize artifact" tabindex="0" x-show="openName" x-cloak
             "x-on:pointerdown"="dragStart($event)" "x-on:pointermove"="dragMove($event)"
             "x-on:pointerup"="dragEnd()" "x-on:pointercancel"="dragEnd()" "x-on:keydown"="dividerKey($event)"
-            class="w-1 shrink-0 cursor-col-resize touch-none bg-line hover:bg-line-strong focus-visible:bg-accent max-md:hidden" {}
+            class="w-1 shrink-0 cursor-col-resize touch-none bg-border hover:bg-border-strong focus-visible:bg-accent max-md:hidden" {}
         section id="artifact-pane" aria-label="Artifact" x-show="openName" x-cloak ":style"="paneStyle()"
             class="flex min-w-0 shrink-0 flex-col bg-panel max-md:hidden" {}
     }
@@ -333,9 +319,9 @@ pub(crate) fn artifact_row(id: &str, written: &ArtifactWritten) -> Markup {
     html! {
         div id=(id) data-author="agent" data-tool data-artifact-written=(name) class="ml-11" {
             button type="button" "x-on:click"={"open('" (name) "')"}
-                class="flex min-h-11 w-full items-center gap-2 text-left text-sm text-muted hover:text-ink lg:min-h-8" {
+                class="flex min-h-11 w-full items-center gap-2 text-left text-sm text-muted hover:text-text lg:min-h-8" {
                 span { (icon(glyph)) }
-                span class="min-w-0 truncate font-medium text-ink" { (name) }
+                span class="min-w-0 truncate font-medium text-text" { (name) }
                 span class="text-xs text-faint" { "\u{b7} " (label) }
             }
         }

@@ -23,7 +23,8 @@ use crate::auth::CurrentUser;
 use crate::components::forms::{INPUT_CLASS, READONLY_INPUT_CLASS, field};
 use crate::components::shell::DOCS_URL;
 use crate::components::{
-    ButtonKind, DIALOG_CLASS, FormErrors, ICON_BUTTON_CLASS, Icon, action_class, form_group, icon,
+    ButtonKind, Confirm, DIALOG_TEXT_CLASS, DialogFrame, FormErrors, ICON_BUTTON_CLASS, Icon,
+    action_class, confirm_dialog, field_label, form_group, icon, ref_dialog,
 };
 use crate::responses::{internal_error, invalid, not_found};
 
@@ -159,17 +160,17 @@ pub(super) fn section(signing: &SigningKeySection) -> Markup {
                     "Register the public key and the commit email on the forge's bot account, so that the forge shows this persona's commits as verified."
                 }
                 p class="text-sm" {
-                    a href=(signing.docs_url) class="text-accent-text underline" { "Verify persona commits on the forge" }
+                    a href=(signing.docs_url) class="text-accent-strong underline" { "Verify persona commits on the forge" }
                 }
                 (key_field("Public key", "signing-public-key", &view.key.public_key, "Copy public key", "public-key"))
                 (key_field("Fingerprint", "signing-fingerprint", &view.key.fingerprint, "Copy fingerprint", "fingerprint"))
-                p role="status" aria-live="polite" class="flex items-center gap-1.5 text-sm text-accent-text" {
+                p role="status" aria-live="polite" class="flex items-center gap-1.5 text-sm text-accent-strong" {
                     span x-show="copied" x-cloak aria-hidden="true" { (icon(Icon::Check)) }
                     span x-text="copied ? 'Copied' : ''" {}
                 }
-                p x-show="error" x-cloak role="alert" class="text-sm text-danger" x-text="error" {}
+                p x-show="error" x-cloak role="alert" class="text-sm text-failed" x-text="error" {}
                 @if signing.rotation == Rotation::Done {
-                    p role="status" class="flex items-center gap-1.5 text-sm font-medium text-accent-text" {
+                    p role="status" class="flex items-center gap-1.5 text-sm font-medium text-accent-strong" {
                         (icon(Icon::Check))
                         "Key rotated. Register the new public key on the forge's bot account."
                     }
@@ -340,7 +341,7 @@ fn key_field(label: &str, id: &str, value: &str, copy_label: &str, what: &str) -
     let class = format!("{READONLY_INPUT_CLASS} truncate");
     html! {
         div class="space-y-1" {
-            label for=(id) class="block text-sm font-medium text-muted" { (label) }
+            (field_label(id, label))
             div class="flex items-center gap-1" {
                 input id=(id) type="text" readonly value=(value) class=(class) title=(value)
                     "x-on:keydown.enter.prevent"="";
@@ -370,35 +371,36 @@ fn copy_button(label: &str, what: &str, value: &str) -> Markup {
 fn rotate_dialog(view: &KeyView, rotation: &Rotation) -> Markup {
     let action = format!("/personas/{}/rotate-key", view.persona_id);
     let name = &view.display_name;
-    html! {
-        dialog x-ref="rotateDialog" aria-labelledby="rotate-title"
-            x-init=[matches!(rotation, Rotation::Failed(_)).then_some("$el.showModal()")]
-            "x-on:click"="$event.target === $el && $el.close()" class=(DIALOG_CLASS) {
-            div class="rounded-2xl border border-line bg-panel p-5 shadow-lg" {
-                h2 id="rotate-title" class="text-lg font-semibold" { "Rotate the signing key of " (name) "?" }
-                p class="mt-3 text-sm font-normal max-md:text-[15px]" {
-                    "Dark Factory replaces the signing key of this persona. Every commit is signed with the new key from now on."
-                }
-                p class="mt-3 text-sm font-normal max-md:text-[15px]" {
-                    @match view.active_runs {
-                        0 => "Register the new public key on the forge's bot account. Keep the old key there so that earlier commits stay verified.",
-                        1 => { "1 run of " (name) " is active. Its commits that are not pushed yet must be re-signed: the next push rejects them, and the agent is told how." }
-                        runs => { (runs) " runs of " (name) " are active. Their commits that are not pushed yet must be re-signed: the next push rejects them, and the agent is told how." }
-                    }
-                }
-                @if let Rotation::Failed(reason) = rotation {
-                    p role="alert" class="mt-3 text-sm text-danger" {
-                        "The key could not be rotated: " (reason.trim_end_matches('.')) ". Reload the page to see the current key, then try again."
-                    }
-                }
-                div class="mt-5 flex flex-col-reverse gap-2 md:flex-row md:justify-end" {
-                    button type="button" "x-on:click"="$refs.rotateDialog.close()" class=(action_class(ButtonKind::Secondary)) { "Cancel" }
-                    button type="button" hx-post=(action) hx-target="#signing-key" hx-swap="outerHTML"
-                        class=(action_class(ButtonKind::Danger)) { "Rotate key" }
+    confirm_dialog(&Confirm {
+        frame: DialogFrame {
+            x_ref: "rotateDialog",
+            title_id: "rotate-title",
+            title: html! { "Rotate the signing key of " (name) "?" },
+            open_on_load: matches!(rotation, Rotation::Failed(_)),
+        },
+        body: html! {
+            p class=(DIALOG_TEXT_CLASS) {
+                "Dark Factory replaces the signing key of this persona. Every commit is signed with the new key from now on."
+            }
+            p class=(DIALOG_TEXT_CLASS) {
+                @match view.active_runs {
+                    0 => "Register the new public key on the forge's bot account. Keep the old key there so that earlier commits stay verified.",
+                    1 => { "1 run of " (name) " is active. Its commits that are not pushed yet must be re-signed: the next push rejects them, and the agent is told how." }
+                    runs => { (runs) " runs of " (name) " are active. Their commits that are not pushed yet must be re-signed: the next push rejects them, and the agent is told how." }
                 }
             }
-        }
-    }
+            @if let Rotation::Failed(reason) = rotation {
+                p role="alert" class="mt-3 text-sm text-failed" {
+                    "The key could not be rotated: " (reason.trim_end_matches('.')) ". Reload the page to see the current key, then try again."
+                }
+            }
+        },
+        keep_label: "Cancel",
+        confirm: html! {
+            button type="button" hx-post=(action) hx-target="#signing-key" hx-swap="outerHTML"
+                class=(action_class(ButtonKind::Danger)) { "Rotate key" }
+        },
+    })
 }
 
 /// The dialog "Verify the key of <persona> on Forgejo" (design D7): a token field, and after
@@ -406,21 +408,21 @@ fn rotate_dialog(view: &KeyView, rotation: &Rotation) -> Markup {
 /// replaces.
 fn verify_dialog(view: &KeyView, state: &ForgeToken) -> Markup {
     let name = &view.display_name;
-    html! {
-        dialog x-ref="verifyDialog" aria-labelledby="verify-title"
-            "x-on:click"="$event.target === $el && $el.close()" class=(DIALOG_CLASS) {
-            div class="rounded-2xl border border-line bg-panel p-5 shadow-lg" {
-                h2 id="verify-title" class="text-lg font-semibold" { "Verify the key of " (name) " on Forgejo" }
-                (verify_body(view, state))
-            }
-        }
-    }
+    ref_dialog(
+        &DialogFrame {
+            x_ref: "verifyDialog",
+            title_id: "verify-title",
+            title: html! { "Verify the key of " (name) " on Forgejo" },
+            open_on_load: false,
+        },
+        verify_body(view, state),
+    )
 }
 
 fn verify_body(view: &KeyView, state: &ForgeToken) -> Markup {
     let action = format!("/personas/{}/verify-key", view.persona_id);
     let name = &view.display_name;
-    let paragraph = "mt-3 text-sm font-normal max-md:text-[15px]";
+    let paragraph = DIALOG_TEXT_CLASS;
     let buttons = "mt-5 flex flex-col-reverse gap-2 md:flex-row md:justify-end";
     html! {
         div id="forge-verify-body" {
@@ -429,7 +431,7 @@ fn verify_body(view: &KeyView, state: &ForgeToken) -> Markup {
                     "Dark Factory signed the token with the key of " (name) ". Copy the signature, paste it into Forgejo and choose \"Verify\"."
                 }
                 div class="mt-3 space-y-1" {
-                    label for="forge-signature" class="block text-sm font-medium text-muted" { "Signature" }
+                    (field_label("forge-signature", "Signature"))
                     div class="flex items-start gap-1" {
                         textarea id="forge-signature" readonly rows=(signature.lines().count())
                             class={(READONLY_INPUT_CLASS) " whitespace-pre overflow-x-auto"} { (signature) }
@@ -453,21 +455,21 @@ fn verify_body(view: &KeyView, state: &ForgeToken) -> Markup {
                     "Paste the token here. Dark Factory signs it with this persona's key; paste the signature back into Forgejo."
                 }
                 div class="mt-3 space-y-1" {
-                    label for="forge-token" class="block text-sm font-medium text-muted" { "Token" }
+                    (field_label("forge-token", "Token"))
                     // No form owns the field: the persona form does not save it, and Enter must not submit that form.
                     input id="forge-token" name="token" form="forge-token-owner" type="text" value=(token)
                         placeholder="Paste the token from Forgejo" autocomplete="off"
                         "x-on:keydown.enter.prevent"="" class=(INPUT_CLASS);
                 }
                 div class="mt-3 space-y-1" {
-                    label for="forge-domain" class="block text-sm font-medium text-muted" { "Forgejo domain" }
+                    (field_label("forge-domain", "Forgejo domain"))
                     input id="forge-domain" name="domain" form="forge-token-owner" type="text" value=(domain)
                         autocomplete="off" aria-describedby="forge-domain-hint"
                         "x-on:keydown.enter.prevent"="" class=(INPUT_CLASS);
                     p id="forge-domain-hint" class="text-xs text-faint" { "The value after -n in the command Forgejo shows." }
                 }
                 @if let Some(reason) = reason {
-                    p role="alert" class="mt-3 text-sm text-danger" {
+                    p role="alert" class="mt-3 text-sm text-failed" {
                         @match reason {
                             Reason::Token(reason) => { "The token could not be signed: " (reason.trim_end_matches('.')) ". Copy the token from Forgejo again." }
                             Reason::Domain(reason) => { (reason.trim_end_matches('.')) "." }

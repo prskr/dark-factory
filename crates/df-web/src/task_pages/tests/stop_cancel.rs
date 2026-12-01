@@ -273,7 +273,7 @@ async fn the_status_menu_ends_with_cancel_task_and_a_confirmation_that_names_the
     let dl = &dl[..dl.find("</dl>").unwrap()];
     // Last item, danger colored; "Mark done" is disabled while the task works.
     assert!(dl.find(">Mark done<").unwrap() < dl.find(">Cancel task…<").unwrap());
-    assert!(dl.contains("text-danger"));
+    assert!(dl.contains("text-failed"));
     // The native dialog confirms; nothing is posted before the button inside it is used.
     assert!(dl.contains("<dialog") && dl.contains("showModal()"));
     assert!(dl.contains("Cancel DF-1?"), "{dl}");
@@ -326,7 +326,7 @@ async fn cancelling_cancels_the_task_and_answers_the_details() {
     let page = text(app.get("/tasks/DF-1", &cookie).await).await;
     let head = &page[page.find("id=\"task-head\"").unwrap()..];
     let head = &head[..head.find("</header>").unwrap()];
-    assert!(head.contains("border-line-strong"), "{head}");
+    assert!(head.contains("border-border-strong"), "{head}");
 }
 
 #[tokio::test]

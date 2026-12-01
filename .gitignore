@@ -56,3 +56,6 @@ execution_log.binpb.zst
 
 # Third-party scripts of the web UI (`pnpm install --frozen-lockfile` in crates/df-web)
 /crates/df-web/node_modules/
+
+# axe-core of the contrast check of the e2e suite (`pnpm install --frozen-lockfile` in crates/df-e2e)
+/crates/df-e2e/node_modules/

@@ -165,7 +165,7 @@ async fn the_overview_links_the_base_task_below_the_parent() {
     assert!(at(">Parent<") < at(">Base task<"), "{html}");
     assert!(
         html.contains(
-            r#"<a href="/tasks/DF-2" class="text-accent-text hover:underline">DF-2 · Implement</a>"#
+            r#"<a href="/tasks/DF-2" class="text-accent-strong hover:underline">DF-2 · Implement</a>"#
         ),
         "{html}"
     );
@@ -238,7 +238,7 @@ async fn a_subtask_that_changes_updates_the_parents_details_stream() {
         .await
         .map(TaskId::from_uuid)
         .unwrap();
-    // The notification the transition of DF-3 publishes for its parent.
+    // The notification that the status change of DF-3 publishes for its parent.
     sqlx::query("UPDATE tasks SET status = 'in_review' WHERE id = $1")
         .bind(running.as_uuid())
         .execute(&app.pool)

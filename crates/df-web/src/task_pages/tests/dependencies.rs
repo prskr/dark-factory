@@ -69,7 +69,7 @@ async fn an_agent_created_task_shows_its_creator_and_parent_after_the_branch() {
     assert!(at(">Branch<") < at(">Created by<") && at(">Created by<") < at(">Parent<"));
     assert!(
         html.contains(
-            r#"<a href="/tasks/DF-1" class="text-accent-text hover:underline">DF-1</a> · CEO"#
+            r#"<a href="/tasks/DF-1" class="text-accent-strong hover:underline">DF-1</a> · CEO"#
         ),
         "{html}"
     );

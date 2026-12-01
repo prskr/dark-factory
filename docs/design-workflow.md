@@ -61,6 +61,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Chat - Archive | Archived chats modal: list (full screen), transcript, artifacts, artifact opened (partial boards: modal only); phone |
 | Tasks | Main task workspace, persona identity, profile menu (partial board: rail and menu) |
 | Tasks - Transcript | Tool groups, tool details, user message with code, rate limited (partial boards: transcript, details) |
+| Tasks - Markdown | Markdown tables and inline code in agent and user bubbles, an artifact preview with a scrolling table; phone (partial boards: transcript, artifact view) |
 | Tasks - Conversation flow | Approval pending, approved, denied (partial boards: transcript only); approval card states |
 | Tasks - Questions | Question card per kind (single choice, multiple choice, text) and state: pending, Other open, field errors, answered (partial boards: cards only); phone |
 | Tasks - Status | Stop and cancel (full screen); status `in_review`, reset workspace, reset while running (partial boards: details only); cancel and reset confirmations (dialog only); rename task (transcript only) |
@@ -111,7 +112,7 @@ flowchart TD
 ```
 
 - `penpot.generateStyle` and `penpot.generateMarkup` return flex layout, paddings, gaps, sizes and hex colours of a board. `export_shape` returns a PNG.
-- Compare by token name first (`color.status.running.bg` against `bg-status-running-bg`), then by value.
+- Compare by token name first: a CSS token has the name of its PenPot token (`color.status.running.bg` is `status-running-bg`, so `bg-status-running-bg`; `color.border` is `border`, so `border-border`), then by value. `docs/design-system.md`, "PenPot mapping", lists every pair and the tokens that exist on one side only.
 - A pixel diff of the two screenshots only finds places to look. The defect list comes from the structured comparison.
 - The design is the master. If the app is right on purpose, change the design in PenPot and do not file a defect.
 
@@ -302,6 +303,9 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Tasks - Artifacts / Desktop · artifact page | `/tasks/<key>/artifacts/report.md` | as Desktop · artifacts tab plus `report.md` with `![…](login-loop.png)` | 1440 |
 | Tasks - Artifacts / Phone · details sheet, artifacts tab | `/tasks/<key>` | as Desktop · artifacts tab; details sheet open. Partial board: details sheet only | 390 |
 | Tasks - Artifacts / Phone · artifact page | `/tasks/<key>/artifacts/findings.md` | as Desktop · artifacts tab | 390 |
+| Tasks - Markdown / Markdown · table · transcript | `/tasks/<key>` | manual seed (not built): a user message and an agent message, each with a 3-column table (Browser, Cookie, Result; a long sentence in Result, inline code in Cookie) and a paragraph with inline code. Partial board: transcript only | 1440 |
+| Tasks - Markdown / Markdown · table · artifact preview | `/tasks/<key>` | manual seed (not built): `findings.md` opened in Preview with inline code in a paragraph and a 3-column table whose Source column holds a long URL (the table scrolls in its box). Partial board: artifact view only | 1440 |
+| Tasks - Markdown / Phone · Markdown · table | `/tasks/<key>` | manual seed (not built): an agent message with a 2-column table (Browser, Result; a long sentence in Result) and inline code. Partial board: transcript only | 390 |
 | Empty states / Empty · no tasks (phone) | `/tasks` | no active tasks | 390 |
 | Empty states / Empty · no requests | `/requests` | no pending requests | 1440 |
 | Chat / Chat · conversation | `/chats/<key>` | manual seed (not built): project DF with chats DF-12-CHAT (Linus, `running`, topic "Task dependencies plan", artifact `task-dependencies-plan.md`, 3 runs), Grace's "Helm chart for iteration 3" with a pending approval request (needs you, listed first), two idle chats of Ada and Linus; projects WEB, HELM (needs you), DOC without chats; 6 archived chats | 1440 |

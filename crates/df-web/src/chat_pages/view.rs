@@ -12,10 +12,11 @@ use crate::artifacts::{ArtifactCard, chat_details_heading};
 use crate::components::forms::{INPUT_CLASS, MenuItem};
 use crate::components::short_time;
 use crate::components::{
-    ButtonKind, DialogStyle, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon,
-    ROUND_ACTION_CLASS, Tone, action_class, avatar, definition_list, detail_head,
-    details_panel_with_heading, dialog_close, dialog_with, field_error, form_error, harness_label,
-    icon, initials, needs_you_dot, phone_profile_menu, search_menu, section, status_badge,
+    ButtonKind, DialogStyle, DotSize, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon,
+    ROUND_ACTION_CLASS, StatusDot, Tone, action_class, avatar, count_label, definition_list,
+    detail_head, details_panel_with_heading, dialog_close, dialog_with, field_error, form_error,
+    harness_label, icon, initials, needs_you_dot, phone_profile_menu, search_menu, section,
+    status_badge, status_dot,
 };
 use crate::htmx::Region;
 use crate::layout::Shell;
@@ -56,7 +57,7 @@ pub(crate) fn chat_rows(
                             data-focus-after-swap=(Region::ChatHead.selector())
                             aria-current=[(current == Some(chat.key.as_str())).then_some("page")]
                             "x-on:htmx:after:swap.document"="selected($el, $event)"
-                            class="block min-h-11 border-b border-line border-l-[3px] border-l-transparent py-3.5 pr-5 pl-[17px] hover:bg-sunk aria-[current=page]:border-l-accent aria-[current=page]:bg-accent-soft" {
+                            class="block min-h-11 border-b border-border border-l-[3px] border-l-transparent py-3.5 pr-5 pl-[17px] hover:bg-sunk aria-[current=page]:border-l-accent aria-[current=page]:bg-accent-soft" {
                             div class="flex items-center gap-2" {
                                 (avatar(&initials(&chat.persona_display_name)))
                                 span class="min-w-0 truncate text-sm font-medium" { (chat.persona_display_name) }
@@ -64,7 +65,7 @@ pub(crate) fn chat_rows(
                                 @else if chat.status != TaskStatus::Waiting { (status_badge(chat.status)) }
                                 time datetime=(chat.last_activity_at.to_string()) class="ml-auto shrink-0 font-mono text-xs text-faint" { (short_time(chat.last_activity_at)) }
                             }
-                            div title=(chat.title) class={"mt-1 truncate text-[15px] font-medium" @if chat.title_source == TitleSource::Placeholder { " italic text-muted" }} { (chat.title) }
+                            div title=(chat.title) class={"mt-1 truncate text-lead font-medium" @if chat.title_source == TitleSource::Placeholder { " italic text-muted" }} { (chat.title) }
                             @if chat.title_source == TitleSource::Placeholder {
                                 div class="mt-0.5 truncate text-xs text-muted" { (chat.persona_display_name) " sets the topic when the run starts" }
                             } @else if !chat.last_message.is_empty() {
@@ -75,9 +76,9 @@ pub(crate) fn chat_rows(
                 }
             }
             button type="button" hx-get={"/chats/archive?project=" (url_encode(&project.key))} hx-target=(Region::ComposerSlot.selector()) hx-swap="innerHTML"
-                class="flex min-h-11 w-full items-center gap-2 border-b border-line px-5 text-left text-sm text-muted hover:bg-sunk" {
+                class="flex min-h-11 w-full items-center gap-2 border-b border-border px-5 text-left text-sm text-muted hover:bg-sunk" {
                 (icon(Icon::Archive)) "Archived chats"
-                span class="ml-auto rounded-full bg-sunk px-1.5 font-mono text-xs" { (project.archived) }
+                span class="ml-auto" { (count_label(&project.archived.to_string())) }
             }
         }
     }
@@ -121,7 +122,7 @@ pub(super) fn list_column(
                     }
                 }
             }
-            div class="ws-list-full space-y-3 border-b border-line p-4" {
+            div class="ws-list-full space-y-3 border-b border-border p-4" {
                 div class="flex items-center justify-between gap-2" {
                     h1 class="text-lg font-semibold" { "Chats" }
                     div class="ml-auto md:hidden" { (search_menu(&selected.name, &phone_menu)) }
@@ -134,7 +135,7 @@ pub(super) fn list_column(
                             @let current = project.key == selected.key;
                             li {
                                 a href={"/chats?project=" (url_encode(&project.key))} aria-current=[current.then_some("true")]
-                                    class={"flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-sunk " (if current { "bg-sunk font-medium text-ink" } else { "text-muted" })} {
+                                    class={"flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-sunk " (if current { "bg-sunk font-medium text-text" } else { "text-muted" })} {
                                     span class="min-w-0 flex-1 truncate" { (project.name) }
                                     @if project.needs_you { (needs_you_dot(None)) }
                                     span class="font-mono text-xs text-faint" { (project.chats) }
@@ -215,7 +216,7 @@ pub(crate) fn head_region(task: &TaskDetail) -> Markup {
 /// What replaces the message box of an archived chat.
 pub(crate) fn archived_notice(key: &str) -> Markup {
     html! {
-        div id="archived-notice" class="flex items-center justify-between gap-3 border-t border-line bg-panel p-3" {
+        div id="archived-notice" class="flex items-center justify-between gap-3 border-t border-border bg-panel p-3" {
             p class="text-sm text-muted" { "This chat is archived. Unarchive it to write to it." }
             button type="button" hx-post={"/chats/" (key) "/unarchive"} hx-swap="none"
                 class=(action_class(ButtonKind::Secondary)) { "Unarchive" }
@@ -269,7 +270,7 @@ pub(crate) fn overview_region(task: &TaskDetail, base_branch: &str, error: Optio
         ),
         (
             "Project",
-            html! { a href={"/projects/" (task.project_key)} class="text-accent-text underline" { (task.project_name) } },
+            html! { a href={"/projects/" (task.project_key)} class="text-accent-strong underline" { (task.project_name) } },
         ),
         (
             "Persona",
@@ -288,8 +289,7 @@ pub(crate) fn overview_region(task: &TaskDetail, base_branch: &str, error: Optio
         div id=(Region::ChatOverview.id()) class="md:shrink-0" {
             div class="ws-strip flex-col items-center gap-3 p-2" {
                 button type="button" class=(ICON_BUTTON_CLASS) aria-label="Show details" title="Show details" "x-on:click"="setCollapsed(false)" { (icon(Icon::PanelRight)) }
-                span class={"size-3 rounded-full " (Tone::of_status(task.status).dot_class())}
-                    role="img" aria-label=(format!("Status: {status_name}")) title=(status_name) {}
+                (StatusDot { tone: Tone::of_status(task.status), size: DotSize::Large, label: Some(&format!("Status: {status_name}")) }.render())
             }
             div class="ws-details-full" {
                 (section("Agent", html! {
@@ -305,11 +305,11 @@ pub(crate) fn overview_region(task: &TaskDetail, base_branch: &str, error: Optio
                 }))
                 (section("Now", html! {
                     p class="flex items-center gap-2 font-medium" {
-                        span aria-hidden="true" class={"size-2 shrink-0 rounded-full " (Tone::of_status(task.status).dot_class())} {}
+                        (status_dot(Tone::of_status(task.status)))
                         span class="break-words" { @if task.status_line.is_empty() { (status_name) } @else { (task.status_line) } }
                     }
                 }))
-                div class="border-b border-line px-5 py-4" {
+                div class="border-b border-border px-5 py-4" {
                     (definition_list(&properties))
                     @if error.is_some() { div class="mt-3" { (field_error(error)) } }
                 }
@@ -383,13 +383,13 @@ pub(super) fn compose_form(
             input type="hidden" name="project" value=(project.key);
             (form_error(errors))
             div class="flex items-center gap-2 px-1" {
-                span class="inline-flex min-h-11 items-center rounded-[10px] border border-line bg-panel px-3 text-sm text-muted lg:min-h-8" title="The project of the chat" { (project.name) }
+                span class="inline-flex min-h-11 items-center rounded-control border border-border bg-panel px-3 text-sm text-muted lg:min-h-8" title="The project of the chat" { (project.name) }
                 div class="ml-auto" { (dialog_close()) }
             }
-            div class="relative rounded-2xl border border-line bg-panel p-3 shadow-lg focus-within:border-line-strong" {
+            div class="relative rounded-2xl border border-border bg-panel p-3 shadow-lg focus-within:border-border-strong" {
                 label for="message" class="sr-only" { "Message" }
                 textarea id="message" name="message" rows="5" placeholder="What do you want to talk about?"
-                    class="w-full resize-none bg-transparent text-base text-ink placeholder:text-faint focus-visible:outline-none" autofocus { (values.message) }
+                    class="w-full resize-none bg-transparent text-base text-text placeholder:text-faint focus-visible:outline-none" autofocus { (values.message) }
                 (field_error(errors.get("message")))
                 div class="mt-2 flex items-center gap-2" {
                     (persona_picker(personas, chosen))
@@ -408,11 +408,11 @@ fn persona_picker(personas: &[PersonaRecord], chosen: Option<&PersonaRecord>) ->
     html! {
         div class="relative" x-data={"{ open: false, name: " (serde_json::json!(name)) " }"} "x-on:keydown.escape.stop"="open = false" "x-on:click.outside"="open = false" {
             button type="button" aria-haspopup="listbox" ":aria-expanded"="open" "x-on:click"="open = !open"
-                class="inline-flex min-h-11 items-center gap-1 rounded-full bg-transparent px-3 text-sm text-ink hover:bg-sunk lg:min-h-8" {
+                class="inline-flex min-h-11 items-center gap-1 rounded-full bg-transparent px-3 text-sm text-text hover:bg-sunk lg:min-h-8" {
                 span x-text="name" { (name) } (icon(Icon::ChevronDown))
             }
             fieldset x-show="open" x-cloak
-                class="absolute bottom-full left-0 z-20 mb-2 max-h-80 w-[min(22rem,80vw)] overflow-y-auto rounded-xl border border-line bg-panel p-1 shadow-lg" {
+                class="absolute bottom-full left-0 z-20 mb-2 max-h-80 w-[min(22rem,80vw)] overflow-y-auto rounded-xl border border-border bg-panel p-1 shadow-lg" {
                 legend class="sr-only" { "Persona" }
                 @for persona in personas {
                     label class="flex cursor-pointer items-start gap-2 rounded-lg p-2 text-sm hover:bg-sunk has-[:checked]:bg-accent-soft" {
@@ -437,7 +437,7 @@ pub(super) fn nothing_to_choose() -> Markup {
         "New chat",
         DialogStyle::Bare,
         html! {
-            div class="rounded-2xl border border-line bg-panel p-4 shadow-lg" {
+            div class="rounded-2xl border border-border bg-panel p-4 shadow-lg" {
                 div class="flex justify-end" { (dialog_close()) }
                 p class="py-2 text-sm text-muted" { "Create a persona first." }
             }

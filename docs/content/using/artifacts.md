@@ -77,7 +77,8 @@ sequenceDiagram
 - **Artifact header**: name, type, size and update time, for an image also its size in pixels; a
   Preview/Source toggle for Markdown (Source shows the highlighted text); "Open full page"; Close.
 - **Rendering**: Markdown with code highlighting and Mermaid diagrams, other text highlighted by its
-  extension, images as images. Markdown supports GitHub tables, strikethrough, task lists and bare
+  extension, images as images. Markdown supports GitHub tables (a wide table scrolls in its own box,
+  see [Agent messages](tasks.md#agent-messages-markdown-code-and-diagrams)), strikethrough, task lists and bare
   URLs (a bare URL becomes a link under the same safety rules as any link: unsafe schemes are not
   linked, and links carry `rel="noopener noreferrer nofollow"`); raw HTML in the source is shown
   as text.

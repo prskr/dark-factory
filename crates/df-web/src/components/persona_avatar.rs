@@ -29,7 +29,7 @@ impl AvatarSize {
             Self::Form => "size-12 text-base md:size-14 md:text-lg",
             Self::Card => "size-10 text-sm",
             Self::Transcript => "size-8 text-xs",
-            Self::Row => "size-5 text-[9px]",
+            Self::Row => "size-5 text-4xs",
         }
     }
 }

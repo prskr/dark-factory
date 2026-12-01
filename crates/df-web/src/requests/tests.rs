@@ -303,7 +303,7 @@ async fn questions_and_approvals_share_the_neutral_frame_in_every_state() {
         assert!(tag.contains(&format!("data-state=\"{state}\"")), "{tag}");
         assert!(
             tag.contains(
-                "class=\"min-w-0 space-y-3 rounded-xl border border-line-strong bg-sunk p-4\""
+                "class=\"min-w-0 space-y-3 rounded-xl border border-border-strong bg-sunk p-4\""
             ),
             "{state}: {tag}"
         );

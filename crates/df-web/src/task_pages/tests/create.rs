@@ -219,7 +219,7 @@ async fn composer_is_a_frameless_card_with_a_named_round_submit_button() {
     );
     let chips = html.find("name=\"project\"").unwrap();
     let card = html
-        .find("rounded-2xl border border-line bg-panel")
+        .find("rounded-2xl border border-border bg-panel")
         .unwrap();
     let description = html.find("name=\"description\"").unwrap();
     let assignee = html.find("name=\"persona\"").unwrap();
@@ -282,13 +282,13 @@ async fn the_composer_chips_are_rounded_rectangles_the_persona_has_no_border_and
     let html = text(app.get("/tasks/compose", &cookie).await).await;
     let project = tag_around(&html, "name=\"project\"");
     assert!(
-        project.contains("rounded-[10px]") && !project.contains("rounded-full"),
+        project.contains("rounded-control") && !project.contains("rounded-full"),
         "{project}"
     );
     let persona = tag_around(&html, "name=\"persona\"");
     assert!(
         !persona.contains(" border ")
-            && !persona.contains("border-line")
+            && !persona.contains("border-border")
             && persona.contains("bg-transparent"),
         "{persona}"
     );
@@ -299,14 +299,14 @@ async fn the_composer_chips_are_rounded_rectangles_the_persona_has_no_border_and
         submit.contains("M12 19V5") && submit.contains("m5 12 7-7 7 7"),
         "{submit}"
     );
-    // No accent outline on the text; the card shows focus with a stronger border instead.
+    // No accent frame on the text; the card shows focus with a stronger border instead.
     let textarea = tag_around(&html, "name=\"description\"");
     assert!(
         textarea.contains("focus-visible:outline-none"),
         "{textarea}"
     );
-    let card = tag_around(&html, "rounded-2xl border border-line bg-panel");
-    assert!(card.contains("focus-within:border-line-strong"), "{card}");
+    let card = tag_around(&html, "rounded-2xl border border-border bg-panel");
+    assert!(card.contains("focus-within:border-border-strong"), "{card}");
     // Neutral: no accent anywhere in the focus treatment (the user asked to drop it).
     assert!(
         !card.contains("accent") && !textarea.contains("accent"),
@@ -336,7 +336,10 @@ async fn the_link_issue_plus_opens_a_popover_with_the_number_field_and_a_chip_sh
             && plus.contains("x-on:click=\"linking = !linking\""),
         "{plus}"
     );
-    assert!(plus.contains("border-accent-text bg-accent-soft"), "{plus}");
+    assert!(
+        plus.contains("border-accent-strong bg-accent-soft"),
+        "{plus}"
+    );
     // The popover: anchored below the card on the left, 280 px, panel surface, named.
     let popover = tag_around(&html, "aria-label=\"Linked issue and branch\"");
     for class in [
@@ -385,7 +388,7 @@ async fn the_link_issue_plus_opens_a_popover_with_the_number_field_and_a_chip_sh
     let remove = tag_around(&html, "aria-label=\"Remove linked issue\"");
     assert!(remove.contains("x-on:click=\"issue = ''\""), "{remove}");
     // Escape and a click outside close the popover only.
-    let card = tag_around(&html, "rounded-2xl border border-line bg-panel");
+    let card = tag_around(&html, "rounded-2xl border border-border bg-panel");
     assert!(
         card.contains("relative") && card.contains("x-on:click.outside=\"linking = false\""),
         "{card}"

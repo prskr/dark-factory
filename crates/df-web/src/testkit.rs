@@ -29,6 +29,9 @@ use crate::auth::{Clock, OidcClient, SystemClock};
 use crate::webhooks::{WebhookReceiver, WebhookRejection, WebhookSetup};
 use crate::{WebState, router};
 
+mod classes;
+pub(crate) use classes::{forbidden_class, forbidden_classes, selector_classes};
+
 pub(crate) const CLIENT_ID: &str = "dark-factory";
 
 /// Signing key of every mock provider, as PKCS#1 PEM. Generated once per test process: a 2048-bit

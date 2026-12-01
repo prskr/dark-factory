@@ -86,6 +86,13 @@ jobs:
       - name: Clippy (df-e2e)
         run: cargo clippy -p df-e2e --all-targets --all-features -- -D warnings
 
+      # axe-core for the contrast check (tests/contrast.rs). The script installs it too; this step
+      # names it and fails early. No Node step: the runner's Node, as in ci.yaml. No install script
+      # runs (pnpm-workspace.yaml).
+      - name: Install axe-core
+        working-directory: crates/df-e2e
+        run: npx --yes pnpm install --frozen-lockfile
+
       - name: E2E suite
         run: deploy/e2e/e2e-local.sh
         env:

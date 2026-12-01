@@ -221,7 +221,7 @@ async fn the_breadcrumb_of_a_third_level_task_links_up_the_tree() {
         "{nav}"
     );
     assert!(
-        nav.contains("<span aria-current=\"page\" class=\"font-semibold text-ink\">DF-4</span>"),
+        nav.contains("<span aria-current=\"page\" class=\"font-semibold text-text\">DF-4</span>"),
         "{nav}"
     );
 }

@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use playwright_rs::protocol::{
-    AriaRole, BrowserContext, BrowserContextOptions, FetchOptions, GetByRoleOptions, Locator, Page,
-    StorageState,
+    AriaRole, BrowserContext, BrowserContextOptions, ColorScheme, EmulateMediaOptions,
+    FetchOptions, GetByRoleOptions, Locator, Page, StorageState,
 };
 use playwright_rs::{Playwright, expect, expect_page};
 
@@ -100,6 +100,23 @@ impl Session {
     /// of `width` x `height` pixels: a second viewer of the same user. The caller closes its page.
     pub async fn start_logged_in_tablet(env: &E2eEnv, width: u32, height: u32) -> Result<Self> {
         Self::start_logged_in_on(env, Some(Tablet { width, height })).await
+    }
+
+    /// [`Session::start_logged_in`] with the dark colour scheme: the page matches
+    /// `prefers-color-scheme: dark`, so the UI shows its dark theme. A viewer of the same user, so
+    /// the caller closes its page.
+    pub async fn start_logged_in_dark(env: &E2eEnv) -> Result<Self> {
+        let session = Self::start_logged_in(env).await?;
+        within(
+            "emulate the dark colour scheme",
+            session.page.emulate_media(
+                EmulateMediaOptions::builder()
+                    .color_scheme(ColorScheme::Dark)
+                    .build(),
+            ),
+        )
+        .await?;
+        Ok(session)
     }
 
     async fn start_logged_in_on(env: &E2eEnv, tablet: Option<Tablet>) -> Result<Self> {
@@ -1014,6 +1031,28 @@ impl Session {
             .context("open the subtasks tab")
     }
 
+    /// Opens task `key` and selects the "Artifacts" tab of its details column.
+    pub async fn open_artifacts_tab(&self, env: &E2eEnv, key: &str) -> Result<()> {
+        self.open_task(env, key).await?;
+        self.page
+            .get_by_role(
+                AriaRole::Tab,
+                Some(GetByRoleOptions::default().name("Artifacts")),
+            )
+            .click(None)
+            .await
+            .context("open the artifacts tab")
+    }
+
+    /// Opens `path` of the UI and waits until the page shows `ready`.
+    pub async fn open_path(&self, env: &E2eEnv, path: &str, ready: &str) -> Result<()> {
+        self.page
+            .goto(&format!("{}{path}", env.base_url), None)
+            .await
+            .with_context(|| format!("open {path}"))?;
+        self.expect_text(ready, UI_TIMEOUT).await
+    }
+
     /// Opens the closed "Dependencies" disclosure of the open task (it is open only while the
     /// task awaits its dependencies).
     pub async fn open_dependencies(&self) -> Result<()> {
@@ -1132,6 +1171,39 @@ pub async fn cancel_task_over_new_connection(env: &E2eEnv, cookie: &str, key: &s
         200 | 409 => Ok(()),
         status => Err(anyhow!("POST {url}: HTTP {status}")),
     }
+}
+
+/// Where the source of axe-core is installed (`npx --yes pnpm install --frozen-lockfile` in
+/// `crates/df-e2e`; `just e2e-local` and the e2e workflow do it).
+const AXE_SOURCE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/node_modules/axe-core/axe.min.js"
+);
+
+/// How long axe-core may take to check a page.
+const AXE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Runs axe-core's `color-contrast` rule on the open page and judges the answer
+/// ([`crate::contrast::judge`]). The browser gets the source of `axe.min.js` through
+/// `page.evaluate`, so a page policy does not matter and the browser server needs no copy. Fails
+/// with the install command when the file is missing. The caller waits for the content first: a
+/// live region that changes under the run changes its answer.
+pub async fn contrast_violations(page: &Page) -> Result<crate::contrast::Report> {
+    let source = std::fs::read_to_string(AXE_SOURCE).with_context(|| {
+        format!(
+            "axe-core is not installed ({AXE_SOURCE}): run `npx --yes pnpm install --frozen-lockfile` in crates/df-e2e"
+        )
+    })?;
+    let script = format!(
+        "(async () => {{ {source}\n\
+         const keep = (rules) => rules.map((rule) => ({{ nodes: rule.nodes.map((node) => ({{ target: node.target, any: node.any.map((check) => ({{ data: check.data }})) }})) }}));\n\
+         const results = await axe.run(document, {{ runOnly: ['color-contrast'] }});\n\
+         return JSON.stringify({{ violations: keep(results.violations), incomplete: keep(results.incomplete) }}); }})()"
+    );
+    let answer = within_for(AXE_TIMEOUT, "run axe-core", page.evaluate_value(&script)).await?;
+    let results = serde_json::from_str(&answer)
+        .with_context(|| format!("the answer of axe-core is not JSON: {answer}"))?;
+    Ok(crate::contrast::judge(&results))
 }
 
 /// The "New task" button of the shell: the rail's from 768 px, the floating one below. The empty
@@ -1258,7 +1330,7 @@ fn lands_on_the_ui(url: &str, base_url: &str) -> bool {
     clippy::print_stderr,
     reason = "the suite reports to the test output of cargo"
 )]
-pub(crate) fn report(topic: &str, line: &str) {
+pub fn report(topic: &str, line: &str) {
     eprintln!("{topic}: {line}");
 }
 

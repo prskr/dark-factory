@@ -37,12 +37,12 @@ pub fn user_message(
     html! {
         div id=(id) data-prompt-id=(prompt_id) data-author="human" class="flex items-end justify-end gap-2" {
             div class="min-w-0 max-w-[85%] md:max-w-[75%]" {
-                div class="break-words rounded-2xl rounded-br-md bg-bubble-me px-3 py-2 text-ink" {
+                div class="break-words rounded-2xl rounded-br-md bg-me-bg px-3 py-2 text-text" {
                     @if !visible.is_empty() {
                         div class="md-body md-user" { (markdown::render_with_hard_breaks(&visible)) }
                     }
                     @for (text, _) in parts.iter().filter(|(_, hidden)| *hidden) {
-                        div data-hidden class="mt-2 border-t border-line pt-2 text-sm text-muted" {
+                        div data-hidden class="mt-2 border-t border-border pt-2 text-sm text-muted" {
                             div class="text-xs text-faint" { "Instruction for the agent" }
                             (text)
                         }
@@ -73,9 +73,9 @@ pub fn agent_message(
         div id=(id) data-author="agent" class="flex items-end gap-2" {
             (persona_avatar(author.id, name, AvatarSize::Transcript))
             div class="min-w-0 max-w-[85%] md:max-w-[75%]" {
-                div class="break-words rounded-2xl rounded-bl-md bg-bubble-agent px-3 py-2 text-on-bubble-agent" {
+                div class="break-words rounded-2xl rounded-bl-md bg-agent-bg px-3 py-2 text-agent-fg" {
                     @if markdown {
-                        div class="md-body" { (body) }
+                        div class="md-body md-agent" { (body) }
                     } @else {
                         div class="whitespace-pre-wrap" { (body) }
                     }
@@ -133,9 +133,9 @@ pub fn thought(id: &str, text: &str, complete: bool) -> Markup {
 pub fn run_divider(id: &str, number: i64, started_at: Timestamp) -> Markup {
     html! {
         div id=(id) role="separator" class="flex items-center gap-3 py-2 text-xs text-faint" {
-            span class="h-px flex-1 bg-line" {}
+            span class="h-px flex-1 bg-border" {}
             span { "Run #" (number) " started · " time datetime=(started_at.to_string()) { (started_at.strftime("%b %d %H:%M").to_string()) } }
-            span class="h-px flex-1 bg-line" {}
+            span class="h-px flex-1 bg-border" {}
         }
     }
 }
@@ -170,8 +170,8 @@ pub fn queued_message(
         .join("\n");
     html! {
         div id={"queued-" (id)} data-queued-id=(id)
-            ":class"={"editing === '" (id) "' ? 'border-accent-text bg-accent-soft' : 'border-line-strong bg-app'"}
-            class="flex shrink-0 items-center gap-2 rounded-[10px] border border-dashed px-3 h-11 lg:h-9" {
+            ":class"={"editing === '" (id) "' ? 'border-accent-strong bg-accent-soft' : 'border-border-strong bg-app'"}
+            class="flex shrink-0 items-center gap-2 rounded-control border border-dashed px-3 h-11 lg:h-9" {
             div class="min-w-0 flex-1 truncate text-sm" title=(text) {
                 @if let Some(author) = author_prefix {
                     span class="text-xs text-faint" { (author) ": " }
@@ -302,7 +302,7 @@ pub fn tool_row(row: &ToolRow<'_>) -> Markup {
 fn tool_block(block: &ToolBlock) -> Markup {
     html! {
         div {
-            div class="mb-1 flex items-baseline gap-2 text-[11px] font-semibold uppercase tracking-wide text-faint" {
+            div class="mb-1 flex items-baseline gap-2 text-2xs font-semibold uppercase tracking-wide text-faint" {
                 (block.label)
                 @if let Some(caption) = &block.caption {
                     span class="font-mono text-xs font-normal normal-case tracking-normal" { (caption) }
@@ -319,7 +319,7 @@ fn tool_block(block: &ToolBlock) -> Markup {
 /// The plan of a turn as `(status, content)` entries.
 pub fn plan(id: &str, entries: &[(String, String)]) -> Markup {
     html! {
-        div id=(id) class="rounded-lg border border-line p-3" {
+        div id=(id) class="rounded-lg border border-border p-3" {
             div class="mb-1 text-xs uppercase text-faint" { "Plan" }
             ul class="space-y-1 text-sm" {
                 @for (status, content) in entries {
@@ -334,7 +334,7 @@ pub fn plan(id: &str, entries: &[(String, String)]) -> Markup {
 /// to the full message. The level only tints the code.
 pub fn notice(id: &str, level: &str, code: &str, message: &str) -> Markup {
     let code_class = match level {
-        "error" => "text-danger",
+        "error" => "text-failed",
         "warning" => "text-status-waiting-fg",
         _ => "text-muted",
     };
@@ -364,9 +364,9 @@ pub fn system_row(
     tail: &str,
 ) -> Markup {
     let tint = if danger {
-        "text-danger"
+        "text-failed"
     } else {
-        "text-accent-text"
+        "text-accent-strong"
     };
     html! {
         div id=(id) data-author="agent" data-system class={"ml-11 flex min-h-11 items-center gap-2 text-sm lg:min-h-8 " (tint)} {
@@ -386,10 +386,10 @@ pub fn system_row(
 pub fn webhook_row(id: &str, lead: &str, link: Option<(&str, &str)>, tail: &str) -> Markup {
     html! {
         div id=(id) data-author="agent" data-system class="ml-11 flex min-h-11 items-center gap-2 text-sm text-muted lg:min-h-8" {
-            span class="text-accent-text" { (icon(Icon::Webhook)) }
+            span class="text-accent-strong" { (icon(Icon::Webhook)) }
             span class="min-w-0 flex-1 truncate" {
                 (lead)
-                @if let Some((label, url)) = link { (safe_link(label, url, "text-accent-text underline")) }
+                @if let Some((label, url)) = link { (safe_link(label, url, "text-accent-strong underline")) }
                 (tail)
             }
         }
@@ -509,6 +509,14 @@ mod tests {
     }
 
     #[test]
+    fn the_markdown_of_an_agent_message_marks_the_inverted_bubble_for_its_inline_code() {
+        let done = agent_message("msg-1", &"Linus".into(), at(), html! { p { "done" } }, true)
+            .into_string();
+
+        assert!(tag_around(&done, "md-body").contains("md-agent"), "{done}");
+    }
+
+    #[test]
     fn a_user_message_keeps_hidden_parts_plain_text() {
         let parts = [
             ("visible".to_string(), false),
@@ -554,7 +562,7 @@ mod tests {
             html.contains("data-author=\"human\"") && html.contains("justify-end"),
             "{html}"
         );
-        assert!(html.contains("bg-bubble-me"));
+        assert!(html.contains("bg-me-bg"));
         let bubble = html.find("hi</p>").unwrap();
         let meta = html.find("Peter Test · <time").unwrap();
         assert!(bubble < meta, "name and time below the bubble");
@@ -586,13 +594,11 @@ mod tests {
         let streaming =
             agent_message("msg-1", &"Linus".into(), at(), html! { "partial" }, false).into_string();
         assert!(
-            streaming.contains("data-author=\"agent\"") && streaming.contains("bg-bubble-agent"),
+            streaming.contains("data-author=\"agent\"") && streaming.contains("bg-agent-bg"),
             "{streaming}"
         );
         assert!(streaming.contains("whitespace-pre-wrap") && !streaming.contains("md-body"));
-        assert!(
-            streaming.find("class=\"avatar").unwrap() < streaming.find("bg-bubble-agent").unwrap()
-        );
+        assert!(streaming.find("class=\"avatar").unwrap() < streaming.find("bg-agent-bg").unwrap());
         let done = agent_message("msg-1", &"Linus".into(), at(), html! { p { "done" } }, true)
             .into_string();
         assert!(done.contains("md-body") && done.contains("Linus · <time"));
@@ -643,7 +649,7 @@ mod tests {
         let class = &held[held.find("class=\"flex shrink-0").unwrap()..];
         let class = &class[..class[7..].find('"').unwrap() + 8];
         assert!(
-            !class.contains("bg-panel") && !class.contains("border-line"),
+            !class.contains("bg-panel") && !class.contains("border-border"),
             "{class}"
         );
         // The board's single-line item: fixed height, truncated text with the full text in `title`.
@@ -655,12 +661,12 @@ mod tests {
         );
         // The mockup: a dashed strong border, 10 px radius and the app background.
         assert!(
-            class.contains("border-dashed") && class.contains("rounded-[10px]"),
+            class.contains("border-dashed") && class.contains("rounded-control"),
             "{class}"
         );
         let state = &held[held.find(":class=").unwrap()..];
         assert!(
-            state.contains("border-line-strong bg-app") && !state.contains("bg-panel"),
+            state.contains("border-border-strong bg-app") && !state.contains("bg-panel"),
             "{state}"
         );
         let sent = queued_message(
@@ -764,7 +770,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("text-danger") && !html.contains("bg-"),
+            html.contains("text-failed") && !html.contains("bg-"),
             "{html}"
         );
         assert!(html.contains("group-open:rotate-180"), "{html}");
@@ -945,7 +951,7 @@ mod tests {
         assert!(html.contains(&icon(Icon::Webhook).into_string()), "{html}");
         let link = tag_around(&html, "href=\"https://forge.example/pr/41\"");
         assert!(
-            link.contains("text-accent-text") && link.contains("underline"),
+            link.contains("text-accent-strong") && link.contains("underline"),
             "{link}"
         );
         assert!(html.contains("alice requested changes on PR <a "), "{html}");

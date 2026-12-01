@@ -20,7 +20,7 @@ pub(super) fn created(title: &str, detail: Markup, rule_href: &str) -> Markup {
         html! {
             p class="font-semibold" { (title) }
             p class="mt-0.5 text-muted" { (detail) }
-            a href=(rule_href) class="mt-1 inline-block text-accent-text hover:underline" { "View rule" }
+            a href=(rule_href) class="mt-1 inline-block text-accent-strong hover:underline" { "View rule" }
         },
     )
 }

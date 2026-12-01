@@ -5,7 +5,6 @@ use maud::{Markup, html};
 use super::icons::{Icon, icon, logo};
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell};
-use crate::requests::count_badge;
 
 /// Where the docs of every version live (`docs/` of the repository, published per release).
 pub(crate) const DOCS_URL: &str = "https://www.dark-factory.eu/docs";
@@ -62,7 +61,7 @@ pub(crate) fn is_settings(nav: Nav) -> bool {
 /// A round badge with initials.
 pub fn avatar(initials: &str) -> Markup {
     html! {
-        span class="avatar inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-text" { (initials) }
+        span class="avatar inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-strong" { (initials) }
     }
 }
 
@@ -109,7 +108,7 @@ pub fn rail(active: Nav, compose_href: &str, shell: &Shell) -> Markup {
     html! {
         aside class="sticky top-0 z-30 hidden h-dvh w-[4.5rem] shrink-0 flex-col items-center gap-1 bg-rail py-3 md:flex" {
             a href="/tasks" aria-label="Dark Factory" title="Dark Factory"
-                class="mb-2 flex size-11 items-center justify-center rounded-xl text-accent hover:bg-rail-hover" {
+                class="mb-2 flex size-11 items-center justify-center rounded-xl text-accent hover:bg-rail-active" {
                 (logo("size-7 shrink-0"))
             }
             (create_button(&CreateAction { label: "New task", href: compose_href }, "mb-3 inline-flex size-11 items-center justify-center rounded-xl bg-accent text-on-accent hover:brightness-95"))
@@ -128,17 +127,28 @@ pub fn rail(active: Nav, compose_href: &str, shell: &Shell) -> Markup {
 pub fn settings_sidebar(active: Nav) -> Markup {
     let active = active.settings_section();
     html! {
-        aside class="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col gap-1 border-r border-line bg-panel px-3 py-8 md:flex" {
+        aside class="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col gap-1 border-r border-border bg-panel px-3 py-8 md:flex" {
             h2 class="mb-3.5 px-3 text-lg font-semibold" { "Settings" }
             nav id="settings-menu" aria-label="Settings" class="flex flex-col gap-1" {
                 @for (target, href, label, glyph) in SETTINGS_SECTIONS {
                     @let current = target == active;
                     a href=(href) aria-current=[current.then_some("page")]
-                        class={"relative flex h-11 items-center gap-2.5 rounded-lg px-3 text-sm lg:h-9 [&_svg]:size-4 hover:bg-sunk " (if current { "bg-sunk font-medium text-ink before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent" } else { "text-muted" })} {
+                        class={"relative flex h-11 items-center gap-2.5 rounded-lg px-3 text-sm lg:h-9 [&_svg]:size-4 hover:bg-sunk " (if current { "bg-sunk font-medium text-text before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent" } else { "text-muted" })} {
                         (icon(glyph)) (label)
                     }
                 }
             }
+        }
+    }
+}
+
+/// The pending-count badge of the navigation entry `id`; empty at zero. The pages render it empty,
+/// the live stream of the inbox fills it (`requests.rs`).
+pub(crate) fn count_badge(id: &str, count: i64) -> Markup {
+    html! {
+        span id=(id) aria-live="polite"
+            class={"absolute -right-1 -top-1 min-w-5 rounded-full bg-accent px-1 text-center text-xs font-semibold text-on-accent" @if count == 0 { " hidden" }} {
+            @if count > 0 { (count) span class="sr-only" { " pending requests" } }
         }
     }
 }
@@ -148,7 +158,7 @@ pub fn settings_sidebar(active: Nav) -> Markup {
 fn rail_link(current: bool, href: &str, label: &str, glyph: Icon, requests: bool) -> Markup {
     html! {
         a href=(href) aria-label=(label) title=(label) aria-current=[current.then_some("page")]
-            class={"relative flex size-11 items-center justify-center rounded-lg hover:bg-rail-hover " (if current { "bg-rail-hover text-accent before:absolute before:inset-y-2 before:-left-3.5 before:w-1 before:rounded-r-full before:bg-accent" } else { "text-rail-ink" })} {
+            class={"relative flex size-11 items-center justify-center rounded-lg hover:bg-rail-active " (if current { "bg-rail-active text-accent before:absolute before:inset-y-2 before:-left-3.5 before:w-1 before:rounded-r-full before:bg-accent" } else { "text-rail-ink" })} {
             (icon(glyph))
             @if requests { (count_badge("request-count-rail", 0)) }
         }
@@ -160,7 +170,7 @@ fn rail_link(current: bool, href: &str, label: &str, glyph: Icon, requests: bool
 pub fn bottom_bar(active: Nav) -> Markup {
     html! {
         nav id="mobile-menu" aria-label="Main"
-            class="bottombar fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-line bg-panel md:hidden [body[data-view=task]_&]:hidden" {
+            class="bottombar fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-border bg-panel md:hidden [body[data-view=task]_&]:hidden" {
             (bar_link(active, Nav::Chats, "/chats", "Chats", Icon::Chat))
             (bar_link(active, Nav::Tasks, "/tasks", "Tasks", Icon::Tasks))
             (bar_link(active, Nav::Requests, "/requests", "Requests", Icon::Inbox))
@@ -182,7 +192,7 @@ fn bar_link(active: Nav, target: Nav, href: &str, label: &str, glyph: Icon) -> M
     let current = active == target;
     html! {
         a href=(href) aria-current=[current.then_some("page")]
-            class={"flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-xs " (if current { "text-accent-text font-medium" } else { "text-muted" })} {
+            class={"flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-xs " (if current { "text-accent-strong font-medium" } else { "text-muted" })} {
             span class="relative" {
                 (icon(glyph))
                 @if target == Nav::Requests { (count_badge("request-count-bar", 0)) }
@@ -209,22 +219,22 @@ pub fn profile_menu(shell: &Shell) -> Markup {
                 class="inline-flex size-11 items-center justify-center rounded-full" {
                 (avatar(&initials(display_name)))
             }
-            div x-show="open" x-cloak class="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-line bg-panel p-2 text-ink shadow-lg md:bottom-full md:left-0 md:right-auto md:mb-2 md:mt-0" {
+            div x-show="open" x-cloak class="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-border bg-panel p-2 text-text shadow-lg md:bottom-full md:left-0 md:right-auto md:mb-2 md:mt-0" {
                 div class="px-2 py-2" {
                     div class="truncate text-sm font-medium" { (display_name) }
                     div class="text-xs text-faint" { "board member" }
                 }
-                div class="my-1 border-t border-line" {}
+                div class="my-1 border-t border-border" {}
                 a href=(format!("{DOCS_URL}/{version}/")) target="_blank" rel="noopener"
                     aria-label="Docs (opens in a new tab)"
-                    class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-sm text-ink hover:bg-sunk" {
+                    class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-sm text-text hover:bg-sunk" {
                     (icon(Icon::ExternalLink)) "Docs"
                 }
                 button type="button" hx-post="/logout"
-                    class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-sm text-ink hover:bg-sunk" {
+                    class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-sm text-text hover:bg-sunk" {
                     (icon(Icon::LogOut)) "Log out"
                 }
-                div class="my-1 border-t border-line" {}
+                div class="my-1 border-t border-border" {}
                 div class="px-3 py-2 text-xs text-faint" { "Dark Factory " (version) }
             }
         }
@@ -263,6 +273,26 @@ fn create_button(create: &CreateAction<'_>, class: &str) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_count_badge_is_hidden_at_zero_and_names_what_it_counts_above() {
+        let empty = count_badge("request-count-rail", 0).into_string();
+        assert!(
+            empty.contains("id=\"request-count-rail\"") && empty.contains(" hidden"),
+            "{empty}"
+        );
+        assert!(!empty.contains("pending requests"), "{empty}");
+
+        let two = count_badge("request-count-bar", 2).into_string();
+        assert!(
+            !two.contains("hidden") && two.contains("aria-live=\"polite\""),
+            "{two}"
+        );
+        assert!(
+            two.contains(">2<span class=\"sr-only\"> pending requests</span>"),
+            "{two}"
+        );
+    }
 
     const NEW_TASK: CreateAction<'static> = CreateAction {
         label: "New task",
@@ -425,7 +455,7 @@ mod tests {
     fn bottom_bar_on_projects_marks_projects() {
         let html = bottom_bar(Nav::Projects).into_string();
         let current = &html[html.find("aria-current").unwrap()..];
-        assert!(current.starts_with("aria-current=\"page\" class=\"flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-xs text-accent-text"), "{html}");
+        assert!(current.starts_with("aria-current=\"page\" class=\"flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-xs text-accent-strong"), "{html}");
         assert!(current.contains("Projects"));
     }
 
@@ -465,8 +495,8 @@ mod tests {
     )]
     fn floating_create_shadow_and_plus_size_are_in_the_stylesheet() {
         let css = crate::app_css().unwrap();
-        assert!(css.contains(".shadow-fab"), "shadow token utility");
-        assert!(css.contains("--fab-shadow"), "shadow color token");
+        assert!(css.contains(".shadow-fab"), "elevation token utility");
+        assert!(css.contains("--fab-shadow"), "elevation color token");
         assert!(
             css.contains(r".\[\&_svg\]\:size-7 svg{"),
             "28 px plus override rule"

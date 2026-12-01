@@ -255,7 +255,7 @@ async fn the_settings_show_the_last_delivery_and_the_public_key() {
     assert!(page.contains("timed out after 10s"), "{page}");
     assert!(page.contains("<span>HTTP 204</span>"), "{page}");
     assert!(
-        page.contains("<span class=\"text-danger\">HTTP 503</span>"),
+        page.contains("<span class=\"text-failed\">HTTP 503</span>"),
         "{page}"
     );
     assert!(page.contains("No delivery yet"), "{page}");

@@ -3,6 +3,7 @@
 
 use maud::{Markup, html};
 
+use crate::components::lists::SMALL_HEADING_CLASS;
 use crate::components::{ICON_BUTTON_CLASS, Icon, icon};
 
 /// Fixed text of the panel about what it cannot show.
@@ -37,7 +38,7 @@ pub(super) fn reason_explanation(code: &str) -> Option<&'static str> {
 fn row(label: &str, value: &str) -> Markup {
     html! {
         dt class="text-faint" { (label) }
-        dd class="min-w-0 break-words font-mono text-[13px]" "x-text"=(value) {}
+        dd class="min-w-0 break-words font-mono text-meta" "x-text"=(value) {}
     }
 }
 
@@ -46,11 +47,11 @@ fn row(label: &str, value: &str) -> Markup {
 pub(super) fn panel() -> Markup {
     html! {
         aside x-show="flow" x-cloak "x-on:keydown.escape.window"="flow && close()" role="dialog" aria-labelledby="flow-title"
-            class="fixed inset-y-0 right-0 z-40 flex w-full max-w-[500px] flex-col overflow-y-auto border-l border-line bg-panel shadow-xl" {
-            header class="flex items-center gap-3 border-b border-line px-5 py-4" {
+            class="fixed inset-y-0 right-0 z-40 flex w-full max-w-[500px] flex-col overflow-y-auto border-l border-border bg-panel shadow-xl" {
+            header class="flex items-center gap-3 border-b border-border px-5 py-4" {
                 span x-html="flow && flow.icon" {}
                 div class="min-w-0 flex-1" {
-                    h2 id="flow-title" class="truncate font-mono text-[15px] font-semibold" "x-text"="flow && flow.destination" {}
+                    h2 id="flow-title" class="truncate font-mono text-lead font-semibold" "x-text"="flow && flow.destination" {}
                     p class="text-xs text-faint" { span "x-text"="flow && flow.time" {} " UTC" }
                 }
                 button type="button" "x-on:click"="close()" "x-ref"="closeButton" aria-label="Close request details" title="Close"
@@ -58,15 +59,15 @@ pub(super) fn panel() -> Markup {
                     (icon(Icon::Close))
                 }
             }
-            div class="flex flex-wrap items-center gap-2 border-b border-line bg-sunk px-5 py-3 text-sm" {
+            div class="flex flex-wrap items-center gap-2 border-b border-border bg-sunk px-5 py-3 text-sm" {
                 span x-html="flow && flow.pill" {}
-                span class="font-mono text-[13px]" "x-text"="flow && flow.method" {}
+                span class="font-mono text-meta" "x-text"="flow && flow.method" {}
                 span class="text-muted" "x-text"="flow && flow.status" {}
-                span class="ml-auto font-mono text-[13px] text-muted" "x-text"="flow && flow.duration" {}
+                span class="ml-auto font-mono text-meta text-muted" "x-text"="flow && flow.duration" {}
             }
-            section class="space-y-2 border-b border-line px-5 py-4" {
-                h3 class="text-xs font-medium uppercase tracking-wide text-faint" { "Connection" }
-                dl class="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-2 text-[13px]" {
+            section class="space-y-2 border-b border-border px-5 py-4" {
+                h3 class=(SMALL_HEADING_CLASS) { "Connection" }
+                dl class="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-2 text-meta" {
                     (row("Sandbox", "flow && flow.sandbox"))
                     (row("Task", "flow && flow.task"))
                     (row("Sent", "flow && flow.bytes_out"))
@@ -76,15 +77,15 @@ pub(super) fn panel() -> Markup {
                     (row("Gateway pod", "flow && flow.gateway_pod"))
                 }
             }
-            section x-show="flow && flow.reason" class="space-y-2 border-b border-line px-5 py-4" {
-                h3 class="text-xs font-medium uppercase tracking-wide text-faint" { "Reason" }
-                p class="font-mono text-[13px]" "x-text"="flow && flow.reason" {}
+            section x-show="flow && flow.reason" class="space-y-2 border-b border-border px-5 py-4" {
+                h3 class=(SMALL_HEADING_CLASS) { "Reason" }
+                p class="font-mono text-meta" "x-text"="flow && flow.reason" {}
                 p class="text-sm text-muted" "x-text"="flow && flow.explanation" {}
             }
-            section class="space-y-2 border-b border-line px-5 py-4" {
-                h3 class="text-xs font-medium uppercase tracking-wide text-faint" { "Matched rule" }
+            section class="space-y-2 border-b border-border px-5 py-4" {
+                h3 class=(SMALL_HEADING_CLASS) { "Matched rule" }
                 template x-if="flow && flow.rule" {
-                    a ":href"="flow.rule_href" class="font-mono text-[13px] text-accent-text underline" "x-text"="flow.rule" {}
+                    a ":href"="flow.rule_href" class="font-mono text-meta text-accent-strong underline" "x-text"="flow.rule" {}
                 }
                 p x-show="flow && !flow.rule" class="text-sm text-muted" { "No rule matched" }
             }

@@ -56,19 +56,19 @@ fn content(servers: &[McpServerRecord], enabled: &[Uuid], saved: bool) -> Markup
             (form_group("MCP servers", html! {
                 p class="text-sm text-muted" { (INTRO) }
                 @if servers.is_empty() {
-                    div class="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center" {
+                    div class="rounded-xl border border-dashed border-border-strong px-4 py-6 text-center" {
                         p class="font-medium" { "No MCP servers registered" }
                         p class="mt-1 text-sm text-muted" { "An admin registers MCP servers for the whole instance on the MCP servers page; they appear here to enable for this project." }
                         div class="mt-4 flex justify-center" { (link_button(ButtonKind::Secondary, "/mcp-servers", "Open MCP servers")) }
                     }
                 } @else {
-                    ul class="divide-y divide-line rounded-lg border border-line" {
+                    ul class="divide-y divide-border rounded-lg border border-border" {
                         @for server in servers { (row(server, enabled.contains(&server.id))) }
                     }
                     div class="flex items-center gap-3" {
                         button type="submit" form=(FORM_ID) class={(crate::components::action_class(ButtonKind::Primary)) " max-md:hidden"} { "Save MCP servers" }
                         @if saved {
-                            span role="status" class="inline-flex items-center gap-1.5 text-sm text-accent-text" { (icon(Icon::Check)) "MCP servers saved" }
+                            span role="status" class="inline-flex items-center gap-1.5 text-sm text-accent-strong" { (icon(Icon::Check)) "MCP servers saved" }
                         }
                     }
                     // Phone: the button ends the page at full width, like the save button of the
@@ -87,13 +87,13 @@ fn row(server: &McpServerRecord, checked: bool) -> Markup {
     html! {
         li class="flex items-start gap-3 px-4 py-3" {
             input id={"mcp-" (server.id)} type="checkbox" name="server" value=(server.id) form=(FORM_ID) checked[checked]
-                class="mt-1 size-4 accent-accent-text";
+                class="mt-1 size-4 accent-accent-strong";
             label for={"mcp-" (server.id)} class="min-w-0 flex-1 cursor-pointer" {
                 span class="flex flex-wrap items-center gap-2" {
                     span class="font-medium" { (input.name) }
                     @if input.private_network { (tone_badge(Tone::Queued, "Private network")) }
                 }
-                span class="block truncate text-[13px] text-muted" { (input.url) }
+                span class="block truncate text-meta text-muted" { (input.url) }
             }
         }
     }

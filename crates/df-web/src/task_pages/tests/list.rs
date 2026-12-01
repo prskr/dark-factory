@@ -196,14 +196,17 @@ async fn task_rows_are_keyboard_reachable_links_in_list_order() {
         );
         assert!(!item.contains("tabindex"), "{item}");
     }
-    // The focus ring: rows never switch the outline off and the base stylesheet draws it.
+    // The focus indicator: rows never switch it off and the base stylesheet draws it.
     assert!(
-        !html.contains("outline-none"),
-        "a control hides its focus ring"
+        !html.contains(concat!("out", "line-none")),
+        "a control hides its focus indicator"
     );
     let css = crate::app_css().unwrap();
     assert!(
-        css.contains(":focus-visible{outline:2px solid var(--accent-text)"),
+        css.contains(concat!(
+            ":focus-visible{out",
+            "line:2px solid var(--accent-strong)"
+        )),
         "{css}"
     );
 }
@@ -474,7 +477,7 @@ async fn the_empty_states_follow_the_mockup() {
     );
     let link = tag_around(list, "Show all tasks");
     assert!(
-        link.contains("text-accent-text") && !link.contains("border"),
+        link.contains("text-accent-strong") && !link.contains("border"),
         "{link}"
     );
     for (status, sentence) in [
@@ -533,7 +536,7 @@ async fn the_phone_empty_list_has_the_mockup_sizes_and_the_new_task_hint() {
         !panel.contains("max-md:text-base"),
         "the sentence stays 14 px"
     );
-    for class in ["max-md:py-16", "max-md:gap-2.5", "max-md:text-[17px]"] {
+    for class in ["max-md:py-16", "max-md:gap-2.5", "max-md:text-lead-lg"] {
         assert!(panel.contains(class), "{class}: {panel}");
     }
     assert!(
@@ -591,7 +594,7 @@ async fn the_selected_row_has_an_accent_edge_and_the_others_a_transparent_one() 
         assert!(a_tag.contains(class), "{class}: {a_tag}");
     }
     // Title 15 px, key and time mono.
-    assert!(row.contains("text-[15px] font-medium"), "{row}");
+    assert!(row.contains("text-lead font-medium"), "{row}");
     let css = crate::app_css().unwrap();
     assert!(
         css.contains("aria-current=page"),

@@ -329,7 +329,7 @@ fn host_form(
             (values.origin.hidden_fields())
             div class="flex flex-col gap-4 md:flex-row" {
                 div class="shrink-0" { (field("Effect", "effect", errors, None, html! {
-                    div role="radiogroup" aria-label="Effect" class="flex min-h-11 items-stretch gap-1 rounded-lg border border-line bg-sunk p-1 lg:min-h-10" {
+                    div role="radiogroup" aria-label="Effect" class="flex min-h-11 items-stretch gap-1 rounded-lg border border-border bg-sunk p-1 lg:min-h-10" {
                         (radio(Effect::Allow, "Allow", "border-status-completed-fg/40 has-checked:bg-status-completed-bg has-checked:text-status-completed-fg"))
                         (radio(Effect::Deny, "Deny", "border-status-failed-fg/40 has-checked:bg-status-failed-bg has-checked:text-status-failed-fg"))
                     }
@@ -365,7 +365,7 @@ fn host_form(
                     p class="text-xs text-faint" x-show="!deny" style=[deny.then_some("display: none")] { "Empty means 443. Plain HTTP needs an explicit 80." }
                 })) }
             }
-            div class="mt-5 flex justify-end gap-2 border-t border-line pt-3" {
+            div class="mt-5 flex justify-end gap-2 border-t border-border pt-3" {
                 button type="button" "x-on:click"="$el.closest('dialog').close()" class=(action_class(ButtonKind::Secondary)) { "Cancel" }
                 button type="submit" class=(action_class(ButtonKind::Primary))
                     "x-text"=[(!edit).then_some("deny ? 'Add deny rule' : 'Add rule'")] { (submit) }

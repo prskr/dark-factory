@@ -321,6 +321,8 @@ cargo test -p df-e2e --test chats --test delegation --test demo --test existing_
 
 `existing_branch` also needs the repository `factory/existing-branch` (project `EB`), `lifecycle_events` project `LC`. Set `E2E_ARTIFACTS_DIR` to collect the diagnostics of failed tests elsewhere than `target/e2e-artifacts`.
 
+The contrast check (`crates/df-e2e/tests/contrast.rs`) sends the source of [axe-core](https://github.com/dequelabs/axe-core) (MPL-2.0) to the browser, so the test host needs `crates/df-e2e/node_modules/axe-core/axe.min.js`. `just e2e-local` installs it from the lockfile with `npx --yes pnpm install --frozen-lockfile` in `crates/df-e2e` (no install script runs, `pnpm-workspace.yaml`), as does the step "Install axe-core" of `.github/workflows/e2e.yaml`; both need Node for `npx`, which the CI runner has. Outside the script, run that command in `crates/df-e2e` once (`pnpm` of `.bazel_env/bin` works too). Without the file the check fails and names the command. Renovate keeps the pinned version current (`package.json` and `pnpm-lock.yaml`).
+
 The test host needs the Playwright driver (about 130 MB). The workspace sets `PLAYWRIGHT_SKIP_DRIVER_DOWNLOAD=1` (`.cargo/config.toml`) so that `cargo build --workspace` and clippy stay offline. `just e2e-local` assembles the driver the way `playwright-rs` does (the `playwright-core` npm package next to the Node binary, versions read from the locked `playwright-rs` source), but downloads it with `curl`, which trusts the system CA store. It keeps the driver in `E2E_TOOLS_DIR` and points `PLAYWRIGHT_DRIVER_PATH` at it. On another machine run `playwright-rs install --driver-only` once, or set `PLAYWRIGHT_DRIVER_PATH` to such a directory.
 
 ## Sandboxes behind a TLS-intercepting proxy

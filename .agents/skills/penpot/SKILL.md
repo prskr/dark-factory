@@ -61,12 +61,7 @@ The web UI is the reference for every colour role. Where the roles live in `crat
 | Avatars | `src/components/persona_avatar.rs`, `avatar()` in `src/components/shell.rs` |
 | Events table rows, graph edges and nodes | `src/egress/log/rows.rs`, `src/egress/log/graph.rs` |
 
-Token names that differ between `input.css` and PenPot:
-
-| `input.css` / Tailwind | PenPot token |
-|---|---|
-| `accent-text` (links, "Copied", success status) | `color.accent-strong` |
-| `danger` (`text-danger`, error lines) | `color.failed` |
+A CSS token has the name of its PenPot token (`color.accent-strong` is `accent-strong`, `color.failed` is `failed`). `docs/design-system.md`, "PenPot mapping", lists every pair, and the tokens that exist in only one of the two (`raised`, `danger-soft`, `color.selected`).
 
 When you draw a new element, take its raw colour from the light value of its PenPot token (`penpot.library.local.tokens.sets`), so the rules bind it.
 

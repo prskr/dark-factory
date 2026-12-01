@@ -34,8 +34,8 @@ pub enum HostIconSize {
 /// project host, a provider glyph or monogram, an IP literal, the globe.
 pub fn host_icon(host: &str, size: HostIconSize, projects: &ProjectHosts) -> Markup {
     let (frame, text) = match size {
-        HostIconSize::Table => ("size-6 rounded-md", "text-[10px]"),
-        HostIconSize::Graph => ("size-7 rounded-md", "text-[11px]"),
+        HostIconSize::Table => ("size-6 rounded-md", "text-3xs"),
+        HostIconSize::Graph => ("size-7 rounded-md", "text-2xs"),
         HostIconSize::Panel => ("size-9 rounded-lg", "text-sm"),
     };
     html! {
@@ -365,7 +365,7 @@ mod tests {
             path: None,
         }];
         let brand = brand_in(&brands, "api.example.dev").unwrap();
-        let html = brand_tile(brand, "size-6", "text-[10px]").into_string();
+        let html = brand_tile(brand, "size-6", "text-3xs").into_string();
         assert!(
             html.contains("data-host-icon=\"Ex\"") && html.contains(">Ex<"),
             "{html}"

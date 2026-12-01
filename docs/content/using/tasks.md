@@ -124,6 +124,11 @@ An agent message is plain text while it streams and is rendered as Markdown when
   checkboxes) and bare URLs (`https://…`, `www.…`) are rendered. A bare URL becomes an ordinary
   link: unsafe schemes are not linked and the `rel` above applies. The same renderer shows
   request cards, the requests inbox, tool output and [artifacts](artifacts.md).
+- **Tables**: a table is as wide as its content and scrolls sideways inside its own box when it is
+  wider than the column; the page never scrolls sideways. Cells wrap at spaces, so a long word or
+  URL widens the table instead of breaking in the middle. Every row has a faint line, and the header
+  row is bold. Inline code has a chip of its own on every surface; in an agent bubble the chip
+  nearly matches the bubble in the dark theme, the text stays readable.
 - **Code**: a fenced block is highlighted when its info string names a language or file extension
   (` ```rust `, ` ```rs `). Blocks without a language, with an unknown one or over 64 KiB stay
   plain; the language is never guessed from the content. The theme follows the browser's light or
@@ -280,7 +285,9 @@ longer exists, or a server error while selecting a task in the list), a toast ap
 corner of the page with the status, the title and the reason, such as **404 Not found** and "The
 task does not exist.". The page stays as it was: the region you acted on keeps its content, the
 URL does not change and focus stays where it was. A toast stays until you dismiss it with its
-**Dismiss** button or the next toast replaces it. A screen reader announces it.
+**Dismiss** button or the next toast replaces it. A screen reader announces it. When the action
+was in a dialog that stays open (a confirmation), the toast shows above the dialog and the dialog
+stays open.
 
 If the browser gets no answer at all, the toast says **Could not reach the server** and "Check your
 connection and try again."; what you typed stays in the input. Live updates reconnect on their own

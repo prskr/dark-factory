@@ -4,7 +4,8 @@ use df_core::{Principal, TaskStatus};
 use df_db::task_views::{Dependencies, TaskDetail};
 use maud::{Markup, html};
 
-use crate::components::{Icon, Tone, icon};
+use crate::components::lists::SMALL_HEADING_CLASS;
+use crate::components::{Icon, Tone, icon, status_dot};
 use crate::htmx::Region;
 use crate::layout::item_path;
 
@@ -15,7 +16,7 @@ pub(super) fn creator(task: &TaskDetail) -> Markup {
         Principal::Human { display_name, .. } => html! { (display_name) },
         Principal::Agent { display_name, .. } => html! {
             @if let Some(key) = &task.creator_task_key {
-                a href=(item_path(key)) class="text-accent-text hover:underline" { (key) } " · "
+                a href=(item_path(key)) class="text-accent-strong hover:underline" { (key) } " · "
             }
             (display_name)
         },
@@ -32,9 +33,9 @@ pub(crate) fn dependencies_region(deps: &Dependencies, status: TaskStatus) -> Ma
     html! {
         div id=(Region::Dependencies.id()) class="ws-details-full" {
             @if count > 0 {
-                details class="group space-y-2.5 border-b border-line px-5 py-4"
+                details class="group space-y-2.5 border-b border-border px-5 py-4"
                     open[status == TaskStatus::AwaitingDependencies] {
-                    summary class="flex min-h-11 cursor-pointer list-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-faint lg:min-h-8 [&::-webkit-details-marker]:hidden" {
+                    summary class={"flex min-h-11 cursor-pointer list-none items-center gap-1 " (SMALL_HEADING_CLASS) " lg:min-h-8 [&::-webkit-details-marker]:hidden"} {
                         span class="group-open:hidden" { (icon(Icon::ChevronRight)) }
                         span class="hidden group-open:inline" { (icon(Icon::ChevronDown)) }
                         "Dependencies"
@@ -60,7 +61,7 @@ pub(crate) fn dependencies_region(deps: &Dependencies, status: TaskStatus) -> Ma
                         ul class="space-y-2" {
                             @for d in &deps.needed_by {
                                 (dependency_row(
-                                    html! { span class={"size-2 shrink-0 rounded-full " (Tone::of_status(d.status).dot_class())} {} },
+                                    status_dot(Tone::of_status(d.status)),
                                     &d.key, d.kind, &d.title,
                                     &super::view::status_name(d.status),
                                 ))
@@ -83,11 +84,11 @@ fn dependency_row(
     state: &str,
 ) -> Markup {
     html! {
-        li class="flex min-h-11 items-center gap-2.5 rounded-lg border border-line px-3 text-sm" {
+        li class="flex min-h-11 items-center gap-2.5 rounded-lg border border-border px-3 text-sm" {
             (dot)
             span class="flex min-w-0 flex-1 flex-col" {
                 span class="font-medium" {
-                    a href=(item_path(key)) class="text-accent-text hover:underline" { (key) }
+                    a href=(item_path(key)) class="text-accent-strong hover:underline" { (key) }
                     " · " (kind.as_str())
                 }
                 span class="truncate text-xs text-muted" title=(title) { (title) }

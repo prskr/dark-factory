@@ -107,8 +107,12 @@ async fn the_preview_tab_is_selected_first_and_the_tabs_are_accessible() {
     let page = f.page("/requests").await;
 
     assert!(page.contains("role=\"tablist\""), "{page}");
-    let preview_tab = between(&page, "data-tab=\"preview\"", ">");
-    let markdown_tab = between(&page, "data-tab=\"markdown\"", ">");
+    // The tab ids are those of the panels: several cards share a page.
+    let preview_tab = between(&page, "role=\"tab\" id=\"tab-request-", ">");
+    let markdown_tab = &page[page.rfind("role=\"tab\" id=\"tab-request-").unwrap()..];
+    let markdown_tab = &markdown_tab[..markdown_tab.find('>').unwrap()];
+    assert!(preview_tab.contains("-preview\""), "{preview_tab}");
+    assert!(markdown_tab.contains("-markdown\""), "{markdown_tab}");
     assert!(
         preview_tab.contains("aria-selected=\"true\""),
         "{preview_tab}"
@@ -120,7 +124,10 @@ async fn the_preview_tab_is_selected_first_and_the_tabs_are_accessible() {
     assert!(preview_tab.contains("aria-controls="), "{preview_tab}");
     assert_eq!(page.matches("role=\"tab\"").count(), 2, "{page}");
     assert_eq!(page.matches("role=\"tabpanel\"").count(), 2, "{page}");
-    assert!(page.contains("tabs('preview', false, false)"), "{page}");
+    assert!(
+        page.contains("tabs('request-") && page.contains("-preview', false, false)"),
+        "{page}"
+    );
 }
 
 #[tokio::test]

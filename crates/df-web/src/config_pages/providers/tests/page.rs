@@ -113,7 +113,7 @@ async fn the_list_row_is_a_two_line_cover_link_to_the_page_with_its_own_delete()
         "{name}"
     );
     assert!(
-        table.contains("class=\"group relative border-t border-line hover:bg-sunk\""),
+        table.contains("class=\"group relative border-t border-border hover:bg-sunk\""),
         "{table}"
     );
     // Wire APIs, scheme and credential on the second line, with decorative separators.
@@ -171,7 +171,7 @@ async fn the_second_line_reads_wire_apis_scheme_and_credential_in_order() {
     let html = text(app.get("/model-providers", &cookie).await).await;
 
     let table = table_of(&html);
-    let marker = "truncate text-[13px] text-muted\">";
+    let marker = "truncate text-meta text-muted\">";
     let line = &table[table.find(marker).unwrap() + marker.len()..];
     let line = &line[..line.find("</div>").unwrap()];
     assert_eq!(

@@ -20,7 +20,7 @@ impl ToastTone {
     const fn icon(self) -> (Icon, &'static str) {
         match self {
             Self::Success => (Icon::Check, "text-status-completed-fg"),
-            Self::Error => (Icon::CircleAlert, "text-danger"),
+            Self::Error => (Icon::CircleAlert, "text-failed"),
         }
     }
 }
@@ -29,7 +29,7 @@ impl ToastTone {
 pub fn toast(tone: ToastTone, body: Markup) -> Markup {
     let (glyph, color) = tone.icon();
     html! {
-        div x-data="{ open: true }" x-show="open" class="flex w-auto items-start gap-3 rounded-xl border border-line bg-panel p-4 text-sm shadow-lg md:w-80" {
+        div x-data="{ open: true }" x-show="open" class="flex w-auto items-start gap-3 rounded-xl border border-border bg-panel p-4 text-sm shadow-lg md:w-80" {
             span aria-hidden="true" class={"mt-0.5 " (color)} { (icon(glyph)) }
             div class="min-w-0 flex-1" { (body) }
             button type="button" aria-label="Dismiss" "x-on:click"="open = false" class=(ICON_BUTTON_CLASS) { (icon(Icon::Close)) }
@@ -69,7 +69,7 @@ mod tests {
 
         assert!(html.contains("404 Not found"), "{html}");
         assert!(html.contains("The task does not exist."), "{html}");
-        assert!(html.contains("text-danger"), "{html}");
+        assert!(html.contains("text-failed"), "{html}");
         assert!(html.contains("aria-label=\"Dismiss\""), "{html}");
         assert!(!html.contains("role="), "no live role on the toast: {html}");
         let success = toast(ToastTone::Success, html! { "done" }).into_string();

@@ -380,7 +380,7 @@ impl DetailStream {
         .await?;
         let mut changed = Vec::new();
         for card in &cards {
-            let markup = crate::requests::request_card(card, None);
+            let markup = crate::components::request_card::request_card(card, None);
             let html = markup.0.clone();
             if self.requests.insert(card.row.id, html.clone()).as_ref() == Some(&html) {
                 continue;

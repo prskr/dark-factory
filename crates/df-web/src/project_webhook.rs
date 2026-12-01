@@ -21,7 +21,7 @@ use crate::WebState;
 use crate::auth::{CurrentUser, require_admin};
 use crate::components::forms::READONLY_INPUT_CLASS;
 use crate::components::shell::DOCS_URL;
-use crate::components::{ICON_BUTTON_CLASS, Icon, form_group, icon};
+use crate::components::{ICON_BUTTON_CLASS, Icon, field_label, form_group, icon};
 use crate::responses::{internal_error, not_found};
 use crate::webhooks::WebhookSetup;
 
@@ -41,8 +41,8 @@ pub(crate) fn group(state: &WebState, project: &ProjectRecord) -> Markup {
         "Incoming webhook",
         match endpoint(state, project) {
             Endpoint::Unavailable { headline, reason } => html! {
-                div class="rounded-xl border border-line bg-sunk px-4 py-3 text-sm" {
-                    p class="font-medium text-ink" { (headline) }
+                div class="rounded-xl border border-border bg-sunk px-4 py-3 text-sm" {
+                    p class="font-medium text-text" { (headline) }
                     p class="mt-1 text-muted" { (reason) }
                 }
             },
@@ -123,12 +123,12 @@ fn ready(state: &WebState, project: &ProjectRecord, plugin: &str) -> Markup {
     html! {
         div class="space-y-4" x-data=(component) {
             p class="text-sm text-muted" {
-                "Register this URL and secret as a webhook in the " code class="font-mono text-[13px]" { (plugin) }
+                "Register this URL and secret as a webhook in the " code class="font-mono text-meta" { (plugin) }
                 " forge so that reviews, comments and merges reach Dark Factory. The secret is shared by every project this integration serves. "
-                a href=(docs) class="text-accent-text underline" { "Forge webhooks" }
+                a href=(docs) class="text-accent-strong underline" { "Forge webhooks" }
             }
             div class="space-y-1" {
-                label for="webhook-url" class="block text-sm font-medium text-muted" { "Webhook URL" }
+                (field_label("webhook-url", "Webhook URL"))
                 div class="flex items-center gap-1" {
                     input id="webhook-url" type="text" readonly value=(url) class=(READONLY_INPUT_CLASS)
                         "x-on:keydown.enter.prevent"="";
@@ -141,7 +141,7 @@ fn ready(state: &WebState, project: &ProjectRecord, plugin: &str) -> Markup {
                 }
             }
             div class="space-y-1" {
-                label for="webhook-secret" class="block text-sm font-medium text-muted" { "Secret" }
+                (field_label("webhook-secret", "Secret"))
                 div class="flex items-center gap-1" {
                     input id="webhook-secret" type="text" readonly autocomplete="off" value=(MASK)
                         ":value"="shown ? secret : mask" class=(READONLY_INPUT_CLASS)
@@ -155,11 +155,11 @@ fn ready(state: &WebState, project: &ProjectRecord, plugin: &str) -> Markup {
                     (copy_button("Copy secret", "secret"))
                 }
             }
-            p role="status" aria-live="polite" class="flex items-center gap-1.5 text-sm text-accent-text" {
+            p role="status" aria-live="polite" class="flex items-center gap-1.5 text-sm text-accent-strong" {
                 span x-show="copied" x-cloak aria-hidden="true" { (icon(Icon::Check)) }
                 span x-text="copied ? 'Copied' : ''" {}
             }
-            p x-show="error" x-cloak role="alert" class="text-sm text-danger" x-text="error" {}
+            p x-show="error" x-cloak role="alert" class="text-sm text-failed" x-text="error" {}
             p x-show="!canCopy" x-cloak class="text-xs text-muted" {
                 "Copying needs HTTPS. Use Show secret and copy the value by hand."
             }

@@ -237,11 +237,11 @@ fn scheme_fields(values: &ServerForm, errors: &FormErrors) -> Markup {
             (field("Value", "credential_prefix", errors,
                 Some("Optional prefix, then the secret. Sent as <name>: <prefix><value>. The token is an example."),
                 html! {
-                    div class="flex min-h-11 items-stretch overflow-hidden rounded-lg border border-line-strong bg-panel lg:min-h-10" {
+                    div class="flex min-h-11 items-stretch overflow-hidden rounded-lg border border-border-strong bg-panel lg:min-h-10" {
                         input id="credential_prefix" name="credential_prefix" type="text" value=(values.credential_prefix) placeholder="Prefix"
                             aria-invalid=[invalid_attr("credential_prefix", errors)]
                             aria-describedby=[described_by("credential_prefix", true, errors)]
-                            class="w-24 shrink-0 border-0 border-r border-line bg-transparent px-3 font-mono text-base text-ink";
+                            class="w-24 shrink-0 border-0 border-r border-border bg-transparent px-3 font-mono text-base text-text";
                         span class="min-w-0 flex-1 self-center truncate px-3 font-mono text-base text-faint" { (EXAMPLE_TOKEN) }
                     }
                 }))
@@ -255,7 +255,7 @@ fn scheme_fields(values: &ServerForm, errors: &FormErrors) -> Markup {
                     class={(INPUT_CLASS) " font-mono"};
             }))
             (field("Sent to", "credential_preview", errors, Some(QUERY_PREVIEW_HINT), html! {
-                div id="credential_preview" class="flex min-h-11 items-center break-all rounded-lg bg-sunk px-3 py-2 font-mono text-[13px] text-ink lg:min-h-10"
+                div id="credential_preview" class="flex min-h-11 items-center break-all rounded-lg bg-sunk px-3 py-2 font-mono text-meta text-text lg:min-h-10"
                     x-text={"url + (url.includes('?') ? '&' : '?') + (param || 'name') + '=" (EXAMPLE_TOKEN) "'"} {
                     (preview(&values.url, &values.credential_query_param))
                 }
@@ -315,7 +315,7 @@ fn server_form(
                 (full_row(html! {
                     label class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium" for="private_network" {
                         input id="private_network" name="private_network" type="checkbox" value="on" checked[!values.private_network.is_empty()]
-                            class="size-4 accent-accent-text";
+                            class="size-4 accent-accent-strong";
                         "Private network"
                     }
                     p class="text-xs text-faint" { (PRIVATE_NETWORK_HINT) }
@@ -348,7 +348,7 @@ fn region(
             (list_header_with_subtitle("MCP servers", servers.len(), Some(SUBTITLE),
                 create_button("/mcp-servers/new", "New MCP server"), None))
             @if let Some(notice) = notice {
-                p class="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert" { (notice) }
+                p class="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-failed" role="alert" { (notice) }
             }
             @if servers.is_empty() {
                 (empty_panel(

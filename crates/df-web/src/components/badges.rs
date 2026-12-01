@@ -31,7 +31,7 @@ impl Tone {
             Self::Queued => "bg-status-queued-bg text-status-queued-fg",
             Self::Completed => "bg-status-completed-bg text-status-completed-fg",
             Self::Failed => "bg-status-failed-bg text-status-failed-fg",
-            Self::Cancelled => "border border-line-strong bg-panel text-muted",
+            Self::Cancelled => "border border-border-strong bg-panel text-muted",
             Self::Limited => "bg-status-limited-bg text-status-limited-fg",
             Self::Review => "bg-status-review-bg text-status-review-fg",
         }
@@ -51,7 +51,7 @@ impl Tone {
         }
     }
 
-    /// Border of a status ring: the foreground token of the tone.
+    /// Border of a status circle: the foreground token of the tone.
     pub const fn ring_class(self) -> &'static str {
         match self {
             Self::Running => "border-status-running-fg",
@@ -114,13 +114,88 @@ pub fn status_badge(status: TaskStatus) -> Markup {
     tone_badge(Tone::of_status(status), &status.as_str().replace('_', " "))
 }
 
+/// A plain count after a label (a tab, a list entry): 13 px, faint, no pill (`PenPot`: the `count`
+/// layer of `Tab` and the count of the "Archived chats" row).
+pub fn count_label(label: &str) -> Markup {
+    html! { span class="ml-1.5 text-meta font-normal text-faint" { (label) } }
+}
+
+/// An outlined pill with a count or a fraction (`PenPot`: `subtasks chip`): the `done/total` of a
+/// task with subtasks.
+pub fn count_pill(label: &str) -> Markup {
+    html! {
+        span class="inline-flex shrink-0 items-center rounded-full border border-border px-1.5 py-px font-mono text-2xs text-muted" { (label) }
+    }
+}
+
+/// Sizes of a [`StatusDot`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DotSize {
+    /// 6 px: the live dot inside a badge.
+    Small,
+    /// 8 px: next to a status line, a count or a table heading.
+    Regular,
+    /// 10 px: the needs-you dot of a row.
+    Medium,
+    /// 12 px: the status of a task or chat in the details strip.
+    Large,
+}
+
+impl DotSize {
+    const fn class(self) -> &'static str {
+        match self {
+            Self::Small => "size-1.5",
+            Self::Regular => "size-2",
+            Self::Medium => "size-2.5",
+            Self::Large => "size-3",
+        }
+    }
+}
+
+/// A dot in the color of a tone. With a `label` it is an image with that name, without one it is
+/// decoration for screen readers (the text next to it says the same).
+#[derive(Debug, Clone, Copy)]
+pub struct StatusDot<'a> {
+    pub tone: Tone,
+    pub size: DotSize,
+    pub label: Option<&'a str>,
+}
+
+impl StatusDot<'_> {
+    pub fn render(&self) -> Markup {
+        let class = format!(
+            "inline-block shrink-0 rounded-full {} {}",
+            self.size.class(),
+            self.tone.dot_class()
+        );
+        html! {
+            @if let Some(label) = self.label {
+                span role="img" aria-label=(label) title=(label) class=(class) {}
+            } @else {
+                span aria-hidden="true" class=(class) {}
+            }
+        }
+    }
+}
+
+/// A decorative 8 px dot in the color of `tone`.
+pub fn status_dot(tone: Tone) -> Markup {
+    StatusDot {
+        tone,
+        size: DotSize::Regular,
+        label: None,
+    }
+    .render()
+}
+
 /// The dot of a chat or task that needs a board member, named `name` ("Needs you" without one).
 pub fn needs_you_dot(name: Option<&str>) -> Markup {
-    let name = name.unwrap_or("Needs you");
-    html! {
-        span role="img" aria-label=(name) title=(name)
-            class={"inline-block size-2.5 shrink-0 rounded-full " (Tone::Limited.dot_class())} {}
+    StatusDot {
+        tone: Tone::Limited,
+        size: DotSize::Medium,
+        label: Some(name.unwrap_or("Needs you")),
     }
+    .render()
 }
 
 /// A harness by its product name, shown for a persona.
@@ -139,9 +214,9 @@ pub fn chip(label: &str) -> Markup {
 /// A filter choice: a link that is marked as current when `active`.
 pub fn filter_chip(label: &str, href: &str, active: bool) -> Markup {
     let class = if active {
-        "bg-accent-soft text-accent-text border-accent-text font-medium"
+        "bg-accent-soft text-accent-strong border-accent-strong font-medium"
     } else {
-        "bg-panel text-muted border-line hover:bg-sunk"
+        "bg-panel text-muted border-border hover:bg-sunk"
     };
     html! {
         a href=(href) aria-current=[active.then_some("true")]
@@ -183,7 +258,7 @@ mod tests {
     fn a_cancelled_task_is_outlined_in_muted_colors() {
         let html = status_badge(TaskStatus::Cancelled).into_string();
         assert!(
-            html.contains("border border-line-strong bg-panel text-muted"),
+            html.contains("border border-border-strong bg-panel text-muted"),
             "{html}"
         );
         assert!(html.contains(">cancelled<"));
@@ -194,6 +269,87 @@ mod tests {
     fn the_harness_is_shown_by_its_product_name() {
         assert_eq!(harness_label("claude-code"), "Claude Code");
         assert_eq!(harness_label("other"), "other");
+    }
+
+    #[test]
+    fn a_count_label_is_plain_faint_text_without_a_pill() {
+        let html = count_label("3").into_string();
+
+        assert_eq!(
+            html,
+            "<span class=\"ml-1.5 text-meta font-normal text-faint\">3</span>"
+        );
+    }
+
+    #[test]
+    fn a_count_pill_is_outlined_mono_text_with_the_label() {
+        let html = count_pill("2/3").into_string();
+
+        assert!(html.ends_with(">2/3</span>"), "{html}");
+        for class in [
+            "rounded-full",
+            "border border-border",
+            "px-1.5 py-px",
+            "font-mono text-2xs text-muted",
+        ] {
+            assert!(html.contains(class), "{class}: {html}");
+        }
+        assert!(!html.contains("bg-"), "no fill: {html}");
+    }
+
+    #[test]
+    fn a_status_dot_without_a_label_is_decoration_in_the_color_of_its_tone() {
+        let html = status_dot(Tone::Failed).into_string();
+
+        assert_eq!(
+            html,
+            "<span aria-hidden=\"true\" class=\"inline-block shrink-0 rounded-full size-2 bg-status-failed-fg\"></span>"
+        );
+    }
+
+    #[test]
+    fn a_labelled_status_dot_is_an_image_with_that_name_in_every_size() {
+        for (size, class) in [
+            (DotSize::Small, "size-1.5"),
+            (DotSize::Regular, "size-2"),
+            (DotSize::Medium, "size-2.5"),
+            (DotSize::Large, "size-3"),
+        ] {
+            let html = StatusDot {
+                tone: Tone::Running,
+                size,
+                label: Some("Status: running"),
+            }
+            .render()
+            .into_string();
+
+            assert!(
+                html.contains(
+                    "role=\"img\" aria-label=\"Status: running\" title=\"Status: running\""
+                ),
+                "{html}"
+            );
+            assert!(
+                html.contains(class) && html.contains("bg-status-running-fg"),
+                "{html}"
+            );
+            assert!(!html.contains("aria-hidden"), "{html}");
+        }
+    }
+
+    #[test]
+    fn the_needs_you_dot_is_a_labelled_medium_limited_dot() {
+        let html = needs_you_dot(None).into_string();
+        assert!(
+            html.contains("aria-label=\"Needs you\"") && html.contains("size-2.5"),
+            "{html}"
+        );
+        assert!(html.contains("bg-status-limited-fg"), "{html}");
+        assert!(
+            needs_you_dot(Some("2 subtasks need you"))
+                .into_string()
+                .contains("aria-label=\"2 subtasks need you\"")
+        );
     }
 
     #[test]

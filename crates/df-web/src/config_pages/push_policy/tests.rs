@@ -396,7 +396,7 @@ async fn an_invalid_glob_reopens_the_security_tab_with_the_error_on_the_field() 
     let error = &html[html.find("id=\"protected_globs-error\"").unwrap()..];
     assert!(
         error.starts_with(
-            "id=\"protected_globs-error\" class=\"text-sm text-danger\" role=\"alert\">Line 5: &quot;deploy/[&quot; is not a valid glob (unclosed character class).</p>"
+            "id=\"protected_globs-error\" class=\"text-sm text-failed\" role=\"alert\">Line 5: &quot;deploy/[&quot; is not a valid glob (unclosed character class).</p>"
         ),
         "{error}"
     );

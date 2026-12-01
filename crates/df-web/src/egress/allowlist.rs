@@ -248,7 +248,7 @@ fn results(view: &View, page: &paging::Page<'_>, total: usize, projects: &Projec
                             @for entry in &page.rows {
                                 @let marked = is_highlighted(entry, view.highlight());
                                 @let scroll = marked && !std::mem::replace(&mut scrolled, true);
-                                tr class={"border-t border-line" @if marked { " bg-accent-soft" }}
+                                tr class={"border-t border-border" @if marked { " bg-accent-soft" }}
                                     aria-current=[marked.then_some("true")]
                                     x-data=[scroll.then_some("")]
                                     x-init=[scroll.then_some("$el.scrollIntoView({ block: 'center' })")] {

@@ -8,12 +8,13 @@ use super::filter::{ADVANCED_FIELDS, Filter, ROW_LIMITS, VerdictFilter};
 use super::graph::{DEFAULT_WIDTH as DEFAULT_GRAPH_WIDTH, MIN_WIDTH};
 use super::viewer::{Backlog, Counts, empty_state, event_count};
 use crate::components::forms::INPUT_CLASS;
-use crate::components::{ButtonKind, Icon, action_class, icon};
+use crate::components::lists::SMALL_HEADING_CLASS;
+use crate::components::{ButtonKind, DotSize, Icon, StatusDot, Tone, action_class, icon};
 use crate::htmx::Region;
 
 /// The controls of the *Advanced* row: like a form input, but as wide as their content, so a
 /// label and its control stay on one line.
-const FILTER_CONTROL: &str = "min-h-11 rounded-lg border border-line-strong bg-panel px-3 py-2 text-sm text-ink placeholder:text-faint lg:min-h-10";
+const FILTER_CONTROL: &str = "min-h-11 rounded-lg border border-border-strong bg-panel px-3 py-2 text-sm text-text placeholder:text-faint lg:min-h-10";
 /// Width of the divider in px.
 const DIVIDER_WIDTH: u32 = 16;
 /// The events table keeps at least this much.
@@ -68,7 +69,7 @@ fn header() -> Markup {
                 h1 class="text-2xl font-semibold" { "Network traffic" }
                 span role="status" class="inline-flex items-center gap-1.5 rounded-full bg-status-completed-bg px-2.5 py-0.5 text-xs font-medium text-status-completed-fg"
                     ":class"="paused ? 'opacity-70' : ''" {
-                    span aria-hidden="true" class="size-1.5 rounded-full bg-status-completed-fg" {}
+                    (StatusDot { tone: Tone::Completed, size: DotSize::Small, label: None }.render())
                     span "x-text"="badge()" { "Live" }
                 }
             }
@@ -93,7 +94,7 @@ fn segment(value: VerdictFilter, label: &str, selected: VerdictFilter, count: us
     html! {
         label class="relative" {
             input type="radio" name="verdict" value=(value.param()) checked[value == selected] class="peer sr-only";
-            span class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 px-4 text-sm font-medium text-muted peer-checked:bg-accent-soft peer-checked:text-accent-text peer-focus-visible:outline-2 lg:min-h-9" {
+            span class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 px-4 text-sm font-medium text-muted peer-checked:bg-accent-soft peer-checked:text-accent-strong peer-focus-visible:outline-2 lg:min-h-9" {
                 (label) " " span id=(id) class="font-mono text-xs" { (count) }
             }
         }
@@ -128,7 +129,7 @@ fn filter_bar(filter: &Filter, personas: &[(String, String)], counts: &Counts) -
                     input type="search" name="q" value=(filter.search()) placeholder="Search domain or IP"
                         class={(INPUT_CLASS) " pl-10 font-mono text-sm"};
                 }
-                fieldset class="inline-flex overflow-hidden rounded-lg border border-line-strong bg-panel" {
+                fieldset class="inline-flex overflow-hidden rounded-lg border border-border-strong bg-panel" {
                     legend class="sr-only" { "Verdict" }
                     (segment(VerdictFilter::All, "All", selected, counts.all))
                     (segment(VerdictFilter::Blocked, "Blocked", selected, counts.blocked))
@@ -179,11 +180,11 @@ fn traffic(events_url: &str, filter: &Filter, backlog: &Backlog) -> Markup {
                 class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] items-stretch gap-0"
                 style={"grid-template-columns:var(--graph-w," (DEFAULT_GRAPH_WIDTH) "px) " (DIVIDER_WIDTH) "px minmax(0,1fr)"}
                 ":style"="{'--graph-w': w + 'px'}" "x-on:resize.window"="setW(want, false)" {
-                section aria-labelledby="connections-title" class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-line bg-panel" {
-                    h2 id="connections-title" class="shrink-0 border-b border-line px-5 py-3 text-xs font-medium uppercase tracking-wide text-faint" { "Connections" }
+                section aria-labelledby="connections-title" class="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-panel" {
+                    h2 id="connections-title" class={"shrink-0 border-b border-border px-5 py-3 " (SMALL_HEADING_CLASS)} { "Connections" }
                     // Outside `#graph`, which is morphed: the scroll position survives updates.
                     div id="graph-scroll" role="region" aria-label="Connections graph" tabindex="0"
-                        class="relative min-h-0 flex-1 overflow-auto cursor-grab focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-text"
+                        class="relative min-h-0 flex-1 overflow-auto cursor-grab focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-strong"
                         "x-on:pointerdown"="graphDragStart($event)" "x-on:pointermove"="graphDragMove($event)"
                         "x-on:pointerup"="graphDragEnd()" "x-on:pointercancel"="graphDragEnd()" {
                         div id=(Region::Graph.id()) { (PreEscaped(&backlog.graph)) }
@@ -196,7 +197,7 @@ fn traffic(events_url: &str, filter: &Filter, backlog: &Backlog) -> Markup {
                     "x-on:pointerdown"="dragStart($event)" "x-on:pointermove"="dragMove($event)"
                     "x-on:pointerup"="dragEnd()" "x-on:pointercancel"="dragEnd()"
                     "x-on:keydown"="divKey($event)" "x-on:dblclick"=(format!("setW({DEFAULT_GRAPH_WIDTH})")) {
-                    span aria-hidden="true" class="h-12 w-1 rounded-full bg-line-strong/50 group-hover:bg-line-strong group-focus-visible:bg-accent-text" {}
+                    span aria-hidden="true" class="h-12 w-1 rounded-full bg-border-strong/50 group-hover:bg-border-strong group-focus-visible:bg-accent-strong" {}
                 }
                 (events_panel(backlog, filter))
             }
@@ -208,15 +209,15 @@ fn events_panel(backlog: &Backlog, filter: &Filter) -> Markup {
     let counts = &backlog.counts;
     let th = "sticky top-0 bg-panel px-3 py-3 font-medium";
     html! {
-        section id="events" aria-labelledby="events-title" class="@container flex min-h-0 min-w-0 flex-col rounded-xl border border-line bg-panel" {
-            div class="flex shrink-0 items-baseline justify-between gap-3 border-b border-line px-5 py-3" {
-                h2 id="events-title" class="text-xs font-medium uppercase tracking-wide text-faint" { "Events · newest first" }
+        section id="events" aria-labelledby="events-title" class="@container flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-panel" {
+            div class="flex shrink-0 items-baseline justify-between gap-3 border-b border-border px-5 py-3" {
+                h2 id="events-title" class=(SMALL_HEADING_CLASS) { "Events · newest first" }
                 span id=(Region::EventCount.id()) class="font-mono text-xs text-faint" { (event_count(counts)) }
             }
             div id="flows-scroll" class="relative min-h-0 flex-1 overflow-auto has-[+#flows-empty:not(:empty)]:flex-none" {
                 table id=(Region::Flows.id()) class="w-full border-collapse text-left text-sm" {
                     thead {
-                        tr class="text-xs font-medium uppercase tracking-wide text-faint" {
+                        tr class=(SMALL_HEADING_CLASS) {
                             th scope="col" class=(th) { "Time" }
                             th scope="col" class=(th) { "Sandbox" }
                             th scope="col" class=(th) { "Destination" }
@@ -349,7 +350,7 @@ mod tests {
         let at = html.find("role=\"separator\"").unwrap();
         let grip = tag(&html[at..], "aria-hidden=\"true\"");
         assert!(
-            grip.contains("h-12 w-1 rounded-full bg-line-strong/50"),
+            grip.contains("h-12 w-1 rounded-full bg-border-strong/50"),
             "{grip}"
         );
         assert!(!grip.contains("w-0.5"), "{grip}");

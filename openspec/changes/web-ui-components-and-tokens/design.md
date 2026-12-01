@@ -12,9 +12,9 @@ See proposal.md, "Why". Current state in `crates/df-web`:
   - Confirmations: `reset_dialog` and `cancel_dialog` (`task_pages/view.rs`) and `rotate_dialog` (`config_pages/signing_key.rs`) are each `dialog x-ref=… class=(DIALOG_CLASS)` > `rounded-2xl border border-line bg-panel p-5 shadow-lg` card > `h2` > paragraphs > a `mt-5 flex flex-col-reverse gap-2 md:flex-row md:justify-end` button row. `verify_dialog` uses the same frame for a form.
   - Tab rows: `tabbed_form` (`config_pages.rs`, styles `Page` and `Dialog`), `details_heading` and `chat_details_heading` with `tab_button` (`artifacts/view.rs`), `tab` in `requests/create_issue.rs`, the view switch of `markdown_field` (`components/forms.rs`, a segmented row inside an `x-cloak` / `x-show="enhanced"` wrapper that shares its flex row with the field label), and the link tabs of `chat_pages/archive.rs`. All but the archive use the Alpine component `tabs` (`scripts/tabs.ts`, `move()` for arrow keys). The archive tabs are `hx-get` links with `role="tab"` and no arrow keys, and mark the open tab with the bright `border-accent`.
   - Status dots: `Tone::dot_class()` exists (`components/badges.rs`). The markup around it is repeated in `config_pages.rs` (2), `task_pages/view.rs` (2: `size-3` with `role="img"` in the strip, `size-2` decorative), `task_pages/dependencies.rs`, `chat_pages/view.rs` (2: `size-3` and `size-2`), and the `size-1.5` live dot of `egress/log/page.rs`. `needs_you_dot(name: Option<&str>)` is already a component (`components/badges.rs`, from `task-list-tree`): 10 px (`size-2.5`), `Tone::Limited`, always labelled ("Needs you" or "N subtasks need you"). It has 5 callers: `task_pages/tree.rs` 2, `chat_pages/view.rs` 3.
-  - Count pills: `rounded-full bg-sunk px-1.5 text-xs` after tab labels (`artifacts/view.rs`, 4 times), `… font-mono` for the archived count (`chat_pages/view.rs`), `… px-2 py-0.5 font-mono text-xs text-muted` for the subtask `done/total` chip (`task_pages/subtasks.rs`).
+  - Counts: a plain `count()` span after tab labels (`artifacts/view.rs`, 4 calls: `ml-1.5 text-[13px] font-normal text-muted`, no pill), a `rounded-full bg-sunk px-1.5 font-mono text-xs` pill for the archived count (`chat_pages/view.rs`), `… px-2 py-0.5 font-mono text-xs text-muted` for the subtask `done/total` chip (`task_pages/subtasks.rs`).
   - Labels: 11 `block text-sm font-medium text-muted` labels and legends outside `field()` (`project_webhook.rs` 2, `project_subscriptions.rs` 1, `egress/log/allow.rs` 1, `config_pages/signing_key.rs` 4, `config_pages/providers.rs` 2, `config_pages/push_policy.rs` 1). Uppercase `text-xs font-medium uppercase tracking-wide text-faint` headings: `section()` and 11 more in `egress/log/`, `task_pages/` and `components/`.
-- **PenPot names.** The PenPot MCP was not connected while this was planned. Known PenPot names come from `.agents/skills/penpot/helpers.js` (the colour-to-token rules), `docs/design-workflow.md` (page table: variant sets `Status badge`, `Rail`, `Bottom bar`, `Create button`, `Button`, `Task row`, `Request card`, `Icon button`; main component `Profile menu`) and `openspec/changes/archive/2026-10-30-ui-design-alignment/design.md` (`Button` variants `Primary`, `Secondary`, `Ink`, `Danger`; `Icon button` properties Icon, Size, State). The full token list, the variant names of every set and any typography or radius tokens are (unverified). Task 1.1 reads them first.
+- **PenPot names.** The PenPot MCP was not connected while this was planned. Known PenPot names come from `.agents/skills/penpot/helpers.js` (the colour-to-token rules), `docs/design-workflow.md` (page table: variant sets `Status badge`, `Rail`, `Bottom bar`, `Create button`, `Button`, `Task row`, `Request card`, `Icon button`; main component `Profile menu`) and `openspec/changes/archive/2026-10-30-ui-design-alignment/design.md` (`Button` variants `Primary`, `Secondary`, `Ink`, `Danger`; `Icon button` properties Icon, Size, State). Task 1.1 read the full token list, the variant names of every set and found no typography or radius token: `penpot-inventory.md`.
 - **Markdown styles** (`styles/input.css`, `@layer components`): `.md-body { overflow-wrap: anywhere }` lets the browser break a table cell's text at any character, so auto table layout shrinks a column to its narrowest letter and breaks words. `.md-body table` is only `block overflow-x-auto`: there's no cell padding and no row or header line. `.md-body :not(pre) > code` defaults to `bg-code-on-agent`, the agent bubble's colour. `md-user`, `md-tool` and `md-request` override it with `bg-panel`, and `.md-preview-panel` with `bg-sunk text-ink`. A plain `md-body` outside a bubble keeps the agent colour: the artifact view (`artifacts/view.rs`, `x-show="!source"`) and others. The agent bubble itself is a plain `md-body` too (`components/transcript.rs`, `agent_message`).
 - **E2e suite** (`crates/df-e2e`, skill `e2e`): Playwright through `playwright-rs` 0.21 against a browser server in the cluster (`deploy/images/playwright-server`). Tests run in `fixture::run` with their own `Session` and create what they check. No session uses a dark colour scheme today, and no page script is injected. axe-core is in no lockfile. The control plane sends no `Content-Security-Policy`.
 - **Task rows after `task-list-tree`** (merged as `ef2afad`, archived 2026-11-27). The list lives in `task_pages/tree.rs`:
@@ -62,7 +62,7 @@ While task 1.1 waits for the PenPot MCP, only work that doesn't depend on PenPot
 - Tasks 4.1, 4.2 and 4.3.
 - Tasks 6.1 to 6.3.
 
-Task 2.2 (token names), 3.3 and 3.4 (dot sizes, count pill), group 5 (board) and groups 7 and 8 wait for 1.1.
+Task 2.2 (token names), 3.3 (dot sizes) and groups 7 and 8 wait for 1.1. The counts of 3.4 and the boards of group 5 were settled while preparing (`design-boards.md`).
 
 Alternative: three changes (components, tokens, rename). Rejected. Each one would leave `docs/design-system.md` half-updated, and the rename would run twice over the same files.
 
@@ -72,19 +72,21 @@ Alternative: three changes (components, tokens, rename). Rejected. Each one woul
 
 ```rust
 /// A native modal `<dialog>` opened by `$refs.<x_ref>.showModal()`; backdrop click closes it.
-pub fn ref_dialog(x_ref: &str, title_id: &str, title: Markup, open_on_load: bool, body: Markup) -> Markup;
+pub fn ref_dialog(frame: &DialogFrame, body: Markup) -> Markup;
+
+pub struct DialogFrame<'a> { pub x_ref: &'a str, pub title_id: &'a str, pub title: Markup, pub open_on_load: bool }
 
 pub struct Confirm<'a> {
-    pub x_ref: &'a str,
-    pub title_id: &'a str,
-    pub title: Markup,
+    pub frame: DialogFrame<'a>,
     pub body: Markup,          // paragraphs, error
     pub keep_label: &'a str,   // "Keep task", "Cancel"
     pub confirm: Markup,       // the danger button with its hx-* attributes
 }
 pub fn confirm_dialog(c: &Confirm) -> Markup;
-pub const DIALOG_TEXT_CLASS: &str; // "mt-3 text-sm max-md:text-lead"
+pub const DIALOG_TEXT_CLASS: &str; // "mt-3 text-sm font-normal max-md:text-lead"
 ```
+
+Built: `DialogFrame` bundles the four fields that `ref_dialog` and `Confirm` share. `DIALOG_TEXT_CLASS` keeps `font-normal`, because a dialog inherits the weight of the menu it is opened from. `cancel_dialog`'s paragraphs were 14 px at every width and are now 15 px below `md` (`DIALOG_TEXT_CLASS`), like the reset and rotate dialogs.
 
 `ref_dialog` is the frame (`DIALOG_CLASS`, card, `h2`). `confirm_dialog` adds the button row (Keep first in the DOM, so it stacks below the danger button on a phone). `verify_dialog` uses `ref_dialog` alone. `open_on_load` covers `rotate_dialog` after a failed rotation. The confirm button stays with the caller, because its `hx-*` attributes differ per use. `DIALOG_CLASS` moves from `actions.rs` to `dialog.rs`.
 
@@ -95,20 +97,21 @@ Alternative: extend `overlay::dialog`. Rejected. That dialog opens itself on ins
 `components/tabs.rs`:
 
 ```rust
-pub enum TabsStyle { Underline, Side, Inline, Folder, Segmented }
+pub enum TabsStyle { Underline, Side, Inline, Folder } // no Segmented, see "Built (3.2)" below
 pub struct TabItem<'a> { pub id: &'a str, pub panel_id: &'a str, pub label: &'a str, pub count: Option<usize>, pub no_save: bool }
 pub fn tabs(label: &str, style: TabsStyle, items: &[TabItem], selected: &str) -> Markup;
-pub fn tab_class(style: TabsStyle, selected: bool) -> &'static str;
+pub fn tab_class(style: TabsStyle) -> String;
 ```
 
-- `Underline`: the project and persona settings pages (`TabsStyle::Page` today). `Side`: `tabbed_form` in a dialog. `Inline`: the details heading of tasks and chats, with counts. `Folder`: the Preview / Markdown tabs of a create-issue card. `Segmented`: the view switch of `markdown_field` (Editor, Preview, Split). Its `x-cloak` / `x-show="enhanced"` move from the tablist to a wrapper `div` that `markdown_field` keeps, so `tabs` needs no extra attributes.
+- `Underline`: the project and persona settings pages (`TabsStyle::Page` today). `Side`: `tabbed_form` in a dialog. `Inline`: the details heading of tasks and chats, with counts. `Folder`: the Preview / Markdown tabs of a create-issue card. `Segmented`: the view switch of `markdown_field` (Editor, Preview, Split): **not built**, see "Built (3.2)" below; the switch stays in `components/forms.rs`.
 - Selection marker per style:
   - `Underline`: a 2 px `accent-strong` bar under the label (today's `Page` marker).
   - `Side`: a 3 px `accent-strong` bar at the left edge on `sunk` (today's `Dialog` marker).
-  - `Inline`: today it marks the selected tab by text colour only (`text-ink` vs `text-muted`). It gets the same 2 px `accent-strong` bar under the label as `Underline`, with `text` for the label, so the selection doesn't depend on a colour difference between two text colours. This is the "details tab marker" of the `question-kinds` review. `accent-strong` reaches 6.9:1 (light) and 13.4:1 (dark) on `panel`, above the 3:1 for non-text. Task 1.1 checks the marker against the details boards of PenPot.
+  - `Inline`: today it marks the selected tab by text colour only (`text-ink` vs `text-muted`). It gets the same 2 px `accent-strong` bar under the label as `Underline`, with `text` for the label, so the selection doesn't depend on a colour difference between two text colours. This is the "details tab marker" of the `question-kinds` review. `accent-strong` reaches 6.9:1 (light) and 13.4:1 (dark) on `panel`, above the 3:1 for non-text. PenPot already draws the details tabs this way (`Tab` / Underline, `color.accent-strong` marker; checked while preparing, `design-boards.md`).
   - `Folder`: the panel-coloured tab joined to the panel (today's `TAB_CLASS`).
-  - `Segmented`: today's segment fill of the Markdown field's switch, unchanged.
-- `TabItem.count` renders today's count markup (`rounded-full bg-sunk px-1.5 text-xs`) inside `tabs.rs`, so 3.2 doesn't depend on PenPot. Task 3.4 later swaps that markup for `count_pill`, once the pill's style is checked.
+  - `Segmented`: not built (see "Built (3.2)" below).
+- Built (3.2): the view switch of `markdown_field` is not a tablist of this kind: the segmented switch is a `radiogroup`, and the plain-tabs layout's two tabs (Write, Preview) are driven by the Alpine component `markdownField` (`view`, `select()`, `data-view`), not by `tabs` (`tab`, `data-tab`). Both stay in `components/forms.rs`, and `TabsStyle::Segmented` was not built. `tab_class(style)` takes no `selected` argument: the classes react to `aria-selected`. The tab ids of the create-issue card are the ids of its panels (`tab-<card>-preview`), so several cards on a page keep unique element ids.
+- `TabItem.count` renders today's count markup (`ml-1.5 text-[13px] font-normal text-muted`) inside `tabs.rs`, so 3.2 doesn't depend on PenPot. Task 3.4 later swaps that markup for `count_label` (D4).
 - Every row gets `role="tablist"`, `aria-label`, `aria-selected`, roving `tabindex`, `aria-controls` and `x-on:keydown="move($event)"`, and works with the existing Alpine component `tabs`. Tab ids become `tab-<id>` everywhere. Today `create_issue` uses `<panel>-tab`, and its test changes with it.
 - `tabbed_form` keeps its job (form, panels, footer) and calls `tabs`. `config_pages::TabsStyle` is removed and its callers pass `components::TabsStyle`.
 - The archive's link tabs keep their links (the server loads the tab's content) and take their classes from `tab_class(TabsStyle::Underline, …)`. That replaces the bright `border-accent` marker with the `accent-strong` underline of the settings pages. The bright accent is only 1.4:1 on the light panel, so it fails the 3:1 a selection marker needs. Arrow keys for these link tabs: backlog.
@@ -118,7 +121,9 @@ Alternative: one component that also renders the panels. Rejected. The panels di
 ### D4: `status_dot`, `count_pill`, labels and the small heading
 
 - `status_dot(tone: Tone) -> Markup`: 8 px, `aria-hidden`. `StatusDot { tone, size: DotSize, label: Option<&str> }.render()` covers the rest: `DotSize::{Small (6 px, inside a badge), Regular (8 px), Medium (10 px, the needs-you dot), Large (12 px, details strip and chat header)}`. A label gives `role="img"`, `aria-label` and `title`. `needs_you_dot(name)` keeps its name and signature, because "needs you" is a cue of its own in five places, and becomes `StatusDot { tone: Tone::Limited, size: DotSize::Medium, label: Some(name.unwrap_or("Needs you")) }`. The 10 px size comes from the approved `task-list-tree` boards, so it needs no check in task 1.1. The hollow "waiting" dot of a dependency and the subtask `status_ring` aren't status dots and stay as they are.
-- `count_pill(label: &str) -> Markup` (`components/badges.rs`): `rounded-full bg-sunk px-1.5 font-mono text-xs text-muted`. It's used for the tab counts, the archived count and the subtask `done/total` chip. Unifying them changes the padding of the `done/total` chip (`px-2` → `px-1.5`) and makes tab counts mono. Task 1.1 checks this against the `Task row` board. If PenPot draws one of them differently, that one wins.
+- Counts follow PenPot (checked while preparing, `design-boards.md`), which draws two kinds:
+  - `count_label(label: &str) -> Markup` (`components/badges.rs`): a plain count after a label, `ml-1.5 text-meta font-normal text-faint` (PenPot: Inter 13, `color.faint`). Used for the tab counts and the archived count of the chat list (today a `bg-sunk` mono pill).
+  - `count_pill(label: &str) -> Markup` (`components/badges.rs`): the outlined subtask `done/total` chip, `inline-flex shrink-0 items-center rounded-full border border-border px-1.5 py-px font-mono text-2xs text-muted` (PenPot `subtasks chip`: `color.border` stroke, no fill, JetBrains Mono 11, `color.muted`). Used on task rows and in the Subtasks tab (`task_pages/subtasks.rs`, today `bg-sunk px-2 py-0.5 text-xs`).
 - `field_label(for_id: &str, text: &str)` and `legend_label(text: &str)` (`components/forms.rs`) replace the 11 labels and legends. `field()` and `markdown_field()` use `field_label` too.
 - `SMALL_HEADING_CLASS` (`components/lists.rs`): `text-xs font-medium uppercase tracking-wide text-faint`. It's a class, not a function, because the element varies (`h2`, `h3`, a `tr` of a `thead`, a `summary`). `section()` uses it. The section labels of an opened tool row (`components/transcript.rs`, "Input", "Output": `text-[11px] font-semibold uppercase tracking-wide text-faint`) are a different, denser label. They keep their look as `text-2xs font-semibold …` and don't use the constant.
 
@@ -137,7 +142,15 @@ Rule: a PenPot token `color.<path>` is the CSS token `<path>` with dots as hyphe
 | `bubble-agent` | `color.agent-bg` | `agent-bg` |
 | `on-bubble-agent` | `color.agent-fg` | `agent-fg` |
 
-Tokens whose PenPot names are (unverified): `raised`, `on-accent`, `fab-shadow`, `danger-soft`, `bubble-me`, `code-on-agent`, `rail-ink`, `rail-hover`. `accent-soft` is (unverified) too: `helpers.js` binds `color.accent-soft`, while the `task-list-tree` boards call the selected row's fill `color.selected`. PenPot may have both tokens, or have renamed one. Task 1.1 reads them and adds their rows. A token with no PenPot counterpart keeps its name and is marked "code only" in the mapping table. `ink` splits into two tokens only if PenPot's `color.ink` has the same light value (`#1c1917`, known from `helpers.js`) and a dark value (unverified). Otherwise the fills use `text` as well.
+Task 1.1 read the rest from PenPot (`penpot-inventory.md`):
+
+| CSS today | PenPot | CSS after |
+|---|---|---|
+| `bubble-me` | `color.me-bg` | `me-bg` |
+| `rail-hover` | `color.rail-active` | `rail-active` |
+| `accent-soft`, `on-accent`, `code-on-agent` | `color.accent-soft`, `color.on-accent`, `color.code-on-agent` | unchanged |
+
+`accent-soft` is PenPot's `color.accent-soft` (same values); `color.selected` is a separate PenPot token that the code doesn't have (the selected row uses `accent-soft`). `raised`, `fab-shadow`, `danger-soft` and `rail-ink` have no PenPot token: they keep their names and are marked "code only" in the mapping table. PenPot's `color.ink` is `#1c1917` light and `#f5f5f4` dark, the same as `color.text`, so `ink` splits: `text` for text and the focus ring, `ink` for fills (`bg-ink`, the Interrupt button and the pending-count pill). PenPot has no typography, radius or shadow token, so D6 keeps its names. `me-bg` and `rail-active` differ in value between PenPot and `input.css` (`me-bg` `#ECEBE9` / `#292524` against `#e7e5e4` / `#44403c`); this change renames and doesn't change values, so the mapping table notes the difference.
 
 Consequences: utilities such as `border-border`, `text-text` and `divide-border` read oddly. The raw variable `--text` sits next to font-size tokens like `--text-meta` in `@theme`. That is harmless, because the colour variables live only in `:root` and the doc and contrast tests read only `:root`. `TEXT_PAIRS`, `editor/markdown-editor.ts` (`var(--ink)`, `--line-strong`, `--accent-text`), `layout.rs` and `assets.rs` change with the rename.
 
@@ -208,7 +221,8 @@ Both keep their markup. `docs/design-system.md` "Tables" names them as the two d
       pub dot: Option<Markup>,           // needs_you_dot
       pub badge: Option<Markup>,         // status_badge / tone_badge
       pub chip: Markup,                  // done/total count_pill
-      pub persona: PersonaLabel<'a>,
+      pub persona_id: Option<Uuid>,      // built: instead of PersonaLabel
+      pub persona_name: &'a str,
       pub updated_at: Timestamp,
       pub title: &'a str,
       pub placeholder_title: bool,
@@ -222,6 +236,7 @@ Both keep their markup. `docs/design-system.md` "Tables" names them as the two d
 
   The component owns the markup, the indent, the tree guide, the divider, the selection edge and the htmx attributes of the row link (`#ws-detail`, `selected($el, $event)`). `task_pages/tree.rs` keeps `task_rows`, `breadcrumb`, `cues`, `control_link`, `shown_resume_time` and the mapping from `TaskListItem` to `TaskRow`. The struct has many fields, but each one is a slot the board shows. A builder would hide that without making it shorter.
 - `components/request_card.rs` (+ `request_card/create_issue.rs`): `request_card`, `CardData`, `card_id`, `finding_list`, `actions`, `outcome` move as they are. `requests.rs` keeps routes, loading and the SSE stream. `request_list` stays in `requests.rs`.
+- Built: `question.rs` (the input and answered view of a question card, with `Rejection` and `Submitted`) moves with `request_card` to `components/request_card/question.rs`, because the card renders it and `components` must not import from `requests`. `RowLevel` replaces the `Level` of `task_pages/tree.rs` (the tree builds the row through `row_of`).
 - `count_badge` moves to `components/shell.rs`, its only renderer apart from the SSE partials, so `components` no longer imports from `requests`.
 
 ### D10: The PenPot mapping in `docs/design-system.md`
@@ -235,7 +250,7 @@ A test (`every_penpot_token_maps_to_a_stylesheet_token`) parses the token table 
 
 ### D11: Markdown tables and inline code
 
-Design first: a PenPot board "Markdown · table" (page `Tasks - Transcript`, a partial board) shows one table in an agent bubble, a user bubble and an artifact preview, in light and dark. The owner approves it before the CSS changes. The CSS in `@layer components` of `styles/input.css`:
+Design first: the PenPot boards of page `Tasks - Markdown` ("Markdown · table · transcript", "Markdown · table · artifact preview", "Phone · Markdown · table"; approved 2026-11-30, `design-boards.md`) show the table in an agent bubble, a user bubble and an artifact preview, in light and dark. The CSS in `@layer components` of `styles/input.css`:
 
 - `.md-body table`: keeps `block overflow-x-auto max-w-full` (its own scroll box, `web-ui-shell` "No page-level horizontal scrolling"), plus `border-collapse` and `text-left`.
 - `.md-body :is(th, td)`: `overflow-wrap: normal` (words break only at spaces; a long token widens the table, which then scrolls), `px-3 py-1.5 align-top`, and a bottom border in `currentColor` at low opacity (`border-current/20`).
@@ -259,20 +274,20 @@ Tests: a unit test reads `app_css()` and checks that the cell rule resets `overf
 - **Markdown preview:** the persona page's System prompt tab in the Split view (the field's preview), on a persona the test creates.
 - **Settings:** Projects, Personas, Credentials, Model providers and Egress rules, read only.
 
-Each page is visited once in a light and once in a dark session. A dark session is a browser context with the dark colour scheme: playwright-rs support for the context option or `emulate_media` is (unverified), see task 6.1. The helper `browser::contrast_violations(page)` sends the source of `axe.min.js` with `page.evaluate`. That isn't subject to a page CSP, and there is no CSP anyway. It then runs `axe.run(document, { runOnly: ['color-contrast'] })` and returns the violations. The test fails with page, theme, selector, ratio and colours per violation. axe sorts some measured failures into `incomplete` rather than `violations`. In axe-core 4.12 these are text whose colour equals its background (1:1, message key `equalRatio`) and one-character text below its threshold (`shortTextContent`, which might be an icon). The key sits in the check's data, `nodes[].any[].data.messageKey`, not on the node. Rather than keep a list of such keys, the helper judges every `incomplete` `color-contrast` node by its measured data, whatever the key:
+Each page is visited once in a light and once in a dark session. A dark session is a browser context with the dark colour scheme: `page.emulate_media` with `ColorScheme::Dark` gives it (checked in task 6.1; the context option doesn't exist in `playwright-rs` 0.21). The helper `browser::contrast_violations(page)` sends the source of `axe.min.js` with `page.evaluate`. That isn't subject to a page CSP, and there is no CSP anyway. It then runs `axe.run(document, { runOnly: ['color-contrast'] })` and returns the violations. The test fails with page, theme, selector, ratio and colours per violation. axe sorts some measured failures into `incomplete` rather than `violations`. In axe-core 4.12 these are text whose colour equals its background (1:1, message key `equalRatio`) and one-character text below its threshold (`shortTextContent`, which might be an icon). The key sits in the check's data, `nodes[].any[].data.messageKey`, not on the node. Rather than keep a list of such keys, the helper judges every `incomplete` `color-contrast` node by its measured data, whatever the key:
 - **Measured:** the check data carries both colours and a ratio (`fgColor`, `bgColor`, `contrastRatio` > 0, `expectedContrastRatio`). The node fails when `contrastRatio` < `expectedContrastRatio`, like a violation. So 1:1 text and short text at a measured 3:1 fail, whichever axe version is pinned.
 - **Not measured:** colours or ratio are missing, because the text sits on an image or a gradient or is overlapped by another element. The node is written to the test's diagnostics with its `messageKey` and doesn't fail the test.
 
-The field names are those of axe-core 4.12 (`lib/checks/color/color-contrast-evaluate.js`). They are (unverified) for the version task 6.2 pins, and task 6.3 checks them against its source. Before axe runs, the test waits for the page's state (`expect` on the content it seeded), so live regions don't change underneath it.
+The field names are those of axe-core 4.14.1, the version task 6.2 pins (`lib/checks/color/color-contrast-evaluate.js`, checked in task 6.3 against `axe.js`): `fgColor`, `bgColor`, `contrastRatio` (a number), `messageKey`, and `expectedContrastRatio`, which is a string such as `4.5:1`. Checked in task 6.1: `playwright-rs` 0.21 has no colour scheme option on the context, but `page.emulate_media` with `ColorScheme::Dark` gives the dark theme (`Session::start_logged_in_dark`), and `page.evaluate` takes the 654 KB `axe.min.js` against the in-cluster browser server. Before axe runs, the test waits for the page's state (`expect` on the content it seeded), so live regions don't change underneath it.
 
 axe-core source: pinned in `crates/df-e2e/package.json` with `pnpm-lock.yaml`, following the conventions of `crates/df-web`:
 - a `pnpm-workspace.yaml` with `allowBuilds: {}`, so no install script runs;
 - `/crates/df-e2e/node_modules/` in `.gitignore`;
-- installed by `e2e-local.sh` and the e2e workflow with `npx --yes pnpm install --frozen-lockfile`, as `ci.yaml` does for `crates/df-web`. The workflow has no Node step yet, and the runner's Node is (unverified), see task 6.2. The helper reads `crates/df-e2e/node_modules/axe-core/axe.min.js` and fails with an error naming the install command when it is missing. The browser runs in the cluster, but the test host reads the file and sends its text, so the browser server image doesn't change.
+- installed by `e2e-local.sh` and the e2e workflow with `npx --yes pnpm install --frozen-lockfile`, as `ci.yaml` does for `crates/df-web`. The workflow has no Node step: `ci.yaml` relies on the runner's Node for `npx` the same way, and the e2e workflow does too (step "Install axe-core"). The helper reads `crates/df-e2e/node_modules/axe-core/axe.min.js` and fails with an error naming the install command when it is missing. The browser runs in the cluster, but the test host reads the file and sends its text, so the browser server image doesn't change.
 
 Fixes: every violation the first run reports is fixed in this change, through a token's role or, as a last resort, a token value (Goals). Known ones:
 - Inline code in non-bubble Markdown (D11).
-- The avatar link underline (location (unverified)).
+- The avatar link underline: already fixed by `question-kinds` 5.6 (`persona_avatar.rs`, test `an_avatar_inside_a_link_has_no_underline_in_any_state`). The check keeps it fixed; nothing to do here.
 - The details tab marker. That one is non-text, which axe doesn't check, so D3 fixes it: `TabsStyle::Inline` gets the `accent-strong` bar.
 
 Alternatives:
@@ -286,7 +301,7 @@ Five register entries touch the files of this change and are fixed here. Each fi
 - **TD-126, stylesheet budget.** `stylesheet_contains_only_classes_from_the_sources` (`assets.rs`) caps `app.css` at 60,000 bytes, and the stylesheet is about 59 KB. The entry was written at a 52,000 cap; the cap has been raised since. The three `focus-visible:after:ring-2 ring-inset ring-ink` classes of `components/table.rs` (`ENTRY_CLASS`) and their copies become one class in `@layer components` of `styles/input.css` (for example `.row-focus`), which compiles to one rule instead of three variant rules. The test keeps 60,000 as the stated budget. Its comment says what the budget is for and that a raise needs a trim tried first. The component tests that count the three `focus-visible:after:ring` classes then assert the one class instead. Alternative: a lower cap after the trim. Rejected, because the new components still have to fit.
 - **TD-136, icon bodies.** Each arm of `Icon::body` becomes `include_str!("icons/<name>.svg")`, with the files in `crates/df-web/src/components/icons/`. The entry suggests `assets/icons/`, but `build_assets.rs` copies all of `assets/` into the served assets, which would serve the SVG fragments. `src/components/brands.json` is the precedent for data next to its module. A file holds the same inner SVG markup as the string today, so the rendered HTML stays the same (the snapshots don't change). The `#[expect(clippy::too_many_lines)]` goes, because each arm is one line. Test: every `Icon` variant has a non-empty body that starts with `<`. Bazel: add `src/components/icons/*.svg` to the `compile_data` of `df_web` in `crates/df-web/BUILD.bazel`.
 - **TD-47, message box and composer toggle.** `message_box` in `components/forms.rs` renders the rounded box (`#message-box`), the `sr-only` label and the textarea. Its caller passes the Alpine attributes and the action slot, so `composer_action` and the editing state stay in `task_pages/view.rs`. The round "Task options" toggle of the new-task composer gets a constant next to `ROUND_ACTION_CLASS`, with its open state (accent border, soft fill). Both get HTML unit tests and an entry in `docs/design-system.md` ("Message input", "New-task composer"), and join `every_component_is_documented`. The entry's "Link issue `+`" is this toggle.
-- **TD-133, toast over a modal dialog.** A modal `<dialog>` sits in the top layer and makes the rest of the page inert, so the toast region below it is neither seen nor announced. While a `dialog:modal` is open, `scripts/htmxErrors.ts` moves `#toasts` into the topmost one, and moves it back on its `close` event. `#toasts` stays the one live region, and its ID and `data-toasts` selector don't change. How the script notices a dialog opening is (unverified): the `toggle` event of `<dialog>` or a `MutationObserver` on the `open` attribute. Task 3.9 checks it in the e2e browser. Alternatives: a popover outside the dialog (rejected: it would show above the dialog but stay inert), and a second toast region in every dialog (rejected: two live regions, and every dialog builder would need it).
+- **TD-133, toast over a modal dialog.** A modal `<dialog>` sits in the top layer and makes the rest of the page inert, so the toast region below it is neither seen nor announced. While a `dialog:modal` is open, `scripts/htmxErrors.ts` moves `#toasts` into the topmost one, and moves it back on its `close` event. `#toasts` stays the one live region, and its ID and `data-toasts` selector don't change. The script notices a dialog opening and closing with a `MutationObserver` on the `open` attribute (task 3.9 uses it, the e2e test `an_error_toast_of_a_dialog_action_shows_above_the_open_dialog` passes with it; the `toggle` event of `<dialog>` was not tried) and a capture listener for `close`, so a dialog that removes itself doesn't take the region with it. Alternatives: a popover outside the dialog (rejected: it would show above the dialog but stay inert), and a second toast region in every dialog (rejected: two live regions, and every dialog builder would need it).
 - **TD-129, PenPot settings boards.** The panel fill of every board on page "Config - Projects" (the older boards and the Egress boards of `egress-rule-editing`) is bound to the surface token instead of a fixed white. This is design-file only. Check: an export in the Dark theme shows no white panel. It runs in step 8, after task 1.1 has read the token names.
 
 Not folded in: TD-137 and TD-46 (proposal, "Out of scope").
@@ -295,7 +310,7 @@ Not folded in: TD-137 and TD-46 (proposal, "Out of scope").
 
 - [playwright-rs 0.21 has no colour scheme option] → Task 6.1 checks it first. Fallbacks in order: `emulate_media`, then a CDP session (`Emulation.setEmulatedMedia`), then an upgrade of playwright-rs, which `setup playwright-versions` ties to the browser server image (one Renovate group).
 - [axe run on a live page is flaky] → Wait for the seeded content before the run, and run axe once per page and theme, not in a retry loop. A flaky violation is a real finding about a live region, not a reason to retry.
-- [The `package.json` of `crates/df-e2e` isn't covered by Renovate] → Task 6.2 checks `renovate.json` (unverified) and adds the path if needed.
+- [The `package.json` of `crates/df-e2e` isn't covered by Renovate] → Checked in task 6.2: `renovate.json` sets no `enabledManagers`, so the npm manager finds `crates/df-e2e/package.json` and its lockfile.
 
 - [The PenPot MCP is not available when the change is implemented] → Task 1.1 needs it (user-scope MCP with a personal token, `docs/design-workflow.md`, "Check the setup"). Without it, the implementer asks Steve Wozniak to have the owner connect it. The known renames (D5 table) go ahead. Unknown tokens keep their names and their mapping rows say "(unverified)" until checked. The change isn't archived with "(unverified)" rows left.
 - [The rename conflicts with every open change that edits `df-web` markup] → It is the last commit, a pure word replacement over `src/`, `styles/`, `editor/` and the docs. On a conflict it is dropped and run again after the rebase.
