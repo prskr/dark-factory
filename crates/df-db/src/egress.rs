@@ -3,13 +3,13 @@
 //! Changes to entries write an audit entry and publish `egress_policy` in the transaction that
 //! changes them, so the notification reaches the gateways only for committed changes.
 
-use df_core::{CredentialRef, CredentialRefId, RequestId, RewritePolicy, RunState, SecretKeyRef};
+use df_core::{CredentialRef, RequestId, RewritePolicy, RunState};
 use serde::Serialize;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::audit::{NewAuditEntry, write_audit_entry};
-use crate::catalog::Actor;
+use crate::catalog::{Actor, credential_ref};
 use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::requests::Scope;
@@ -233,7 +233,7 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
                   p.branch_rewrite_policy, r.commit_name, r.commit_email,
                   pe.signing_public_key,
                   c.id AS "credential_id?", c.name AS "credential_name?",
-                  c.secret_name AS "secret_name?", c.secret_key AS "secret_key?"
+                  c.secret_ref AS "secret_ref?"
            FROM runs r
            JOIN tasks t ON t.id = r.task_id
            JOIN projects p ON p.id = t.project_id
@@ -262,21 +262,9 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
     rows.into_iter()
         .map(|row| {
             Ok(ActiveRun {
-                forge_credential: match (
-                    row.credential_id,
-                    row.credential_name,
-                    row.secret_name,
-                    row.secret_key,
-                ) {
-                    (Some(id), Some(name), Some(secret_name), Some(secret_key)) => {
-                        Some(CredentialRef {
-                            id: CredentialRefId::from_uuid(id),
-                            name,
-                            secret: SecretKeyRef {
-                                name: secret_name,
-                                key: secret_key,
-                            },
-                        })
+                forge_credential: match (row.credential_id, row.credential_name, row.secret_ref) {
+                    (Some(id), Some(name), Some(secret_ref)) => {
+                        Some(credential_ref(id, name, &secret_ref)?)
                     }
                     _ => None,
                 },
@@ -1254,8 +1242,8 @@ mod tests {
 
         let credential = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO credential_refs (id, name, secret_name, secret_key)
-             VALUES ($1, 'forge', 'df-forge', 'token')",
+            "INSERT INTO credential_refs (id, name, secret_ref)
+             VALUES ($1, 'forge', 'k8s://df-forge/token')",
         )
         .bind(credential)
         .execute(&pool)
@@ -1271,14 +1259,11 @@ mod tests {
             .forge_credential
             .clone()
             .unwrap();
-        assert_eq!(reference.id, CredentialRefId::from_uuid(credential));
         assert_eq!(
-            (
-                reference.secret.name.as_str(),
-                reference.secret.key.as_str()
-            ),
-            ("df-forge", "token")
+            reference.id,
+            df_core::CredentialRefId::from_uuid(credential)
         );
+        assert_eq!(reference.secret_ref.as_str(), "k8s://df-forge/token");
 
         insert_rule(&pool, "instance", None, "http-host", "x", &[]).await;
         // A corrupt port narrows the policy: the entry is left out.

@@ -68,7 +68,7 @@ async fn a_validation_error_keeps_the_modal_open_with_values_and_the_error_at_th
     let response = app
         .post(
             "/credentials",
-            &credential_form_body("kept", "secret", ""),
+            &credential_form_body("kept", "secret//key"),
             &cookie,
         )
         .await;
@@ -80,12 +80,12 @@ async fn a_validation_error_keeps_the_modal_open_with_values_and_the_error_at_th
     let html = text(response).await;
     assert!(html.starts_with("<form id=\"form\""), "{html}");
     assert!(
-        html.contains("Key is required.")
+        html.contains("Path segment 2 must not be empty.")
             && html.contains("value=\"kept\"")
-            && html.contains("value=\"secret\"")
+            && html.contains("value=\"secret//key\"")
     );
-    let key_error = html.find("id=\"secret_key-error\"").unwrap();
-    assert!(html.find("id=\"secret_key\"").unwrap() < key_error);
+    let ref_error = html.find("id=\"secret_ref-error\"").unwrap();
+    assert!(html.find("id=\"secret_ref\"").unwrap() < ref_error);
 }
 
 #[tokio::test]
@@ -93,12 +93,8 @@ async fn forms_end_with_cancel_and_a_named_primary_action_at_the_bottom_right() 
     let app = TestApp::new().await;
     let cookie = app.login().await;
     seed(&app.pool).await;
-    app.post(
-        "/credentials",
-        &credential_form_body("c", "s", "k"),
-        &cookie,
-    )
-    .await;
+    app.post("/credentials", &credential_form_body("c", "s/k"), &cookie)
+        .await;
     let credential_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM credential_refs")
         .fetch_one(&app.pool)
         .await

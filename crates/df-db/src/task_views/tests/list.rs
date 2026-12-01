@@ -286,6 +286,6 @@ async fn narrower_sets_and_counts_per_project_and_status() {
 
     let counts = project_status_counts(&pool).await.unwrap();
     assert_eq!(counts.len(), 1);
-    assert_eq!(counts[0].status, "rate_limited");
+    assert_eq!(counts[0].status, TaskStatus::RateLimited);
     assert_eq!(counts[0].count, 1);
 }

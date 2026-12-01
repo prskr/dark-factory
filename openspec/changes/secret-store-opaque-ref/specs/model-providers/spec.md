@@ -7,4 +7,4 @@ A model provider SHALL reference an existing credential reference and never hold
 
 #### Scenario: Provider page
 - **WHEN** a board member opens a model provider
-- **THEN** the page shows the credential reference's name and secret reference but no value
+- **THEN** the page and the credential picker show the credential reference as `<name> (<secret reference>)`, for example `claude-sub (k8s://claude/token)`, but no value

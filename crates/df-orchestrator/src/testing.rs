@@ -72,23 +72,24 @@ impl Fixture {
         let provider = FakeSandboxProvider::new();
         let forge = FakeForgeClient::new();
         let secrets = FakeSecretStore::new();
-        secrets.insert("claude", "token", "claude-secret-value");
-        secrets.insert("forge", "token", "forge-secret-value");
+        let secret_ref = |name: &str| {
+            df_core::SecretRef::parse(&format!("k8s://{name}/token")).expect("a valid reference")
+        };
+        secrets.insert(&secret_ref("claude"), "claude-secret-value");
+        secrets.insert(&secret_ref("forge"), "forge-secret-value");
 
         let (claude_ref, forge_ref) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
         for (id, name, secret) in [
             (claude_ref, "claude", "claude"),
             (forge_ref, "forge", "forge"),
         ] {
-            sqlx::query(
-                "INSERT INTO credential_refs (id, name, secret_name, secret_key) VALUES ($1, $2, $3, 'token')",
-            )
-            .bind(id)
-            .bind(name)
-            .bind(secret)
-            .execute(&pool)
-            .await
-            .expect("seed credential_refs");
+            sqlx::query("INSERT INTO credential_refs (id, name, secret_ref) VALUES ($1, $2, $3)")
+                .bind(id)
+                .bind(name)
+                .bind(secret_ref(secret).as_str())
+                .execute(&pool)
+                .await
+                .expect("seed credential_refs");
         }
         let project_id = ProjectId::new();
         sqlx::query(

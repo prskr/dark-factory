@@ -15,8 +15,8 @@ const SECRET: &str = "/projects/DF/webhook-secret";
 /// A credential for project `DF`, so a forge plugin serves it.
 async fn give_forge_credential(app: &TestApp) {
     sqlx::query(
-        "WITH c AS (INSERT INTO credential_refs (id, name, secret_name, secret_key)
-                    VALUES (gen_random_uuid(), 'forge', 's', 'k') RETURNING id)
+        "WITH c AS (INSERT INTO credential_refs (id, name, secret_ref)
+                    VALUES (gen_random_uuid(), 'forge', 'k8s://s/k') RETURNING id)
          UPDATE projects SET forge_credential_id = (SELECT id FROM c) WHERE key = 'DF'",
     )
     .execute(&app.pool)

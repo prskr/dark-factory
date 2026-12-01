@@ -317,7 +317,7 @@ plugins:
 
 ### Forge webhooks
 
-Forge webhooks wake waiting tasks on reviews, mentions, merged or closed pull requests and failed checks. By default the control plane generates one secret per plugin at startup: Secret `<fullname>-webhook-<plugin>`, key `secret`, 64 hex characters, labelled `app.kubernetes.io/component=webhook-secret`. It never updates an existing Secret and the Secret is not removed by `helm uninstall`. Read it with:
+Forge webhooks wake waiting tasks on reviews, mentions, merged or closed pull requests and failed checks. By default the control plane generates one secret per plugin at startup: Secret `<fullname>-webhook-<plugin>`, key `secret`, 64 hex characters, labelled `app.kubernetes.io/name=dark-factory`, `app.kubernetes.io/managed-by=dark-factory` and `app.kubernetes.io/instance=<instanceName>`. The chart renders the instance setting `plugins.<name>.webhookSecret.ref` as `k8s://<secret>/<key>`. It never updates an existing Secret and the Secret is not removed by `helm uninstall`. Read it with:
 
 ```sh
 kubectl -n <namespace> get secret <fullname>-webhook-forgejo -o jsonpath='{.data.secret}' | base64 -d

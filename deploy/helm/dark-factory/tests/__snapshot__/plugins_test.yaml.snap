@@ -1,0 +1,118 @@
+renders the instance config the same way twice:
+  1: |
+    |
+      instanceName: "dark-factory"
+      database:
+        host: "postgres.default.svc"
+        port: 5432
+        database: "dark_factory"
+        user: "dark_factory_app"
+        passwordFile: /run/secrets/db-app/password
+        schema: "dark_factory"
+        maxConnections: 16
+      server:
+        httpPort: 8080
+        agentPort: 9443
+        internalGrpcPort: 9444
+      gateway:
+        proxyPort: 3128
+        gitPort: 8443
+        gitHost: "RELEASE-NAME-dark-factory-gateway.NAMESPACE.svc"
+        mirrorDir: "/var/lib/dark-factory/git-mirrors"
+        maxPushSizeBytes: 268435456
+        internalGrpcPort: 9444
+        healthPort: 8080
+        controlPlaneHost: "RELEASE-NAME-dark-factory-control-plane"
+        identity: "RELEASE-NAME-dark-factory-gateway"
+        headlessService: "RELEASE-NAME-dark-factory-gateway-headless.NAMESPACE.svc"
+        bufferSize: 10000
+        bufferMaxAgeSeconds: 3600
+        blockedCidrs: []
+      sandbox:
+        logLevel: "info"
+        landlock: "enforce"
+        namespace: "dark-factory-sandboxes"
+        instanceNamespace: "NAMESPACE"
+        serviceAccountName: "dark-factory-sandbox"
+        storageClass: ""
+        pvcSize: "20Gi"
+        runtimeClassName: ""
+        issuerName: "NAMESPACE-RELEASE-NAME-dark-factory-ca-issuer"
+        issuerKind: "ClusterIssuer"
+        issuerGroup: "cert-manager.io"
+        certificateDuration: "6h"
+        certificateRenewBefore: "2h"
+        runtimeImage: "ghcr.io/prskr/dark-factory/runtime:0.0.0"
+        clusterDomain: "cluster.local"
+        controlPlaneServiceName: "RELEASE-NAME-dark-factory-control-plane"
+        gatewayServiceName: "RELEASE-NAME-dark-factory-gateway"
+        controlPlaneTlsServerName: "RELEASE-NAME-dark-factory-control-plane"
+        resources:
+          requests:
+            "cpu": "250m"
+            "memory": "512Mi"
+          limits:
+            "cpu": "2"
+            "memory": "4Gi"
+      runs:
+        keepAliveSeconds: 600
+        maxConcurrent: 4
+        maxConcurrentChats: 2
+        maxAutoResumes: 3
+      scheduling:
+        tickMillis: 5000
+        resumeBackoffSeconds: 120
+        forgeRetryBaseSeconds: 30
+      tasks:
+        maxDepth: 5
+        maxOpenSubtasks: 10
+      artifacts:
+        maxTextBytes: 1048576
+        maxImageBytes: 3932160
+        maxPerTask: 50
+      volumes:
+        retainAfterCloseSeconds: 604800
+        idleTtlSeconds: 2592000
+      network:
+        allowPlainHttp: false
+      web:
+        showHiddenBlocks: false
+        codeTheme:
+          light: "InspiredGitHub"
+          dark: "base16-ocean.dark"
+      harness:
+        claudeCode:
+          image: "ghcr.io/prskr/dark-factory/claude-harness:0.113.0"
+        opencode:
+          image: "ghcr.io/prskr/dark-factory/opencode-harness:2.4.2"
+      clusterTargets:
+        anyNamespace: false
+        namespaces: []
+
+      plugins:
+        "forgejo":
+          path: "/plugins/forgejo/plugin.wasm"
+          callTimeoutSeconds: 30
+          memoryMib: 64
+          settings: {}
+          webhookSecret:
+            ref: "k8s://forge-webhooks/secret"
+            generate: false
+        "github":
+          path: "/plugins/github/plugin.wasm"
+          callTimeoutSeconds: 30
+          memoryMib: 64
+          settings: {}
+          hosts: [{"apiUrl":"https://api.github.com","host":"github.com"}]
+          authScheme: "bearer"
+          extraHosts: ["*.actions.githubusercontent.com","*.blob.core.windows.net"]
+          webhookSecret:
+            ref: "k8s://RELEASE-NAME-dark-factory-webhook-github/secret"
+            generate: true
+      lifecycleEvents:
+        signingKeyFile: /run/secrets/lifecycle-events/tls.key
+      agent:
+        tls:
+          certFile: /etc/dark-factory/tls/tls.crt
+          keyFile: /etc/dark-factory/tls/tls.key
+          clientCaFile: /etc/dark-factory/tls/ca.crt

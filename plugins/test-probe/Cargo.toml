@@ -47,6 +47,9 @@ default = ["ci"]
 # Exports `ci` (world `forge`). Without it the component is built against world `forge-core`, as a
 # plugin without CI support: `cargo build --no-default-features --target-dir target/probe-no-ci`.
 ci = []
+# Exports `issues` only (world `issue-provider`), as an issue tracker without pull requests:
+# `cargo build --no-default-features --features issues-only --target-dir target/probe-issues-only`.
+issues-only = []
 
 [dependencies]
 hex.workspace = true

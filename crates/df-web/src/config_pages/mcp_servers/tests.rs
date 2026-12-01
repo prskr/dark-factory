@@ -23,8 +23,7 @@ async fn credential(app: &TestApp, name: &str) -> Uuid {
         None,
         &CredentialRefInput {
             name: name.into(),
-            secret_name: format!("secret-{name}"),
-            secret_key: "key".into(),
+            secret_ref: df_core::SecretRef::parse(&format!("k8s://secret-{name}/key")).unwrap(),
         },
     )
     .await
@@ -132,6 +131,23 @@ async fn the_sidebar_lists_mcp_servers_after_model_providers() {
 }
 
 #[tokio::test]
+async fn the_credential_picker_of_the_new_and_edit_forms_shows_name_and_secret_reference() {
+    let app = TestApp::new().await;
+    let cookie = app.login_admin().await;
+    let credential = credential(&app, "context7-key").await;
+    let id = register(&app, "context7", credential, false).await;
+    let option = ">context7-key (k8s://secret-context7-key/key)</option>";
+
+    let new = text(app.get_htmx(&format!("{PAGE}/new"), &cookie).await).await;
+    let edit = text(app.get_htmx(&format!("{PAGE}/{id}"), &cookie).await).await;
+
+    for html in [new, edit] {
+        assert!(html.contains(option), "{html}");
+        assert!(!html.contains("type=\"password\""), "{html}");
+    }
+}
+
+#[tokio::test]
 async fn the_create_form_states_the_url_note_the_write_tools_warning_and_the_private_network_help()
 {
     let app = TestApp::new().await;
@@ -180,7 +196,7 @@ async fn an_admin_registers_a_server_and_the_list_shows_it_with_its_scheme_and_c
     assert!(list.contains("https://mcp.context7.com/mcp"), "{list}");
     assert!(list.contains("CONTEXT7_API_KEY header"), "{list}");
     assert!(
-        list.contains("context7-key (secret-context7-key/key)"),
+        list.contains("context7-key (k8s://secret-context7-key/key)"),
         "{list}"
     );
     assert!(list.contains("no project"), "{list}");

@@ -13,6 +13,8 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::secret_ref::SecretRef;
+
 mod sandbox_pod;
 
 pub use sandbox_pod::{SandboxResources, SandboxToleration, TaintEffect, TolerationOperator};
@@ -1055,21 +1057,20 @@ pub struct PluginConfig {
     /// redirects to, e.g. GitHub's job logs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_hosts: Vec<String>,
-    /// Kubernetes Secret with the webhook secret, read at startup. Unset: no webhook endpoint
+    /// Secret reference of the webhook secret, read at startup. Unset: no webhook endpoint
     /// for the plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_secret: Option<WebhookSecretConfig>,
 }
 
-/// Where a plugin's webhook secret lives: a key of a Secret in the instance namespace.
+/// Where a plugin's webhook secret lives.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WebhookSecretConfig {
-    /// Secret name.
-    pub name: String,
-    /// Key within the Secret.
-    pub key: String,
-    /// Create the Secret with a random value when it does not exist. Default `false`.
+    /// Secret reference of the webhook secret, for example `k8s://df-webhook-forgejo/secret`.
+    #[serde(rename = "ref")]
+    pub reference: SecretRef,
+    /// Create the value with a random one when it does not exist. Default `false`.
     #[serde(default)]
     pub generate: bool,
 }

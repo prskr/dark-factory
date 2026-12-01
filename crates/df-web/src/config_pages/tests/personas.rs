@@ -11,11 +11,13 @@ use crate::testkit::{TestApp, form, header_str, seed, seed_provider, tag_around,
 /// `gpt-6-luna` on Responses; returns its id.
 async fn go_provider(app: &TestApp, cookie: &str) -> String {
     let credential = uuid::Uuid::now_v7();
-    sqlx::query("INSERT INTO credential_refs (id, name, secret_name, secret_key) VALUES ($1, 'go-key', 's', 'k')")
-        .bind(credential)
-        .execute(&app.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO credential_refs (id, name, secret_ref) VALUES ($1, 'go-key', 'k8s://s/k')",
+    )
+    .bind(credential)
+    .execute(&app.pool)
+    .await
+    .unwrap();
     let body = form(&[
         ("name", "Go"),
         ("credential_ref_id", &credential.to_string()),

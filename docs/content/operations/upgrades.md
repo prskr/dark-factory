@@ -60,6 +60,31 @@ not signed with it (`df:signature`, [Git proxy](../security/git-proxy.md)).
   ([Verify persona commits on the forge](../using/verify-persona-commits.md)). Back up the new
   Secrets ([Backup and restore](backup.md)).
 
+### Secret references
+
+A credential reference holds one **secret reference** (`k8s://<secret>/<key>`) instead of a Secret
+name and a key, and the instance configuration names webhook secrets the same way
+([Credential references](../using/setup.md#credential-references)).
+
+- The migration of the `migrate` job rewrites every credential reference to
+  `k8s://<secret name>/<key>`; nothing else to do. A credential reference whose key is `.` or `..`
+  stops the migration before any change and names the reference (Kubernetes never accepted such a
+  key). Change or delete these references with the old version, then upgrade again.
+- A hand-written instance configuration must change `plugins.<name>.webhookSecret` from
+  `{name, key, generate}` to `{ref: "k8s://<name>/<key>", generate}`; the control plane does not
+  start with the old form and names the unknown field. The Helm chart renders the new form from the
+  same values (`existingSecret`, `key`).
+- Secrets that the control plane creates from now on (generated webhook secrets, persona signing
+  keys) carry only the labels `app.kubernetes.io/name`, `app.kubernetes.io/managed-by` and
+  `app.kubernetes.io/instance`. The labels `app.kubernetes.io/component=webhook-secret`,
+  `dark-factory.io/plugin` and `dark-factory.io/persona-key` are gone; existing Secrets keep theirs.
+  Update backup and cleanup scripts that select by them ([Backup and restore](backup.md)).
+- The credential form checks the grammar of the secret reference only. A reference the secret store
+  refuses, for example a Secret name in upper case, fails when it is used, with an error that names
+  the reference.
+- Rolling back needs the database backup taken before the upgrade: the old control plane cannot
+  read the new `secret_ref` column ([Rolling back](#rolling-back)).
+
 ### Sandbox values moved, no sandbox LimitRange
 
 The chart no longer renders a `LimitRange` in the sandbox namespace. The size of sandbox pods is

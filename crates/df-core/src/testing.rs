@@ -1047,8 +1047,9 @@ mod tests {
     use super::*;
     use crate::ids::PersonaId;
     use crate::keys::TaskKey;
-    use crate::seams::{ReviewThread, SecretError, SecretKeyRef, SecretStore};
-    use secrecy::ExposeSecret;
+    use crate::seams::{ReviewThread, SecretError, SecretStore};
+    use crate::secret_ref::SecretRef;
+    use secrecy::{ExposeSecret, SecretString};
     use std::collections::BTreeMap;
     use std::net::{IpAddr, Ipv4Addr};
 
@@ -1338,19 +1339,13 @@ mod tests {
     #[tokio::test]
     async fn fake_secret_store_records_calls_and_returns_seeded_secrets() {
         let store = FakeSecretStore::new();
-        store.insert("claude-sub", "oauth-token", "sk-ant-oat01-secret");
+        let cred_ref = secret_ref("k8s://claude-sub/oauth-token");
+        store.insert(&cred_ref, "sk-ant-oat01-secret");
 
-        let cred_ref = SecretKeyRef {
-            name: "claude-sub".into(),
-            key: "oauth-token".into(),
-        };
         let secret = store.get(&cred_ref).await.unwrap();
         assert_eq!(secret.expose_secret(), "sk-ant-oat01-secret");
 
-        let missing_ref = SecretKeyRef {
-            name: "nope".into(),
-            key: "key".into(),
-        };
+        let missing_ref = secret_ref("k8s://nope/key");
         assert_eq!(
             store.get(&missing_ref).await.unwrap_err(),
             SecretError::NotFound(missing_ref.clone())
@@ -1360,36 +1355,61 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fake_secret_store_get_or_create_creates_missing_and_keeps_existing() {
+    async fn fake_secret_store_create_if_absent_keeps_an_existing_value() {
         let store = FakeSecretStore::new();
-        store.insert("present", "k", "kept");
-        let labels = BTreeMap::from([("a".to_string(), "b".to_string())]);
-        let present = SecretKeyRef {
-            name: "present".into(),
-            key: "k".into(),
-        };
-        let missing = SecretKeyRef {
-            name: "missing".into(),
-            key: "k".into(),
-        };
+        let present = secret_ref("k8s://present/k");
+        let missing = secret_ref("k8s://missing/k");
+        store.insert(&present, "old");
 
-        let kept = store.get_or_create(&present, &labels).await.unwrap();
-        assert_eq!(kept.expose_secret(), "kept");
+        let kept = store
+            .create_if_absent(&present, &SecretString::from("new"))
+            .await
+            .unwrap();
+        assert_eq!(kept.expose_secret(), "old");
         assert!(store.created().is_empty());
 
-        let other_key = SecretKeyRef {
-            name: "present".into(),
-            key: "other".into(),
-        };
-        let err = store.get_or_create(&other_key, &labels).await.unwrap_err();
-        assert_eq!(err, SecretError::NotFound(other_key));
-        assert!(store.created().is_empty());
+        let made = store
+            .create_if_absent(&missing, &SecretString::from("fresh"))
+            .await
+            .unwrap();
+        assert_eq!(made.expose_secret(), "fresh");
+        assert_eq!(store.created().len(), 1);
+        assert_eq!(store.created()[0].0, missing);
+        assert_eq!(store.get(&missing).await.unwrap().expose_secret(), "fresh");
+    }
 
-        let made = store.get_or_create(&missing, &labels).await.unwrap();
-        assert_eq!(store.created(), vec![(missing.clone(), labels.clone())]);
+    #[tokio::test]
+    async fn fake_secret_store_replace_of_a_missing_value_creates_nothing() {
+        let store = FakeSecretStore::new();
+        let missing = secret_ref("k8s://missing/k");
+
+        let err = store
+            .replace(&missing, &SecretString::from("v"))
+            .await
+            .unwrap_err();
+        assert_eq!(err, SecretError::NotFound(missing.clone()));
         assert_eq!(
-            store.get(&missing).await.unwrap().expose_secret(),
-            made.expose_secret()
+            store.get(&missing).await.unwrap_err(),
+            SecretError::NotFound(missing)
         );
+        assert!(store.created().is_empty());
+    }
+
+    #[tokio::test]
+    async fn fake_secret_store_delete_twice_succeeds() {
+        let store = FakeSecretStore::new();
+        let grant = secret_ref("k8s://grant-1/token");
+        store.insert(&grant, "v");
+
+        store.delete(&grant).await.unwrap();
+        store.delete(&grant).await.unwrap();
+        assert_eq!(
+            store.get(&grant).await.unwrap_err(),
+            SecretError::NotFound(grant)
+        );
+    }
+
+    fn secret_ref(s: &str) -> SecretRef {
+        SecretRef::parse(s).unwrap()
     }
 }

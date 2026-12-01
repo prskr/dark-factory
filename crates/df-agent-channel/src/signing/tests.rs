@@ -226,11 +226,8 @@ impl Signer for OtherKeySigner {
 async fn a_signature_is_refused_when_the_reconcile_fails() {
     let (env, rc, _) = running().await;
     let secret = secret_ref(env.persona_id);
-    env.secrets.insert_error(
-        secret.name,
-        secret.key,
-        df_core::SecretError::Backend("unreachable".into()),
-    );
+    env.secrets
+        .insert_error(&secret, df_core::SecretError::Backend("unreachable".into()));
     let signer = OtherKeySigner(SigningKey::generate().unwrap());
 
     let reason = sign_commit(&env.ctx, &rc, &signer, &linus())

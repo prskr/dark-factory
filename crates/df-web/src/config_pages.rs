@@ -9,7 +9,7 @@ use axum::{Extension, Router};
 use df_core::RewritePolicy;
 use df_core::routing::{ForgeRoutes, ForgeServing};
 use df_core::webhooks::WebhookWake;
-use df_core::{CredentialRef, StatusSet};
+use df_core::{CredentialRef, SecretRef, StatusSet};
 use df_db::DbError;
 use df_db::catalog::{Actor, CredentialRefInput, ProjectInput, ProjectRecord};
 use df_db::push_checks::PushPolicy;
@@ -21,17 +21,20 @@ use uuid::Uuid;
 
 use crate::WebState;
 use crate::auth::CurrentUser;
-use crate::components::forms::{INPUT_CLASS, field, form_group, select_field_with_hint};
+use crate::components::forms::{
+    INPUT_CLASS, described_by, field, form_group, invalid as invalid_attr, select_field_with_hint,
+};
 use crate::components::{
     self, ButtonKind, Cell, DialogStyle, FormErrors, HostRole, ICON_BUTTON_CLASS, Icon, TabItem,
     TabsStyle, Tone, action_class, data_table, dialog_with, empty_panel, entry_button, entry_link,
-    entry_tr, faint_separator, forge_icon, form_error, icon, issue_role, name_cell,
-    page_header_with_subtitle, phone_profile_menu, project_forge_kind, readonly_field, role_icon,
-    select_field, status_dot, submit_button, td, text_field, th,
+    entry_tr, forge_icon, form_error, icon, issue_role, name_cell, page_header_with_subtitle,
+    phone_profile_menu, project_forge_kind, readonly_field, role_icon, select_field, status_dot,
+    submit_button, td, text_field, th,
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell, layout};
 use crate::responses::{htmx_location, internal_error, invalid, not_found};
+use crate::task_pages::StatusFilter;
 use crate::{project_subscriptions, project_webhook};
 
 mod branches;
@@ -79,9 +82,12 @@ pub(crate) fn routes() -> Router<WebState> {
 #[serde(default)]
 pub(crate) struct CredentialForm {
     name: String,
-    secret_name: String,
-    secret_key: String,
+    /// The secret reference after its fixed `k8s://` prefix.
+    secret_ref: String,
 }
+
+/// The prefix of the secret references the form writes: the built-in Kubernetes secret store.
+const SECRET_REF_PREFIX: &str = "k8s://";
 
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default)]
@@ -136,15 +142,6 @@ fn forge_url(errors: &mut FormErrors, field: &'static str, value: &str, allow_pl
     }
 }
 
-/// A key of a Kubernetes Secret.
-fn is_secret_key(value: &str) -> bool {
-    value.len() <= 253
-        && !value.is_empty()
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
-}
-
 fn optional_uuid(
     errors: &mut FormErrors,
     field: &'static str,
@@ -166,25 +163,23 @@ fn optional_uuid(
 fn validate_credential(form: &CredentialForm) -> Result<CredentialRefInput, FormErrors> {
     let mut errors = FormErrors::default();
     let name = required(&mut errors, "name", &form.name, "Name");
-    let secret_name = required(&mut errors, "secret_name", &form.secret_name, "Secret name");
-    let secret_key = required(&mut errors, "secret_key", &form.secret_key, "Key");
-    if !secret_name.is_empty() && !df_core::host::is_dns_subdomain(&secret_name) {
-        errors.add(
-            "secret_name",
-            "Must be a Kubernetes name: lowercase letters, digits, '-' and '.'.",
-        );
+    let entered = required(
+        &mut errors,
+        "secret_ref",
+        &form.secret_ref,
+        "Secret reference",
+    );
+    // Only the grammar is checked here; the store's own rules fail at use time (design D7).
+    let secret_ref = SecretRef::parse(&format!("{SECRET_REF_PREFIX}{entered}"));
+    if !entered.is_empty()
+        && let Err(error) = &secret_ref
+    {
+        errors.add("secret_ref", error.to_string());
     }
-    if !secret_key.is_empty() && !is_secret_key(&secret_key) {
-        errors.add(
-            "secret_key",
-            "May contain letters, digits, '-', '_' and '.'.",
-        );
+    match secret_ref {
+        Ok(secret_ref) => errors.into_result(CredentialRefInput { name, secret_ref }),
+        Err(_) => Err(errors),
     }
-    errors.into_result(CredentialRefInput {
-        name,
-        secret_name,
-        secret_key,
-    })
 }
 
 fn validate_project(
@@ -549,9 +544,40 @@ pub(crate) fn tabbed_form(
 fn credential_values(c: &CredentialRef) -> CredentialForm {
     CredentialForm {
         name: c.name.clone(),
-        secret_name: c.secret.name.clone(),
-        secret_key: c.secret.key.clone(),
+        secret_ref: c
+            .secret_ref
+            .as_str()
+            .strip_prefix(SECRET_REF_PREFIX)
+            .unwrap_or(c.secret_ref.as_str())
+            .to_owned(),
     }
+}
+
+/// The field "Secret reference": the fixed `k8s://` segment and the input for the rest.
+fn secret_reference_field(values: &CredentialForm, errors: &FormErrors) -> Markup {
+    const HINT: &str = "Secret name and key in the instance namespace, for example claude/token.";
+    let border = if errors.get("secret_ref").is_some() {
+        "border-failed"
+    } else {
+        "border-border-strong"
+    };
+    field(
+        "Secret reference",
+        "secret_ref",
+        errors,
+        Some(HINT),
+        html! {
+            div class={"flex min-h-11 items-stretch overflow-hidden rounded-lg border bg-panel lg:min-h-10 " (border)} {
+                span class="flex shrink-0 select-none items-center border-r border-border-strong bg-sunk pl-3 pr-2.5 font-mono text-base text-muted" {
+                    (SECRET_REF_PREFIX)
+                }
+                input id="secret_ref" name="secret_ref" type="text" value=(values.secret_ref)
+                    aria-invalid=[invalid_attr("secret_ref", errors)]
+                    aria-describedby=[described_by("secret_ref", true, errors)]
+                    class="min-w-0 flex-1 border-0 bg-transparent px-3 font-mono text-base text-text";
+            }
+        },
+    )
 }
 
 fn credential_form(
@@ -564,9 +590,7 @@ fn credential_form(
         form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" {
             (form_error(errors))
             (text_field("Name", "name", &values.name, errors, None))
-            (text_field("Secret name", "secret_name", &values.secret_name, errors,
-                Some("Name of the Kubernetes Secret. The value itself is never entered here.")))
-            (text_field("Key", "secret_key", &values.secret_key, errors, Some("Key within the Secret.")))
+            (secret_reference_field(values, errors))
             (form_footer(submit))
         }
     }
@@ -578,14 +602,14 @@ fn credentials_region(refs: &[CredentialRef]) -> Markup {
             (list_header_with_subtitle(
                 "Credentials",
                 refs.len(),
-                Some("References to Kubernetes Secrets. The values never reach the control plane database."),
+                Some("References to secrets in a secret store. The values never reach the control plane database."),
                 create_button("/credentials/new", "New credential reference"),
                 None,
             ))
             @if refs.is_empty() {
                 (empty_panel(
                     "No credential references yet",
-                    "A credential reference names a Kubernetes Secret key that holds a token, for private repositories or a harness login. The value itself is never entered here.",
+                    "A credential reference names a secret in a secret store that holds a token, for private repositories or a harness login. The value itself is never entered here.",
                     create_button("/credentials/new", "New credential reference"),
                 ))
             } @else {
@@ -596,7 +620,7 @@ fn credentials_region(refs: &[CredentialRef]) -> Markup {
                             (entry_tr(html! {
                                 (name_cell(
                                     entry_button(&format!("/credentials/{}/edit", c.id), &format!("Edit credential reference {}", c.name), &c.name),
-                                    html! { span class="font-mono" { (c.secret.name) (faint_separator("/")) (c.secret.key) } },
+                                    html! { span class="font-mono" { (c.secret_ref.as_str()) } },
                                 ))
                             }))
                         }
@@ -1067,51 +1091,38 @@ async fn project_forge(State(state): State<WebState>, RawQuery(query): RawQuery)
     .into_response()
 }
 
+/// The four counters of the project list: the task list filter each one links to (its label,
+/// query value and statuses) and its dot color.
+const COLUMNS: [(StatusFilter, Tone); 4] = [
+    (StatusFilter::Queued, Tone::Queued),
+    (StatusFilter::Running, Tone::Running),
+    (StatusFilter::Waiting, Tone::Waiting),
+    (StatusFilter::Done, Tone::Completed),
+];
+
 /// Number of tasks of a project per column of the project list.
-struct Counts {
-    queued: i64,
-    running: i64,
-    waiting: i64,
-    done: i64,
-}
+struct Counts([i64; 4]);
 
 impl Counts {
     /// Folds the grouped counts of one project into the four columns (design D6).
     fn of(project: &ProjectRecord, counts: &[ProjectStatusCount]) -> Self {
-        let sum = |set: StatusSet| {
+        Self(COLUMNS.map(|(filter, _tone)| {
+            let statuses = filter.group().map_or(&[][..], StatusSet::statuses);
             counts
                 .iter()
-                .filter(|c| c.project_id == project.id)
-                .filter(|c| set.statuses().iter().any(|s| s.as_str() == c.status))
+                .filter(|c| c.project_id == project.id && statuses.contains(&c.status))
                 .map(|c| c.count)
                 .sum()
-        };
-        Self {
-            queued: sum(StatusSet::Queued),
-            running: sum(StatusSet::Running),
-            waiting: sum(StatusSet::Waiting),
-            done: sum(StatusSet::Done),
-        }
+        }))
     }
 
-    /// `(label, status filter of the task list, count)` per column.
-    fn columns(&self) -> [(&'static str, &'static str, i64); 4] {
-        [
-            ("Queued", "queued", self.queued),
-            ("Running", "running", self.running),
-            ("Waiting", "waiting", self.waiting),
-            ("Done", "done", self.done),
-        ]
+    /// `(task list filter, dot color, count)` per column.
+    fn columns(&self) -> [(StatusFilter, Tone, i64); 4] {
+        let [n0, n1, n2, n3] = self.0;
+        let [(f0, t0), (f1, t1), (f2, t2), (f3, t3)] = COLUMNS;
+        [(f0, t0, n0), (f1, t1, n1), (f2, t2, n2), (f3, t3, n3)]
     }
 }
-
-/// Header and dot color of the four counters.
-const COLUMN_TONES: [(&str, Tone); 4] = [
-    ("Queued", Tone::Queued),
-    ("Running", Tone::Running),
-    ("Waiting", Tone::Waiting),
-    ("Done", Tone::Completed),
-];
 
 /// The link target and the accessible name of a count: the task list of the project with exactly
 /// the statuses of the count.
@@ -1198,11 +1209,11 @@ fn projects_region(
                     (data_table(
                         html! {
                             (th(Cell::Text, html! { span class="sr-only" { "Key" } })) (th(Cell::First, html! { "Project" }))
-                            @for (label, tone) in COLUMN_TONES {
+                            @for (filter, tone) in COLUMNS {
                                 (th(Cell::Number, html! {
                                     span class="inline-flex items-center gap-1.5" {
                                         (status_dot(tone))
-                                        (label)
+                                        (filter.label())
                                     }
                                 }))
                             }
@@ -1222,7 +1233,7 @@ fn projects_region(
                                             span class="shrink-0 font-mono" { (p.base_branch) }
                                         }
                                     }))
-                                    @for (label, status, n) in c.columns() { (td(Cell::Number, count_link_desktop(&p.key, status, label, n))) }
+                                    @for (filter, _tone, n) in c.columns() { (td(Cell::Number, count_link_desktop(&p.key, filter.as_str(), filter.label(), n))) }
                                 }))
                             }
                         },
@@ -1244,7 +1255,7 @@ fn projects_region(
                                     span class="truncate" { (p.repo_url) }
                                 }
                                 div class="flex flex-wrap gap-x-3.5" {
-                                    @for ((label, status, n), (_, tone)) in c.columns().into_iter().zip(COLUMN_TONES) { (count_link_phone(&p.key, status, label, n, tone)) }
+                                    @for (filter, tone, n) in c.columns() { (count_link_phone(&p.key, filter.as_str(), filter.label(), n, tone)) }
                                 }
                             }
                             (project_link(&p.key, "flex w-12 shrink-0 items-center justify-center self-stretch text-muted"))

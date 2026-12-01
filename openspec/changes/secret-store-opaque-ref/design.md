@@ -111,7 +111,7 @@ pub enum SecretError {
 ```
 
 - No store gets labels, owner or any other store-specific argument (board decision).
-- No store generates values. `df_core::secret_ref::random_hex_secret() -> Result<SecretString, SecretError>` (32 bytes from `getrandom`, already a `df-core` dependency, hex-encoded, 64 characters) replaces `random_hex` in `df-k8s`. Webhook secrets use it. Signing keys keep `SigningKey::generate`. Change 3's data key will use its own generator with `create_if_absent`.
+- No store generates values. `df_core::random_hex_secret() -> Result<SecretString, SecretError>`, defined in `seams.rs` (32 bytes from `getrandom`, already a `df-core` dependency, hex-encoded, 64 characters) replaces `random_hex` in `df-k8s`. Webhook secrets use it. Signing keys keep `SigningKey::generate`. Change 3's data key will use its own generator with `create_if_absent`.
 - `reason` in `InvalidReference` is a fixed text from the store (for example "a Kubernetes reference is `k8s://<secret>/<key>`"), never the backend's raw message.
 - `create_if_absent` returns the stored value so that two replicas converge on one value (ADR-0056).
 - The four operations map to WIT functions in change 2 without change: `string` reference in, `result<secret-value, secret-error>` out.
@@ -193,7 +193,7 @@ pub struct WebhookSecretConfig {
 
 ### D7: The credential form checks the grammar only
 
-The form has one text field `secret_ref` ("Secret reference", hint "For example `k8s://claude/token`: the Kubernetes Secret `claude`, key `token`, in the instance namespace."). It is checked with `SecretRef::parse`. A failed check shows the `SecretRefError` text at the field.
+The form has one field "Secret reference": a fixed, non-editable `k8s://` prefix segment and a text input `secret_ref` (hint "Secret name and key in the instance namespace, for example claude/token."). The server builds `k8s://<secret_ref>` and checks it with `SecretRef::parse`. A failed check shows the `SecretRefError` text at the field and keeps the entered path. The edit form shows the stored reference without its `k8s://` prefix; in this change every stored reference has that scheme (D5, and the form writes no other). The prefix segment becomes a scheme choice once several stores exist (change 2 of the secret storage plan).
 
 Backend rules (for example a Kubernetes Secret name in upper case) are not checked when the form is saved. They fail at use time with `InvalidReference`, which names the reference. This is a small step back from today's form, which checked the DNS subdomain. Checking it here would need either Kubernetes knowledge in `df-web` or a fifth, synchronous trait method (`validate`). Change 2 has to define that check for plugin stores anyway, so it adds it there, for all stores at once (change 2 of the secret storage plan).
 

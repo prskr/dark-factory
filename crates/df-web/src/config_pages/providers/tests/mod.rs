@@ -27,7 +27,7 @@ pub(super) fn provider_form(credential: &str, extra: &[(&str, &str)]) -> String 
 
 pub(super) async fn credential(app: &TestApp, name: &str) -> String {
     let id = uuid::Uuid::now_v7();
-    sqlx::query("INSERT INTO credential_refs (id, name, secret_name, secret_key) VALUES ($1, $2, 'llm-secret', 'api-key')")
+    sqlx::query("INSERT INTO credential_refs (id, name, secret_ref) VALUES ($1, $2, 'k8s://llm-secret/api-key')")
         .bind(id)
         .bind(name)
         .execute(&app.pool)

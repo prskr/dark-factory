@@ -17,16 +17,14 @@ use crate::pool::DbError;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialRefAuditDetails {
     pub name: String,
-    pub secret_name: String,
-    pub secret_key: String,
+    pub secret_ref: String,
 }
 
 impl From<&CredentialRef> for CredentialRefAuditDetails {
     fn from(r: &CredentialRef) -> Self {
         Self {
             name: r.name.clone(),
-            secret_name: r.secret.name.clone(),
-            secret_key: r.secret.key.clone(),
+            secret_ref: r.secret_ref.to_string(),
         }
     }
 }
@@ -125,7 +123,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use df_core::{CredentialRefId, PersonaId, RunId, SecretKeyRef, TaskId, UserId};
+    use df_core::{CredentialRefId, PersonaId, RunId, SecretRef, TaskId, UserId};
 
     /// Compile-time check that `secrecy::SecretString` does NOT implement `serde::Serialize`,
     /// guaranteeing it can never be passed into `NewAuditEntry::with_details`.
@@ -171,14 +169,11 @@ mod tests {
         assert_eq!(saved2.actor, agent);
         assert_eq!(saved2.action, "tool.comment_on_issue");
 
-        // Scenario 3: Credential reference edited — records name, Secret name and key, no secret value
+        // Scenario 3: Credential reference edited — records name and secret reference, no secret value
         let cred_ref = CredentialRef {
             id: CredentialRefId::new(),
             name: "claude-sub".into(),
-            secret: SecretKeyRef {
-                name: "k8s-claude-secret".into(),
-                key: "oauth-token".into(),
-            },
+            secret_ref: SecretRef::parse("k8s://k8s-claude-secret/oauth-token").unwrap(),
         };
         let cred_details = CredentialRefAuditDetails::from(&cred_ref);
         let entry3 = NewAuditEntry::new(
@@ -196,8 +191,7 @@ mod tests {
             saved3.details,
             serde_json::json!({
                 "name": "claude-sub",
-                "secret_name": "k8s-claude-secret",
-                "secret_key": "oauth-token"
+                "secret_ref": "k8s://k8s-claude-secret/oauth-token"
             })
         );
     }

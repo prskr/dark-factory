@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use df_core::config::WebhookSecretConfig;
 use df_core::routing::{ForgeRoutes, RoutingTable};
-use df_core::{IntegrationError, PluginConfig, ProjectId, SecretKeyRef, SecretStore};
+use df_core::{IntegrationError, PluginConfig, ProjectId, SecretStore, random_hex_secret};
 use df_db::PgPool;
 use df_orchestrator::webhooks::WebhookApplier;
 use df_plugins::{
@@ -127,14 +127,13 @@ impl ForgePlugins {
         ForgeRoutes::new(self.routes.clone(), self.loaded.keys().cloned())
     }
 
-    /// Reads (`generate: false`) or get-or-creates (`generate: true`) the webhook secret of every
-    /// loaded plugin that exports `webhooks` and sets `webhookSecret` (design D2). Fails naming
-    /// `plugins.<name>.webhookSecret`, the Secret and the key. Run it once the store is available,
-    /// before [`forge_client`].
+    /// Reads (`generate: false`) or creates if absent (`generate: true`) the webhook secret of
+    /// every loaded plugin that exports `webhooks` and sets `webhookSecret`. Fails naming
+    /// `plugins.<name>.webhookSecret` and the secret reference. Run it once the store is
+    /// available, before [`forge_client`].
     pub(crate) async fn resolve_webhook_secrets(
         &mut self,
         store: &dyn SecretStore,
-        instance_name: &str,
     ) -> anyhow::Result<()> {
         let entries: Vec<_> = self
             .loaded
@@ -150,7 +149,7 @@ impl ForgePlugins {
                 })
             })
             .collect();
-        self.webhook_secrets = resolve_secrets(&entries, store, instance_name).await?;
+        self.webhook_secrets = resolve_secrets(&entries, store).await?;
         Ok(())
     }
 
@@ -197,8 +196,9 @@ impl ForgePlugins {
     }
 }
 
-/// Loads the forge plugin `name`; fails naming the configured path if the component is missing,
-/// invalid or exports no `pull-requests`.
+/// Loads the forge plugin `name`; fails naming the configured path if the component is missing or
+/// invalid. The host refuses a component that does not match the forge world, for example one
+/// without the `pull-requests` export.
 pub(crate) fn load_forge_plugin(
     engine: &PluginEngine,
     name: &str,
@@ -218,11 +218,6 @@ pub(crate) fn load_forge_plugin(
         memory,
     )
     .with_context(|| format!("cannot load the `{name}` plugin from `{path}`"))?;
-    if !host.capabilities().pull_requests {
-        anyhow::bail!(
-            "the `{name}` plugin from `{path}` is not a forge plugin: it exports no `pull-requests`"
-        );
-    }
     Ok(host)
 }
 
@@ -271,7 +266,6 @@ struct WebhookSecretEntry<'a> {
 async fn resolve_secrets(
     entries: &[WebhookSecretEntry<'_>],
     store: &dyn SecretStore,
-    instance_name: &str,
 ) -> anyhow::Result<BTreeMap<String, SecretString>> {
     let mut secrets = BTreeMap::new();
     for entry in entries {
@@ -287,50 +281,25 @@ async fn resolve_secrets(
             );
             continue;
         }
-        let key_ref = SecretKeyRef {
-            name: config.name.clone(),
-            key: config.key.clone(),
-        };
+        let reference = &config.reference;
         let setting = format!("plugins.{plugin}.webhookSecret");
         let read = if config.generate {
-            store
-                .get_or_create(&key_ref, &generated_secret_labels(plugin, instance_name))
-                .await
+            let generated = random_hex_secret()
+                .with_context(|| format!("cannot generate `{setting}`: secret `{reference}`"))?;
+            store.create_if_absent(reference, &generated).await
         } else {
-            store.get(&key_ref).await
+            store.get(reference).await
         };
-        let secret = read.with_context(|| {
-            format!(
-                "cannot read `{setting}`: Secret `{}`, key `{}`",
-                config.name, config.key
-            )
-        })?;
+        let secret =
+            read.with_context(|| format!("cannot read `{setting}`: secret `{reference}`"))?;
         // A value written with `echo` ends in a line break the forge never signs with.
         let secret = SecretString::from(secret.expose_secret().trim_end_matches(['\r', '\n']));
         if secret.expose_secret().is_empty() {
-            anyhow::bail!(
-                "`{setting}`: key `{}` of Secret `{}` is empty",
-                config.key,
-                config.name
-            );
+            anyhow::bail!("`{setting}`: secret `{reference}` is empty");
         }
         secrets.insert(plugin.to_string(), secret);
     }
     Ok(secrets)
-}
-
-/// Labels of a Secret the control plane generated (design D5).
-fn generated_secret_labels(plugin: &str, instance_name: &str) -> BTreeMap<String, String> {
-    [
-        ("app.kubernetes.io/name", "dark-factory"),
-        ("app.kubernetes.io/managed-by", "dark-factory"),
-        ("app.kubernetes.io/component", "webhook-secret"),
-        ("app.kubernetes.io/instance", instance_name),
-        ("dark-factory.io/plugin", plugin),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect()
 }
 
 struct DbProjects {
@@ -430,8 +399,8 @@ impl ProjectDirectory for DbProjects {
 
 #[cfg(test)]
 mod tests {
-    use df_core::SecretError;
     use df_core::testing::FakeSecretStore;
+    use df_core::{SecretError, SecretRef};
 
     use super::*;
 
@@ -592,6 +561,48 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_without_pull_requests_is_skipped_with_a_load_failure_and_forgejo_stays_loaded() {
+        let plugins = BTreeMap::from([
+            (
+                "forgejo".to_string(),
+                PluginConfig::new(crate::tests::forgejo_component()),
+            ),
+            (
+                "tracker".to_string(),
+                with_hosts(
+                    crate::tests::issues_only_component(),
+                    &["tracker.example.org"],
+                ),
+            ),
+        ]);
+
+        let (logs, _guard) = df_telemetry::testing::capture("error");
+
+        let loaded = load_forge_plugins(&engine(), &plugins, false).expect("forgejo loads");
+
+        assert_eq!(
+            loaded.loaded.keys().collect::<Vec<_>>(),
+            ["forgejo"],
+            "the forge plugin stays loaded"
+        );
+        let [failure] = loaded.failures.as_slice() else {
+            panic!("one failure expected: {:?}", loaded.failures);
+        };
+        assert_eq!(failure.plugin, "tracker");
+        // The host refuses the component: it must match the world `forge-core`.
+        assert!(
+            failure.error.contains("`tracker`") && failure.error.contains("pull-requests"),
+            "{}",
+            failure.error
+        );
+        let logs = logs.text();
+        assert!(
+            logs.contains("forge plugin not loaded") && logs.contains("tracker"),
+            "{logs}"
+        );
+    }
+
+    #[test]
     fn routing_summary_lists_each_route_with_availability_and_the_default() {
         let plugins = load_forge_plugins(&engine(), &forgejo_and_missing_github(), false)
             .expect("forgejo loads");
@@ -610,10 +621,13 @@ mod tests {
         );
     }
 
+    fn webhook_ref() -> SecretRef {
+        SecretRef::parse("k8s://wh-forgejo/secret").unwrap()
+    }
+
     fn webhook_config(generate: bool) -> WebhookSecretConfig {
         WebhookSecretConfig {
-            name: "wh-forgejo".into(),
-            key: "secret".into(),
+            reference: webhook_ref(),
             generate,
         }
     }
@@ -628,25 +642,63 @@ mod tests {
             config,
             exports_webhooks,
         };
-        resolve_secrets(&[entry], store, "homelab").await
+        resolve_secrets(&[entry], store).await
     }
 
     #[tokio::test]
-    async fn generate_creates_the_missing_secret_with_instance_and_plugin_labels() {
+    async fn generate_creates_the_missing_secret_with_a_value_the_caller_generated() {
         let store = FakeSecretStore::new();
         let secrets = resolve(&store, &webhook_config(true), true).await.unwrap();
         assert!(secrets.contains_key("forgejo"));
-        let [(key_ref, labels)] = store.created().try_into().unwrap();
-        assert_eq!(key_ref.name, "wh-forgejo");
-        assert_eq!(labels["app.kubernetes.io/instance"], "homelab");
-        assert_eq!(labels["dark-factory.io/plugin"], "forgejo");
-        assert_eq!(labels["app.kubernetes.io/component"], "webhook-secret");
+        let [(reference, value)] = store.created().try_into().unwrap();
+        assert_eq!(reference, webhook_ref());
+        assert_eq!(value.expose_secret().len(), 64);
+        assert!(value.expose_secret().chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(secrets["forgejo"].expose_secret(), value.expose_secret());
+    }
+
+    #[tokio::test]
+    async fn generated_secret_that_exists_without_the_key_fails_naming_the_reference() {
+        let store = FakeSecretStore::new();
+        store.insert_error(&webhook_ref(), SecretError::NotFound(webhook_ref()));
+        let err = resolve(&store, &webhook_config(true), true)
+            .await
+            .unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains("k8s://wh-forgejo/secret"), "{message}");
+        assert!(store.created().is_empty());
+    }
+
+    #[tokio::test]
+    async fn reference_the_store_refuses_fails_naming_setting_and_reference() {
+        let refused = SecretRef::parse("bao://kv/forge#secret").unwrap();
+        let store = FakeSecretStore::new();
+        store.insert_error(
+            &refused,
+            SecretError::InvalidReference {
+                reference: refused.clone(),
+                reason: "a Kubernetes reference is `k8s://<secret>/<key>`".into(),
+            },
+        );
+        let config = WebhookSecretConfig {
+            reference: refused,
+            generate: false,
+        };
+        let err = resolve(&store, &config, true).await.unwrap_err();
+        let message = format!("{err:#}");
+        for part in [
+            "plugins.forgejo.webhookSecret",
+            "bao://kv/forge#secret",
+            "is not valid for this secret store",
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
     }
 
     #[tokio::test]
     async fn existing_secret_is_read_when_generate_is_false() {
         let store = FakeSecretStore::new();
-        store.insert("wh-forgejo", "secret", "s3cret");
+        store.insert(&webhook_ref(), "s3cret");
         let secrets = resolve(&store, &webhook_config(false), true).await.unwrap();
         assert_eq!(secrets["forgejo"].expose_secret(), "s3cret");
         assert!(store.created().is_empty());
@@ -655,23 +707,23 @@ mod tests {
     #[tokio::test]
     async fn trailing_line_breaks_of_an_existing_secret_are_dropped() {
         let store = FakeSecretStore::new();
-        store.insert("wh-forgejo", "secret", "s3cret\r\n");
+        store.insert(&webhook_ref(), "s3cret\r\n");
         let secrets = resolve(&store, &webhook_config(false), true).await.unwrap();
         assert_eq!(secrets["forgejo"].expose_secret(), "s3cret");
 
-        store.insert("wh-forgejo", "secret", "\n\n");
+        store.insert(&webhook_ref(), "\n\n");
         assert!(resolve(&store, &webhook_config(false), true).await.is_err());
     }
 
     #[tokio::test]
-    async fn missing_or_empty_secret_fails_naming_setting_secret_and_key() {
+    async fn missing_or_empty_secret_fails_naming_setting_and_reference() {
         let store = FakeSecretStore::new();
         let missing = resolve(&store, &webhook_config(false), true).await;
-        store.insert("wh-forgejo", "secret", "");
+        store.insert(&webhook_ref(), "");
         let empty = resolve(&store, &webhook_config(false), true).await;
         for err in [missing.unwrap_err(), empty.unwrap_err()] {
             let message = format!("{err:#}");
-            for part in ["plugins.forgejo.webhookSecret", "wh-forgejo", "secret"] {
+            for part in ["plugins.forgejo.webhookSecret", "k8s://wh-forgejo/secret"] {
                 assert!(message.contains(part), "{message}");
             }
         }
@@ -694,10 +746,7 @@ mod tests {
         )]);
         let mut loaded = load_forge_plugins(&engine(), &plugins, false).expect("loads");
         let store = FakeSecretStore::new();
-        loaded
-            .resolve_webhook_secrets(&store, "homelab")
-            .await
-            .unwrap();
+        loaded.resolve_webhook_secrets(&store).await.unwrap();
         assert!(loaded.webhook_secrets.is_empty());
         assert!(store.calls().is_empty() && store.created().is_empty());
     }
@@ -706,8 +755,7 @@ mod tests {
     async fn secret_store_error_fails_startup_naming_the_setting_and_the_cause() {
         let store = FakeSecretStore::new();
         store.insert_error(
-            "wh-forgejo",
-            "secret",
+            &webhook_ref(),
             SecretError::Backend("secrets is forbidden: cannot create".into()),
         );
         let err = resolve(&store, &webhook_config(true), true)
@@ -725,7 +773,7 @@ mod tests {
     async fn deleted_generated_secret_is_created_again_with_a_new_value() {
         let store = FakeSecretStore::new();
         let first = resolve(&store, &webhook_config(true), true).await.unwrap();
-        store.remove("wh-forgejo", "secret");
+        store.remove(&webhook_ref());
         let second = resolve(&store, &webhook_config(true), true).await.unwrap();
         assert_eq!(store.created().len(), 2);
         assert_ne!(
@@ -787,11 +835,8 @@ mod tests {
         config.webhook_secret = Some(webhook_config(false));
         let plugins = BTreeMap::from([("forgejo".to_string(), config)]);
         let mut plugins = load_forge_plugins(&engine(), &plugins, true).unwrap();
-        env.secrets.insert("wh-forgejo", "secret", "s3cret");
-        plugins
-            .resolve_webhook_secrets(&env.secrets, "homelab")
-            .await
-            .unwrap();
+        env.secrets.insert(&webhook_ref(), "s3cret");
+        plugins.resolve_webhook_secrets(&env.secrets).await.unwrap();
         let forge = forge_client(plugins, pool.clone(), Arc::new(env.secrets.clone()));
         let receiver = ForgeWebhooks::new(forge, pool.clone());
 
@@ -821,10 +866,7 @@ mod tests {
         config.webhook_secret = Some(webhook_config(generate));
         let plugins = BTreeMap::from([("forgejo".to_string(), config)]);
         let mut plugins = load_forge_plugins(&engine(), &plugins, true).unwrap();
-        plugins
-            .resolve_webhook_secrets(store, "homelab")
-            .await
-            .unwrap();
+        plugins.resolve_webhook_secrets(store).await.unwrap();
         forge_client(plugins, pool, Arc::new(store.clone()))
     }
 
@@ -840,10 +882,10 @@ mod tests {
     #[tokio::test]
     async fn running_forge_keeps_verifying_with_the_secret_read_at_startup() {
         let store = FakeSecretStore::new();
-        store.insert("wh-forgejo", "secret", "original");
+        store.insert(&webhook_ref(), "original");
         let forge = forge_with_resolved_secret(&store, false).await;
 
-        store.insert("wh-forgejo", "secret", "changed");
+        store.insert(&webhook_ref(), "changed");
 
         assert!(accepts(&forge, "original").await);
         assert!(!accepts(&forge, "changed").await);
@@ -853,12 +895,12 @@ mod tests {
     async fn deliveries_signed_with_a_deleted_generated_secret_are_rejected_after_restart() {
         let store = FakeSecretStore::new();
         let before = forge_with_resolved_secret(&store, true).await;
-        let old = store.get(&webhook_key_ref()).await.unwrap();
+        let old = store.get(&webhook_ref()).await.unwrap();
         assert!(accepts(&before, old.expose_secret()).await);
 
-        store.remove("wh-forgejo", "secret");
+        store.remove(&webhook_ref());
         let after = forge_with_resolved_secret(&store, true).await;
-        let new = store.get(&webhook_key_ref()).await.unwrap();
+        let new = store.get(&webhook_ref()).await.unwrap();
 
         assert_ne!(old.expose_secret(), new.expose_secret());
         assert!(!accepts(&after, old.expose_secret()).await);
@@ -881,10 +923,7 @@ mod tests {
         )]);
         let mut plugins = load_forge_plugins(&engine(), &plugins, true).unwrap();
         let store = FakeSecretStore::new();
-        plugins
-            .resolve_webhook_secrets(&store, "homelab")
-            .await
-            .unwrap();
+        plugins.resolve_webhook_secrets(&store).await.unwrap();
         let receiver =
             ForgeWebhooks::new(forge_client(plugins, pool.clone(), Arc::new(store)), pool);
 
@@ -897,7 +936,7 @@ mod tests {
     async fn a_plugin_that_did_not_load_reports_not_loaded_and_has_no_secret_or_endpoint() {
         let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
         let store = FakeSecretStore::new();
-        store.insert("wh-forgejo", "secret", "s3cret");
+        store.insert(&webhook_ref(), "s3cret");
         let receiver = ForgeWebhooks::new(forge_with_resolved_secret(&store, false).await, pool);
 
         assert_eq!(receiver.setup("absent"), WebhookSetup::NotLoaded);
@@ -909,7 +948,7 @@ mod tests {
     async fn an_exporting_plugin_with_a_secret_is_ready_and_returns_it() {
         let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
         let store = FakeSecretStore::new();
-        store.insert("wh-forgejo", "secret", "s3cret");
+        store.insert(&webhook_ref(), "s3cret");
         let forge = forge_with_resolved_secret(&store, false).await;
         let receiver = ForgeWebhooks::new(forge, pool);
 
@@ -917,12 +956,5 @@ mod tests {
         assert!(receiver.has_endpoint("forgejo"));
         let secret = receiver.secret("forgejo").expect("a secret");
         assert_eq!(secret.expose_secret(), "s3cret");
-    }
-
-    fn webhook_key_ref() -> SecretKeyRef {
-        SecretKeyRef {
-            name: "wh-forgejo".into(),
-            key: "secret".into(),
-        }
     }
 }

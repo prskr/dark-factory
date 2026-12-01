@@ -161,13 +161,13 @@ async fn a_zero_count_in_the_desktop_table_is_only_announced() {
 }
 
 #[tokio::test]
-async fn the_credential_row_is_a_button_that_covers_it_with_secret_and_key_below() {
+async fn the_credential_row_is_a_button_that_covers_it_with_the_secret_reference_below() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
     let response = app
         .post(
             "/credentials",
-            &credential_form_body("anthropic-api", "factory-anthropic", "api-key"),
+            &credential_form_body("anthropic-api", "factory-anthropic/api-key"),
             &cookie,
         )
         .await;
@@ -194,12 +194,12 @@ async fn the_credential_row_is_a_button_that_covers_it_with_secret_and_key_below
         assert!(button.contains(part), "{part}: {button}");
     }
     assert!(
-        table.contains("<span class=\"font-mono\">factory-anthropic <span class=\"mx-1 text-faint\">/</span> api-key</span>"),
+        table.contains("<span class=\"font-mono\">k8s://factory-anthropic/api-key</span>"),
         "{table}"
     );
     // The credentials page says what the references are, below the title.
     assert!(
-        html.contains("<p class=\"mt-1 text-sm text-muted\">References to Kubernetes Secrets. The values never reach the control plane database.</p>"),
+        html.contains("<p class=\"mt-1 text-sm text-muted\">References to secrets in a secret store. The values never reach the control plane database.</p>"),
         "{html}"
     );
     assert!(!table.contains("<svg"), "no pencil: {table}");
@@ -253,6 +253,10 @@ async fn empty_lists_explain_themselves_and_offer_the_create_action() {
     assert!(
         credentials.contains("No credential references yet")
             && credentials.contains("hx-get=\"/credentials/new\"")
+    );
+    assert!(
+        credentials.contains("A credential reference names a secret in a secret store that holds a token, for private repositories or a harness login. The value itself is never entered here."),
+        "{credentials}"
     );
 }
 
@@ -319,11 +323,7 @@ async fn a_saved_entry_updates_the_count_in_the_header_of_the_answer() {
         "1"
     );
     let response = app
-        .post(
-            "/credentials",
-            &credential_form_body("c", "s", "k"),
-            &cookie,
-        )
+        .post("/credentials", &credential_form_body("c", "s/k"), &cookie)
         .await;
     // The seeded model provider owns a credential reference as well.
     assert_eq!(count(&text(response).await, "Credentials"), "2");
@@ -345,12 +345,8 @@ async fn projects_and_credentials_share_the_table_card_that_scrolls_inside_itsel
         .await,
     );
     assert_saved(
-        &app.post(
-            "/credentials",
-            &credential_form_body("c", "s", "k"),
-            &cookie,
-        )
-        .await,
+        &app.post("/credentials", &credential_form_body("c", "s/k"), &cookie)
+            .await,
     );
     for uri in ["/projects", "/credentials"] {
         let html = text(app.get(uri, &cookie).await).await;

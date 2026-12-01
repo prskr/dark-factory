@@ -88,11 +88,6 @@ pub fn separator(glyph: &str) -> Markup {
     html! { " " span aria-hidden="true" class="mx-1" { (glyph) } " " }
 }
 
-/// A faint separator that is part of the text (`secret / key`): assistive technology reads it.
-pub fn faint_separator(glyph: &str) -> Markup {
-    html! { " " span class="mx-1 text-faint" { (glyph) } " " }
-}
-
 /// The entry control of a page: a link named after the entry.
 pub fn entry_link(href: &str, name: &str) -> Markup {
     html! { a href=(href) class=(ENTRY_CLASS) { (name) } }

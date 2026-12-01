@@ -13,6 +13,9 @@ The `SecretStore` seam (`crates/df-core/src/seams.rs`) is shaped like Kubernetes
 - **BREAKING** Credential form: one field "Secret reference" instead of "Secret name" and "Key". Pages show the reference where they showed `secret / key`. Audit entries hold `secret_ref` instead of `secret_name` and `secret_key`.
 - **BREAKING** Generated Kubernetes Secrets (webhook secrets, persona signing keys) carry the instance labels `app.kubernetes.io/name`, `app.kubernetes.io/managed-by` and `app.kubernetes.io/instance` only. The purpose labels `app.kubernetes.io/component=webhook-secret`, `dark-factory.io/plugin` and `dark-factory.io/persona-key` go away (D4).
 - All call sites change: webhook secrets (`dark-factory/src/forge.rs`), persona signing keys (`df-core/src/signing_key.rs`, `df-db/src/persona_keys.rs`), gateway control, plugin host, web UI, e2e seed and every test fake (`df-core/src/testing/secret_store.rs` and the fakes in `df-gateway-control`, `df-web`, `dark-factory/src/unconfigured.rs`).
+- Fixes TD-46 on the way, in files this change touches: `ProjectStatusCount.status` is parsed into `TaskStatus` in `df-db`, the project-list count columns come from `StatusFilter`, and `pending_region`/`queued_state` take `TaskStatus` instead of a string. No behavior change. The task deletes `docs/tech-debt/TD-46.md`.
+- Fixes TD-79: a startup test covers the skip of a plugin that exports no `pull-requests`. The task deletes `docs/tech-debt/TD-79.md`. The test needs an issues-only variant of the test-probe plugin, so it adds one more `wit_bindgen::generate!` call to `plugins/test-probe/src/lib.rs`: TD-135 (the crate-wide lint opt-out around the generated bindings) is touched, not fixed, and stays open.
+- Files with TD-17, TD-21, TD-25, TD-26, TD-34, TD-49, TD-70, TD-72, TD-99 and TD-118 are touched only mechanically (signature and type renames); those entries stay open.
 
 ## Capabilities
 
@@ -37,10 +40,11 @@ The `SecretStore` seam (`crates/df-core/src/seams.rs`) is shaped like Kubernetes
 - Kubernetes `delete` permission and the first `delete` caller: change 3 of the secret storage plan (in progress).
 - A configurable store for secrets Dark Factory generates without an operator-given reference (persona signing keys): backlog DF-170.
 - New chart values that take a secret reference directly (for example `webhookSecret.ref`): rejected for now; the chart deploys on Kubernetes, and a hand-written instance config can already set any reference.
+- TD-115 (a failed webhook delivery is lost until an operator redelivers it): it needs a periodic reconcile against the forge, which has nothing to do with secret references.
 
 ## Impact
 
-- **Code**: `df-core` (new `secret_ref` module, `seams.rs`, `signing_key.rs`, `config.rs`, `testing/secret_store.rs`), `df-k8s` (`secrets.rs`, constructor gets the instance name), `df-db` (migration, `catalog.rs`, `projects.rs`, `egress.rs`, `audit.rs`, `persona_keys.rs`, `.sqlx/`), `df-gateway-control`, `df-plugins`, `df-web` (`config_pages.rs`, provider and MCP server pages), `dark-factory` (`forge.rs`, `sandbox.rs`, `unconfigured.rs`), `df-e2e` (seed), Helm chart (`_helpers.tpl`, tests). `df-k8s` may lose its `ring` and `hex` dependencies if nothing else uses them.
+- **Code**: `df-core` (new `secret_ref` module, `seams.rs`, `signing_key.rs`, `config.rs`, `testing/secret_store.rs`), `df-k8s` (`secrets.rs`, constructor gets the instance name), `df-db` (migration, `catalog.rs`, `projects.rs`, `egress.rs`, `audit.rs`, `persona_keys.rs`, `task_views.rs` for TD-46, `.sqlx/`), `df-gateway-control`, `df-plugins`, `df-web` (`config_pages.rs`, provider and MCP server pages, `task_pages/view.rs` for TD-46), `dark-factory` (`forge.rs` including the TD-79 test, `sandbox.rs`, `unconfigured.rs`), `df-e2e` (seed), Helm chart (`_helpers.tpl`, tests). `df-k8s` may lose its `ring` and `hex` dependencies if nothing else uses them.
 - **APIs**: `SecretStore` trait (breaking for every implementation); instance config key `plugins.<name>.webhookSecret`. No protobuf or WIT change.
 - **Operators**: existing credential references migrate automatically; hand-written instance configs must change `webhookSecret`; label selectors in backup and cleanup scripts change.
 - **Domain model**: adds the glossary terms **Secret store**, **Secret reference** and **Credential reference** (`product/GLOSSARY.md`, section "Secrets"). Adds ADR-0065 "Secret references are opaque strings", which amends ADR-0020 (credentials as Secret name + key) and ADR-0056 (`get_or_create`, purpose labels).

@@ -2,12 +2,10 @@
 //! `serve --no-cluster` and tests of the control plane that do not talk to a cluster.
 
 pub(crate) mod sandbox_placeholders {
-    use std::collections::BTreeMap;
-
     use async_trait::async_trait;
     use df_core::{
         PeerIdentity, ProviderError, RunId, RunSandboxSpec, SandboxEvent, SandboxProvider,
-        SecretError, SecretKeyRef, SecretStore, TaskVolumeSpec,
+        SecretError, SecretRef, SecretStore, TaskVolumeSpec,
     };
     use futures::stream::{self, BoxStream, StreamExt};
     use secrecy::SecretString;
@@ -52,32 +50,23 @@ pub(crate) mod sandbox_placeholders {
 
     #[async_trait]
     impl SecretStore for UnconfiguredSecretStore {
-        async fn get(&self, _r: &SecretKeyRef) -> Result<SecretString, SecretError> {
+        async fn get(&self, _r: &SecretRef) -> Result<SecretString, SecretError> {
             Err(SecretError::Backend(NO_SECRET_STORE.into()))
         }
 
-        async fn get_or_create(
+        async fn create_if_absent(
             &self,
-            _r: &SecretKeyRef,
-            _labels: &BTreeMap<String, String>,
-        ) -> Result<SecretString, SecretError> {
-            Err(SecretError::Backend(NO_SECRET_STORE.into()))
-        }
-
-        async fn get_or_create_with(
-            &self,
-            _r: &SecretKeyRef,
-            _labels: &BTreeMap<String, String>,
+            _r: &SecretRef,
             _value: &SecretString,
         ) -> Result<SecretString, SecretError> {
             Err(SecretError::Backend(NO_SECRET_STORE.into()))
         }
 
-        async fn replace(
-            &self,
-            _r: &SecretKeyRef,
-            _value: &SecretString,
-        ) -> Result<(), SecretError> {
+        async fn replace(&self, _r: &SecretRef, _value: &SecretString) -> Result<(), SecretError> {
+            Err(SecretError::Backend(NO_SECRET_STORE.into()))
+        }
+
+        async fn delete(&self, _r: &SecretRef) -> Result<(), SecretError> {
             Err(SecretError::Backend(NO_SECRET_STORE.into()))
         }
     }

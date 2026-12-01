@@ -916,18 +916,34 @@ pub(crate) fn status_list(statuses: &[TaskStatus]) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectStatusCount {
     pub project_id: Uuid,
-    pub status: String,
+    pub status: TaskStatus,
     pub count: i64,
+}
+
+/// A grouped count as `query_as!` reads it; the status is parsed into [`ProjectStatusCount`].
+struct StatusCountRow {
+    project_id: Uuid,
+    status: String,
+    count: i64,
 }
 
 /// Tasks per project and status in one grouped query; the UI folds them into its columns.
 pub async fn project_status_counts(pool: &PgPool) -> Result<Vec<ProjectStatusCount>, DbError> {
-    Ok(sqlx::query_as!(
-        ProjectStatusCount,
+    sqlx::query_as!(
+        StatusCountRow,
         r#"SELECT project_id, status, count(*) AS "count!" FROM tasks GROUP BY project_id, status"#
     )
     .fetch_all(pool)
-    .await?)
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(ProjectStatusCount {
+            project_id: row.project_id,
+            status: row.status.parse()?,
+            count: row.count,
+        })
+    })
+    .collect()
 }
 
 #[cfg(test)]

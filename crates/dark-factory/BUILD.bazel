@@ -73,9 +73,15 @@ rust_test(
     aliases = aliases(),
     compile_data = ["//plugins/forgejo:tests/fixtures/webhooks/pull_request_closed.json"],
     crate_root = "src/main.rs",
-    data = ["//plugins/forgejo"],
+    data = [
+        "//plugins/forgejo",
+        "//plugins/test-probe:test-probe-issues-only",
+    ],
     edition = "2024",
-    env = {"FORGEJO_PLUGIN_WASM": "$(rootpath //plugins/forgejo)"},
+    env = {
+        "FORGEJO_PLUGIN_WASM": "$(rootpath //plugins/forgejo)",
+        "TEST_PROBE_ISSUES_ONLY_WASM": "$(rootpath //plugins/test-probe:test-probe-issues-only)",
+    },
     lint_config = ":lints",
     proc_macro_deps = all_crate_deps(
         proc_macro = True,

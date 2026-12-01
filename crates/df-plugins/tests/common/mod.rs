@@ -17,7 +17,7 @@ use df_core::routing::RoutingTable;
 use df_core::testing::FakeSecretStore;
 use df_core::{
     AuthScheme, CredentialRef, CredentialRefId, IntegrationError, PluginConfig, ProjectId,
-    SecretKeyRef,
+    SecretRef,
 };
 use df_plugins::{
     ForgeRouter, ForgeTarget, PluginEngine, PluginForgeClient, PluginHost, ProjectDirectory,
@@ -85,6 +85,11 @@ pub(crate) fn probe_without_ci() -> Vec<u8> {
     })
 }
 
+/// The secret reference of the forge token of `FixedDirectory`.
+fn forge_token_ref() -> SecretRef {
+    SecretRef::parse("k8s://forge-token/token").expect("a valid secret reference")
+}
+
 pub(crate) struct FixedDirectory {
     pub repo_url: String,
 }
@@ -97,10 +102,7 @@ impl ProjectDirectory for FixedDirectory {
             credential: Some(CredentialRef {
                 id: CredentialRefId::new(),
                 name: "forge".into(),
-                secret: SecretKeyRef {
-                    name: "forge-token".into(),
-                    key: "token".into(),
-                },
+                secret_ref: forge_token_ref(),
             }),
         })
     }
@@ -289,7 +291,7 @@ fn named_plugin_client(
     settings: BTreeMap<String, String>,
 ) -> anyhow::Result<PluginForgeClient> {
     let secrets = FakeSecretStore::new();
-    secrets.insert("forge-token", "token", token);
+    secrets.insert(&forge_token_ref(), token);
     Ok(PluginForgeClient::new(
         PluginHost::from_bytes(engine, name, component, timeout, memory_limit)?,
         Arc::new(secrets),
