@@ -337,12 +337,7 @@ impl Scheduler {
         }
 
         // A persona from before the signing keys gets its key now: the runtime needs it to sign.
-        sync_signing_key(
-            &self.ctx.pool,
-            self.ctx.secrets.as_ref(),
-            rc.persona.id.as_uuid(),
-        )
-        .await?;
+        sync_signing_key(&self.ctx.pool, &self.ctx.secrets, rc.persona.id.as_uuid()).await?;
         ensure_base_branch(&self.ctx, &rc).await?;
 
         let volume = TaskVolumeSpec::for_task(rc.task.key.clone());

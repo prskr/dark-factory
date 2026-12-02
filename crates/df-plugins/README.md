@@ -55,6 +55,24 @@ sequenceDiagram
   The host currently instantiates world `forge` only. The webhook endpoint of a plugin exists only
   with the `webhooks` export and a webhook secret.
 
+## Secret store host
+
+The same engine and `PluginComponent` (load, import check, linker, per-call instance with epoch
+deadline, timeout and memory limit) also run secret store plugins (components exporting
+`darkfactory:secret-store/store@0.1.0`, `contract/wit/secret-store`). `PluginSecretStore` implements
+`df_core::SecretStore` for one scheme. Differences from forge plugins:
+
+- Its own import allow-list (`SECRET_STORE_IMPORTS`): `wasi:http`, `wasi:config`, `wasi:io`,
+  `wasi:clocks`, `wasi:random/insecure-seed` and `wasi:cli`; no `wasi:random/random`, no
+  `darkfactory:integrations`. A component without the export fails the load, naming it.
+- The HTTP policy has no credential: the host adds, replaces and removes no header. HTTPS to the
+  authority of `base-url` and to `extraHosts`; plain HTTP only to the authority of an `http://`
+  `base-url` (the configuration admits that for cluster-internal service names).
+- `wasi:config` is built per call from `settings`, the files of `settingsDir` and `settingFiles`.
+- Only `unavailable` is retried (3 times, 1 s apart); plugin text in errors is cleaned and cut to 512 bytes.
+
+Reference: [`docs/secret-store-plugins.md`](docs/secret-store-plugins.md).
+
 ## Configuration
 
 Reference: [`docs/configuration.md`](docs/configuration.md) (section `plugins` of the instance

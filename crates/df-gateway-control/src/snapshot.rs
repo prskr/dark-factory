@@ -538,6 +538,10 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SecretStore for CountingSecrets {
+        fn check(&self, _reference: &df_core::SecretRef) -> Result<(), df_core::SecretError> {
+            Ok(())
+        }
+
         async fn get(
             &self,
             reference: &df_core::SecretRef,

@@ -100,6 +100,10 @@ impl K8sSecretStore {
 
 #[async_trait]
 impl SecretStore for K8sSecretStore {
+    fn check(&self, r: &SecretRef) -> Result<(), SecretError> {
+        SecretKey::parse(r).map(drop)
+    }
+
     #[instrument(skip(self), fields(secret_ref = %r))]
     async fn get(&self, r: &SecretRef) -> Result<SecretString, SecretError> {
         let k = SecretKey::parse(r)?;

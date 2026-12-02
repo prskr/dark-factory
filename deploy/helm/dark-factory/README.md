@@ -128,6 +128,20 @@ Every key in `values.yaml` is documented below:
 | `plugins.github.settings` | `map` | `{}` | String map handed to the plugin unchanged: `draft-mode` (`native` default, `title-prefix`, `auto`), `api-version`, `wip-prefixes` (see `plugins/github/README.md`). |
 | `plugins.github.webhookSecret.existingSecret` | `string` | `""` | As `plugins.forgejo.webhookSecret.existingSecret`, for `POST /webhooks/github`. |
 | `plugins.github.webhookSecret.key` | `string` | `""` | As `plugins.forgejo.webhookSecret.key`. |
+| `plugins.forgejo.webhookSecret.ref` | `string` | `""` | A secret reference in any configured store, for example `bao://secret/forge/webhooks#forgejo`. Wins over `existingSecret`; rendered with `generate: false`. Without `ref` and `existingSecret`, the generated reference is `k8s://<fullname>-webhook-<name>/secret`, or `<secretStore.generatedPrefix>/<fullname>-webhook-<name>` with a prefix. |
+| `plugins.github.webhookSecret.ref` | `string` | `""` | As `plugins.forgejo.webhookSecret.ref`. |
+| `secretStore.cacheTtlSeconds` | `int` | `30` | Seconds a successful secret read stays cached per control plane replica (0 to 300; 0 turns the cache off). |
+| `secretStore.generatedPrefix` | `string` | `""` | Reference prefix without a field, at most 512 bytes, for example `bao://secret/dark-factory`. Generated secrets (persona signing keys, generated webhook secrets) go there. Empty: the Kubernetes store. Its scheme must be served by a `secretStore.plugins` entry (the render fails otherwise). |
+| `secretStore.plugins.<name>.scheme` | `string` | required | Scheme the plugin serves: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter. Not `k8s`; unique across entries (the render fails otherwise). |
+| `secretStore.plugins.<name>.image` | `object` | unset | `{repository, tag, digest}` of the plugin image, mounted read-only at `/secret-stores/<name>` and loaded from `plugin.wasm` there (Kubernetes >= 1.36). |
+| `secretStore.plugins.<name>.path` | `string` | unset | Component file in a custom control plane image. Required without an `image`. |
+| `secretStore.plugins.<name>.settings` | `map` | `{}` | String map handed to the plugin as `wasi:config`; must contain `base-url`. |
+| `secretStore.plugins.<name>.existingSecret` | `string` | `""` | Secret whose keys are mounted at `/etc/dark-factory/secret-stores/<name>` (`settingsDir`): login settings such as `token`, read on every call. |
+| `secretStore.plugins.<name>.serviceAccountToken.audience` | `string` | `""` | Set: a projected service account token for this audience, mounted at `/var/run/secrets/dark-factory/secret-stores/<name>/jwt` and rendered as `settingFiles.jwt`. It has its own path, so a Secret key `jwt` does not collide; the token wins. |
+| `secretStore.plugins.<name>.serviceAccountToken.expirationSeconds` | `int` | `3600` | Token lifetime (at least 600). |
+| `secretStore.plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may also reach over HTTPS. |
+| `secretStore.plugins.<name>.callTimeoutSeconds` | `int` | `30` | Upper bound of one plugin call (1 to 300). |
+| `secretStore.plugins.<name>.memoryMib` | `int` | `64` | Linear memory limit of a plugin instance. |
 | `plugins.<name>.hosts` | `list` | unset | Forge hosts the plugin serves: a host (`ghe.example.org`) or `{host, apiUrl}` with an `https://` API URL. Written to the instance config only when set; an entry without `hosts` is the default plugin and serves every other project. See [Plugins](#plugins) for rollback. |
 | `plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may reach over HTTPS besides its forge, without the credential: `host` or `*.suffix`. Written to the instance config only when set. |
 | `plugins.<name>.authScheme` | `string` | unset (`token`) | `token` or `bearer`: how the control plane sends the forge credential (`Authorization: token …` / `Bearer …`). Written to the instance config only when set. |

@@ -4,11 +4,9 @@
 //! Only commit objects of the run's own persona identity are signed. Every signature and every
 //! refusal is audited.
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use df_core::signing_key::SigningKey;
-use df_core::{PersonaId, Principal, SecretStore};
+use df_core::{DefaultSecretStore, PersonaId, Principal};
 use df_db::persona_keys::{KeyError, sync_signing_key};
 use df_db::{DbError, NewAuditEntry, catalog, runs::get_run, write_audit_entry};
 use df_orchestrator::run_context::RunContext;
@@ -74,11 +72,11 @@ pub trait Signer: Send + Sync {
 // ponytail: one Kubernetes API read per signature. Add a cache with a Secret watch only if signing
 // shows up in commit times (agents commit a few times per turn).
 pub struct SecretSigner {
-    secrets: Arc<dyn SecretStore>,
+    secrets: DefaultSecretStore,
 }
 
 impl SecretSigner {
-    pub fn new(secrets: Arc<dyn SecretStore>) -> Self {
+    pub fn new(secrets: DefaultSecretStore) -> Self {
         Self { secrets }
     }
 }
@@ -86,7 +84,7 @@ impl SecretSigner {
 #[async_trait]
 impl Signer for SecretSigner {
     async fn sign(&self, persona: PersonaId, payload: &[u8]) -> Result<Signature, SignError> {
-        let key: SigningKey = df_core::signing_key::load(self.secrets.as_ref(), persona)
+        let key: SigningKey = df_core::signing_key::load(&self.secrets, persona)
             .await
             .map_err(|e| SignError(format!("the signing key is unavailable: {e}")))?;
         let armored = key.sign(payload).map_err(|e| SignError(e.to_string()))?;
@@ -100,7 +98,7 @@ impl Signer for SecretSigner {
 
 /// Answers a [`SignRequest`] of the run `rc`: the signature, or the reason nothing was signed.
 pub async fn respond(ctx: &ChannelContext, rc: &RunContext, request: SignRequest) -> SignResponse {
-    let signer = SecretSigner::new(Arc::clone(&ctx.secrets));
+    let signer = SecretSigner::new(ctx.secrets.clone());
     let result = match sign_commit(ctx, rc, &signer, &request.payload).await {
         Ok(signature) => Ok(signature),
         Err(refusal) => {
@@ -165,7 +163,7 @@ async fn reconcile_if_out_of_sync(
     if stored.as_deref() == Some(&signature.public_key) {
         return Ok(());
     }
-    sync_signing_key(&ctx.pool, ctx.secrets.as_ref(), rc.persona.id.as_uuid())
+    sync_signing_key(&ctx.pool, &ctx.secrets, rc.persona.id.as_uuid())
         .await
         .map(|_synced| ())
         .map_err(Refusal::KeyOutOfSync)

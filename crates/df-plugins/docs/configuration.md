@@ -46,6 +46,9 @@ The Helm chart renders the section from its `plugins.*` values and mounts each p
 (`deploy/helm/dark-factory/README.md`, "Plugins"). All plugins share one Wasmtime engine and epoch
 clock.
 
+Secret store plugins are not configured here: they have their own section, `secretStore.plugins`
+([Secret stores](../../operations/secret-stores.md)).
+
 ## Forge routing
 
 Each forge call is routed by the host of the project's `repo_url`, normalized like `hosts`

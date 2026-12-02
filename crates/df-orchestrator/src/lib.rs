@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use df_core::config::{RunsConfig, SchedulingConfig, VolumesConfig};
-use df_core::{ForgeClient, InstanceConfig, SandboxProvider, SecretStore};
+use df_core::{DefaultSecretStore, ForgeClient, InstanceConfig, SandboxProvider};
 use df_db::Notifier;
 use df_db::lifecycle_events::EventSinks;
 use sqlx::PgPool;
@@ -71,6 +71,7 @@ pub struct OrchestratorContext {
     pub notifier: Arc<Notifier>,
     pub provider: Arc<dyn SandboxProvider>,
     pub forge: Arc<dyn ForgeClient>,
-    pub secrets: Arc<dyn SecretStore>,
+    /// The default secret store: persona signing keys, read uncached.
+    pub secrets: DefaultSecretStore,
     pub config: Arc<OrchestratorConfig>,
 }

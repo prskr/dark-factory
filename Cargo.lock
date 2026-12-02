@@ -1439,6 +1439,7 @@ dependencies = [
  "tonic",
  "tracing",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -5590,6 +5591,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "openbao-plugin"
+version = "0.0.0"
+dependencies = [
+ "forge-common",
+ "serde_json",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
 name = "openidconnect"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8272,6 +8282,14 @@ name = "test-probe-plugin"
 version = "0.0.0"
 dependencies = [
  "hex",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
+name = "test-secret-store-plugin"
+version = "0.0.0"
+dependencies = [
+ "forge-common",
  "wit-bindgen 0.63.0",
 ]
 

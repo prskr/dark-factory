@@ -46,6 +46,7 @@ bazel_env(
         "swc": TOOLS["swc"],
         "tailwindcss": TOOLS["tailwindcss"],
         "typos": TOOLS["typos"],
+        "wasm-tools": TOOLS["wasm-tools"],
         "yq": TOOLS["yq"],
     },
 )

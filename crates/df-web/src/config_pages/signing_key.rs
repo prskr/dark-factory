@@ -262,15 +262,16 @@ pub(super) async fn rotate(
         principal: &principal,
         roles: &user.roles,
     };
-    let rotation = match rotate_signing_key(&state.pool, state.secrets.as_ref(), actor, id).await {
-        Ok(_) => Rotation::Done,
-        Err(KeyError::Db(DbError::NotFound(_))) => return not_found("The persona"),
-        Err(KeyError::Db(e)) => return internal_error(&e),
-        Err(e) => {
-            tracing::error!(error = %e, persona = %id, "rotating the signing key failed");
-            Rotation::Failed(e.to_string())
-        }
-    };
+    let rotation =
+        match rotate_signing_key(&state.pool, &state.secrets.default_store, actor, id).await {
+            Ok(_) => Rotation::Done,
+            Err(KeyError::Db(DbError::NotFound(_))) => return not_found("The persona"),
+            Err(KeyError::Db(e)) => return internal_error(&e),
+            Err(e) => {
+                tracing::error!(error = %e, persona = %id, "rotating the signing key failed");
+                Rotation::Failed(e.to_string())
+            }
+        };
     let failed = matches!(rotation, Rotation::Failed(_));
     let signing = match SigningKeySection::load_or_error_page(&state, Some(id), rotation).await {
         Ok(signing) => signing,
@@ -318,7 +319,8 @@ async fn sign_token(
     let persona = df_db::catalog::get_persona(&state.pool, id)
         .await?
         .ok_or_else(|| KeyError::Db(DbError::NotFound(format!("persona `{id}`"))))?;
-    let key = df_core::signing_key::load(state.secrets.as_ref(), PersonaId::from_uuid(id)).await?;
+    let key =
+        df_core::signing_key::load(&state.secrets.default_store, PersonaId::from_uuid(id)).await?;
     let signature = key.sign_forgejo_token(domain, token)?;
     let entry = NewAuditEntry::new(
         actor.principal.clone(),

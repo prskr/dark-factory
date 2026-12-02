@@ -110,6 +110,23 @@ spec:
               readOnly: true
             {{- end }}
             {{- end }}
+            {{- range $name, $plugin := .Values.secretStore.plugins }}
+            {{- if $plugin.image }}
+            - name: secret-store-{{ $name }}
+              mountPath: /secret-stores/{{ $name }}
+              readOnly: true
+            {{- end }}
+            {{- if $plugin.existingSecret }}
+            - name: secret-store-{{ $name }}-settings
+              mountPath: /etc/dark-factory/secret-stores/{{ $name }}
+              readOnly: true
+            {{- end }}
+            {{- if and $plugin.serviceAccountToken $plugin.serviceAccountToken.audience }}
+            - name: secret-store-{{ $name }}-token
+              mountPath: /var/run/secrets/dark-factory/secret-stores/{{ $name }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -145,5 +162,27 @@ spec:
           image:
             reference: {{ include "dark-factory.plugin.image" (dict "plugin" $plugin "Chart" $.Chart) | quote }}
             pullPolicy: {{ $.Values.image.pullPolicy }}
+        {{- end }}
+        {{- end }}
+        {{- range $name, $plugin := .Values.secretStore.plugins }}
+        {{- if $plugin.image }}
+        - name: secret-store-{{ $name }}
+          image:
+            reference: {{ include "dark-factory.plugin.image" (dict "plugin" $plugin "Chart" $.Chart) | quote }}
+            pullPolicy: {{ $.Values.image.pullPolicy }}
+        {{- end }}
+        {{- if $plugin.existingSecret }}
+        - name: secret-store-{{ $name }}-settings
+          secret:
+            secretName: {{ $plugin.existingSecret }}
+        {{- end }}
+        {{- if and $plugin.serviceAccountToken $plugin.serviceAccountToken.audience }}
+        - name: secret-store-{{ $name }}-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $plugin.serviceAccountToken.audience | quote }}
+                  expirationSeconds: {{ $plugin.serviceAccountToken.expirationSeconds | default 3600 }}
+                  path: jwt
         {{- end }}
         {{- end }}

@@ -532,7 +532,7 @@ async fn save_persona(
 /// (`sync_signing_key`). A failure is logged and does not undo the save: the key is created
 /// before the persona's first run at the latest.
 async fn ensure_signing_key(state: &WebState, id: Uuid) {
-    if let Err(error) = sync_signing_key(&state.pool, state.secrets.as_ref(), id).await {
+    if let Err(error) = sync_signing_key(&state.pool, &state.secrets.default_store, id).await {
         tracing::error!(%error, persona = %id, "creating the signing key of a saved persona failed");
     }
 }

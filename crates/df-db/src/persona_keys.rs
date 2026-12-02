@@ -5,8 +5,8 @@
 //! The Secret is the source of truth. Both changes (Secret and columns) run under a row lock of the
 //! persona, so concurrent rotations and reconciles of one persona end on the same key.
 
-use df_core::signing_key::{SigningKey, SigningKeyError, secret_ref};
-use df_core::{PersonaId, Principal, RunState, SecretError, SecretStore};
+use df_core::signing_key::{SigningKey, SigningKeyError};
+use df_core::{DefaultSecretStore, PersonaId, Principal, RunState, SecretError};
 use secrecy::SecretString;
 use sqlx::{PgPool, Postgres, Transaction};
 use thiserror::Error;
@@ -66,7 +66,7 @@ struct StoredKey {
 /// `persona.signing_key.reconcile` and publishes `egress_policy`.
 pub async fn sync_signing_key(
     pool: &PgPool,
-    secrets: &dyn SecretStore,
+    secrets: &DefaultSecretStore,
     id: Uuid,
 ) -> Result<PublicSigningKey, KeyError> {
     let mut tx = pool.begin().await?;
@@ -99,18 +99,18 @@ pub async fn sync_signing_key(
 /// A failed Secret write rolls everything back.
 pub async fn rotate_signing_key(
     pool: &PgPool,
-    secrets: &dyn SecretStore,
+    secrets: &DefaultSecretStore,
     actor: Actor<'_>,
     id: Uuid,
 ) -> Result<PublicSigningKey, KeyError> {
     let mut tx = pool.begin().await?;
     let stored = lock_persona(&mut tx, id).await?;
     let new = SigningKey::generate()?;
-    let r = secret_ref(PersonaId::from_uuid(id));
-    match secrets.replace(&r, new.private_openssh()).await {
+    let (store, r) = secrets.persona_key(PersonaId::from_uuid(id));
+    match store.replace(&r, new.private_openssh()).await {
         Err(SecretError::NotFound(_)) => {
             // A persona without a key: rotating creates it.
-            secrets.create_if_absent(&r, new.private_openssh()).await?;
+            store.create_if_absent(&r, new.private_openssh()).await?;
         }
         other => other?,
     }
@@ -146,13 +146,16 @@ pub async fn active_run_count(pool: &PgPool, id: Uuid) -> Result<u64, DbError> {
 }
 
 /// The persona's key from its Secret, generated first when the Secret does not exist.
-async fn load_or_create_key(secrets: &dyn SecretStore, id: Uuid) -> Result<SigningKey, KeyError> {
-    let r = secret_ref(PersonaId::from_uuid(id));
-    let value: SecretString = match secrets.get(&r).await {
+async fn load_or_create_key(
+    secrets: &DefaultSecretStore,
+    id: Uuid,
+) -> Result<SigningKey, KeyError> {
+    let (store, r) = secrets.persona_key(PersonaId::from_uuid(id));
+    let value: SecretString = match store.get(&r).await {
         Ok(value) => value,
         Err(SecretError::NotFound(_)) => {
             let generated = SigningKey::generate()?;
-            secrets
+            store
                 .create_if_absent(&r, generated.private_openssh())
                 .await?
         }

@@ -10,6 +10,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use df_core::testing::{FakeForgeClient, FakeSandboxProvider, FakeSecretStore};
+use df_core::{DefaultSecretStore, GeneratedSecrets};
 use df_core::{InstanceSubscription, LifecycleEventsConfig, PersonaId, ProjectId, RunId, TaskId};
 use df_db::lifecycle_events::EventSinks;
 use df_db::{NewTask, Notifier, TaskRow, create_task};
@@ -62,6 +63,11 @@ pub struct Fixture {
     pub project_id: ProjectId,
     pub persona_id: PersonaId,
     pub task: TaskRow,
+}
+
+/// `secrets` as the default secret store with the Kubernetes names.
+fn kubernetes_default_store(secrets: &FakeSecretStore) -> DefaultSecretStore {
+    DefaultSecretStore::for_tests(Arc::new(secrets.clone()), GeneratedSecrets::Kubernetes)
 }
 
 impl Fixture {
@@ -157,7 +163,7 @@ impl Fixture {
             notifier,
             provider: Arc::new(provider.clone()),
             forge: Arc::new(forge.clone()),
-            secrets: Arc::new(secrets.clone()),
+            secrets: kubernetes_default_store(&secrets),
             config: Arc::new(OrchestratorConfig::default()),
         };
         let fixture = Self {

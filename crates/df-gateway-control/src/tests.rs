@@ -1,8 +1,9 @@
 //! Tests of the control plane side that need PostgreSQL (testcontainers) and mutual TLS.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use df_core::{SecretError, SecretRef, SecretStore};
@@ -25,6 +26,7 @@ use super::{PolicyService, serve_internal};
 use df_gateway::link::{GrpcConnector, MtlsConnector};
 
 mod mcp;
+mod read_cache;
 
 /// Tokens are not checked here.
 struct NoTokens;
@@ -37,22 +39,48 @@ const CONTROL_PLANE: &str = "df-control-plane";
 const GATEWAY: &str = "df-gateway";
 
 /// A secret store with one value for every reference; the value can be changed.
-pub(crate) struct TestSecrets(Mutex<String>);
+pub(crate) struct TestSecrets {
+    value: Mutex<String>,
+    reads: AtomicUsize,
+    failing: AtomicBool,
+}
 
 impl TestSecrets {
     pub(crate) fn new(value: &str) -> Self {
-        Self(Mutex::new(value.into()))
+        Self {
+            value: Mutex::new(value.into()),
+            reads: AtomicUsize::new(0),
+            failing: AtomicBool::new(false),
+        }
     }
 
     fn set(&self, value: &str) {
-        *self.0.lock().unwrap() = value.into();
+        *self.value.lock().unwrap() = value.into();
+    }
+
+    /// Makes every later read fail in the backend.
+    fn fail(&self) {
+        self.failing.store(true, Ordering::SeqCst);
+    }
+
+    /// How often the store was read.
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
     }
 }
 
 #[async_trait::async_trait]
 impl SecretStore for TestSecrets {
+    fn check(&self, _reference: &SecretRef) -> Result<(), SecretError> {
+        Ok(())
+    }
+
     async fn get(&self, _reference: &SecretRef) -> Result<SecretString, SecretError> {
-        Ok(SecretString::from(self.0.lock().unwrap().clone()))
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if self.failing.load(Ordering::SeqCst) {
+            return Err(SecretError::Backend("store is down".into()));
+        }
+        Ok(SecretString::from(self.value.lock().unwrap().clone()))
     }
 
     async fn create_if_absent(
@@ -508,6 +536,10 @@ struct SecretsExcept {
 
 #[async_trait::async_trait]
 impl SecretStore for SecretsExcept {
+    fn check(&self, _reference: &SecretRef) -> Result<(), SecretError> {
+        Ok(())
+    }
+
     async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
         if reference.segments().next() == Some(self.unreadable) {
             return Err(SecretError::NotFound(reference.clone()));
@@ -634,6 +666,10 @@ struct RefusingStore;
 
 #[async_trait::async_trait]
 impl SecretStore for RefusingStore {
+    fn check(&self, _reference: &SecretRef) -> Result<(), SecretError> {
+        Ok(())
+    }
+
     async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
         Err(SecretError::InvalidReference {
             reference: reference.clone(),

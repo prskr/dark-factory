@@ -38,6 +38,24 @@ plugins:
       tag: 'dev'
       digest: ''
 
+secretStore:
+  # Generated secrets (persona signing keys, generated webhook secrets) stay in Kubernetes.
+  generatedPrefix: ''
+  plugins:
+    openbao:
+      image:
+        repository: ghcr.io/prskr/dark-factory/plugin-openbao
+        tag: 'dev'
+        digest: ''
+      scheme: bao
+      settings:
+        base-url: http://openbao.openbao.svc.cluster.local:8200
+        auth-method: kubernetes
+        role: dark-factory
+      # Must equal the `audience` of the OpenBao role `dark-factory`.
+      serviceAccountToken:
+        audience: openbao
+
 database:
   host: app-cluster-18-rw.postgres.svc
   port: 5432

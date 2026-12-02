@@ -2,11 +2,13 @@
 set -euo pipefail
 
 JQ_BIN="$(realpath "$1")"
-CONTROL_PLANE_IMAGE_DIR="$2"
-RUNTIME_IMAGE_DIR="$3"
-TEST_PROJECT_IMAGE_DIR="$4"
-PLUGIN_FORGEJO_IMAGE_DIR="$5"
-PLUGIN_GITHUB_IMAGE_DIR="$6"
+WASM_TOOLS_BIN="$(realpath "$2")"
+CONTROL_PLANE_IMAGE_DIR="$3"
+RUNTIME_IMAGE_DIR="$4"
+TEST_PROJECT_IMAGE_DIR="$5"
+shift 5
+# one name=dir=export per plugin: its OCI layout and the export its component must have
+PLUGINS=("$@")
 
 # the pinned jq: hosts do not necessarily ship one
 jq() { "$JQ_BIN" "$@"; }
@@ -72,8 +74,10 @@ echo "=== 1. Verifying multi-arch OCI indexes (amd64 + arm64) ==="
 verify_multiarch_index "$CONTROL_PLANE_IMAGE_DIR"
 verify_multiarch_index "$RUNTIME_IMAGE_DIR"
 verify_multiarch_index "$TEST_PROJECT_IMAGE_DIR"
-verify_multiarch_index "$PLUGIN_FORGEJO_IMAGE_DIR"
-verify_multiarch_index "$PLUGIN_GITHUB_IMAGE_DIR"
+for plugin in "${PLUGINS[@]}"; do
+  IFS='=' read -r _ plugin_dir _ <<<"$plugin"
+  verify_multiarch_index "$plugin_dir"
+done
 
 for arch in amd64 arm64; do
   if [[ "$arch" == "amd64" ]]; then
@@ -94,12 +98,8 @@ for arch in amd64 arm64; do
   extract_local_layers_for_arch "$CONTROL_PLANE_IMAGE_DIR" "$arch" "$WORK_DIR/cp-$arch"
   verify_static_elf "$WORK_DIR/cp-$arch/dark-factory" "$expected_elf_arch"
 
-  for plugin_name in forgejo github; do
-    if [[ "$plugin_name" == "forgejo" ]]; then
-      plugin_dir="$PLUGIN_FORGEJO_IMAGE_DIR"
-    else
-      plugin_dir="$PLUGIN_GITHUB_IMAGE_DIR"
-    fi
+  for plugin_spec in "${PLUGINS[@]}"; do
+    IFS='=' read -r plugin_name plugin_dir plugin_export <<<"$plugin_spec"
     echo "=== 2b. Verifying plugin_${plugin_name}_image ($arch, scratch) content ==="
     pl_entries="$(list_oci_layer_entries_for_arch "$plugin_dir" "$arch" | sed 's|^\./||' | grep -v '^$' | sort)"
     if [[ "$pl_entries" != "plugin.wasm" ]]; then
@@ -112,6 +112,12 @@ for arch in amd64 arm64; do
     # the optimized build; a fastbuild component is ~6.9 MB
     [[ "$(wc -c <"$plugin")" -lt 1048576 ]]
     [[ "$(head -c 4 "$plugin" | od -An -tx1 | tr -d ' ')" == "0061736d" ]]
+    # a component, not a core module, that validates and exports what the host loads it for
+    "$WASM_TOOLS_BIN" validate "$plugin"
+    if ! "$WASM_TOOLS_BIN" component wit "$plugin" | grep -E "^[[:space:]]*export ${plugin_export}@" >/dev/null; then # no -q: it would SIGPIPE wasm-tools under pipefail
+      echo "The $plugin_name plugin ($arch) does not export $plugin_export" >&2
+      exit 1
+    fi
   done
 
   echo "=== 3. Verifying runtime_image ($arch, scratch) structure and static ELF ==="

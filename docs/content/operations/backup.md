@@ -40,6 +40,11 @@ signing keys and generated webhook secrets); all of them need a backup. Secrets 
 label change keep their old labels (`dark-factory.io/persona-key=true`, `app.kubernetes.io/component=webhook-secret`),
 so for them select by the old label or by name.
 
+With `secretStore.generatedPrefix` the persona keys and the generated webhook secrets live in the
+default secret store instead, at `<generatedPrefix>/df-persona-key-<persona id>`. Back them up the way
+that store is backed up. Every configured [secret store](secret-stores.md) holds values of its own and
+needs its own backup; the database holds only references.
+
 If the Secrets are lost (the namespace was deleted without a backup), nothing breaks that a rotation
 does not repair: a persona without its Secret gets a new key before its next run, and the
 persona page shows the new public key. Commits that were signed with the lost key stay in the

@@ -225,7 +225,9 @@ crate.from_cargo(
         "//plugins/forge-common:Cargo.toml",
         "//plugins/forgejo:Cargo.toml",
         "//plugins/github:Cargo.toml",
+        "//plugins/openbao:Cargo.toml",
         "//plugins/test-probe:Cargo.toml",
+        "//plugins/test-secret-store:Cargo.toml",
     ],
     supported_platform_triples = [
         "aarch64-apple-darwin",

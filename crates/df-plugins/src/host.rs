@@ -106,6 +106,30 @@ const ALLOWED_IMPORTS: &[&str] = &[
     "darkfactory:integrations/webhook-signature",
 ];
 
+/// Interfaces a secret store plugin may import: world `secret-store`, plus `wasi:io` and
+/// `wasi:http/types`. No strong randomness, no `darkfactory:integrations` interface.
+pub(crate) const SECRET_STORE_IMPORTS: &[&str] = &[
+    "wasi:http/types",
+    "wasi:http/outgoing-handler",
+    "wasi:config/store",
+    "wasi:io/poll",
+    "wasi:io/error",
+    "wasi:io/streams",
+    "wasi:clocks/monotonic-clock",
+    "wasi:clocks/wall-clock",
+    "wasi:random/insecure-seed",
+    "wasi:cli/stderr",
+    "wasi:cli/environment",
+    "wasi:cli/exit",
+    "wasi:cli/stdin",
+    "wasi:cli/stdout",
+    "wasi:cli/terminal-input",
+    "wasi:cli/terminal-output",
+    "wasi:cli/terminal-stdin",
+    "wasi:cli/terminal-stdout",
+    "wasi:cli/terminal-stderr",
+];
+
 /// Why a component cannot be used as a plugin.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -217,15 +241,128 @@ pub(crate) struct InstanceSpec {
     pub webhook: Option<WebhookCall>,
 }
 
-/// A loaded, validated plugin component that creates a fresh instance per call.
-pub struct PluginHost {
+/// Why a call did not return a result: instantiation, a trap, the memory limit or the timeout.
+#[derive(Debug)]
+pub(crate) struct RunFailure(pub(crate) String);
+
+/// A validated component with its limits; creates a fresh instance per call. Shared by the forge
+/// host and the secret store host.
+pub(crate) struct PluginComponent {
     /// Plugin name from the configuration; tags the plugin's log output.
     name: String,
     engine: PluginEngine,
     pre: InstancePre<State>,
-    capabilities: Capabilities,
     call_timeout: Duration,
     memory_limit: usize,
+}
+
+impl PluginComponent {
+    /// Parses `bytes` (a binary or text component).
+    pub(crate) fn parse(engine: &PluginEngine, bytes: &[u8]) -> Result<Component, LoadError> {
+        Component::new(engine.engine(), bytes).map_err(|e| invalid(&e))
+    }
+
+    /// The names of the component's exports (`darkfactory:integrations/issues@0.1.0`).
+    pub(crate) fn exports(engine: &PluginEngine, component: &Component) -> Vec<String> {
+        component
+            .component_type()
+            .exports(engine.engine())
+            .map(|(name, _)| name.to_owned())
+            .collect()
+    }
+
+    /// Fails on the first import outside `allowed` (names without version).
+    pub(crate) fn check_imports(
+        engine: &PluginEngine,
+        component: &Component,
+        allowed: &[&str],
+    ) -> Result<(), LoadError> {
+        let ty = component.component_type();
+        match ty
+            .imports(engine.engine())
+            .find(|(name, _)| !allowed.contains(&name.split('@').next().unwrap_or(name)))
+        {
+            Some((name, _)) => Err(LoadError::ForbiddenImport(name.to_string())),
+            None => Ok(()),
+        }
+    }
+
+    /// Links WASI (nothing granted), `wasi:http` and `wasi:config`, then what `link` adds, and
+    /// pre-instantiates.
+    pub(crate) fn prepare(
+        engine: &PluginEngine,
+        name: &str,
+        component: &Component,
+        call_timeout: Duration,
+        memory_limit: usize,
+        link: impl FnOnce(&mut Linker<State>) -> wasmtime::Result<()>,
+    ) -> Result<Self, LoadError> {
+        let mut linker = Linker::new(engine.engine());
+        wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(|e| invalid(&e))?;
+        wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)
+            .map_err(|e| invalid(&e))?;
+        wasmtime_wasi_config::add_to_linker(&mut linker, State::config).map_err(|e| invalid(&e))?;
+        link(&mut linker).map_err(|e| invalid(&e))?;
+        let pre = linker.instantiate_pre(component).map_err(|e| invalid(&e))?;
+        Ok(Self {
+            name: name.to_string(),
+            engine: engine.clone(),
+            pre,
+            call_timeout,
+            memory_limit,
+        })
+    }
+
+    pub(crate) fn pre(&self) -> &InstancePre<State> {
+        &self.pre
+    }
+
+    /// Runs `call` on a fresh instance. Exceeding the timeout or memory limit fails only this
+    /// call; the instance is dropped afterwards. `load` binds the export `call` uses.
+    pub(crate) async fn run<E, R>(
+        &self,
+        spec: InstanceSpec,
+        load: impl FnOnce(&mut Store<State>, &Instance) -> wasmtime::Result<E>,
+        call: impl for<'a> FnOnce(&'a E, &'a mut Store<State>) -> BoxFuture<'a, wasmtime::Result<R>>,
+    ) -> Result<R, RunFailure> {
+        let failure = |what: &str, e: wasmtime::Error| RunFailure(format!("{what}: {e:#}"));
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.memory_limit)
+            .build();
+        let mut store = Store::new(
+            self.engine.engine(),
+            State::new(&self.name, spec.policy, spec.settings, spec.webhook, limits),
+        );
+        store.limiter(|state| &mut state.limits);
+        store.set_epoch_deadline(epoch_deadline(self.call_timeout));
+
+        let invoke = async {
+            let instance = self
+                .pre
+                .instantiate_async(&mut store)
+                .await
+                .map_err(|e| failure("instantiating plugin", e))?;
+            let plugin =
+                load(&mut store, &instance).map_err(|e| failure("loading plugin exports", e))?;
+            call(&plugin, &mut store)
+                .await
+                .map_err(|e| failure("plugin call failed", e))
+        };
+        // The epoch deadline stops guest code; the timeout covers waiting on the network.
+        tokio::time::timeout(self.call_timeout, invoke)
+            .await
+            .map_err(|_elapsed| RunFailure("plugin call timed out".to_string()))?
+    }
+}
+
+fn invalid(e: &wasmtime::Error) -> LoadError {
+    LoadError::Invalid(format!("{e:#}"))
+}
+
+/// A loaded, validated forge plugin component that creates a fresh instance per call.
+pub struct PluginHost {
+    component: PluginComponent,
+    capabilities: Capabilities,
 }
 
 impl PluginHost {
@@ -263,45 +400,37 @@ impl PluginHost {
         call_timeout: Duration,
         memory_limit: usize,
     ) -> Result<Self, LoadError> {
-        let invalid = |e: wasmtime::Error| LoadError::Invalid(format!("{e:#}"));
-        let component = Component::new(engine.engine(), bytes).map_err(invalid)?;
-
-        let ty = component.component_type();
-        if let Some((name, _)) = ty
-            .imports(engine.engine())
-            .find(|(name, _)| !ALLOWED_IMPORTS.contains(&name.split('@').next().unwrap_or(name)))
-        {
-            return Err(LoadError::ForbiddenImport(name.to_string()));
-        }
-        let exports: Vec<&str> = ty.exports(engine.engine()).map(|(name, _)| name).collect();
-        let capabilities = Capabilities::of_exports(&exports);
+        let component = PluginComponent::parse(engine, bytes)?;
+        PluginComponent::check_imports(engine, &component, ALLOWED_IMPORTS)?;
+        let exports = PluginComponent::exports(engine, &component);
+        let capabilities =
+            Capabilities::of_exports(&exports.iter().map(String::as_str).collect::<Vec<_>>());
         if !capabilities.pull_requests && !capabilities.issues {
             return Err(LoadError::NoCapability);
         }
 
-        let mut linker = Linker::new(engine.engine());
-        wasmtime_wasi::p2::add_to_linker_async(&mut linker).map_err(invalid)?;
-        wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker).map_err(invalid)?;
-        wasmtime_wasi_config::add_to_linker(&mut linker, State::config).map_err(invalid)?;
-        webhook_signature::add_to_linker::<State, wasmtime::component::HasSelf<State>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(invalid)?;
-        let pre = linker.instantiate_pre(&component).map_err(invalid)?;
+        let component = PluginComponent::prepare(
+            engine,
+            name,
+            &component,
+            call_timeout,
+            memory_limit,
+            |linker| {
+                webhook_signature::add_to_linker::<State, wasmtime::component::HasSelf<State>>(
+                    linker,
+                    |state| state,
+                )
+            },
+        )?;
         // Rejects a component whose exports don't match the worlds.
-        ForgeCorePre::new(pre.clone()).map_err(invalid)?;
+        ForgeCorePre::new(component.pre().clone()).map_err(|e| invalid(&e))?;
         if capabilities.ci {
-            ci_bindings::CiProviderPre::new(pre.clone()).map_err(invalid)?;
+            ci_bindings::CiProviderPre::new(component.pre().clone()).map_err(|e| invalid(&e))?;
         }
 
         Ok(Self {
-            name: name.to_string(),
-            engine: engine.clone(),
-            pre,
+            component,
             capabilities,
-            call_timeout,
-            memory_limit,
         })
     }
 
@@ -321,35 +450,11 @@ impl PluginHost {
             &'a mut Store<State>,
         ) -> BoxFuture<'a, wasmtime::Result<Result<T, wit::Error>>>,
     ) -> Result<T, wit::Error> {
-        E::check(self.capabilities, &self.name)?;
-        let internal =
-            |what: &str, e: wasmtime::Error| wit::Error::Internal(format!("{what}: {e:#}"));
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(self.memory_limit)
-            .build();
-        let mut store = Store::new(
-            self.engine.engine(),
-            State::new(&self.name, spec.policy, spec.settings, spec.webhook, limits),
-        );
-        store.limiter(|state| &mut state.limits);
-        store.set_epoch_deadline(epoch_deadline(self.call_timeout));
-
-        let invoke = async {
-            let instance = self
-                .pre
-                .instantiate_async(&mut store)
-                .await
-                .map_err(|e| internal("instantiating plugin", e))?;
-            let plugin = E::load(&mut store, &instance)
-                .map_err(|e| internal("loading plugin exports", e))?;
-            call(&plugin, &mut store)
-                .await
-                .map_err(|e| internal("plugin call failed", e))?
-        };
-        // The epoch deadline stops guest code; the timeout covers waiting on the network.
-        tokio::time::timeout(self.call_timeout, invoke)
+        E::check(self.capabilities, &self.component.name)?;
+        self.component
+            .run(spec, E::load, call)
             .await
-            .map_err(|_elapsed| wit::Error::Internal("plugin call timed out".to_string()))?
+            .map_err(|RunFailure(what)| wit::Error::Internal(what))?
     }
 }
 
@@ -407,6 +512,84 @@ mod tests {
             imports.push(name);
         }
         imports
+    }
+
+    /// `contract/wit/secret-store`: Bazel passes `WIT_SECRET_STORE_FILE` (a file in it), cargo
+    /// finds it relative to the crate.
+    fn secret_store_wit_dir() -> PathBuf {
+        match std::env::var_os("WIT_SECRET_STORE_FILE") {
+            Some(file) => PathBuf::from(file)
+                .parent()
+                .expect("a file in the WIT directory")
+                .to_path_buf(),
+            None => {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../contract/wit/secret-store")
+            }
+        }
+    }
+
+    /// Every file below `dir` as a path relative to it.
+    fn files_below(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(current) = pending.pop() {
+            for entry in std::fs::read_dir(&current)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push(path.strip_prefix(dir).expect("below dir").to_path_buf());
+                }
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
+
+    #[test]
+    fn every_import_of_world_secret_store_is_allowed() -> anyhow::Result<()> {
+        let mut resolve = Resolve::default();
+        let (package, _sources) = resolve.push_dir(secret_store_wit_dir())?;
+        let world = resolve.select_world(&[package], Some("secret-store"))?;
+        let imports = interface_imports(&resolve, world);
+        assert!(
+            imports.len() > 10,
+            "world secret-store not resolved: {imports:?}"
+        );
+        let missing: Vec<_> = imports
+            .iter()
+            .filter(|name| !SECRET_STORE_IMPORTS.contains(&name.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add to SECRET_STORE_IMPORTS in host.rs: {missing:?}"
+        );
+        assert!(
+            !imports.iter().any(|name| name == "wasi:random/random"),
+            "the secret store has no strong randomness: {imports:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_secret_store_deps_are_byte_equal_to_the_integrations_deps() -> anyhow::Result<()> {
+        let (integrations, secret_store) =
+            (wit_dir().join("deps"), secret_store_wit_dir().join("deps"));
+        let expected = files_below(&integrations)?;
+        assert_eq!(
+            files_below(&secret_store)?,
+            expected,
+            "a file is missing or extra"
+        );
+        for file in expected {
+            assert_eq!(
+                std::fs::read(integrations.join(&file))?,
+                std::fs::read(secret_store.join(&file))?,
+                "{} differs: copy contract/wit/integrations/deps again",
+                file.display()
+            );
+        }
+        Ok(())
     }
 
     fn plugin_base_imports() -> anyhow::Result<Vec<String>> {

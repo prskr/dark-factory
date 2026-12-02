@@ -16,6 +16,11 @@ use thiserror::Error;
 use crate::secret_ref::SecretRef;
 
 mod sandbox_pod;
+mod secret_store;
+
+pub use secret_store::{
+    BASE_URL_SETTING, MAX_CACHE_TTL_SECONDS, SecretStoreConfig, SecretStorePluginConfig,
+};
 
 pub use sandbox_pod::{SandboxResources, SandboxToleration, TaintEffect, TolerationOperator};
 
@@ -89,6 +94,9 @@ pub struct InstanceConfig {
     /// Integration plugins by name (`forgejo`, ...).
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginConfig>,
+    /// Secret store plugins, the read cache and the default secret store.
+    #[serde(default)]
+    pub secret_store: SecretStoreConfig,
     #[serde(default)]
     pub lifecycle_events: crate::lifecycle::LifecycleEventsConfig,
     #[serde(default)]
@@ -119,6 +127,7 @@ impl InstanceConfig {
         cfg.scheduling.validate()?;
         cfg.tasks.validate()?;
         cfg.sandbox.provisioning.validate()?;
+        cfg.secret_store.validate(cfg.network.allow_plain_http)?;
         if cfg.auth.is_some() && cfg.public_url.is_none() {
             return Err(ConfigError::Invalid(
                 "`publicUrl` is required when `auth` is set: the OIDC redirect URI is `<publicUrl>/auth/callback`"

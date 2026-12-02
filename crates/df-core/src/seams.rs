@@ -603,6 +603,10 @@ pub enum SecretError {
 /// store-specific arguments (labels, owner).
 #[async_trait]
 pub trait SecretStore: Send + Sync {
+    /// Checks `r` without contacting the backend: [`SecretError::InvalidReference`] when this
+    /// store can never serve it. Passing does not mean the value exists.
+    fn check(&self, r: &SecretRef) -> Result<(), SecretError>;
+
     /// The value `r` names. [`SecretError::NotFound`] when the store has no such value.
     async fn get(&self, r: &SecretRef) -> Result<SecretString, SecretError>;
 

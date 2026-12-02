@@ -70,7 +70,11 @@ shares it; an event only reaches projects whose repository URL matches the event
 By default the control plane generates the secret. On startup it creates the Secret
 `<fullname>-webhook-<plugin>` in the instance namespace if it does not exist, with key `secret`
 and 32 random bytes as 64 hex characters. An existing Secret is never changed. Nothing to
-configure; the chart's default values do this for every plugin.
+configure; the chart's default values do this for every plugin. With `secretStore.generatedPrefix`
+the secret is generated in that [secret store](../../operations/secret-stores.md) instead, at
+`<generatedPrefix>/<fullname>-webhook-<plugin>`, and `kubectl` does not show it. To point a plugin at
+any reference, set `plugins.<name>.webhookSecret.ref` (for example `bao://secret/forge/webhooks#forgejo`);
+that value is read, never generated.
 
 1. Read the secret and enter it in the forge ([Forgejo](#register-the-webhook-in-forgejo),
    [GitHub](#register-the-webhook-in-github)). Users with the role `admin` find the URL and the

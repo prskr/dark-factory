@@ -10,8 +10,10 @@ mod host;
 mod policy;
 mod retry;
 mod router;
+mod secret_store;
 mod state;
 
 pub use forge::{PluginForgeClient, WebhookError};
 pub use host::{Capabilities, LoadError, PluginEngine, PluginHost};
 pub use router::{ForgeRouter, ForgeTarget, ProjectDirectory};
+pub use secret_store::PluginSecretStore;

@@ -467,3 +467,39 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "webhookSecret"
+
+  - it: renders an explicit webhook secret reference without generation
+    template: configmap.yaml
+    documentIndex: 0
+    set:
+      plugins.forgejo.webhookSecret.ref: bao://secret/forge/webhooks#forgejo
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'webhookSecret:\n      ref: "bao://secret/forge/webhooks#forgejo"\n      generate: false\n'
+
+  - it: generates the webhook secret in the default store
+    template: configmap.yaml
+    documentIndex: 0
+    values:
+      - values/secret-store-openbao.yaml
+    set:
+      secretStore.generatedPrefix: bao://secret/dark-factory
+      fullnameOverride: dark-factory
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'webhookSecret:\n      ref: "bao://secret/dark-factory/dark-factory-webhook-forgejo"\n      generate: true\n'
+
+  - it: keeps an existing Kubernetes Secret with a plugin default store
+    template: configmap.yaml
+    documentIndex: 0
+    values:
+      - values/secret-store-openbao.yaml
+    set:
+      secretStore.generatedPrefix: bao://secret/dark-factory
+      plugins.forgejo.webhookSecret.existingSecret: forge-webhooks
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'webhookSecret:\n      ref: "k8s://forge-webhooks/secret"\n      generate: false\n'

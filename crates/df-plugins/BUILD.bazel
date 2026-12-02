@@ -16,7 +16,10 @@ rust_library(
     name = "df_plugins",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
-    compile_data = ["//contract:wit_integrations"],
+    compile_data = [
+        "//contract:wit_integrations",
+        "//contract:wit_secret_store",
+    ],
     crate_name = "df_plugins",
     edition = "2024",
     lint_config = ":lints",
@@ -34,12 +37,17 @@ alias(
 rust_test(
     name = "df_plugins_test",
     crate = ":df_plugins",
-    # `host::tests` resolves world `plugin-base` from the WIT files.
+    # `host::tests` resolves worlds `plugin-base` and `secret-store` from the WIT files.
     data = [
         "//contract:wit/integrations/integrations.wit",
+        "//contract:wit/secret-store/secret-store.wit",
         "//contract:wit_integrations",
+        "//contract:wit_secret_store",
     ],
-    env = {"WIT_INTEGRATIONS_FILE": "$(rootpath //contract:wit/integrations/integrations.wit)"},
+    env = {
+        "WIT_INTEGRATIONS_FILE": "$(rootpath //contract:wit/integrations/integrations.wit)",
+        "WIT_SECRET_STORE_FILE": "$(rootpath //contract:wit/secret-store/secret-store.wit)",
+    },
     lint_config = ":lints",
     proc_macro_deps = all_crate_deps(
         proc_macro = True,
@@ -61,12 +69,18 @@ PROBE = "//plugins/test-probe"
 
 PROBE_WITHOUT_CI = "//plugins/test-probe:test-probe-without-ci"
 
+TEST_SECRET_STORE = "//plugins/test-secret-store"
+
+OPENBAO = "//plugins/openbao"
+
 IMAGE_FORGEJO = "//deploy:forgejo_plugin"
 
 IMAGE_GITHUB = "//deploy:github_plugin"
 
 # `tests/github.rs` checks the mock traffic against the OpenAPI extract (`tests/github_openapi`).
 EXTRAS = {
+    # `tests/secret_store.rs` captures the log events of the host.
+    "secret_store": {"deps": ["//crates/df-telemetry:df_telemetry_test_util"]},
     "github": {
         "compile_data": ["//plugins/github:tests/fixtures/github-openapi.json"],
         "srcs": glob(["tests/github_openapi/**/*.rs"]),
@@ -103,7 +117,7 @@ EXTRAS = {
         ) + [
             ":df_plugins",
             "//crates/df-core:df_core",
-        ],
+        ] + EXTRAS.get(name, {}).get("deps", []),
     )
     for name, components in {
         "ci": {
@@ -131,7 +145,13 @@ EXTRAS = {
             "GITHUB_PLUGIN_WASM": GITHUB,
             "TEST_PROBE_WASM": PROBE,
         },
+        "openbao": {"OPENBAO_PLUGIN_WASM": OPENBAO},
+        "openbao_live": {"OPENBAO_PLUGIN_WASM": OPENBAO},
         "review": {"TEST_PROBE_WASM": PROBE},
+        "secret_store": {
+            "FORGEJO_PLUGIN_WASM": FORGEJO,
+            "TEST_SECRET_STORE_WASM": TEST_SECRET_STORE,
+        },
         "routing": {
             "FORGEJO_PLUGIN_WASM": FORGEJO,
             "TEST_PROBE_WASM": PROBE,

@@ -8,9 +8,10 @@ Contracts for iteration 1 (milestone 2 in [`product/archive/iteration-1.md`](../
 | Agent protocol | `proto/darkfactory/agent/v1/agent.proto` | `darkfactory.agent.v1` |
 | Gateway link | `proto/darkfactory/gateway/v1/gateway.proto` | `darkfactory.gateway.v1` |
 | Integration plugins (WIT) | `wit/integrations/integrations.wit` | `darkfactory:integrations@0.1.0` |
+| Secret store plugins (WIT) | `wit/secret-store/secret-store.wit` | `darkfactory:secret-store@0.1.0` |
 | Factory MCP tools | `mcp/factory-tools.v2.json` (v1: `mcp/factory-tools.v1.json`, superseded) | 2 |
 
-`wit/integrations/deps/` holds vendored WASI WIT: `wasi:*@0.2.12` and `wasi:config@0.2.0-rc.1`, copied from the Wasmtime 46.0.0 source release.
+`wit/integrations/deps/` holds vendored WASI WIT: `wasi:*@0.2.12` and `wasi:config@0.2.0-rc.1`, copied from the Wasmtime 46.0.0 source release. `wit/secret-store/deps/` is a byte-equal copy of it (a `df-plugins` test keeps them equal).
 
 ## Validation
 

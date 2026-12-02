@@ -49,6 +49,10 @@ kubeconform_args=(
 )
 HOME="$(mktemp -d)" "$helm" template dark-factory "$CHART_DIR" | "$kubeconform" "${kubeconform_args[@]}"
 HOME="$(mktemp -d)" "$helm" template dark-factory "$CHART_DIR" -f "$VALUES_DEV_FILE" | "$kubeconform" "${kubeconform_args[@]}"
+# A secret store plugin with a login Secret (a key `jwt`) and a projected token for the same plugin.
+HOME="$(mktemp -d)" "$helm" template dark-factory "$CHART_DIR" -f "$CHART_DIR/tests/values/secret-store-openbao.yaml" \
+  --set secretStore.plugins.openbao.existingSecret=bao-login \
+  --set secretStore.plugins.openbao.serviceAccountToken.audience=openbao | "$kubeconform" "${kubeconform_args[@]}"
 
 echo "=== 4. Running kube-linter ==="
 # --namespace avoids false positives for objects in the "default" namespace.

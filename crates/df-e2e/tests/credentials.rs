@@ -25,7 +25,7 @@ async fn credential_reference_shows_secret_reference() -> Result<()> {
             page.locator("#composer-slot input[name=name]")
                 .fill(&name, None)
                 .await?;
-            page.locator("#composer-slot input[name=secret_ref]")
+            page.locator("#composer-slot input[name=secret_ref_rest]")
                 .fill("e2e-secret/token", None)
                 .await?;
             button(page, "Create credential reference")

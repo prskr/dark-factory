@@ -28,6 +28,10 @@ boundary of the sandbox instead of inside it.
   commit time, and the [Git proxy](git-proxy.md) rejects a commit without that signature. The
   credentials of third-party MCP servers stay in the gateway as well: the
   [MCP endpoint](mcp-endpoint.md) adds them, and replaces them in anything an upstream sends back.
+- **A secret store plugin is trusted.** Whoever installs one trusts it with every secret stored
+  through it and with its own login credential: it can read, change and leak them, because it has
+  network access to its backend. The host limits it to the hosts configured for it and sends it only
+  references of its own scheme ([Secret stores](../operations/secret-stores.md#trust)).
 - **Git is the only durable store for code.** The task volume is a cache; the runtime regenerates
   the files it owns (`.git/config`, hooks path) before using the repository.
 - **Default deny on the network.** A sandbox reaches the control plane, the gateway and nothing else

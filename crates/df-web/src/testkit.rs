@@ -344,6 +344,10 @@ pub(crate) struct Extras {
     /// The `whpk_` key of lifecycle events; `None` is an instance with the feature off.
     pub lifecycle_public_key: Option<Arc<str>>,
     pub project_targets: ProjectTargets,
+    /// A secret store plugin serves `bao` next to the Kubernetes store.
+    pub plugin_store: bool,
+    /// `secretStore.generatedPrefix`, for the plugin store.
+    pub generated_prefix: Option<&'static str>,
 }
 
 impl Default for Extras {
@@ -353,6 +357,8 @@ impl Default for Extras {
             webhooks: FakeWebhooks::ready("forgejo", WEBHOOK_SECRET),
             lifecycle_public_key: None,
             project_targets: ProjectTargets::default(),
+            plugin_store: false,
+            generated_prefix: None,
         }
     }
 }
@@ -456,6 +462,24 @@ impl TestApp {
         Self::build(forges, None, None, false, true, Extras::default()).await
     }
 
+    /// An app whose instance has a secret store plugin serving `bao` next to the Kubernetes store;
+    /// `generated_prefix` is `secretStore.generatedPrefix`.
+    pub(crate) async fn with_secret_store_plugin(generated_prefix: Option<&'static str>) -> Self {
+        Self::build(
+            default_forge("forgejo"),
+            None,
+            None,
+            false,
+            false,
+            Extras {
+                plugin_store: true,
+                generated_prefix,
+                ..Extras::default()
+            },
+        )
+        .await
+    }
+
     /// An app that shows the hidden transcript blocks (`web.showHiddenBlocks`).
     pub(crate) async fn with_hidden_blocks() -> Self {
         Self::build(
@@ -493,6 +517,19 @@ impl TestApp {
         let forge = df_core::testing::FakeForgeClient::new();
         let provider = df_core::testing::FakeSandboxProvider::new();
         let secrets = df_core::testing::FakeSecretStore::new();
+        let bao = df_core::testing::FakeSecretStore::new();
+        let mut secret_router = df_core::SecretStoreRouter::new(Arc::new(secrets.clone()));
+        let prefix = extras
+            .generated_prefix
+            .map(|p| df_core::SecretRef::parse(p).unwrap());
+        if extras.plugin_store {
+            secret_router = secret_router.with_store("bao", Arc::new(bao));
+        }
+        let stores = df_core::SecretStores::new(
+            secret_router,
+            std::time::Duration::ZERO,
+            df_core::GeneratedSecrets::from_config(prefix.as_ref()).unwrap(),
+        );
         let clock = Arc::new(TestClock::default());
         let state = WebState {
             clock: clock.clone(),
@@ -521,7 +558,7 @@ impl TestApp {
             project_targets: extras.project_targets,
             public_url: public_url.as_deref().map(|u| url::Url::parse(u).unwrap()),
             webhooks: Arc::new(extras.webhooks),
-            secrets: Arc::new(secrets.clone()),
+            secrets: stores,
         };
         Self {
             router: router(state),
@@ -1155,6 +1192,12 @@ pub(crate) fn tag_around<'a>(html: &'a str, marker: &str) -> &'a str {
         .unwrap_or_else(|| panic!("{marker}: {html}"));
     let start = html[..at].rfind('<').unwrap();
     &html[start..=(start + html[start..].find('>').unwrap())]
+}
+
+/// The value of the attribute `name` of an opening `tag`, if it has one.
+pub(crate) fn attribute_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let rest = tag.split_once(&format!(" {name}=\""))?.1;
+    rest.split_once('"').map(|(value, _)| value)
 }
 
 /// The `<li id="row-<key>">` of a task or chat in a rendered list or stream frame, up to and
