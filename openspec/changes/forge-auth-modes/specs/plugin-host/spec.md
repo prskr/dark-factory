@@ -43,11 +43,11 @@ When a request of a plugin call that carried an expiring token gets HTTP `401` a
 - **THEN** the call fails as unauthorized without a second attempt
 
 ### Requirement: Transient token failures are retried
-When the credential's token cannot be obtained for a reason that may pass on its own, the plugin call SHALL fail as rate limited (`429` from the forge) or as a transport error (`5xx`, timeout, connection error), so the call's retry policy and its callers retry it. Other token failures SHALL fail as configuration errors.
+Getting the credential's token SHALL be part of each attempt of a plugin call. When it fails for a reason that may pass on its own, the attempt SHALL fail as rate limited with the wait the error names, or as a transport error without one, so the call's retry policy and its callers retry it. Other token failures SHALL fail as configuration errors.
 
 #### Scenario: Mint answered with 503
 - **WHEN** a plugin call needs a new GitHub App token and the mint gets `503` twice, then succeeds
-- **THEN** the call retries as for a transport error and succeeds
+- **THEN** the call retries, waiting out each pause after a failed mint, and succeeds
 
 #### Scenario: Issue creation during an outage
 - **WHEN** an approved `create-issue` request runs while every mint gets `503`
