@@ -61,9 +61,16 @@ Changes 1 (`secret-store-opaque-ref`) and 2 (`secret-store-plugins`) are on `mai
 - [ ] 9.1 Write `docs/content/integrations/forges/github-app.md` (design D9, D10) and link it from `docs/content/integrations/forges/_index.md` ("Connect a repository") and `docs/content/security/git-proxy.md`. Add the rollback step of the Migration Plan to `docs/content/operations/upgrades.md` ("Release-specific steps"). Describe only what is built. Verify: `just docs-build` passes (it also checks links).
 - [ ] 9.2 Add the host-set setting `bot-login` next to `base-url` in `crates/df-plugins/docs/configuration.md`, and the credential kinds to its credential section. Verify: `just docs-build`.
 
-## 10. Integration checks
+## 10. Tech debt in touched files
 
-- [ ] 10.1 `cargo clippy --all-targets --all-features -- -D warnings`, `cargo machete`, `cargo deny check`, `openspec validate forge-auth-modes --strict`, and `bazel --bazelrc=.bazelrc.agents test //crates/df-plugins/... //crates/df-core/...`. Verify: all pass; the report names the container-backed tests that could not run.
+- [ ] 10.1 TD-25: `supervise_listeners` in `crates/dark-factory/src/main.rs` logs `component` as a field (`error!(component, "listeners still running after the grace period")`, same for the shutdown `info!`). Delete `docs/tech-debt/TD-25.md`. Verify: `cargo build -p dark-factory`.
+- [ ] 10.2 TD-26: one helper in `df-core` (`stop_requested(&mut watch::Receiver<bool>)`), doc: resolves when stop is set or the sender is dropped. Tests first: resolves on `true`, resolves on a dropped sender, stays pending while `false`. Replace `stop_requested` in `crates/df-agent-channel/src/session.rs` and `stopped` in `crates/dark-factory/src/main.rs` with it (the session sender lives in an `Arc` in the server state, so a drop only happens with the server). Inline `Scheduler::start_runs` in `crates/df-orchestrator/src/scheduler.rs`. Delete `docs/tech-debt/TD-26.md`. Verify: `cargo nextest run -p df-core stop`, `cargo nextest run -p df-agent-channel` (container-backed).
+- [ ] 10.3 TD-118: add a `test-util` feature to `df-db` that makes `task_events::set_status_for_test` public; `crates/df-web/src/testkit.rs` drops `set_task_status` and calls it; `df-web` enables the feature in its dev-dependencies. Update the `df-db` row in `docs/architecture.md`. Delete `docs/tech-debt/TD-118.md`. Verify: `cargo nextest run -p df-web` (container-backed), `cargo machete`.
+- [ ] 10.4 TD-21: set `terminationGracePeriodSeconds: 40` on the control-plane Deployment (10 s above `SHUTDOWN_GRACE`); Helm unit test in `deploy/helm/dark-factory/tests/control_plane_test.yaml` first. Delete `docs/tech-debt/TD-21.md`. Verify: `helm unittest deploy/helm/dark-factory`, `cargo xtask tech-debt check`.
+
+## 11. Integration checks
+
+- [ ] 11.1 `cargo clippy --all-targets --all-features -- -D warnings`, `cargo machete`, `cargo deny check`, `openspec validate forge-auth-modes --strict`, and `bazel --bazelrc=.bazelrc.agents test //crates/df-plugins/... //crates/df-core/...`. Verify: all pass; the report names the container-backed tests that could not run.
 
 ## Workflow follow-up
 
