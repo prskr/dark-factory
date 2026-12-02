@@ -16,6 +16,7 @@ A project's forge credential is always a fixed token today: a long-lived persona
 - Webhook filters: a comment that mentions `@<slug>` or `@<slug>[bot]` addresses the App's bot.
 - Credential form: a "Kind" choice, with "App ID", "Installation ID" and "API URL" for GitHub App. Model providers and MCP servers accept only `token` references; a project's forge credential accepts `token` and `github-app`.
 - Docs: a new page "Connect GitHub with a GitHub App" (create the App, its permissions, install it, store the key, create the credential reference).
+- Tech debt in files this change touches: TD-25 (structured log fields in `supervise_listeners`), TD-26 (one stop-wait helper in `df-core` where a dropped sender means stop, replacing `stop_requested` in `df-agent-channel` and `stopped` in `dark-factory`; `Scheduler::start_runs` inlined), TD-118 (`df-web` tests use `df-db`'s `set_status_for_test` through a new `df-db` `test-util` feature) and TD-21 (`terminationGracePeriodSeconds: 40` on the control-plane Deployment). Each entry file is deleted.
 
 ## Capabilities
 
@@ -40,10 +41,11 @@ A project's forge credential is always a fixed token today: a long-lived persona
 - Finding the installation ID automatically from the repository (`GET /repos/{owner}/{repo}/installation`): backlog task (Kaneo, key pending) "Installation ID found from the repository".
 - One GitHub App per persona: rejected (ADR-0062 keeps one forge account).
 - Sharing GitHub App tokens between replicas (database or secret store): rejected; they stay in memory (ADR-0068).
+- TD-8 (provider teardown blocks the scheduler loop), TD-9 (session teardown awaited inline), TD-17 (tool-call timeouts and drain budgets), TD-49 (flow reasons as string literals) and TD-106 (webhook helpers copied between the forge plugins): unrelated refactors, each its own change.
 
 ## Impact
 
-- **Code**: `df-core` (`seams.rs`: `CredentialKind`, `CredentialRef`, `CredentialTokens`; `webhooks.rs`: mention match), `df-db` (migration, `catalog.rs`, `projects.rs`, `egress.rs`, `mcp_servers.rs`, `model_providers.rs`, `audit.rs`, `.sqlx/`), `df-plugins` (new module `auth` with the token implementation and the GitHub App mint; `forge.rs`, `router.rs`, `policy.rs`), `df-gateway-control` (`snapshot.rs`, `inference_routes.rs`, `mcp_servers.rs`), `df-web` (credential form and lists, pickers), `dark-factory` (wiring, combination by kind), `plugins/github` (`whoami`, author roles, settings), `df-e2e` seed.
+- **Code**: `df-core` (`seams.rs`: `CredentialKind`, `CredentialRef`, `CredentialTokens`; `webhooks.rs`: mention match), `df-db` (migration, `catalog.rs`, `projects.rs`, `egress.rs`, `mcp_servers.rs`, `model_providers.rs`, `audit.rs`, `.sqlx/`), `df-plugins` (new module `auth` with the token implementation and the GitHub App mint; `forge.rs`, `router.rs`, `policy.rs`), `df-gateway-control` (`snapshot.rs`, `inference_routes.rs`, `mcp_servers.rs`), `df-web` (credential form and lists, pickers), `dark-factory` (wiring, combination by kind), `plugins/github` (`whoami`, author roles, settings), `df-e2e` seed, `df-agent-channel` (`session.rs`), `df-orchestrator` (`scheduler.rs`), Helm chart (control-plane Deployment); `df-db` gets a `test-util` feature, listed in `docs/architecture.md`.
 - **Dependencies**: `df-plugins` gets `reqwest` (workspace), `rustls` (PEM parsing, workspace), `base64`, `serde`, `serde_json` and `jiff` (workspace). No new workspace dependency. `docs/architecture.md` lists `CredentialTokens` under the `df-core` seams.
 - **APIs**: `CredentialRef` and the new `CredentialTokens` seam. No protobuf or WIT change. New host-set plugin setting `bot-login`.
 - **Depends on**: changes `secret-store-opaque-ref` (`SecretRef`, `CredentialRef.secret_ref`) and `secret-store-plugins` (`SecretStores` with the cached `credentials` view, the scheme choice in the credential form), both on `main`. Change `oauth-grant-storage` builds on this change and uses the names of design D1–D3.
