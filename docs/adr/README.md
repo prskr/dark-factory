@@ -69,4 +69,5 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0063](0063-generated-per-persona-signing-keys.md) | Generated per-persona signing keys | Accepted |
 | [ADR-0064](0064-model-calls-of-the-control-plane-go-through-the-gateway.md) | Model calls of the control plane go through the gateway | Proposed (change `factory-minion`) |
 | [ADR-0065](0065-secret-references-are-opaque-strings.md) | Secret references are opaque strings | Accepted (amended by ADR-0067) |
+| [ADR-0066](0066-oauth-grants-encrypted-in-the-database.md) | OAuth grants encrypted in the database | Proposed (change `oauth-grant-storage`) |
 | [ADR-0067](0067-secret-store-plugins-routed-by-scheme.md) | Secret store plugins, routed by scheme | Accepted |
