@@ -5,21 +5,29 @@
 ### Requirement: Credential kind in the credential form
 The credential form SHALL offer the kinds "Token" (the default) and "GitHub App". For "GitHub App" it SHALL require an App ID and an installation ID, each a positive integer, and an API URL chosen from the API URLs of the configured forge routes served by the GitHub plugin, and SHALL label the secret reference "Private key".
 
+#### Scenario: Kind field of a new reference
+- **WHEN** a board member opens the form for a new credential reference
+- **THEN** a select "Kind" stands between "Name" and "Secret reference" with "Token" preselected, and no GitHub App field is shown
+
+#### Scenario: GitHub App fields
+- **WHEN** a board member chooses "GitHub App" in the field "Kind"
+- **THEN** the form shows, in this order: "Name", "Kind", "App ID" and "Installation ID" side by side, "API URL" as a select with the hint "The API URLs of this instance's GitHub forges.", and the secret reference field labelled "Private key" with the hint "Secret reference to the App's private key (PEM)."
+
 #### Scenario: Create a GitHub App reference
 - **WHEN** a board member saves `gh-app` with "GitHub App", App ID `12345`, installation ID `678`, API URL `https://api.github.com` and `k8s://gh-app/private-key`
 - **THEN** the reference is stored with these values, and the list row of `gh-app` shows the chip "GitHub App" after the name and `k8s://gh-app/private-key · App 12345 / 678` on its second line
 
 #### Scenario: Missing installation ID
 - **WHEN** a board member saves a reference with "GitHub App" and an empty installation ID
-- **THEN** the form shows an error at the installation ID field and nothing is stored
+- **THEN** the form shows "Enter a whole number above 0." at the installation ID field with the field's error border, and nothing is stored
 
 #### Scenario: API URL of no configured route
 - **WHEN** a GitHub App reference is submitted with API URL `https://evil.example.com`, which no configured forge route has
-- **THEN** the form shows an error at the API URL field and nothing is stored
+- **THEN** the form shows "Choose one of the offered API URLs." at the API URL field and nothing is stored
 
 #### Scenario: API URL of a Forgejo route
 - **WHEN** a GitHub App reference is submitted with API URL `https://codeberg.org`, the API URL of a route served by the Forgejo plugin
-- **THEN** the select did not offer it, the form shows an error at the API URL field and nothing is stored
+- **THEN** the select did not offer it, the form shows "Choose one of the offered API URLs." at the API URL field and nothing is stored
 
 #### Scenario: GitHub App fields ignored for a token
 - **WHEN** a board member saves a reference with "Token"
@@ -52,15 +60,15 @@ A project's forge credential SHALL accept the kinds `token` and `github-app`. Mo
 
 #### Scenario: Forged form submission
 - **WHEN** a model provider form is submitted with the id of `gh-app`
-- **THEN** the form shows an error at the credential field and nothing is stored
+- **THEN** the form shows "This credential reference is not a token." at the credential field and nothing is stored
 
 #### Scenario: Forge credential picker
 - **WHEN** a board member opens the project form
 - **THEN** the forge credential picker offers the `token` references and `gh-app`
 
 #### Scenario: Kind change of a used reference
-- **WHEN** `claude-key` is the credential of a model provider and a board member changes it to "GitHub App"
-- **THEN** the form shows an error naming the model provider and nothing is stored
+- **WHEN** `claude-key` is the credential of model provider `anthropic` and a board member changes it to "GitHub App" in the dialog "Edit credential reference"
+- **THEN** the form shows "Model provider anthropic uses this reference and accepts only tokens." at the field "Kind" with the field's error border, and nothing is stored
 
 #### Scenario: Kind change and assignment at once
 - **WHEN** one save assigns `claude-key` to a model provider while another save changes `claude-key` to "GitHub App"
