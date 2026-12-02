@@ -271,8 +271,28 @@ The name of one secret value in a secret store. It says which secret store holds
 _Avoid_: Secret key ref, secret name and key, secret path
 
 **Credential reference**:
-A named secret reference that board members manage, so that projects, model providers and MCP servers can use the credential by its name.
+A named credential that board members manage, so that projects, model providers and MCP servers can use it by its name. Its credential kind says what it holds; it never holds a secret value itself.
 _Avoid_: Credential, secret, credential ref
+
+**Credential kind**:
+What a credential reference stands for, and so how it yields the token Dark Factory acts with: a fixed token, a GitHub App whose tokens are minted, or an OAuth client with its grant. Each user of credentials accepts only some kinds; model providers and MCP servers accept fixed tokens only.
+_Avoid_: Auth mode, auth scheme (that is how the token is written into a request), credential type, auth method
+
+**Forge credential**:
+The credential reference a project acts on its forge with, both for forge calls and for Git. The forge sees every action as the account behind it, the bot.
+_Avoid_: Forge token, PAT, bot token
+
+**Fixed token**:
+A token kept in a secret store and used as it is until someone replaces it, such as a personal access token.
+_Avoid_: Static token, PAT (a fixed token need not be one)
+
+**Minted token**:
+A short-lived token Dark Factory obtains on demand from the forge with a GitHub App's private key. It is kept only in memory and obtained again before its renewal margin is reached.
+_Avoid_: Installation token (GitHub's name for it), temporary token, session token
+
+**Renewal margin**:
+How long a token must still be valid when Dark Factory hands it out: 10 minutes, or half the token's lifetime if that is shorter. A token with less time left is replaced first.
+_Avoid_: Refresh skew, grace period
 
 **OAuth client**:
 The registration Dark Factory uses at one OAuth server, owned by one credential reference of kind `oauth`: client ID, token endpoint, scopes, optional resource and, for a confidential client, its client secret, which an operator provides or Dark Factory gets when it registers the client. A credential reference without one is not connected.
