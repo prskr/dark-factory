@@ -27,10 +27,12 @@ use crate::until_stopped;
 
 type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// The sandbox provider, secret store and background tasks the control plane runs with.
+/// The sandbox provider, the Kubernetes secret store and background tasks the control plane runs
+/// with.
 pub(crate) struct SandboxWiring {
     pub(crate) provider: Arc<dyn df_core::SandboxProvider>,
-    pub(crate) secrets: Arc<dyn df_core::SecretStore>,
+    /// The store of `k8s://` references; [`crate::secret_store::build`] routes to it by scheme.
+    pub(crate) kubernetes_secrets: Arc<dyn df_core::SecretStore>,
     /// Tasks that end themselves when `stop` is set (see [`SandboxBackend::start`]).
     pub(crate) tasks: Vec<Task>,
     /// Checks `cluster-service` allowlist entries against the cluster; `None` without a cluster.
@@ -78,7 +80,9 @@ impl SandboxBackend for UnconfiguredBackend {
     ) -> anyhow::Result<SandboxWiring> {
         Ok(SandboxWiring {
             provider: Arc::new(unconfigured::sandbox_placeholders::UnconfiguredSandboxProvider),
-            secrets: Arc::new(unconfigured::sandbox_placeholders::UnconfiguredSecretStore),
+            kubernetes_secrets: Arc::new(
+                unconfigured::sandbox_placeholders::UnconfiguredSecretStore,
+            ),
             tasks: Vec::new(),
             services: None,
             is_leader: None,
@@ -105,7 +109,7 @@ impl SandboxBackend for KubernetesBackend {
         let kube_client = self.client;
         let prov_config = provisioning_config(&kube_client, cfg, self.log_format).await?;
 
-        let secrets: Arc<dyn df_core::SecretStore> = Arc::new(K8sSecretStore::new(
+        let kubernetes_secrets: Arc<dyn df_core::SecretStore> = Arc::new(K8sSecretStore::new(
             kube_client.clone(),
             cfg.sandbox.provisioning.instance_namespace.clone(),
             cfg.instance_name.clone(),
@@ -159,7 +163,7 @@ impl SandboxBackend for KubernetesBackend {
 
         Ok(SandboxWiring {
             provider: provider as Arc<dyn df_core::SandboxProvider>,
-            secrets,
+            kubernetes_secrets,
             services: Some(services),
             is_leader: Some(is_leader_rx),
             tasks: vec![

@@ -76,11 +76,13 @@ rust_test(
     data = [
         "//plugins/forgejo",
         "//plugins/test-probe:test-probe-issues-only",
+        "//plugins/test-secret-store",
     ],
     edition = "2024",
     env = {
         "FORGEJO_PLUGIN_WASM": "$(rootpath //plugins/forgejo)",
         "TEST_PROBE_ISSUES_ONLY_WASM": "$(rootpath //plugins/test-probe:test-probe-issues-only)",
+        "TEST_SECRET_STORE_WASM": "$(rootpath //plugins/test-secret-store)",
     },
     lint_config = ":lints",
     proc_macro_deps = all_crate_deps(

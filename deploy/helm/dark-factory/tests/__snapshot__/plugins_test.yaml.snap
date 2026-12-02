@@ -109,6 +109,9 @@ renders the instance config the same way twice:
           webhookSecret:
             ref: "k8s://RELEASE-NAME-dark-factory-webhook-github/secret"
             generate: true
+
+      secretStore:
+        cacheTtlSeconds: 30
       lifecycleEvents:
         signingKeyFile: /run/secrets/lifecycle-events/tls.key
       agent:

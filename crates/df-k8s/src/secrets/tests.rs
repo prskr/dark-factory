@@ -165,6 +165,22 @@ async fn references_the_store_does_not_serve_fail_naming_the_reference_without_a
 }
 
 #[tokio::test]
+async fn check_applies_the_kubernetes_rules_without_an_api_call() {
+    let (store, mut handle) = store_in("ns");
+    store.check(&r("k8s://claude/token")).unwrap();
+    for text in ["k8s://Claude/token", "k8s://a/b/c", "bao://kv/forge#token"] {
+        let reference = r(text);
+        let err = store.check(&reference).unwrap_err();
+        assert!(
+            matches!(&err, SecretError::InvalidReference { reference: got, .. } if *got == reference),
+            "{text}: {err}"
+        );
+    }
+    drop(store);
+    assert!(handle.next_request().await.is_none(), "no API request");
+}
+
+#[tokio::test]
 async fn create_if_absent_creates_a_missing_secret_with_the_given_value_and_labels() {
     let (mut handle, task) = spawn_create_if_absent("key-material");
     let (req, send) = handle.next_request().await.unwrap();

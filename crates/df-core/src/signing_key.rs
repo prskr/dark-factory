@@ -11,8 +11,8 @@ use ssh_key::{
 use thiserror::Error;
 
 use crate::PersonaId;
-use crate::SecretRef;
-use crate::seams::{SecretError, SecretStore};
+use crate::seams::SecretError;
+use crate::secret_stores::DefaultSecretStore;
 
 /// The SSHSIG namespace Git uses for commit signatures.
 pub const GIT_NAMESPACE: &str = "git";
@@ -22,14 +22,6 @@ const MAX_FORGEJO_TOKEN_CHARS: usize = 256;
 
 /// The longest hostname.
 const MAX_DOMAIN_CHARS: usize = 253;
-
-/// Where the signing key of `persona` is stored: `k8s://df-persona-key-<id>/id_ed25519`. Keys
-/// created before secret references keep that address.
-#[must_use]
-pub fn secret_ref(persona: PersonaId) -> SecretRef {
-    SecretRef::parse(&format!("k8s://df-persona-key-{persona}/id_ed25519"))
-        .expect("a persona id is hyphenated hexadecimal, which the grammar accepts")
-}
 
 /// Why a key or signature operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -48,12 +40,13 @@ pub enum SigningKeyError {
     Secret(#[from] SecretError),
 }
 
-/// Reads the signing key of `persona` from its Secret.
+/// Reads the signing key of `persona` from the default secret store.
 pub async fn load(
-    secrets: &dyn SecretStore,
+    secrets: &DefaultSecretStore,
     persona: PersonaId,
 ) -> Result<SigningKey, SigningKeyError> {
-    SigningKey::from_openssh(&secrets.get(&secret_ref(persona)).await?)
+    let (store, reference) = secrets.persona_key(persona);
+    SigningKey::from_openssh(&store.get(&reference).await?)
 }
 
 /// A persona's signing key pair: the private key in OpenSSH format, the public half and its
@@ -288,15 +281,6 @@ mod tests {
     use super::*;
 
     const COMMIT: &str = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@example.org> 1 +0000\ncommitter A <a@example.org> 1 +0000\n";
-
-    #[test]
-    fn the_secret_reference_addresses_the_existing_key_secret() {
-        let persona: PersonaId = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b".parse().unwrap();
-        assert_eq!(
-            secret_ref(persona).as_str(),
-            "k8s://df-persona-key-0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b/id_ed25519"
-        );
-    }
 
     #[test]
     fn a_signed_commit_splits_into_the_signed_payload_and_the_signature() {

@@ -1013,7 +1013,7 @@ async fn a_sign_request_is_answered_on_the_stream_and_takes_no_place_in_the_sequ
     let h = Harness::start(pool.clone()).await?;
     let key = df_db::persona_keys::sync_signing_key(
         &pool,
-        h.env.ctx.secrets.as_ref(),
+        &h.env.ctx.secrets,
         h.env.persona_id.as_uuid(),
     )
     .await?;

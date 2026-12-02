@@ -19,7 +19,7 @@ Board members SHALL create and edit credential references consisting of a name a
 
 #### Scenario: Edit shows the path
 - **WHEN** a board member edits a credential reference stored as `k8s://claude/token`
-- **THEN** the field "Secret reference" shows the prefix `k8s://` and `claude/token` in its input
+- **THEN** the dialog "Edit credential reference" shows the prefix `k8s://` and `claude/token` in the input of the field "Secret reference", and its submit button reads "Save"
 
 #### Scenario: Reference in the list
 - **WHEN** a board member opens the credentials list
@@ -31,7 +31,7 @@ Board members SHALL create and edit credential references consisting of a name a
 
 #### Scenario: Scheme choice with a plugin store
 - **WHEN** a plugin serves `bao`, no `generatedPrefix` is set, and a board member opens the form for a new reference
-- **THEN** the field offers `k8s://` and `bao://` with `k8s://` preselected, and choosing `bao://` and entering `secret/forge/github#token` stores `bao://secret/forge/github#token`
+- **THEN** the field offers `k8s://` and `bao://` in a select named "Scheme" before the input, with `k8s://` preselected and the hint "k8s: Secret name and key in the instance namespace, for example claude/token. Other schemes: as the secret store plugin describes it.", and choosing `bao://` and entering `secret/forge/github#token` stores `bao://secret/forge/github#token`
 
 #### Scenario: Default store preselected
 - **WHEN** `generatedPrefix` is `bao://secret/dark-factory` and a board member opens the form for a new reference
@@ -43,7 +43,7 @@ Board members SHALL create and edit credential references consisting of a name a
 
 #### Scenario: Stored reference of a removed store
 - **WHEN** no store serves `azkv` and a board member edits a reference stored as `azkv://vault/a`
-- **THEN** the input is empty and a note at the field says that `azkv://vault/a` is not served by any secret store of this instance, both with the fixed `k8s://` prefix and with a scheme choice
+- **THEN** the input is empty, the default scheme is shown, and the note "`azkv://vault/a` is not served by any secret store of this instance. Enter a new reference." stands between the input and the hint, both with the fixed `k8s://` prefix and with a scheme choice
 
 #### Scenario: Forged scheme
 - **WHEN** a form submission carries the scheme `azkv`, which no store serves, or the rest `k8s://claude/token`

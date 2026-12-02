@@ -2,12 +2,17 @@
 //! the copy actions and the rotation with its confirmation (`persona-commit-signing`).
 
 use axum::http::StatusCode;
-use df_core::signing_key::{SigningKey, secret_ref};
-use df_core::{PersonaId, SecretError, SecretStore};
+use df_core::signing_key::SigningKey;
+use df_core::{GeneratedSecrets, PersonaId, SecretError, SecretStore};
 use uuid::Uuid;
 
 use super::{audit, persona_page};
 use crate::testkit::{TestApp, form, seed, seed_provider, text};
+
+/// The signing key of persona `id` in the Kubernetes store.
+fn key_ref(id: Uuid) -> df_core::SecretRef {
+    GeneratedSecrets::Kubernetes.persona_key(PersonaId::from_uuid(id))
+}
 
 /// The persona form `ada` with the first seeded provider.
 fn ada(provider: &str) -> String {
@@ -164,7 +169,7 @@ async fn saving_a_persona_creates_its_key_and_saving_again_keeps_it() {
 
     let id = create_linus(&app, &cookie).await;
     let (public, fingerprint) = stored_key(&app, id).await;
-    let secret = secret_ref(PersonaId::from_uuid(id));
+    let secret = key_ref(id);
     let private = app.secrets.get(&secret).await.unwrap();
     assert_eq!(
         SigningKey::from_openssh(&private).unwrap().public_key(),
@@ -287,7 +292,11 @@ async fn the_rotate_confirmation_names_the_number_of_active_runs() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
     let seed = seed(&app.pool).await;
-    df_db::persona_keys::sync_signing_key(&app.pool, &app.secrets, seed.persona)
+    let default_store = df_core::DefaultSecretStore::for_tests(
+        std::sync::Arc::new(app.secrets.clone()),
+        GeneratedSecrets::Kubernetes,
+    );
+    df_db::persona_keys::sync_signing_key(&app.pool, &default_store, seed.persona)
         .await
         .unwrap();
     // Two active runs and an ended one, each of its own task of the persona.
@@ -335,11 +344,7 @@ async fn rotating_shows_the_new_key_with_the_status_and_audits_both_fingerprints
         html.contains("Key rotated. Register the new public key on the forge's bot account."),
         "{html}"
     );
-    let secret = app
-        .secrets
-        .get(&secret_ref(PersonaId::from_uuid(id)))
-        .await
-        .unwrap();
+    let secret = app.secrets.get(&key_ref(id)).await.unwrap();
     assert_eq!(
         SigningKey::from_openssh(&secret).unwrap().public_key(),
         new_public

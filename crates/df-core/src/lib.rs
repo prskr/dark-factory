@@ -19,7 +19,10 @@ pub mod question;
 pub mod routing;
 pub mod run_transition;
 pub mod seams;
+pub mod secret_cache;
 pub mod secret_ref;
+pub mod secret_router;
+pub mod secret_stores;
 pub mod signing_key;
 pub mod task_transition;
 #[cfg(any(test, feature = "test-util"))]
@@ -64,6 +67,8 @@ pub use seams::{
     UpstreamError, random_hex_secret,
 };
 pub use secret_ref::{SecretRef, SecretRefError};
+pub use secret_router::SecretStoreRouter;
+pub use secret_stores::{DefaultSecretStore, GeneratedSecrets, SecretStores};
 pub use title::{
     FALLBACK_TITLE, TITLE_MAX_CHARS, TitleSource, placeholder_title, sanitize_title, title_too_long,
 };

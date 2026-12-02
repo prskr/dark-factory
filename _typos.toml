@@ -2,6 +2,7 @@
 extend-exclude = [
     # Vendored WASI WIT definitions.
     "contract/wit/integrations/deps/**",
+    "contract/wit/secret-store/deps/**",
     # Vendored minified htmx and Alpine.
     "crates/df-web/assets/vendor/**",
     # Generated extract of GitHub's REST API description (upstream words such as `repo.nwo`).

@@ -19,6 +19,10 @@ mounts:
   - source: ../crates/df-plugins/docs
     target: content/integrations/forges
     files: [configuration.md]
+  # Next to content/integrations/secret-stores/_index.md.
+  - source: ../crates/df-plugins/docs
+    target: content/integrations/secret-stores
+    files: [secret-store-plugins.md]
   # Web UI fonts, served from the site itself (not copied; see assets/css/custom.css).
   - source: ../crates/df-web/assets/fonts
     target: static/fonts

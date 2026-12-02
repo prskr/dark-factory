@@ -9,9 +9,9 @@ use axum::{Extension, Router};
 use df_core::RewritePolicy;
 use df_core::routing::{ForgeRoutes, ForgeServing};
 use df_core::webhooks::WebhookWake;
-use df_core::{CredentialRef, SecretRef, StatusSet};
+use df_core::{CredentialRef, StatusSet};
 use df_db::DbError;
-use df_db::catalog::{Actor, CredentialRefInput, ProjectInput, ProjectRecord};
+use df_db::catalog::{Actor, ProjectInput, ProjectRecord};
 use df_db::push_checks::PushPolicy;
 use df_db::task_views::ProjectStatusCount;
 use maud::{Markup, html};
@@ -21,13 +21,11 @@ use uuid::Uuid;
 
 use crate::WebState;
 use crate::auth::CurrentUser;
-use crate::components::forms::{
-    INPUT_CLASS, described_by, field, form_group, invalid as invalid_attr, select_field_with_hint,
-};
+use crate::components::forms::{INPUT_CLASS, field, form_group, select_field_with_hint};
 use crate::components::{
     self, ButtonKind, Cell, DialogStyle, FormErrors, HostRole, ICON_BUTTON_CLASS, Icon, TabItem,
-    TabsStyle, Tone, action_class, data_table, dialog_with, empty_panel, entry_button, entry_link,
-    entry_tr, forge_icon, form_error, icon, issue_role, name_cell, page_header_with_subtitle,
+    TabsStyle, Tone, action_class, data_table, dialog_with, empty_panel, entry_link, entry_tr,
+    forge_icon, form_error, icon, issue_role, name_cell, page_header_with_subtitle,
     phone_profile_menu, project_forge_kind, readonly_field, role_icon, select_field, status_dot,
     submit_button, td, text_field, th,
 };
@@ -38,6 +36,7 @@ use crate::task_pages::StatusFilter;
 use crate::{project_subscriptions, project_webhook};
 
 mod branches;
+mod credentials;
 mod mcp_servers;
 mod persona_page;
 mod personas;
@@ -57,13 +56,7 @@ pub(crate) fn routes() -> Router<WebState> {
     Router::new()
         .merge(providers::routes())
         .merge(mcp_servers::routes())
-        .route(
-            "/credentials",
-            get(credentials_list).post(credential_create),
-        )
-        .route("/credentials/new", get(credential_new))
-        .route("/credentials/{id}", axum::routing::post(credential_update))
-        .route("/credentials/{id}/edit", get(credential_edit))
+        .merge(credentials::routes())
         .route("/projects", get(projects_list).post(project_create))
         .route("/projects/new", get(project_new))
         .route("/projects/forge", get(project_forge))
@@ -77,17 +70,6 @@ pub(crate) fn routes() -> Router<WebState> {
 // ---------------------------------------------------------------------------------------------
 // Validation (pure)
 // ---------------------------------------------------------------------------------------------
-
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(default)]
-pub(crate) struct CredentialForm {
-    name: String,
-    /// The secret reference after its fixed `k8s://` prefix.
-    secret_ref: String,
-}
-
-/// The prefix of the secret references the form writes: the built-in Kubernetes secret store.
-const SECRET_REF_PREFIX: &str = "k8s://";
 
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default)]
@@ -157,28 +139,6 @@ fn optional_uuid(
             errors.add(field, "Unknown credential reference.");
             None
         }
-    }
-}
-
-fn validate_credential(form: &CredentialForm) -> Result<CredentialRefInput, FormErrors> {
-    let mut errors = FormErrors::default();
-    let name = required(&mut errors, "name", &form.name, "Name");
-    let entered = required(
-        &mut errors,
-        "secret_ref",
-        &form.secret_ref,
-        "Secret reference",
-    );
-    // Only the grammar is checked here; the store's own rules fail at use time (design D7).
-    let secret_ref = SecretRef::parse(&format!("{SECRET_REF_PREFIX}{entered}"));
-    if !entered.is_empty()
-        && let Err(error) = &secret_ref
-    {
-        errors.add("secret_ref", error.to_string());
-    }
-    match secret_ref {
-        Ok(secret_ref) => errors.into_result(CredentialRefInput { name, secret_ref }),
-        Err(_) => Err(errors),
     }
 }
 
@@ -535,213 +495,6 @@ pub(crate) fn tabbed_form(
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Credential references
-// ---------------------------------------------------------------------------------------------
-
-fn credential_values(c: &CredentialRef) -> CredentialForm {
-    CredentialForm {
-        name: c.name.clone(),
-        secret_ref: c
-            .secret_ref
-            .as_str()
-            .strip_prefix(SECRET_REF_PREFIX)
-            .unwrap_or(c.secret_ref.as_str())
-            .to_owned(),
-    }
-}
-
-/// The field "Secret reference": the fixed `k8s://` segment and the input for the rest.
-fn secret_reference_field(values: &CredentialForm, errors: &FormErrors) -> Markup {
-    const HINT: &str = "Secret name and key in the instance namespace, for example claude/token.";
-    let border = if errors.get("secret_ref").is_some() {
-        "border-failed"
-    } else {
-        "border-border-strong"
-    };
-    field(
-        "Secret reference",
-        "secret_ref",
-        errors,
-        Some(HINT),
-        html! {
-            div class={"flex min-h-11 items-stretch overflow-hidden rounded-lg border bg-panel lg:min-h-10 " (border)} {
-                span class="flex shrink-0 select-none items-center border-r border-border-strong bg-sunk pl-3 pr-2.5 font-mono text-base text-muted" {
-                    (SECRET_REF_PREFIX)
-                }
-                input id="secret_ref" name="secret_ref" type="text" value=(values.secret_ref)
-                    aria-invalid=[invalid_attr("secret_ref", errors)]
-                    aria-describedby=[described_by("secret_ref", true, errors)]
-                    class="min-w-0 flex-1 border-0 bg-transparent px-3 font-mono text-base text-text";
-            }
-        },
-    )
-}
-
-fn credential_form(
-    action: &str,
-    values: &CredentialForm,
-    errors: &FormErrors,
-    submit: &str,
-) -> Markup {
-    html! {
-        form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" {
-            (form_error(errors))
-            (text_field("Name", "name", &values.name, errors, None))
-            (secret_reference_field(values, errors))
-            (form_footer(submit))
-        }
-    }
-}
-
-fn credentials_region(refs: &[CredentialRef]) -> Markup {
-    html! {
-        div id=(Region::ConfigList.id()) {
-            (list_header_with_subtitle(
-                "Credentials",
-                refs.len(),
-                Some("References to secrets in a secret store. The values never reach the control plane database."),
-                create_button("/credentials/new", "New credential reference"),
-                None,
-            ))
-            @if refs.is_empty() {
-                (empty_panel(
-                    "No credential references yet",
-                    "A credential reference names a secret in a secret store that holds a token, for private repositories or a harness login. The value itself is never entered here.",
-                    create_button("/credentials/new", "New credential reference"),
-                ))
-            } @else {
-                (data_table(
-                    html! { (th(Cell::First, html! { "Name" })) },
-                    html! {
-                        @for c in refs {
-                            (entry_tr(html! {
-                                (name_cell(
-                                    entry_button(&format!("/credentials/{}/edit", c.id), &format!("Edit credential reference {}", c.name), &c.name),
-                                    html! { span class="font-mono" { (c.secret_ref.as_str()) } },
-                                ))
-                            }))
-                        }
-                    },
-                ))
-            }
-        }
-    }
-}
-
-async fn credentials_markup(state: &WebState) -> Result<Markup, Box<Response>> {
-    let refs = df_db::catalog::list_credential_refs(&state.pool)
-        .await
-        .map_err(|e| Box::new(internal_error(&e)))?;
-    Ok(credentials_region(&refs))
-}
-
-async fn credentials_list(State(state): State<WebState>, shell: Shell) -> Response {
-    match credentials_markup(&state).await {
-        Ok(region) => list_page("Credentials", Nav::Credentials, &shell, region),
-        Err(response) => *response,
-    }
-}
-
-async fn credential_new(headers: HeaderMap) -> Response {
-    if !crate::htmx::is_htmx(&headers) {
-        return Redirect::to("/credentials").into_response();
-    }
-    modal(
-        "New credential reference",
-        credential_form(
-            "/credentials",
-            &CredentialForm::default(),
-            &FormErrors::default(),
-            "Create credential reference",
-        ),
-    )
-}
-
-async fn credential_edit(
-    State(state): State<WebState>,
-    headers: HeaderMap,
-    Path(id): Path<Uuid>,
-) -> Response {
-    if !crate::htmx::is_htmx(&headers) {
-        return Redirect::to("/credentials").into_response();
-    }
-    match df_db::catalog::get_credential_ref(&state.pool, id).await {
-        Ok(Some(c)) => modal(
-            "Edit credential reference",
-            credential_form(
-                &format!("/credentials/{id}"),
-                &credential_values(&c),
-                &FormErrors::default(),
-                "Save credential reference",
-            ),
-        ),
-        Ok(None) => not_found("The credential reference"),
-        Err(e) => internal_error(&e),
-    }
-}
-
-async fn credential_create(
-    state: State<WebState>,
-    user: Extension<CurrentUser>,
-    form: Form<CredentialForm>,
-) -> Response {
-    save_credential(state, user, None, form.0).await
-}
-
-async fn credential_update(
-    state: State<WebState>,
-    user: Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-    form: Form<CredentialForm>,
-) -> Response {
-    save_credential(state, user, Some(id), form.0).await
-}
-
-async fn save_credential(
-    State(state): State<WebState>,
-    Extension(user): Extension<CurrentUser>,
-    id: Option<Uuid>,
-    form: CredentialForm,
-) -> Response {
-    let action = id.map_or_else(
-        || "/credentials".to_string(),
-        |id| format!("/credentials/{id}"),
-    );
-    let submit = if id.is_some() {
-        "Save credential reference"
-    } else {
-        "Create credential reference"
-    };
-    let errors = match validate_credential(&form) {
-        Ok(input) => {
-            let principal = user.principal();
-            let actor = Actor {
-                principal: &principal,
-                roles: &user.roles,
-            };
-            match df_db::catalog::save_credential_ref(&state.pool, actor, id, &input).await {
-                Ok(_) => {
-                    return match credentials_markup(&state).await {
-                        Ok(region) => saved(region),
-                        Err(response) => *response,
-                    };
-                }
-                Err(DbError::NotFound(_)) => return not_found("The credential reference"),
-                Err(e) => {
-                    let mut errors = FormErrors::default();
-                    if let Some(response) = conflict(&mut errors, "name", e) {
-                        return response;
-                    }
-                    errors
-                }
-            }
-        }
-        Err(errors) => errors,
-    };
-    invalid(credential_form(&action, &form, &errors, submit))
 }
 
 // ---------------------------------------------------------------------------------------------

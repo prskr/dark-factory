@@ -248,6 +248,19 @@
         }
       }
     },
+    "secretStore": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cacheTtlSeconds": { "type": "integer", "minimum": 0, "maximum": 300 },
+        "generatedPrefix": { "type": "string" },
+        "plugins": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z]([-a-z0-9]{0,38}[a-z0-9])?$" },
+          "additionalProperties": { "$ref": "#/$defs/secretStorePlugin" }
+        }
+      }
+    },
     "plugins": {
       "type": "object",
       "propertyNames": { "pattern": "^[a-z]([-a-z0-9]{0,52}[a-z0-9])?$" },
@@ -564,12 +577,50 @@
                   "type": "string",
                   "maxLength": 253,
                   "pattern": "^[-._a-zA-Z0-9]*$"
-                }
+                },
+                "ref": { "type": "string" }
               },
               "additionalProperties": false
             }
           ]
         }
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["image"], "properties": { "image": { "$ref": "#/$defs/imageRef" } } },
+        { "required": ["path"], "properties": { "path": { "minLength": 1 } } }
+      ]
+    },
+    "secretStorePlugin": {
+      "type": "object",
+      "required": ["scheme"],
+      "properties": {
+        "image": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/imageRef" }] },
+        "path": { "type": "string" },
+        "scheme": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "settings": { "type": "object", "additionalProperties": { "type": "string" } },
+        "existingSecret": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+        },
+        "serviceAccountToken": {
+          "type": "object",
+          "properties": {
+            "audience": { "type": "string" },
+            "expirationSeconds": { "type": "integer", "minimum": 600 }
+          },
+          "additionalProperties": false
+        },
+        "extraHosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(\\*\\.)?[A-Za-z0-9]([-A-Za-z0-9.]*[A-Za-z0-9])?$"
+          }
+        },
+        "callTimeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "memoryMib": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": false,
       "anyOf": [

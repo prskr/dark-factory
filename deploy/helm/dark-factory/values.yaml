@@ -220,6 +220,9 @@ plugins:
     webhookSecret:
       existingSecret: ''
       key: ''
+      # A secret reference in any configured store (e.g. bao://secret/forge/webhooks#forgejo).
+      # Wins over `existingSecret`; the control plane does not generate it.
+      ref: ''
   # Serves github.com; add GHES routes to `hosts` or drop the entry with `plugins.github: null`.
   github:
     image:
@@ -249,6 +252,33 @@ plugins:
     webhookSecret:
       existingSecret: ''
       key: ''
+      ref: ''
+
+# Secret stores. The Kubernetes store always serves `k8s://`; each `plugins` entry (a WebAssembly
+# component) serves one more scheme. See docs/content/operations/secret-stores.md.
+secretStore:
+  # Seconds a successful read stays cached per control plane replica (0 to 300; 0 turns it off).
+  cacheTtlSeconds: 30
+  # Where generated secrets (persona signing keys, generated webhook secrets) go. Empty: the
+  # Kubernetes store. Set, e.g. `bao://secret/dark-factory`: the store of that scheme, which a
+  # `plugins` entry must serve. Read the migration notes before you change it on a running instance.
+  generatedPrefix: ''
+  # Entries by name (lowercase DNS label, at most 40 characters). Each needs `scheme` (not `k8s`,
+  # unique) and `image` or `path`; an image is mounted at /secret-stores/<name> (Kubernetes >= 1.36).
+  plugins: {}
+  # plugins:
+  #   openbao:
+  #     image: {repository: ghcr.io/prskr/dark-factory/plugin-openbao, tag: '', digest: ''}
+  #     path: ''             # required without image
+  #     scheme: bao
+  #     settings: {base-url: https://bao.example.org, auth-method: kubernetes, role: dark-factory}
+  #     existingSecret: ''   # login settings, one file per key (e.g. a static `token`)
+  #     serviceAccountToken:
+  #       audience: ''       # set: projected token as setting `jwt`
+  #       expirationSeconds: 3600
+  #     extraHosts: []
+  #     callTimeoutSeconds: 30
+  #     memoryMib: 64
 
 runs:
   # Seconds a run stays up after a normal turn end (task "waiting") before it is released.

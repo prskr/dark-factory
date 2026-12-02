@@ -51,6 +51,12 @@ bazel build --config=linux-arm64-musl \
   ```
   The resulting WASI Preview 2 component exports `darkfactory:integrations/pull-requests@0.1.0` and `darkfactory:integrations/issues@0.1.0`.
 
+### 1.3 Plugin images
+
+Every plugin image comes from one entry of the `PLUGINS` list in `deploy/BUILD.bazel`: `(name, source package, export the shipped component must have, Helm key)`. The macro `plugin_image` (`deploy/plugin_image.bzl`) creates the optimized component, the layer, manifest, index, digest, OCI layout and `push_plugin_<name>`; list comprehensions wire the plugin into `push_images`, `load_e2e_plugin_<name>`, `//deploy:dev` (only with a Helm key, else `None`) and `:images_structure_test`. Adding a plugin image is one list entry. `deploy/e2e/e2e-local.sh` keeps its own image list: add the plugin there only when `deploy/values-e2e.yaml` uses it.
+
+`:images_structure_test` checks per plugin and architecture that the layer holds only `plugin.wasm`, that it is below 1 MiB, that `wasm-tools validate` accepts it and that `wasm-tools component wit` lists the expected export.
+
 ---
 
 ## 2. Harness and Reference Project Images
@@ -171,7 +177,7 @@ DARK_FACTORY_NAMESPACE=dark-factory-dev \
   bazel run //deploy:dev
 ```
 
-The Bazel images are pushed first, including `claude-harness` (tag `dev`). `claude-project` is then built from `deploy/images/claude-project` for `linux/amd64,linux/arm64` (multi-arch builds need emulation for the foreign architecture) and pushed to `${DARK_FACTORY_REGISTRY}/claude-project:dev`. The Forgejo plugin image (`plugin-forgejo`) is pushed with the other Bazel images and Helm gets its digest as `plugins.forgejo.image.digest`. Helm gets `image.harness.claudeCode.repository` and the pushed `digest`, so nodes do not keep a stale `dev` under `IfNotPresent`. Both builders cache the build steps (Buildah with `--layers`), so an unchanged Dockerfile costs only the manifest push. `DARK_FACTORY_SKIP_PROJECT_IMAGE=1` skips the project image.
+The Bazel images are pushed first, including `claude-harness` (tag `dev`). `claude-project` is then built from `deploy/images/claude-project` for `linux/amd64,linux/arm64` (multi-arch builds need emulation for the foreign architecture) and pushed to `${DARK_FACTORY_REGISTRY}/claude-project:dev`. The plugin images (`plugin-<name>`) are pushed with the other Bazel images and Helm gets the digest of each plugin that has a Helm key in `PLUGINS` (for example `plugins.forgejo.image.digest`). Helm gets `image.harness.claudeCode.repository` and the pushed `digest`, so nodes do not keep a stale `dev` under `IfNotPresent`. Both builders cache the build steps (Buildah with `--layers`), so an unchanged Dockerfile costs only the manifest push. `DARK_FACTORY_SKIP_PROJECT_IMAGE=1` skips the project image.
 
 | Variable | Required | Default | Effect |
 |---|---|---|---|

@@ -24,6 +24,10 @@ struct Secrets {
 
 #[async_trait::async_trait]
 impl SecretStore for Secrets {
+    fn check(&self, _reference: &SecretRef) -> Result<(), SecretError> {
+        Ok(())
+    }
+
     async fn get(&self, reference: &SecretRef) -> Result<SecretString, SecretError> {
         let name = reference.segments().next().unwrap_or_default();
         if name == self.unreadable {

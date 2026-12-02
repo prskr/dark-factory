@@ -30,6 +30,7 @@ use df_telemetry::logging;
 use df_telemetry::otel as telemetry;
 use df_tls::TlsReloader;
 use kube::Client;
+use policy_watch::{PolicySources, serve_policy_watch};
 #[cfg(any(test, feature = "dev-tools"))]
 use sandbox::UnconfiguredBackend;
 use sandbox::{KubernetesBackend, RelayFlows, SandboxBackend, SandboxWiring};
@@ -43,7 +44,9 @@ mod demo_flows;
 mod forge;
 mod lifecycle_events;
 mod outbox;
+mod policy_watch;
 mod sandbox;
+mod secret_store;
 #[cfg(any(test, feature = "dev-tools"))]
 mod unconfigured;
 
@@ -351,19 +354,21 @@ where
 
     let SandboxWiring {
         provider,
-        secrets,
+        kubernetes_secrets,
         tasks: sandbox_tasks,
         services,
         is_leader,
     } = backend
         .start(&cfg, &pool, &notifier, stop_rx.clone())
         .await?;
+    let secrets = secret_store::build(&cfg, &plugin_engine, kubernetes_secrets)?;
 
+    // Webhook secrets are generated and read at startup: never from the cache.
     forge_plugins
-        .resolve_webhook_secrets(secrets.as_ref())
+        .resolve_webhook_secrets(secrets.direct.as_ref())
         .await?;
     let forge_routes = forge_plugins.forge_routes();
-    let forge = forge::forge_client(forge_plugins, pool.clone(), secrets.clone());
+    let forge = forge::forge_client(forge_plugins, pool.clone(), secrets.credentials.clone());
     let flows = dev
         .demo_flows()
         .or_else(|| egress_log_relay(&cfg, tls_config));
@@ -385,13 +390,13 @@ where
         &delivery,
     )?;
     let metrics: Arc<df_agent_channel::Metrics> = Arc::default();
-    let ctx_policy = PolicySources::new(&cfg, &pool, &notifier, &secrets, &metrics);
+    let ctx_policy = PolicySources::new(&cfg, &pool, &notifier, &secrets.credentials, &metrics);
     let orch = OrchestratorContext {
         notifier,
         pool,
         provider,
         forge,
-        secrets,
+        secrets: secrets.default_store,
         config: Arc::new(OrchestratorConfig::from(&cfg)),
     };
     let ctx = channel_context(&cfg, orch.clone(), metrics, approval_types);
@@ -765,7 +770,7 @@ struct WebBackends {
     forge: Arc<dyn df_core::ForgeClient>,
     provider: Arc<dyn df_core::SandboxProvider>,
     webhooks: df_web::webhooks::Webhooks,
-    secrets: Arc<dyn df_core::SecretStore>,
+    secrets: df_core::SecretStores,
 }
 
 /// What the egress pages need from the outside.
@@ -817,77 +822,6 @@ fn egress_log_relay(
     )
     .with_max_age(cfg.gateway.buffer_max_age());
     Some(Arc::new(RelayFlows(relay)))
-}
-
-/// What `PolicyWatch` builds its snapshots from.
-struct PolicySources {
-    pool: PgPool,
-    notifier: Arc<df_db::Notifier>,
-    secrets: Arc<dyn df_core::SecretStore>,
-    git: df_gateway_control::snapshot::GitSettings,
-    metrics: Arc<df_agent_channel::Metrics>,
-}
-
-/// Records the tokens of stored gateway usage records as `df.agent.tokens`.
-struct AgentTokens(Arc<df_agent_channel::Metrics>);
-
-impl df_gateway_control::TokenCounter for AgentTokens {
-    fn record_tokens(&self, model: &str, counts: [(&'static str, u64); 4]) {
-        self.0.record_tokens(model, counts);
-    }
-}
-
-impl PolicySources {
-    fn new(
-        cfg: &InstanceConfig,
-        pool: &PgPool,
-        notifier: &Arc<df_db::Notifier>,
-        secrets: &Arc<dyn df_core::SecretStore>,
-        metrics: &Arc<df_agent_channel::Metrics>,
-    ) -> Self {
-        Self {
-            pool: pool.clone(),
-            notifier: notifier.clone(),
-            secrets: secrets.clone(),
-            git: df_gateway_control::snapshot::GitSettings::from_config(&cfg.agent, &cfg.network),
-            metrics: metrics.clone(),
-        }
-    }
-}
-
-/// Serves `PolicyWatch` to the gateway pods on the internal port until `stop` is set.
-async fn serve_policy_watch(
-    gateway: String,
-    sources: PolicySources,
-    incoming: df_tls::MtlsIncoming,
-    stop: watch::Receiver<bool>,
-) {
-    let token = tokio_util::sync::CancellationToken::new();
-    let service = df_gateway_control::PolicyService::new(
-        sources.pool,
-        sources.notifier,
-        sources.secrets,
-        sources.git,
-        token.clone(),
-    );
-    let cancel = token.clone();
-    let canceller = async move {
-        stopped(stop).await;
-        cancel.cancel();
-    };
-    let (served, ()) = tokio::join!(
-        df_gateway_control::serve_internal(
-            service,
-            Arc::new(AgentTokens(sources.metrics)),
-            incoming,
-            Some(gateway),
-            token
-        ),
-        canceller
-    );
-    if let Err(err) = served {
-        error!(error = %err, "policy watch server failed");
-    }
 }
 
 async fn serve_ui(listener: TcpListener, router: axum::Router) {
@@ -1213,6 +1147,24 @@ mod tests {
         path
     }
 
+    /// The prebuilt test secret store plugin: `TEST_SECRET_STORE_WASM` (set by Bazel), else the
+    /// output of `cargo build --target wasm32-wasip2 -p test-secret-store-plugin`.
+    pub(crate) fn test_secret_store_component() -> PathBuf {
+        let path = std::env::var_os("TEST_SECRET_STORE_WASM").map_or_else(
+            || {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/wasm32-wasip2/debug/test_secret_store_plugin.wasm")
+            },
+            PathBuf::from,
+        );
+        assert!(
+            path.exists(),
+            "missing {}: run `cargo build --target wasm32-wasip2 -p test-secret-store-plugin` first",
+            path.display()
+        );
+        path
+    }
+
     fn fake_backends() -> WebBackends {
         WebBackends {
             forges: df_core::routing::ForgeRoutes::default(),
@@ -1222,7 +1174,11 @@ mod tests {
                 Arc::new(AcceptingWebhooks),
                 &opentelemetry::global::meter("test"),
             ),
-            secrets: Arc::new(df_core::testing::FakeSecretStore::new()),
+            secrets: df_core::SecretStores::new(
+                df_core::SecretStoreRouter::new(Arc::new(df_core::testing::FakeSecretStore::new())),
+                Duration::ZERO,
+                df_core::GeneratedSecrets::Kubernetes,
+            ),
         }
     }
 

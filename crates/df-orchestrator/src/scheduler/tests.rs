@@ -76,7 +76,7 @@ async fn new_task_gets_a_run_and_a_sandbox() {
 async fn a_persona_without_a_signing_key_gets_one_before_its_sandbox_is_provisioned() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool.clone()).await;
-    let key_secret = df_core::signing_key::secret_ref(env.persona_id);
+    let key_secret = df_core::GeneratedSecrets::Kubernetes.persona_key(env.persona_id);
     assert!(env.secrets.get(&key_secret).await.is_err(), "no key yet");
 
     tick(&Scheduler::new(env.ctx.clone()), Timestamp::now())
@@ -104,7 +104,7 @@ async fn a_persona_without_a_signing_key_gets_one_before_its_sandbox_is_provisio
 async fn a_run_fails_to_provision_when_the_signing_key_cannot_be_created() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool.clone()).await;
-    let key_secret = df_core::signing_key::secret_ref(env.persona_id);
+    let key_secret = df_core::GeneratedSecrets::Kubernetes.persona_key(env.persona_id);
     env.secrets.insert_error(
         &key_secret,
         df_core::SecretError::Backend("forbidden".into()),

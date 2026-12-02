@@ -83,6 +83,7 @@ data:
       anyNamespace: {{ .Values.clusterTargets.anyNamespace }}
       namespaces: {{ .Values.clusterTargets.namespaces | toJson }}
     {{- include "dark-factory.pluginsConfig" . | nindent 4 }}
+    {{- include "dark-factory.secretStoreConfig" . | nindent 4 }}
     lifecycleEvents:
       signingKeyFile: /run/secrets/lifecycle-events/tls.key
       {{- with .Values.lifecycleEvents.subscriptions }}

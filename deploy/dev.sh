@@ -10,15 +10,25 @@ PUSH_IMAGES="$1"
 CP_DIGEST_FILE="$2"
 RT_DIGEST_FILE="$3"
 TP_DIGEST_FILE="$4"
-PLUGIN_FORGEJO_DIGEST_FILE="$5"
-PLUGIN_GITHUB_DIGEST_FILE="$6"
-HARNESS_PUSH="$7"
-HARNESS_DIGEST_FILE="$8"
-OPENCODE_PUSH="$9"
-OPENCODE_DIGEST_FILE="${10}"
-CHART_FILE="${11}"
-VALUES_DEV_FILE="${12}"
-shift 12
+HARNESS_PUSH="$5"
+HARNESS_DIGEST_FILE="$6"
+OPENCODE_PUSH="$7"
+OPENCODE_DIGEST_FILE="$8"
+CHART_FILE="$9"
+VALUES_DEV_FILE="${10}"
+shift 10
+
+# then one name=helmkey=digestfile per plugin; everything after them goes to helm
+PLUGIN_SETS=()
+PLUGIN_LINES=()
+while [[ $# -gt 0 && "$1" != -* && "$1" == *=*=* ]]; do
+  IFS='=' read -r plugin_name helm_key digest_file <<<"$1"
+  plugin_digest="$(tr -d '[:space:]' < "$digest_file")"
+  plugin_repo="${DARK_FACTORY_REGISTRY:-ghcr.io/prskr/dark-factory}/plugin-${plugin_name}"
+  PLUGIN_SETS+=(--set "${helm_key}.image.repository=${plugin_repo}" --set "${helm_key}.image.digest=${plugin_digest}")
+  PLUGIN_LINES+=("Plugin Image ${plugin_name}: ${plugin_repo}@${plugin_digest}")
+  shift
+done
 
 CHART_DIR="$(dirname "$CHART_FILE")"
 
@@ -29,14 +39,10 @@ NAMESPACE="${DARK_FACTORY_NAMESPACE:-dark-factory-dev}"
 CP_REPO="${REGISTRY}/control-plane"
 RT_REPO="${REGISTRY}/runtime"
 TP_REPO="${REGISTRY}/test-project"
-PLUGIN_FORGEJO_REPO="${REGISTRY}/plugin-forgejo"
-PLUGIN_GITHUB_REPO="${REGISTRY}/plugin-github"
 
 CP_DIGEST="$(tr -d '[:space:]' < "$CP_DIGEST_FILE")"
 RT_DIGEST="$(tr -d '[:space:]' < "$RT_DIGEST_FILE")"
 TP_DIGEST="$(tr -d '[:space:]' < "$TP_DIGEST_FILE")"
-PLUGIN_FORGEJO_DIGEST="$(tr -d '[:space:]' < "$PLUGIN_FORGEJO_DIGEST_FILE")"
-PLUGIN_GITHUB_DIGEST="$(tr -d '[:space:]' < "$PLUGIN_GITHUB_DIGEST_FILE")"
 HARNESS_REPO="${REGISTRY}/claude-harness"
 HARNESS_DIGEST="$(tr -d '[:space:]' < "$HARNESS_DIGEST_FILE")"
 OPENCODE_REPO="${REGISTRY}/opencode-harness"
@@ -91,8 +97,7 @@ fi
 echo "Control Plane Image: ${CP_REPO}@${CP_DIGEST}"
 echo "Runtime Image:       ${RT_REPO}@${RT_DIGEST}"
 echo "Test Project Image:  ${TP_REPO}@${TP_DIGEST}"
-echo "Forgejo Plugin Image: ${PLUGIN_FORGEJO_REPO}@${PLUGIN_FORGEJO_DIGEST}"
-echo "GitHub Plugin Image: ${PLUGIN_GITHUB_REPO}@${PLUGIN_GITHUB_DIGEST}"
+printf '%s\n' "${PLUGIN_LINES[@]}"
 echo "Harness Image:       ${HARNESS_REPO}@${HARNESS_DIGEST}"
 
 if [[ "${DARK_FACTORY_PUSH_ONLY:-0}" == "1" ]]; then
@@ -111,10 +116,7 @@ helm upgrade --install "$RELEASE" "$CHART_DIR" \
   --set "image.runtime.digest=${RT_DIGEST}" \
   --set "image.testProject.repository=${TP_REPO}" \
   --set "image.testProject.digest=${TP_DIGEST}" \
-  --set "plugins.forgejo.image.repository=${PLUGIN_FORGEJO_REPO}" \
-  --set "plugins.forgejo.image.digest=${PLUGIN_FORGEJO_DIGEST}" \
-  --set "plugins.github.image.repository=${PLUGIN_GITHUB_REPO}" \
-  --set "plugins.github.image.digest=${PLUGIN_GITHUB_DIGEST}" \
+  "${PLUGIN_SETS[@]}" \
   --set "image.harness.claudeCode.repository=${HARNESS_REPO}" \
   --set "image.harness.claudeCode.digest=${HARNESS_DIGEST}" \
   --set "image.harness.opencode.repository=${OPENCODE_REPO}" \

@@ -106,7 +106,7 @@ struct GithubTool {
 /// Tools pinned for the Linux platforms only (no macOS build upstream; used in Linux image builds).
 const LINUX_ONLY: [&str; 1] = ["patchelf"];
 
-const TOOLS: [GithubTool; 18] = [
+const TOOLS: [GithubTool; 19] = [
     GithubTool {
         name: "patchelf",
         repo: "NixOS/patchelf",
@@ -194,6 +194,15 @@ const TOOLS: [GithubTool; 18] = [
                 format!("kubeconform-{os}-{arch}.tar.gz"),
                 "kubeconform".into(),
             )
+        },
+    },
+    GithubTool {
+        name: "wasm-tools",
+        repo: "bytecodealliance/wasm-tools",
+        asset: |v, p| {
+            let cpu = if p.cpu == "arm64" { "aarch64" } else { p.cpu };
+            let stem = format!("wasm-tools-{v}-{cpu}-{}", p.os);
+            (format!("{stem}.tar.gz"), format!("{stem}/wasm-tools"))
         },
     },
     GithubTool {
@@ -582,6 +591,20 @@ mod tests {
             && b.cpu == "arm64"
             && b.url.ends_with("kingfisher-darwin-arm64.tgz")
             && b.sha256 == "abc"));
+    }
+
+    #[test]
+    fn wasm_tools_assets_use_cpu_and_os_in_the_name() {
+        let names = [
+            "wasm-tools-1.263.0-x86_64-linux.tar.gz",
+            "wasm-tools-1.263.0-aarch64-linux.tar.gz",
+            "wasm-tools-1.263.0-aarch64-macos.tar.gz",
+        ];
+        let r = release("v1.263.0", &names, Some("sha256:abc"));
+        let bins = github_binaries(tool("wasm-tools"), &r).unwrap();
+        assert_eq!(bins.len(), 3);
+        assert!(bins.iter().any(|b| b.os == "macos"
+            && b.file.as_deref() == Some("wasm-tools-1.263.0-aarch64-macos/wasm-tools")));
     }
 
     #[test]

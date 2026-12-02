@@ -84,8 +84,8 @@ async fn a_validation_error_keeps_the_modal_open_with_values_and_the_error_at_th
             && html.contains("value=\"kept\"")
             && html.contains("value=\"secret//key\"")
     );
-    let ref_error = html.find("id=\"secret_ref-error\"").unwrap();
-    assert!(html.find("id=\"secret_ref\"").unwrap() < ref_error);
+    let ref_error = html.find("id=\"secret_ref_rest-error\"").unwrap();
+    assert!(html.find("id=\"secret_ref_rest\"").unwrap() < ref_error);
 }
 
 #[tokio::test]
@@ -106,10 +106,7 @@ async fn forms_end_with_cancel_and_a_named_primary_action_at_the_bottom_right() 
             "/credentials/new".to_string(),
             "Create credential reference",
         ),
-        (
-            format!("/credentials/{credential_id}/edit"),
-            "Save credential reference",
-        ),
+        (format!("/credentials/{credential_id}/edit"), "Save"),
     ] {
         let html = text(app.get_htmx(&uri, &cookie).await).await;
         let footer = &html[html

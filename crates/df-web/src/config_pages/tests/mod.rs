@@ -114,7 +114,7 @@ pub(super) async fn stored_key(app: &TestApp) -> String {
 }
 
 pub(super) fn credential_form_body(name: &str, secret_ref: &str) -> String {
-    form(&[("name", name), ("secret_ref", secret_ref)])
+    form(&[("name", name), ("secret_ref_rest", secret_ref)])
 }
 
 /// A project of the testkit seed with tasks in the given statuses.
@@ -138,7 +138,7 @@ pub(super) async fn project_list(
 ) -> String {
     let app = TestApp::with_forges(forges).await;
     let cookie = app.login().await;
-    let secret = form(&[("name", "forge"), ("secret_ref", "forge/token")]);
+    let secret = form(&[("name", "forge"), ("secret_ref_rest", "forge/token")]);
     app.post("/credentials", &secret, &cookie).await;
     let credential: uuid::Uuid = sqlx::query_scalar("SELECT id FROM credential_refs")
         .fetch_one(&app.pool)

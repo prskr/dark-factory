@@ -15,6 +15,7 @@ struct SecretStoreState {
     entries: HashMap<SecretRef, Result<SecretString, SecretError>>,
     created: Vec<(SecretRef, SecretString)>,
     replace_error: Option<SecretError>,
+    check_errors: HashMap<SecretRef, SecretError>,
 }
 
 /// In-memory fake [`SecretStore`] that records [`SecretRef`] lookups and returns seeded secrets.
@@ -61,6 +62,21 @@ impl FakeSecretStore {
         self.state.lock().expect("lock poisoned").replace_error = err;
     }
 
+    /// Makes [`SecretStore::check`] of `r` fail with `reason`, as a store with path rules does.
+    pub fn reject(&self, r: &SecretRef, reason: &str) {
+        self.state
+            .lock()
+            .expect("lock poisoned")
+            .check_errors
+            .insert(
+                r.clone(),
+                SecretError::InvalidReference {
+                    reference: r.clone(),
+                    reason: reason.into(),
+                },
+            );
+    }
+
     /// Deletes the seeded or created entry for `r`.
     pub fn remove(&self, r: &SecretRef) {
         self.state.lock().expect("lock poisoned").entries.remove(r);
@@ -69,6 +85,19 @@ impl FakeSecretStore {
 
 #[async_trait]
 impl SecretStore for FakeSecretStore {
+    fn check(&self, r: &SecretRef) -> Result<(), SecretError> {
+        match self
+            .state
+            .lock()
+            .expect("lock poisoned")
+            .check_errors
+            .get(r)
+        {
+            Some(err) => Err(err.clone()),
+            None => Ok(()),
+        }
+    }
+
     async fn get(&self, r: &SecretRef) -> Result<SecretString, SecretError> {
         let mut state = self.state.lock().expect("lock poisoned");
         state.calls.push(r.clone());

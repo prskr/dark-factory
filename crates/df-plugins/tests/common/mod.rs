@@ -63,6 +63,14 @@ pub(crate) fn github() -> Vec<u8> {
     component("GITHUB_PLUGIN_WASM", "github_plugin.wasm")
 }
 
+pub(crate) fn openbao() -> Vec<u8> {
+    component("OPENBAO_PLUGIN_WASM", "openbao_plugin.wasm")
+}
+
+pub(crate) fn test_secret_store() -> Vec<u8> {
+    component("TEST_SECRET_STORE_WASM", "test_secret_store_plugin.wasm")
+}
+
 pub(crate) fn probe() -> Vec<u8> {
     component("TEST_PROBE_WASM", "test_probe_plugin.wasm")
 }

@@ -1,6 +1,6 @@
 # ADR-0067: Secret store plugins, routed by scheme
 
-- **Status:** Proposed (change `secret-store-plugins`)
+- **Status:** Accepted (change `secret-store-plugins`)
 - **Date:** 2026-12-01
 - **Related:** [ADR-0002](0002-wasi-plugins-wasmtime-component-model.md), [ADR-0028](0028-integrations-wit-capability-interfaces.md), [ADR-0056](0056-control-plane-generates-missing-instance-secrets.md), [ADR-0065](0065-secret-references-are-opaque-strings.md)
 

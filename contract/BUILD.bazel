@@ -13,11 +13,19 @@ filegroup(
     srcs = glob(["mcp/*.json"]),
 )
 
-exports_files(["wit/integrations/integrations.wit"])
+exports_files([
+    "wit/integrations/integrations.wit",
+    "wit/secret-store/secret-store.wit",
+])
 
 filegroup(
     name = "wit_integrations",
     srcs = glob(["wit/integrations/**/*.wit"]),
+)
+
+filegroup(
+    name = "wit_secret_store",
+    srcs = glob(["wit/secret-store/**/*.wit"]),
 )
 
 proto_library(

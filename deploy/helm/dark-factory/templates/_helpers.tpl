@@ -444,8 +444,66 @@ plugins:
     {{- end }}
     {{- $webhook := $plugin.webhookSecret | default dict }}
     webhookSecret:
-      ref: {{ printf "k8s://%s/%s" ($webhook.existingSecret | default (printf "%s-webhook-%s" (include "dark-factory.fullname" $) $name)) ($webhook.key | default "secret") | quote }}
-      generate: {{ empty $webhook.existingSecret }}
+      {{- if $webhook.ref }}
+      ref: {{ $webhook.ref | quote }}
+      generate: false
+      {{- else if $webhook.existingSecret }}
+      ref: {{ printf "k8s://%s/%s" $webhook.existingSecret ($webhook.key | default "secret") | quote }}
+      generate: false
+      {{- else if $.Values.secretStore.generatedPrefix }}
+      ref: {{ printf "%s/%s-webhook-%s" $.Values.secretStore.generatedPrefix (include "dark-factory.fullname" $) $name | quote }}
+      generate: true
+      {{- else }}
+      ref: {{ printf "k8s://%s-webhook-%s/secret" (include "dark-factory.fullname" $) $name | quote }}
+      generate: true
+      {{- end }}
   {{- end }}
 {{- end }}
+{{- end }}
+
+{{/*
+The `secretStore:` section of the instance configuration. Fails on entries the schema cannot compare.
+*/}}
+{{- define "dark-factory.secretStoreConfig" -}}
+{{- $store := .Values.secretStore }}
+{{- $schemes := dict }}
+{{- range $name, $plugin := $store.plugins }}
+{{- if eq $plugin.scheme "k8s" }}
+{{- fail (printf "secretStore.plugins.%s.scheme must not be k8s: the Kubernetes store always serves it" $name) }}
+{{- end }}
+{{- if hasKey $schemes $plugin.scheme }}
+{{- fail (printf "secretStore.plugins: scheme %s is used by %s and %s" $plugin.scheme (get $schemes $plugin.scheme) $name) }}
+{{- end }}
+{{- $_ := set $schemes $plugin.scheme $name }}
+{{- end }}
+{{- if $store.generatedPrefix }}
+{{- if not (hasKey $schemes (regexReplaceAll "://.*$" $store.generatedPrefix "")) }}
+{{- fail (printf "secretStore.generatedPrefix %q has a scheme that no secretStore.plugins entry serves" $store.generatedPrefix) }}
+{{- end }}
+{{- end }}
+secretStore:
+  cacheTtlSeconds: {{ $store.cacheTtlSeconds }}
+  {{- with $store.generatedPrefix }}
+  generatedPrefix: {{ quote . }}
+  {{- end }}
+  {{- if $store.plugins }}
+  plugins:
+    {{- range $name, $plugin := $store.plugins }}
+    {{ $name | quote }}:
+      path: {{ ternary (printf "/secret-stores/%s/plugin.wasm" $name) $plugin.path (not (empty $plugin.image)) | quote }}
+      scheme: {{ $plugin.scheme | quote }}
+      settings: {{ $plugin.settings | default dict | toJson }}
+      {{- if $plugin.existingSecret }}
+      settingsDir: {{ printf "/etc/dark-factory/secret-stores/%s" $name | quote }}
+      {{- end }}
+      {{- if and $plugin.serviceAccountToken $plugin.serviceAccountToken.audience }}
+      settingFiles: {{ dict "jwt" (printf "/var/run/secrets/dark-factory/secret-stores/%s/jwt" $name) | toJson }}
+      {{- end }}
+      {{- with $plugin.extraHosts }}
+      extraHosts: {{ toJson . }}
+      {{- end }}
+      callTimeoutSeconds: {{ $plugin.callTimeoutSeconds | default 30 }}
+      memoryMib: {{ $plugin.memoryMib | default 64 }}
+    {{- end }}
+  {{- end }}
 {{- end }}

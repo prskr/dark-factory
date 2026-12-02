@@ -94,7 +94,7 @@ world secret-store {
 
 - The four functions map one-to-one to the trait (DF-50 design D2). The reference stays one string: the plugin parses path and field itself (`SecretRef` rules are documented in the WIT comment).
 - Strings, not `list<u8>`: `SecretString` is UTF-8, and Kubernetes values are read as UTF-8 today.
-- No `wasi:random/random`: the plugin has no source of strong randomness, which makes "the host generates values" hold by construction. Whether a Rust `wasm32-wasip2` component without that import links is (unverified); task 1.1 checks it first. If `std` or a needed crate requires it, the world imports it, the host's allow-list and the spec requirement "Secret store plugin imports" include it, and the rule stays a contract rule in the WIT comment.
+- No `wasi:random/random`: the plugin has no source of strong randomness, which makes "the host generates values" hold by construction. Verified (task 1.1): a Rust `wasm32-wasip2` component built against this world (`plugins/test-secret-store`: `wasi:http`, `wasi:config`, `std` `HashMap`, string formatting, `forge-common`'s HTTP client) imports no `wasi:random/random`; it loads under the allow-list of `SECRET_STORE_IMPORTS` (`crates/df-plugins/tests/secret_store.rs`, "the test component loads"), which does not list it. If a future `std` or crate requires it, the world would import it and the allow-list and the spec requirement "Secret store plugin imports" would include it, and the rule would stay a contract rule in the WIT comment.
 - Compatibility: within `0.1`, only additive changes. The host accepts components built against `0.1.0`.
 
 Alternatives: a world in `darkfactory:integrations` (couples the public contract's version to forge changes); a resource with a login handle (state across calls; Non-Goals); `list<u8>` values (no current need, harder for plugin authors).
@@ -149,7 +149,8 @@ secretStore:
 - `network.allowPlainHttp` (today: forge plugins may use `http://`, `config.rs`) also admits any other `http://` `base-url`, for development and tests against `bao server -dev` outside a cluster. Without it, such a `base-url` stops startup.
 - An in-cluster store with HTTPS from an internal CA does not work yet: the host trusts the public web roots only (`webpki-roots` in `wasmtime-wasi-http`'s default sender). Use `http://` to the service, or see the Non-Goal "CA bundle for plugin hosts".
 - **Load failures stop startup**, naming `secretStore.plugins.<name>`: a wrong component is a configuration error, and silently missing a store would turn into `InvalidReference` for its references. A store whose backend is down at runtime only fails its own references (`Backend`), the others keep working.
-- New module `crates/dark-factory/src/secret_store.rs` builds the router: the Kubernetes store, then each plugin loaded with the `PluginEngine` that `serve` already creates before forge loading (`main.rs`). `KubernetesBackend::start` and the unconfigured backend receive the stores instead of building `K8sSecretStore` themselves.
+- New module `crates/dark-factory/src/secret_store.rs` builds the router: the Kubernetes store, then each plugin loaded with the `PluginEngine` that `serve` already creates before forge loading (`main.rs`). `KubernetesBackend::start` and the unconfigured backend still build the Kubernetes (or unconfigured) store, because only they hold the cluster client, and return it as `SandboxWiring.kubernetes_secrets`; `serve` then calls `secret_store::build` with it, so the stores exist before anything else uses them (webhook secrets, the web UI, gateway control, the orchestrator). The result is the same as handing the stores to the backend.
+- `secretStore.generatedPrefix` is at most 512 bytes (the generated name is appended and the whole reference stays within the 1024-byte grammar limit) and has no field; `GeneratedSecrets::with_prefix` checks both, and `persona_key` takes only a checked prefix, so it cannot fail.
 
 Alternatives: exactly one active store (the first board decision, revised on 2026-12-01: a switch would move every reference at once, and an OpenBao outage would take every credential with it); a `default` key naming a store plus a per-plugin prefix (two keys that must agree; `generatedPrefix` names both); selection in the database (start-up order problem, ADR-0067).
 
@@ -182,7 +183,7 @@ Alternatives: login settings in `settings` (they would sit in the ConfigMap and 
 `df_core::secret_cache::ReadCache` wraps the router, so one cache covers every store, and hands out two views of the same cache:
 
 - **Cached view** (`credentials`): `get` returns an entry younger than the TTL; otherwise the router's `get`, and an `Ok` value is stored with its read time. Errors pass through and are not stored. No stale fallback.
-- **Uncached view** (`direct`, and inside `GeneratedSecretStore`): `get` always asks the router and does not fill the cache.
+- **Uncached view** (`direct`, and inside `DefaultSecretStore`): `get` always asks the router and does not fill the cache.
 - **Both views**: `create_if_absent`, `replace`, `delete` increase the cache's write counter and drop the affected entries, call the router, then increase the counter and drop the entries again. So a write through any handle of a replica is seen by the next cached read on that replica, as the spec "Read cache" requires. The value returned by `create_if_absent` is not cached. `check` delegates.
 - **No stale fill**: a cached `get` notes the write counter before it asks the router and stores its result only if the counter is unchanged afterwards. A miss that read the old value while a write ran on this replica therefore cannot put the old value back. One counter for the whole cache, not one per reference: writes are rare, and a skipped fill only costs one more router call.
 - **Affected entries**: a write drops every entry with the same scheme and path, whatever the field. References are compared as written (`secret-store`), but a store may treat two of them as one value (OpenBao: `bao://secret/x` and `bao://secret/x#value`). Dropping by scheme and path covers every such case without store knowledge. It drops a few unrelated fields of the same secret too, which costs only reads.
@@ -197,9 +198,9 @@ Where the cache is used, by the current users of `SecretStore`:
 |---|---|---|
 | `df-gateway-control` (`PolicySources`: inference routes, MCP servers, snapshot) | credential references | `credentials` (cached) |
 | `df-plugins` forge client (`PluginForgeClient`) | forge tokens | `credentials` (cached) |
-| `df-orchestrator` (`OrchestratorContext.secrets`, `scheduler.rs`: `sync_signing_key`) | signing keys | `generated` |
-| `df-agent-channel` (`ChannelContext` wraps `OrchestratorContext`; `signing.rs`: `SecretSigner`, `sync_signing_key`) | signing keys | `generated` |
-| `df-web` (`rotate_signing_key`, `sync_signing_key`, `signing_key::load`; the credential form's `check` and scheme list) | signing keys, checks | `generated`, `SecretStores::check`, `SecretStores::schemes` |
+| `df-orchestrator` (`OrchestratorContext.secrets`, `scheduler.rs`: `sync_signing_key`) | signing keys | `default_store` |
+| `df-agent-channel` (`ChannelContext` wraps `OrchestratorContext`; `signing.rs`: `SecretSigner`, `sync_signing_key`) | signing keys | `default_store` |
+| `df-web` (`rotate_signing_key`, `sync_signing_key`, `signing_key::load`; the credential form's `check` and scheme list) | signing keys, checks | `default_store`, `SecretStores::check`, `SecretStores::schemes` |
 | `dark-factory/src/forge.rs` (webhook secrets at startup) | webhook secrets | `direct` |
 
 `sync_signing_key` compares the store with the database under a row lock. A stale read would write the old public key back after a rotation on another replica. Change 3's data key (DF-52) has the same need. Every secret Dark Factory generates therefore goes through one typed handle that only reads uncached, so the bypass holds by type, not by careful wiring:
@@ -214,15 +215,17 @@ pub struct SecretStores {
     /// Uncached view, for writes and reads that must be current (webhook secrets at startup).
     pub direct: Arc<dyn SecretStore>,
     /// Generated secrets: persona signing keys; DF-52 adds the data key.
-    pub generated: GeneratedSecretStore,
+    pub default_store: DefaultSecretStore,
     schemes: Vec<String>,
 }
 impl SecretStores {
     /// Puts the read cache (TTL from the configuration) in front of `router`; `credentials` is
-    /// its cached view, `direct` and `generated` use its uncached view.
+    /// its cached view, `direct` and `default_store` use its uncached view.
     pub fn new(router: SecretStoreRouter, cache_ttl: Duration, generated: GeneratedSecrets) -> Self;
     /// Active schemes, `k8s` first.
     pub fn schemes(&self) -> &[String];
+    /// The served scheme when only one is (the Kubernetes store), `None` when there is a choice (D7).
+    pub fn only_scheme(&self) -> Option<&str>;
     /// Static check through the router (D7).
     pub fn check(&self, r: &SecretRef) -> Result<(), SecretError>;
     /// The scheme of generated secrets: `k8s`, or the scheme of `generatedPrefix`.
@@ -233,15 +236,15 @@ impl SecretStores {
 /// the cache. It can only be built by `SecretStores::new` (and by `for_tests` behind the
 /// `test-util` feature).
 #[derive(Clone)]
-pub struct GeneratedSecretStore { store: Arc<dyn SecretStore>, generated: GeneratedSecrets }
-impl GeneratedSecretStore {
+pub struct DefaultSecretStore { store: Arc<dyn SecretStore>, generated: GeneratedSecrets }
+impl DefaultSecretStore {
     /// The store (uncached view) and the reference of persona `id`'s signing key.
     pub fn persona_key(&self, id: PersonaId) -> (&dyn SecretStore, SecretRef);
     // DF-52 adds `data_key(id)` with the same shape.
 }
 ```
 
-- `df_db::persona_keys::{sync_signing_key, rotate_signing_key}`, `df_core::signing_key::load` and `SecretSigner` take `&GeneratedSecretStore` instead of `&dyn SecretStore`. `OrchestratorContext.secrets` becomes `GeneratedSecretStore`; `df_web::AppState.secrets` becomes `SecretStores` and passes `&state.secrets.generated`. A cached store cannot reach them without a compile error.
+- `df_db::persona_keys::{sync_signing_key, rotate_signing_key}`, `df_core::signing_key::load` and `SecretSigner` take `&DefaultSecretStore` instead of `&dyn SecretStore`. `OrchestratorContext.secrets` becomes `DefaultSecretStore`; `df_web::AppState.secrets` becomes `SecretStores` and passes `&state.secrets.default_store`. A cached store cannot reach them without a compile error.
 
 Accepted staleness: a credential rotated in a store reaches other replicas (and this one, if changed outside Dark Factory) within the TTL.
 
@@ -260,7 +263,7 @@ fn check(&self, r: &SecretRef) -> Result<(), SecretError>;
 - Router: the store of the scheme, or `InvalidReference` for an unknown scheme.
 - Kubernetes store: `SecretKey::parse` (scheme `k8s`, two segments, DNS subdomain, key length, no field), which every operation already calls.
 - Plugin store: the scheme only. Path rules of a plugin apply at use time (a WIT `check-reference` is a Non-Goal).
-- Cache wrapper and `GeneratedSecretStore`: delegate. Fakes: accept every reference unless an error is set for it.
+- Cache wrapper and `DefaultSecretStore`: delegate. Fakes: accept every reference unless an error is set for it.
 
 **Credential form.**
 
@@ -282,9 +285,11 @@ pub enum GeneratedSecrets {
     /// The Kubernetes store: today's names.
     Kubernetes,
     /// A plugin store: `<prefix>/<name>`.
-    Prefix(SecretRef),
+    Prefix(GeneratedPrefix), // only `with_prefix` builds one: no field, at most 512 bytes
 }
 impl GeneratedSecrets {
+    pub fn with_prefix(prefix: &SecretRef) -> Result<Self, PrefixError>;
+    pub fn from_config(prefix: Option<&SecretRef>) -> Result<Self, PrefixError>;
     pub fn persona_key(&self, id: PersonaId) -> SecretRef;
     // Kubernetes: k8s://df-persona-key-<id>/id_ed25519
     // Prefix:     <prefix>/df-persona-key-<id>
@@ -293,7 +298,7 @@ impl GeneratedSecrets {
 
 - `secretStore.generatedPrefix` decides: unset → `Kubernetes`, set → `Prefix`. The store that holds generated secrets is the **default secret store** (glossary).
 - No field for plugin stores: a field means something only to a plugin; the plugin's default field applies (OpenBao: `value`).
-- `signing_key::secret_ref` takes `&GeneratedSecrets`; `persona_keys` gets it through the `GeneratedSecretStore` (D6), which holds the uncached view and `GeneratedSecrets`.
+- `persona_keys` gets the reference through `DefaultSecretStore::persona_key` (D6), which holds the uncached view and `GeneratedSecrets`.
 - Change 3 (DF-52) adds `data_key(id)` here with the same rule (`k8s://df-db-key-<id>/key` or `<prefix>/df-db-key-<id>`); whichever change merges second wires it (handover `DF-51/handover-DF-52.md`).
 - Webhook secrets have operator-given references (`webhookSecret.ref`); the Helm chart derives them from the prefix (D9). The control plane does not derive them.
 - A store whose plugin answers `create-if-absent` with `unsupported` cannot be the default store: the control plane generates persona keys and webhook secrets with `create-if-absent`. The failure names the reference and `unsupported`; the docs say so.
@@ -337,7 +342,7 @@ secretStore:
 
 Settings: `base-url`, `mount` is not a setting (the first path segment is the mount), `auth-method` (`token` | `kubernetes`; AppRole is a Non-Goal), `token`, `role`, `jwt`, `kubernetes-mount` (default `kubernetes`), `namespace` (optional, sent as `X-Vault-Namespace`).
 
-OpenBao API used (all (unverified); task 7.1 checks them against an OpenBao dev server first):
+OpenBao API used (task 7.1: checked against `bao server -dev` of OpenBao 2.7.3, container `openbao/openbao`, with `curl`; the observed requests and answers are in `plugins/openbao/README.md`; the Kubernetes login answer was not exercised live, it needs a TokenReview against a cluster, and is taken from the answer shape of the token API):
 
 | Operation | Requests |
 |---|---|
@@ -350,7 +355,8 @@ OpenBao API used (all (unverified); task 7.1 checks them against an OpenBao dev 
 - Delete never removes the metadata: `DELETE /v1/<mount>/metadata/<path>` has no check-and-set. A field another writer added between the read and the delete would be lost with all its versions. The check-and-set write keeps such a write: the write fails, and the retry reads it. Destroying versions `1..=v` touches only versions up to the one read, never a newer one. A secret whose last field was deleted stays as an empty latest version; `get` of any field answers `not-found`, and `create-if-absent` on it is a check-and-set write against that version (`cas: v`), not `cas: 0`.
 - Status mapping: `403` → `unauthorized`, `429`/`5xx`/transport → `unavailable`, other non-success → `internal` with status only.
 - Messages never contain values or tokens; tests check this.
-- Login on every call (Non-Goals). Docs recommend `token_type=batch` for the Kubernetes role, so logins create no stored tokens (unverified for OpenBao; task 7.1).
+- Login on every call (Non-Goals). Docs recommend `token_type=batch` for the Kubernetes role, so logins create no stored tokens (verified in task 7.1: the role accepts `token_type=batch` and reads it back; batch tokens start with `b.` and have no accessor).
+- A latest version that was destroyed answers `GET` with `404` and a body that still carries `data.metadata.version` (`data.data` is `null`); the plugin treats it as an empty version of that number, so `create-if-absent` writes against it. Destroying versions that are already destroyed succeeds.
 - HTTP through `wasip2` (the workspace dependency the forge plugins use). `plugins/forge-common/src/http.rs` is reused if it has no forge types; otherwise the plugin keeps its own small client. It does not depend on the forge interfaces of `darkfactory:integrations`.
 
 ### D11: Docs
@@ -412,13 +418,13 @@ Adding a plugin image is then one list entry.
 - `wasm-tools validate` passes;
 - `wasm-tools component wit` lists `export <export>@…`.
 
-The name `if` goes away. The exact `validate` flags for components and the `component wit` output format are (unverified); task 0.1 checks them with the pinned version first.
+The name `if` goes away. Verified with wasm-tools 1.263.0 on the optimized Forgejo component (WASI 0.2.12): plain `wasm-tools validate <file>` accepts it (exit 0, no flags) and rejects a truncated file (exit 1); `wasm-tools component wit <file>` prints one indented line per export, `  export darkfactory:integrations/pull-requests@0.1.0;`, so the check greps for `export <export>@`.
 
-**`wasm-tools` in multitool.** A new entry `wasm-tools` in `TOOLS` (`tools/xtask/src/main.rs`): repository `bytecodealliance/wasm-tools`, asset `wasm-tools-<v>-<cpu>-<os>.tar.gz` with the binary at `wasm-tools-<v>-<cpu>-<os>/wasm-tools`. The asset naming is (unverified) and task 0.1 checks it. The tool is also added to `//:bazel_env`, and `multitool.lock.json` is regenerated with `cargo xtask update-tools`. The version must be ≥ 1.245 for WASI 0.2.12 (`contract/README.md`).
+**`wasm-tools` in multitool.** A new entry `wasm-tools` in `TOOLS` (`tools/xtask/src/main.rs`): repository `bytecodealliance/wasm-tools`, asset `wasm-tools-<v>-<cpu>-<os>.tar.gz` with the binary at `wasm-tools-<v>-<cpu>-<os>/wasm-tools`. Verified against release 1.263.0: assets `wasm-tools-<v>-{x86_64,aarch64}-{linux,macos}.tar.gz`, the binary at `wasm-tools-<v>-<cpu>-<os>/wasm-tools` (Bazel fetched and ran it from the lock file). The tool is also added to `//:bazel_env`, and `multitool.lock.json` is regenerated with `cargo xtask update-tools`. The version must be ≥ 1.245 for WASI 0.2.12 (`contract/README.md`).
 
 **`dev.sh`.** Takes the fixed arguments, then `name=helmkey=digestfile` triples for every plugin with a Helm key. It loops over them to emit `--set <helmkey>.image.repository=${REGISTRY}/plugin-<name>` and `--set <helmkey>.image.digest=<digest>`, and drops the `PLUGIN_<NAME>_*` variables and their positional indices. The OpenBao image has no Helm key: the dev release configures no secret store plugin by default. It is still pushed with `push_images`.
 
-**Result.** The change deletes `docs/tech-debt/TD-77.md` and `docs/tech-debt/TD-39.md`. The test that fails without the fix is `:images_structure_test` with the new checks. A plugin layout with a broken component, for example a truncated `plugin.wasm`, fails `wasm-tools validate`; task 0.3 shows this once by hand and records it in the task.
+**Result.** The change deletes `docs/tech-debt/TD-77.md` and `docs/tech-debt/TD-39.md`. The test that fails without the fix is `:images_structure_test` with the new checks. Shown by hand (task 0.3): an expected export the component lacks fails with "does not export …", and a `plugin.wasm` cut to 5000 bytes fails `wasm-tools validate` with `unexpected end-of-file`. A plugin layout with a broken component, for example a truncated `plugin.wasm`, fails `wasm-tools validate`; task 0.3 shows this once by hand and records it in the task.
 
 Alternatives:
 - A Starlark macro without the list, one call per plugin: the `dev`, test and `push_images` wiring would still be repeated per plugin.

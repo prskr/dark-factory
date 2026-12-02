@@ -5,13 +5,18 @@ use http::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use http::uri::{Authority, Scheme, Uri};
 use secrecy::{ExposeSecret, SecretString};
 
-/// Outgoing requests of one plugin instance: HTTPS to one authority, with the host's credential.
+/// Outgoing requests of one plugin instance: HTTPS to one authority, with the host's credential,
+/// or, for a secret store plugin, without one.
 pub(crate) struct HttpPolicy {
     authority: Authority,
-    credential: SecretString,
-    auth_scheme: AuthScheme,
+    /// The credential to send with its scheme; `None` leaves every header as the plugin set it.
+    credential: Option<(SecretString, AuthScheme)>,
     /// Test servers speak plain HTTP; production policies never set this.
     allow_plain_http: bool,
+    /// The base URL is `http://`: plain HTTP to its authority, and no other host. Only
+    /// [`HttpPolicy::for_base_url_without_credential`] sets it; the configuration decides whether
+    /// an `http://` base URL is acceptable.
+    plain_http_to_authority: bool,
     /// Further HTTPS hosts, reached without the credential: `host` or `*.suffix`.
     extra_hosts: Vec<String>,
 }
@@ -23,6 +28,23 @@ impl HttpPolicy {
         credential: SecretString,
         auth_scheme: AuthScheme,
     ) -> Result<Self, String> {
+        Ok(Self {
+            credential: Some((credential, auth_scheme)),
+            ..Self::new(base_url)?
+        })
+    }
+
+    /// Allows requests to the authority of `base_url` and leaves all headers as the plugin set
+    /// them: the plugin logs in itself. A `base_url` with `http://` also admits plain HTTP to that
+    /// authority.
+    pub(crate) fn for_base_url_without_credential(base_url: &str) -> Result<Self, String> {
+        Ok(Self {
+            plain_http_to_authority: base_url.starts_with("http://"),
+            ..Self::new(base_url)?
+        })
+    }
+
+    fn new(base_url: &str) -> Result<Self, String> {
         let uri: Uri = base_url
             .parse()
             .map_err(|e| format!("invalid base URL `{base_url}`: {e}"))?;
@@ -32,9 +54,9 @@ impl HttpPolicy {
             .ok_or_else(|| format!("base URL `{base_url}` has no host"))?;
         Ok(Self {
             authority,
-            credential,
-            auth_scheme,
+            credential: None,
             allow_plain_http: false,
+            plain_http_to_authority: false,
             extra_hosts: Vec::new(),
         })
     }
@@ -64,32 +86,38 @@ impl HttpPolicy {
     }
 
     /// Checks scheme and authority of `uri`, then sets `Authorization` in `headers`, replacing
-    /// whatever the plugin sent.
+    /// whatever the plugin sent. Without a credential the headers stay as they are.
     pub(crate) fn admit(&self, uri: &Uri, headers: &mut HeaderMap) -> Result<(), Denied> {
         let scheme = uri.scheme().cloned().unwrap_or(Scheme::HTTPS);
-        if scheme != Scheme::HTTPS && !(self.allow_plain_http && scheme == Scheme::HTTP) {
-            return Err(Denied::Scheme);
-        }
         let target = uri.authority().ok_or(Denied::Host)?;
         let default_port = if scheme == Scheme::HTTP { 80 } else { 443 };
         let port = |a: &Authority| a.port_u16().unwrap_or(default_port);
-        if !target.host().eq_ignore_ascii_case(self.authority.host())
-            || port(target) != port(&self.authority)
-        {
+        let own_authority = target.host().eq_ignore_ascii_case(self.authority.host())
+            && port(target) == port(&self.authority);
+        let plain_http = scheme == Scheme::HTTP
+            && (self.allow_plain_http || (self.plain_http_to_authority && own_authority));
+        if scheme != Scheme::HTTPS && !plain_http {
+            return Err(Denied::Scheme);
+        }
+        if !own_authority {
             // Another host gets no credential, whatever the plugin sent.
             if scheme == Scheme::HTTPS && port(target) == 443 && self.is_extra_host(target.host()) {
-                headers.remove(AUTHORIZATION);
+                if self.credential.is_some() {
+                    headers.remove(AUTHORIZATION);
+                }
                 return Ok(());
             }
             return Err(Denied::Host);
         }
-        let prefix = match self.auth_scheme {
+        let Some((credential, auth_scheme)) = &self.credential else {
+            return Ok(());
+        };
+        let prefix = match auth_scheme {
             AuthScheme::Token => "token",
             AuthScheme::Bearer => "Bearer",
         };
-        let mut value =
-            HeaderValue::try_from(format!("{prefix} {}", self.credential.expose_secret()))
-                .map_err(|_invalid_header| Denied::Credential)?;
+        let mut value = HeaderValue::try_from(format!("{prefix} {}", credential.expose_secret()))
+            .map_err(|_invalid_header| Denied::Credential)?;
         value.set_sensitive(true);
         headers.insert(AUTHORIZATION, value);
         Ok(())
@@ -221,6 +249,60 @@ mod tests {
         .allow_plain_http();
         p.admit(&uri("http://127.0.0.1:8080/x"), &mut headers)
             .unwrap();
+    }
+
+    fn without_credential(base_url: &str) -> HttpPolicy {
+        HttpPolicy::for_base_url_without_credential(base_url)
+            .unwrap()
+            .with_extra_hosts(&["login.example.org".to_string()])
+    }
+
+    #[test]
+    fn without_a_credential_the_headers_of_the_plugin_stay_unchanged() {
+        let p = without_credential("https://bao.example.org");
+        for url in [
+            "https://bao.example.org/v1/secret/data/df",
+            "https://login.example.org/token",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer plugin"));
+            headers.insert("x-vault-token", HeaderValue::from_static("t1"));
+            p.admit(&uri(url), &mut headers).unwrap();
+            assert_eq!(headers[AUTHORIZATION], "Bearer plugin", "{url}");
+            assert_eq!(headers["x-vault-token"], "t1", "{url}");
+            assert_eq!(headers.len(), 2, "no header added: {url}");
+        }
+    }
+
+    #[test]
+    fn plain_http_goes_to_the_authority_of_an_http_base_url_only() {
+        let p = without_credential("http://openbao.openbao.svc.cluster.local:8200");
+        p.admit(
+            &uri("http://openbao.openbao.svc.cluster.local:8200/v1/x"),
+            &mut HeaderMap::new(),
+        )
+        .unwrap();
+        for url in [
+            "http://openbao.openbao.svc.cluster.local:8201/",
+            "http://other.openbao.svc.cluster.local:8200/",
+            "http://login.example.org/",
+        ] {
+            assert!(p.admit(&uri(url), &mut HeaderMap::new()).is_err(), "{url}");
+        }
+        // The extra host still needs HTTPS.
+        assert!(
+            p.admit(&uri("https://login.example.org/"), &mut HeaderMap::new())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn an_https_base_url_without_credential_denies_plain_http() {
+        let p = without_credential("https://bao.example.org");
+        assert_eq!(
+            p.admit(&uri("http://bao.example.org/"), &mut HeaderMap::new()),
+            Err(Denied::Scheme)
+        );
     }
 
     #[test]

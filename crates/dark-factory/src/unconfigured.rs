@@ -50,6 +50,10 @@ pub(crate) mod sandbox_placeholders {
 
     #[async_trait]
     impl SecretStore for UnconfiguredSecretStore {
+        fn check(&self, _r: &SecretRef) -> Result<(), SecretError> {
+            Ok(())
+        }
+
         async fn get(&self, _r: &SecretRef) -> Result<SecretString, SecretError> {
             Err(SecretError::Backend(NO_SECRET_STORE.into()))
         }

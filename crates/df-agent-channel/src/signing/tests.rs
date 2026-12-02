@@ -1,7 +1,8 @@
 //! Tests of the signing service: the guards of design D3, the audit entries and the reconcile of a
 //! key that is out of sync.
 
-use df_core::signing_key::{SigningKey, secret_ref, verify};
+use df_core::signing_key::{SigningKey, verify};
+use df_core::{GeneratedSecrets, PersonaId, SecretStore};
 use df_db::Notification;
 use df_db::persona_keys::sync_signing_key;
 use df_orchestrator::run_context::load_run_context;
@@ -11,6 +12,11 @@ use super::*;
 use crate::testing::Env;
 
 const TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// The signing key of `persona` in the Kubernetes store.
+fn secret_ref(persona: PersonaId) -> df_core::SecretRef {
+    GeneratedSecrets::Kubernetes.persona_key(persona)
+}
 
 fn commit(author: &str, committer: &str) -> Vec<u8> {
     format!(
@@ -27,7 +33,7 @@ fn linus() -> Vec<u8> {
 async fn running() -> (Env, RunContext, df_db::persona_keys::PublicSigningKey) {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool.clone()).await;
-    let key = sync_signing_key(&pool, env.ctx.secrets.as_ref(), env.persona_id.as_uuid())
+    let key = sync_signing_key(&pool, &env.ctx.secrets, env.persona_id.as_uuid())
         .await
         .unwrap();
     let run_id = env.insert_run(env.task.id, 1, "running").await;

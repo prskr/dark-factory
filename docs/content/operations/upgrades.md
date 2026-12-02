@@ -42,6 +42,14 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Secret stores
+
+- **Credential values are cached for 30 seconds** per control plane replica
+  (`secretStore.cacheTtlSeconds`, 0 to 300). A secret rotated in a store reaches a replica within that
+  time. Set `secretStore.cacheTtlSeconds: 0` for the old behaviour. Persona signing keys and generated
+  secrets are never read from the cache. Nothing else changes without `secretStore.plugins`
+  ([Secret stores](secret-stores.md)).
+
 ### Commit signing
 
 Every persona gets an Ed25519 signing key, and the Git proxy rejects task-branch commits that are

@@ -7,7 +7,7 @@ use crate::testkit::{TestApp, form, text};
 async fn project_forge_follows_the_configured_integration_and_the_credential() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
-    let secret = form(&[("name", "forge"), ("secret_ref", "forge/token")]);
+    let secret = form(&[("name", "forge"), ("secret_ref_rest", "forge/token")]);
     app.post("/credentials", &secret, &cookie).await;
     let credential: uuid::Uuid = sqlx::query_scalar("SELECT id FROM credential_refs")
         .fetch_one(&app.pool)

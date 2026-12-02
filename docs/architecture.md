@@ -42,8 +42,8 @@ flowchart TD
 
 | Crate | Owns | May depend on (workspace) | Status |
 |---|---|---|---|
-| `dark-factory` | The binary and its subcommands; config loading; wiring of adapters (composition root) | any crate | current |
-| `df-core` | Domain types and rules: IDs, task and run state machines (`task_transition`, `run_transition`), routing, webhook rules, the trait seams (`SandboxProvider`, `ForgeClient`, `SecretStore` with its four operations `get`, `create_if_absent`, `replace` and `delete` on a `SecretRef`, defined in `secret_ref`), configuration types (`config`), the persona signing key and SSH signatures (`signing_key`, on the third-party crate `ssh-key`, shared by the signing service and the gateway's `df:signature` check) | `df-artifact-types`, `df-sandbox-contract` | current |
+| `dark-factory` | The binary and its subcommands; config loading; wiring of adapters (composition root), including building the secret stores (`secret_store`: Kubernetes store plus plugins under their schemes) | any crate | current |
+| `df-core` | Domain types and rules: IDs, task and run state machines (`task_transition`, `run_transition`), routing, webhook rules, the trait seams (`SandboxProvider`, `ForgeClient`, `SecretStore` with its four operations `get`, `create_if_absent`, `replace` and `delete` on a `SecretRef`, defined in `secret_ref`), the routing of references by scheme over several stores (`secret_router`), the read cache (`secret_cache`), `SecretStores` and the default secret store for generated secrets (`secret_stores`), configuration types (`config`, including `secretStore`), the persona signing key and SSH signatures (`signing_key`, on the third-party crate `ssh-key`, shared by the signing service and the gateway's `df:signature` check) | `df-artifact-types`, `df-sandbox-contract` | current |
 | `df-db` | The schema, migrations and every SQL query; sole user of `sqlx` queries. Also the lifecycle of a persona's signing key (`persona_keys`: Secret and columns change together under a row lock, through the `SecretStore` seam of `df-core`) | `df-core`, `df-proto`, `df-sandbox-contract` | current |
 | `df-proto` | Generated protobuf/gRPC wire types | none | current |
 | `df-web` | Web UI and its HTTP handlers; data access through `df-db` | `df-core`, `df-db`, `df-proto`, `df-sandbox-contract` | current |
@@ -52,7 +52,7 @@ flowchart TD
 | `df-gateway` | Egress data plane: proxy, git proxy, inference proxy, MCP endpoint and client, policy watch, log tail, the gateway link (`test-util` feature: `link::PlainConnector`); no database | `df-core`, `df-proto`, `df-tls`, `df-telemetry`, `df-sandbox-contract` | current |
 | `df-gateway-control` | The control plane's side of the gateway links: policy service, git/usage/MCP-call/denial records, inference routes, MCP servers in the snapshot, log relay | `df-gateway` (link and flow API, peer check, wire conversions), `df-db`, `df-core`, `df-proto` | current |
 | `df-k8s` | The Kubernetes adapter: sandbox provider, secret store (scheme `k8s`), leader-election lease, `NetworkPolicy` reconciliation, startup RBAC checks | `df-core`, `df-telemetry`, `df-sandbox-contract` | current |
-| `df-plugins` | WASM plugin host for forge plugins | `df-core` | current |
+| `df-plugins` | WASM plugin host for forge plugins and for secret store plugins (`PluginSecretStore`: one scheme, login settings read per call, policy without credential, retries on `unavailable`) | `df-core` | current |
 | `df-tls` | TLS and mTLS: certificate reload, mTLS listener, peer identity from client certificates, test PKI (`test-util`) | none | current |
 | `df-telemetry` | Logging setup (`LogFormat`, `RUST_LOG`) shared by the binaries; features `clap` (`ValueEnum`), `http` (request span middleware), `otel` (OpenTelemetry; control plane and gateway only), `test-util` (log capture, metric probe) | none | current |
 | `df-sandbox-contract` | The filesystem contract between control plane and sandbox: sandbox paths, hidden-path globs, `LandlockMode` | none | current |
@@ -60,8 +60,10 @@ flowchart TD
 | `factory-agent` | The sandbox runtime: runs the harness over ACP, talks to the agent port | `df-proto`, `df-sandbox-contract`, `df-artifact-types`, `df-telemetry` | current |
 | `df-harness` | Native ACP harness spike (`native-harness-spike`), the starting point of `df-native` (ADR-0045, change `full-harness-mode`) | none | spike |
 | `plugins/forgejo`, `plugins/github` | Forge plugins (WASM components, crates `forgejo-plugin`, `github-plugin`) for Forgejo and GitHub: issues, pull requests, webhooks, CI reads; specs `forgejo-integration`, `github-integration`; setup in each plugin's `README.md` | `forge-common` only | current |
-| `plugins/forge-common` | Code shared by the forge plugins: title prefixes, timestamps, warning log, the blocking `wasi:http` transport; no WIT bindings | none | current |
+| `plugins/forge-common` | Code shared by the forge plugins and the secret store plugins (`openbao`, `test-secret-store`): title prefixes, timestamps, warning log, the blocking `wasi:http` transport; no WIT bindings | none | current |
 | `plugins/test-probe` | Misbehaving test plugin for the plugin host tests (`crates/df-plugins/tests`) | none | current |
+| `plugins/openbao` | Secret store plugin (WASM component, crate `openbao-plugin`, world `secret-store` of `contract/wit/secret-store`) for OpenBao KV version 2; setup in its `README.md` | `forge-common` only | current |
+| `plugins/test-secret-store` | Test secret store plugin that behaves as the reference asks, for the host tests (`crates/df-plugins/tests`, `crates/dark-factory`) | `forge-common` only | current |
 | `df-test-postgres` | PostgreSQL test containers for database tests (dev-dependency only) | none | current |
 | `fake-acp-agent` | Scripted ACP agent for tests (dev-dependency only) | none | current |
 | `df-e2e` | End-to-end suite (Playwright) and the demo seed for `just e2e-local`; cargo only, no Bazel targets; may run SQL (rule 2) | `df-core`, `df-db`, `df-proto` | current |
