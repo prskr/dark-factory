@@ -275,7 +275,7 @@ A named credential that board members manage, so that projects, model providers 
 _Avoid_: Credential, secret, credential ref
 
 **Credential kind**:
-What a credential reference stands for, and so how it yields the token Dark Factory acts with: a fixed token, a GitHub App whose tokens are minted, or an OAuth client with its grant. Each user of credentials accepts only some kinds; model providers and MCP servers accept fixed tokens only.
+What a credential reference stands for, and so how it yields the token Dark Factory acts with: a fixed token, a GitHub App whose tokens are minted, or an OAuth client with its grant. Each user of credentials accepts only some kinds; model providers accept fixed tokens only, MCP servers fixed tokens and OAuth clients issued for that server.
 _Avoid_: Auth mode, auth scheme (that is how the token is written into a request), credential type, auth method
 
 **Forge credential**:
@@ -295,15 +295,15 @@ How long a token must still be valid when Dark Factory hands it out: 10 minutes,
 _Avoid_: Refresh skew, grace period
 
 **OAuth client**:
-The registration Dark Factory uses at one OAuth server, owned by one credential reference of kind `oauth`: the OAuth server it belongs to, client ID, authorization and token endpoint, scopes, optional resource and, for a confidential client, its client secret, which an operator provides or Dark Factory gets when it registers the client. A credential reference without one is not connected.
+The registration Dark Factory uses at one OAuth server, owned by one credential reference of kind `oauth`: the OAuth server it belongs to, client ID, how it gets tokens (a person signs in, or client credentials without a person), scopes, optional resource and, for a confidential client, its client secret, which an operator provides or Dark Factory gets when it registers the client. A credential reference without one is not connected.
 _Avoid_: OAuth app (the forge's name for it), OAuth config
 
 **OAuth grant**:
-The access token and refresh token Dark Factory got through an OAuth flow for one OAuth client and one subject. Dark Factory refreshes it itself. If it is lost, a human authorizes again.
+The access token, and the refresh token if there is one, that Dark Factory got for one OAuth client and one subject, through a person signing in or through client credentials. Dark Factory renews it itself. If it is lost, a person connects again or, for client credentials, saves the credential again.
 _Avoid_: OAuth token, OAuth credential, session
 
 **Connect**:
-What a board member does to give a credential reference of kind `oauth` its OAuth grant: authorize Dark Factory at the OAuth server, logged in as the account Dark Factory shall act as. A credential reference that lost its grant without a person asking for it needs authorization until someone connects it again or disconnects it.
+What a board member does to give a credential reference of kind `oauth` its OAuth grant by signing in: authorize Dark Factory at the OAuth server, logged in as the account Dark Factory shall act as. Client credentials need no connect. A credential reference that lost its grant without a person asking for it needs authorization until someone connects it again or disconnects it.
 _Avoid_: Link, log in, install
 
 **Board alert**:
@@ -313,3 +313,13 @@ _Avoid_: Notice (that is a transcript event), notification, banner, warning
 **Data key**:
 A key Dark Factory generates to protect the OAuth grants and registered client secrets it keeps. Each data key has a key ID; losing it loses what it protects.
 _Avoid_: Master key, encryption secret, DEK
+
+### Tools
+
+**MCP server**:
+A third-party server of tools that an admin registers for the instance, together with the one credential reference Dark Factory uses for it. Agents use its tools only in projects that enable it.
+_Avoid_: MCP integration, tool server, upstream (alone)
+
+**MCP server OAuth credential reference**:
+A credential reference of kind `oauth` whose OAuth client was issued for one MCP server address, so that MCP servers at that address act with its one OAuth grant. It is either connected by a person signing in or uses client credentials.
+_Avoid_: MCP OAuth credential, MCP token, OAuth MCP server
