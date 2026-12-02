@@ -87,6 +87,9 @@ ALTER TABLE credential_refs
         (kind = 'token'
             AND github_app_id IS NULL AND github_installation_id IS NULL AND github_api_url IS NULL)
         OR (kind = 'github-app'
+            -- IS NOT NULL first: a comparison with NULL is NULL, and a CHECK accepts NULL.
+            AND github_app_id IS NOT NULL AND github_installation_id IS NOT NULL
+            AND github_api_url IS NOT NULL
             AND github_app_id > 0 AND github_installation_id > 0
             AND github_api_url ~ '^https?://' AND octet_length(github_api_url) <= 2048));
 ```
@@ -133,19 +136,20 @@ pub enum CredentialTokenError {
     Mint { credential: String, reason: String, retry: Option<MintRetry> },
 }
 
-/// A mint failure that may pass on its own.
+/// A mint failure that may pass on its own, and how long to wait before the next attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MintRetry {
-    /// `429` from the forge.
-    RateLimited,
+    /// The forge limits the requests: `429`, or a `403` that is a rate limit (D5).
+    RateLimited { retry_after_seconds: Option<u32> },
     /// `5xx`, a timeout or a connection error.
-    Unavailable,
+    Unavailable { retry_after_seconds: Option<u32> },
 }
 ```
 
 - `reason` is a fixed text from our code, plus the HTTP status where there is one (`"HTTP 404: the App is not installed for installation 678"`). It never contains the key, the JWT or the response body (forge input).
 - `reject` returns nothing; the caller calls `token` again. Change 3 refreshes an `oauth` token only if the database row still holds the rejected token, so several replicas that see the same `401` refresh once. The GitHub App cache does the same comparison in memory (D3). Change 3 adds its own error variant for an `oauth` credential that is not connected yet.
-- Callers map `CredentialTokenError` to their own errors. Plugin host: `Mint` with `RateLimited` becomes `IntegrationError::RateLimited` (retry after 60 s), with `Unavailable` it becomes `IntegrationError::Transport`, everything else `IntegrationError::Config`. So `with_retries` and the outbox jobs (for example `issue.create` in `df-orchestrator/src/issues.rs`, which re-queues only `RateLimited` and `Transport`) retry a GitHub outage instead of failing for good. In the snapshot, the credential is left out with a warning, as for a secret store error today.
+- `retry_after_seconds` is the wait before a new mint is possible: the forge's hint, or the rest of the pause after a failed mint (D3). Change 3 sets it the same way for a refresh, or `None`.
+- Callers map `CredentialTokenError` to their own errors. Plugin host: a `Mint` error with a `retry_after_seconds` becomes `IntegrationError::RateLimited` with that hint, so `with_retries` waits exactly until a new mint is allowed (its cap is 30 s); `RateLimited` without a hint becomes `IntegrationError::RateLimited` without one (1 s), and `Unavailable` without a hint becomes `IntegrationError::Transport`. Everything else becomes `IntegrationError::Config`. So `with_retries` and the outbox jobs (for example `issue.create` in `df-orchestrator/src/issues.rs`, which re-queues only `RateLimited` and `Transport`) retry a GitHub outage instead of failing for good. In the snapshot, the credential is left out with a warning, as for a secret store error today.
 
 ### D3: Implementations, the renewal margin and the GitHub App cache
 
@@ -156,7 +160,7 @@ pub enum MintRetry {
 - **Renewal margin**, the same rule for every kind with an expiry (change 3 uses it for `oauth`): `margin = min(10 minutes, lifetime / 2)`, where `lifetime = expires_at - obtained_at`. A cached token is returned while `expires_at - now > margin`. The rule is a pure function in `df-core` (`renewal_margin(obtained_at, expires_at)`, `is_fresh(obtained_at, expires_at, now)`, the argument order change 3's design uses), so change 3 uses the same code. For a GitHub App token (one hour) the margin is 10 minutes; with snapshots at most 60 s apart, the gateway holds a token valid for at least 9 more minutes whenever mints succeed.
 - Cache: one lock per credential, `std::sync::Mutex<HashMap<CredentialRefId, Arc<tokio::sync::Mutex<Slot>>>>`. The outer map is locked only to find or insert a slot; the slot's lock is held during a mint, so parallel calls for one credential wait for one mint (spec "One GitHub App mint at a time"), and a slow mint of one credential never delays another. `Slot` holds the last `Cached` (the kind it was minted for, the token, the bot login, `obtained_at`, `expires_at`) and the last failure with its time.
 - An entry whose kind differs from the credential's current kind (changed IDs, URL or key reference) is dropped, so editing a reference never reuses a token of the old installation. Slots of deleted credentials stay until the process restarts; they hold at most one expired token each, which is accepted.
-- **Failed mint**: for 30 s after a failure, `token` returns the same error without a new request (spec "Pause after a failed mint"), so a GitHub outage costs one request per credential per 30 s, not one per caller.
+- **Failed mint**: after a failure, the credential pauses: for the forge's `retry-after` (or the time until `x-ratelimit-reset`), else for 5 s. During the pause `token` returns the same error without a new request, with `retry_after_seconds` set to the rest of the pause (spec "Pause after a failed mint"). A GitHub outage then costs one mint request per credential per 5 s, not one per caller, and a plugin call's `with_retries` waits out the pause and tries again, so a forge that recovers within the call's retries still serves it. A pause longer than the 30 s cap of `with_retries` makes the call fail as rate limited at once, and the outbox job or the agent retries later.
 - **Renewal failure**: when a mint for renewal fails and the cached token is still valid for more than 2 minutes, `token` returns the cached token and logs a warning (spec "Valid token kept when renewal fails"). The Git proxy keeps working through a short GitHub outage; the next snapshot or call tries again after the pause.
 - A private key change takes effect at the next mint (≤ 50 minutes) or after a `reject`.
 - `reject(credential, rejected)`: removes the cached token only if it equals `rejected`, compared in constant time (the same comparison as change 3). Several calls that saw the same `401` cause one mint.
@@ -181,13 +185,13 @@ A token, and the App's JWT, only go to a GitHub API the operator routed to the G
 3. JWT: header `{"alg":"RS256","typ":"JWT"}`, claims `{"iat": now - 60, "exp": now + 540, "iss": "<app_id>"}` (G1: 9 minutes leaves a margin under the 10-minute limit), base64url without padding, signed with `RSA_PKCS1_SHA256`. Built by hand (about 30 lines with tests): no JWT crate for one fixed token shape.
 4. Slug: `GET {api_url}/app` → `slug` (G5), at each mint; the bot login `<slug>[bot]` is stored with the token in the cache entry. One extra request per mint (about one per 50 minutes) is simpler than a second map. A missing slug, or one that is not `[a-z0-9-]+`, is `Mint` ("unexpected App slug"), so it never reaches logs or plugins unchecked.
 5. `POST {api_url}/app/installations/{installation_id}/access_tokens`, headers `Authorization: Bearer <jwt>`, `Accept: application/vnd.github+json`, `User-Agent: dark-factory`. `201` → `{token, expires_at}` (G3). `expires_at` is parsed with `jiff`; a missing or past value is `Mint`.
-6. Status mapping: `401` "the App ID or the private key was rejected"; `403` "the App may not create tokens for this installation"; `404` "the App is not installed for installation <id>"; `422` "GitHub rejected the request"; anything else "unexpected HTTP status": all with `retry: None`. `429` "GitHub limits the requests" with `MintRetry::RateLimited`; `5xx`, a timeout or a connection error "GitHub is unavailable" with `MintRetry::Unavailable`. No retries inside the mint: D2 maps the retry hint so that `with_retries` and the outbox jobs retry, and the snapshot is rebuilt within 60 s.
+6. Status mapping, applied to both requests: a **rate limit** is `429`, or a `403` with a `retry-after` header, with `x-ratelimit-remaining: 0`, or with a body `message` that mentions a secondary rate limit (the same rules as the GitHub plugin's spec "Rate limits", G-doc [Rate limits for the REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)): "GitHub limits the requests" with `MintRetry::RateLimited`, `retry_after_seconds` from `retry-after`, else from `x-ratelimit-reset`, else 60. The body is only inspected, never copied into the error. Other statuses: `401` "the App ID or the private key was rejected"; `403` "the App may not create tokens for this installation"; `404` "the App is not installed for installation <id>"; `422` "GitHub rejected the request"; anything else "unexpected HTTP status": all with `retry: None`. `5xx`, a timeout or a connection error: "GitHub is unavailable" with `MintRetry::Unavailable`. No retries inside the mint: D2 maps the retry hint so that `with_retries` and the outbox jobs retry, and the snapshot is rebuilt within 60 s.
 
 HTTP client: `reqwest` (workspace, `rustls-tls`), 10 s timeout per request, no redirects. `dark-factory` already uses it for lifecycle event deliveries.
 
 ### D6: Plugin host
 
-- `RepoTarget` keeps the `CredentialRef`; `PluginForgeClient` gets `Arc<dyn CredentialTokens>` instead of reading the secret store. `call` checks D4, asks for the token once, then runs `with_retries` as today.
+- `RepoTarget` keeps the `CredentialRef`; `PluginForgeClient` gets `Arc<dyn CredentialTokens>` instead of reading the secret store. `call` checks D4 once, then runs `with_retries` over one attempt that gets the token (`tokens.token`, cached, so a repeat costs nothing) and runs the plugin. A transient mint failure is then retried like a transient plugin failure, with the wait D2 gives it.
 - The host decides on the retry itself, from the HTTP status, not from the plugin's error: the GitHub plugin maps `401`, `403` and GraphQL `FORBIDDEN` all to `unauthorized` (`plugins/github/src/error.rs`), but only a `401` means a bad token. `State::send_request` sets a flag (`Arc<AtomicBool>` in `State`, read after the call) when a request that carried the credential got HTTP `401`. When the call fails as `IntegrationError::Unauthorized`, the flag is set and the token has an expiry (not a fixed token): `tokens.reject(credential, &token.value)`, `tokens.token(...)` again, and one more `with_retries`. A `403` (missing App permission) fails at once and keeps the valid token. The second failure is returned as is.
 - `instance_spec` drops a configured `bot-login` and sets the one from `CredentialToken::bot_login`, like `base-url` (spec "Bot login setting"). The webhook instance (`handle_webhook`) has no project and gets no `bot-login`; it does not need it.
 - `HttpPolicy` is unchanged: it still gets one `SecretString` and the route's auth scheme. Both schemes work with an installation token (G4), so `authScheme` needs no new value.
@@ -220,7 +224,7 @@ Commits keep their persona identity and signature (ADR-0062, ADR-0063). GitHub s
 - [Every replica mints its own tokens] → at most one mint per replica and credential per 50 minutes; GitHub's limits on installation tokens are far above that (unverified, task 1.1).
 - [A key change takes up to 50 minutes] → documented; a `401` (revoked key) triggers a new mint at once in the plugin host. The gateway gets the new token with the next snapshot after a plugin call or renewal.
 - [A token revoked on GitHub stays in the gateway until renewal] → Git operations fail with the upstream's `401` for at most 50 minutes, or until the next plugin call rejects it. Accepted; revocation is rare and Git errors are reported to the agent (`git-proxy` "Upstream failures are reported").
-- [GitHub is slow or down] → one lock per credential, so other credentials and Forgejo projects are not delayed; a mint takes at most 2 × 10 s (`GET /app`, `POST`); after a failure the credential pauses for 30 s; a still-valid token is kept while renewal fails (D3). A snapshot build waits at most 20 s per due GitHub App credential, once per 30 s.
+- [GitHub is slow or down] → one lock per credential, so other credentials and Forgejo projects are not delayed; a mint takes at most 2 × 10 s (`GET /app`, `POST`); after a failure the credential pauses for the forge's wait or 5 s; a still-valid token is kept while renewal fails (D3). A snapshot build waits at most 20 s per due GitHub App credential, at most once per pause.
 - [The private key is in control plane memory during a mint] → it is read, used and dropped per mint; `ring`'s key pair is not kept in the cache.
 - [A `github-app` reference chosen for a Forgejo project] → D4 fails the plugin call before any mint and leaves only that project's Git route without a credential.
 - [Rollback after GitHub App references exist] → the previous Git proxy would send the private key to GitHub, the key's own issuer, as a password (the previous plugin host cannot send it: its line breaks are not a valid header value). Limited impact; the upgrade notes say to delete these references first (Migration Plan).

@@ -25,7 +25,7 @@ For a credential of kind `token`, the control plane SHALL resolve the token at e
 - **THEN** the second call sends the new token
 
 ### Requirement: Renewal margin
-A token that expires SHALL be handed out only while it is valid for longer than its renewal margin: 10 minutes, or half the token's lifetime if that is shorter. Otherwise a new token SHALL be obtained first.
+A token that expires SHALL be handed out only while it is valid for longer than its renewal margin: 10 minutes, or half the token's lifetime if that is shorter. Otherwise a new token SHALL be obtained first; only when that fails may the cached token still be handed out, as "Valid token kept when renewal fails" allows.
 
 #### Scenario: Reuse
 - **WHEN** two plugin calls 5 minutes apart need `gh-app` and the first token expires 60 minutes after it was minted
@@ -66,11 +66,11 @@ A `github-app` credential SHALL be used only for a project whose forge route is 
 - **THEN** the call fails with a configuration error and no request with the App's JWT is sent
 
 ### Requirement: GitHub App tokens stay in memory
-A GitHub App token SHALL be kept only in the memory of the control plane replica that minted it. It SHALL NOT be written to the database, the secret store, the audit log or any log.
+A GitHub App token SHALL be kept only in memory: in the control plane replica that minted it, and in the gateway pods that receive it with the policy snapshot over the gateway link. It SHALL NOT be written to the database, the secret store, the audit log or any log.
 
 #### Scenario: Token not persisted
-- **WHEN** a token for `gh-app` was minted and used
-- **THEN** neither the database nor the secret store holds it, and no log line contains it
+- **WHEN** a token for `gh-app` was minted and used for a plugin call and a Git fetch
+- **THEN** neither the database nor the secret store holds it, and no log line of the control plane or the gateway contains it
 
 #### Scenario: Restart
 - **WHEN** the control plane restarts and a plugin call needs `gh-app`
@@ -98,7 +98,15 @@ When a `github-app` credential's App ID, installation ID, API URL or secret refe
 - **THEN** the next use mints a token for installation `679`
 
 ### Requirement: Mint failures name the credential
-A failed mint SHALL fail the use with an error that names the credential reference and the HTTP status or the cause, and SHALL NOT contain the private key, the JWT or the forge's response body. The error SHALL say whether a later attempt may succeed: `429`, `5xx`, a timeout and a connection error may; other failures need a person.
+A failed mint SHALL fail the use with an error that names the credential reference and the HTTP status or the cause, and SHALL NOT contain the private key, the JWT or the forge's response body. The error SHALL say whether a later attempt may succeed, and when: a rate limit (`429`, or a `403` that GitHub marks as a rate limit), `5xx`, a timeout and a connection error may; other failures need a person.
+
+#### Scenario: Rate limit answered with 403
+- **WHEN** the forge answers the mint request with `403` and `retry-after: 20`
+- **THEN** the error says a later attempt may succeed after 20 seconds
+
+#### Scenario: Missing permission
+- **WHEN** the forge answers the mint request with `403` without `retry-after`, with `x-ratelimit-remaining` above 0 and without a rate limit message
+- **THEN** the error says the App may not create tokens for this installation, and no later attempt is suggested
 
 #### Scenario: App uninstalled
 - **WHEN** the forge answers the mint request with `404`
@@ -113,11 +121,15 @@ A failed mint SHALL fail the use with an error that names the credential referen
 - **THEN** the error names `gh-app` and says a later attempt may succeed
 
 ### Requirement: Pause after a failed mint
-After a failed mint, the control plane SHALL NOT send another mint request for the same credential for 30 seconds; uses in that time SHALL fail with the same error, unless a valid cached token is kept.
+After a failed mint, the control plane SHALL NOT send another mint request for the same credential before the wait the forge asked for, or for 5 seconds without one. Uses in that time SHALL fail with the same error and the rest of the wait, unless a valid cached token is kept.
 
 #### Scenario: Outage
-- **WHEN** a mint for `gh-app` fails with `503` and ten plugin calls need `gh-app` within the next 30 seconds
-- **THEN** no further mint request is sent in that time
+- **WHEN** a mint for `gh-app` fails with `503` and ten plugin calls need `gh-app` within the next 5 seconds
+- **THEN** no further mint request is sent in that time, and each call's error says a later attempt may succeed after the rest of the 5 seconds
+
+#### Scenario: Recovery within a call
+- **WHEN** a plugin call needs a new token for `gh-app`, the first mint fails with `503` and the forge answers the next mint
+- **THEN** the call waits out the pause, gets the new token and succeeds
 
 ### Requirement: Valid token kept when renewal fails
 When a mint to renew a cached token fails and the cached token is valid for more than 2 more minutes, the control plane SHALL keep handing out the cached token and log a warning naming the credential. Otherwise the use SHALL fail; an expired token SHALL never be handed out.
