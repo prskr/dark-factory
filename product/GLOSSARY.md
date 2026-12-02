@@ -273,3 +273,15 @@ _Avoid_: Secret key ref, secret name and key, secret path
 **Credential reference**:
 A named secret reference that board members manage, so that projects, model providers and MCP servers can use the credential by its name.
 _Avoid_: Credential, secret, credential ref
+
+**OAuth client**:
+The registration Dark Factory uses at one OAuth server, owned by one credential reference of kind `oauth`: client ID, token endpoint, scopes, optional resource and, for a confidential client, its client secret, which an operator provides or Dark Factory gets when it registers the client. A credential reference without one is not connected.
+_Avoid_: OAuth app (the forge's name for it), OAuth config
+
+**OAuth grant**:
+The access token and refresh token Dark Factory got through an OAuth flow for one OAuth client and one subject. Dark Factory refreshes it itself. If it is lost, a human authorizes again.
+_Avoid_: OAuth token, OAuth credential, session
+
+**Data key**:
+A key Dark Factory generates to protect the OAuth grants and registered client secrets it keeps. Each data key has a key ID; losing it loses what it protects.
+_Avoid_: Master key, encryption secret, DEK
