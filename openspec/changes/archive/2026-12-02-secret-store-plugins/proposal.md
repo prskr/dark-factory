@@ -36,12 +36,12 @@ Change `secret-store-opaque-ref` (DF-50) made the `SecretStore` seam neutral: an
 ## Out of scope
 
 - Turning the Kubernetes store off: rejected for now; an operator who does not want it uses no `k8s://` references.
-- Moving values and credential references from one store to another in one step (a `dark-factory` command): backlog (proposed at archive). Moving them one by one works with this change.
-- A plugin-defined static check of path and field (a `check-reference` WIT function): backlog (proposed at archive).
-- A CA bundle for plugin hosts behind a private CA: backlog (proposed at archive). In-cluster stores can use plain HTTP to their service name instead (D2).
-- Plain HTTP to cluster-internal hosts for forge plugins: backlog (proposed at archive).
-- Plugin state across calls (reuse of a login token): backlog (proposed at archive).
-- AppRole login for the OpenBao plugin: backlog (proposed at archive). Kubernetes service account login is the preferred way.
+- Moving values and credential references from one store to another in one step (a `dark-factory` command): backlog DF-175. Moving them one by one works with this change.
+- A plugin-defined static check of path and field (a `check-reference` WIT function): backlog DF-176.
+- A CA bundle for plugin hosts behind a private CA: backlog DF-177. In-cluster stores can use plain HTTP to their service name instead (D2).
+- Plain HTTP to cluster-internal hosts for forge plugins: backlog DF-178.
+- Plugin state across calls (reuse of a login token): backlog DF-179.
+- AppRole login for the OpenBao plugin: backlog DF-180. Kubernetes service account login is the preferred way.
 - An Azure Key Vault plugin: rejected for this repository; the contract allows it out of tree.
 - OAuth grants, the data key and the first `delete` caller: change 3 of the secret storage plan, DF-52 (`oauth-grant-storage`).
 - Tech debt on the paths this change names. `cargo xtask tech-debt for --change openspec/changes/secret-store-plugins` reports these entries besides TD-77 and TD-39 (its matching rules were applied by hand: the planning sandbox had no Rust toolchain). None is fixed here, and each stays for the reason given. TD-77 and TD-39 are fixed (What Changes).

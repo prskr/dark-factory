@@ -118,7 +118,7 @@ Board members SHALL list, create and edit personas with a persona identity (hand
 - **THEN** the migration fails and names the persona
 
 ### Requirement: Credential references never hold values
-Board members SHALL create and edit credential references consisting of a name and a secret reference. The form SHALL reject a secret reference that breaks the secret reference grammar, showing the rule at the field. The UI and database SHALL never accept, store or display secret values.
+Board members SHALL create and edit credential references consisting of a name and a secret reference. The field "Secret reference" SHALL take the scheme, fixed when only `k8s` is served and chosen from the served schemes otherwise, and the rest. The form SHALL reject a reference that breaks the grammar or fails its store's static check, showing the reason at the field. The UI and database SHALL never accept, store or display secret values.
 
 #### Scenario: Create a reference
 - **WHEN** a board member creates reference "claude-subscription" and enters `claude/token` in the field "Secret reference" after its fixed prefix `k8s://`
@@ -134,11 +134,35 @@ Board members SHALL create and edit credential references consisting of a name a
 
 #### Scenario: Edit shows the path
 - **WHEN** a board member edits a credential reference stored as `k8s://claude/token`
-- **THEN** the field "Secret reference" shows the prefix `k8s://` and `claude/token` in its input
+- **THEN** the dialog "Edit credential reference" shows the prefix `k8s://` and `claude/token` in the input of the field "Secret reference", and its submit button reads "Save"
 
 #### Scenario: Reference in the list
 - **WHEN** a board member opens the credentials list
 - **THEN** the subtitle reads "References to secrets in a secret store. The values never reach the control plane database." and each row shows the reference's name and, below it, its secret reference in monospace (`k8s://claude/token`)
+
+#### Scenario: Kubernetes rule
+- **WHEN** a board member saves `Claude/token` or `a/b/c` with the scheme `k8s://`
+- **THEN** the form shows the Kubernetes store's reason at the field, keeps the entered text, and nothing is stored
+
+#### Scenario: Scheme choice with a plugin store
+- **WHEN** a plugin serves `bao`, no `generatedPrefix` is set, and a board member opens the form for a new reference
+- **THEN** the field offers `k8s://` and `bao://` in a select named "Scheme" before the input, with `k8s://` preselected and the hint "k8s: Secret name and key in the instance namespace, for example claude/token. Other schemes: as the secret store plugin describes it.", and choosing `bao://` and entering `secret/forge/github#token` stores `bao://secret/forge/github#token`
+
+#### Scenario: Default store preselected
+- **WHEN** `generatedPrefix` is `bao://secret/dark-factory` and a board member opens the form for a new reference
+- **THEN** `bao://` is preselected
+
+#### Scenario: Edit keeps the stored scheme
+- **WHEN** a plugin serves `bao` and a board member edits a reference stored as `bao://secret/forge#token`
+- **THEN** the field shows `bao://` chosen and `secret/forge#token` in its input
+
+#### Scenario: Stored reference of a removed store
+- **WHEN** no store serves `azkv` and a board member edits a reference stored as `azkv://vault/a`
+- **THEN** the input is empty, the default scheme is shown, and the note "`azkv://vault/a` is not served by any secret store of this instance. Enter a new reference." stands between the input and the hint, both with the fixed `k8s://` prefix and with a scheme choice
+
+#### Scenario: Forged scheme
+- **WHEN** a form submission carries the scheme `azkv`, which no store serves, or the rest `k8s://claude/token`
+- **THEN** the form shows an error at the secret reference field and nothing is stored
 
 ### Requirement: Configuration changes are audited
 Every create or edit of a project, persona or credential reference SHALL write an audit entry with the before/after values (secret values never exist to include).
