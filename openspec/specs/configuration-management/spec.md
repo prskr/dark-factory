@@ -118,7 +118,7 @@ Board members SHALL list, create and edit personas with a persona identity (hand
 - **THEN** the migration fails and names the persona
 
 ### Requirement: Credential references never hold values
-Board members SHALL create and edit credential references consisting of a name and a secret reference. The field "Secret reference" SHALL take the scheme, fixed when only `k8s` is served and chosen from the served schemes otherwise, and the rest. The form SHALL reject a reference that breaks the grammar or fails its store's static check, showing the reason at the field. The UI and database SHALL never accept, store or display secret values.
+Board members SHALL create and edit credential references consisting of a name and a secret reference. The field "Secret reference" SHALL take the scheme, fixed when only `k8s` is served and chosen from the served schemes otherwise, and the rest. The form SHALL reject a reference that breaks the grammar or fails its store's static check, showing the reason at the field. The UI SHALL never accept or display secret values, and the database SHALL never store the value a secret reference points to.
 
 #### Scenario: Create a reference
 - **WHEN** a board member creates reference "claude-subscription" and enters `claude/token` in the field "Secret reference" after its fixed prefix `k8s://`
@@ -138,7 +138,7 @@ Board members SHALL create and edit credential references consisting of a name a
 
 #### Scenario: Reference in the list
 - **WHEN** a board member opens the credentials list
-- **THEN** the subtitle reads "References to secrets in a secret store. The values never reach the control plane database." and each row shows the reference's name and, below it, its secret reference in monospace (`k8s://claude/token`)
+- **THEN** the subtitle reads "References to secrets in a secret store, and OAuth connections with encrypted tokens." and each row shows the reference's name with its kind as a chip next to it ("Token") and, below them, its secret reference in monospace (`k8s://claude/token`)
 
 #### Scenario: Kubernetes rule
 - **WHEN** a board member saves `Claude/token` or `a/b/c` with the scheme `k8s://`
@@ -647,3 +647,37 @@ A project's forge credential SHALL accept the kinds `token` and `github-app`. Mo
 #### Scenario: Kind change and assignment at once
 - **WHEN** one save assigns `claude-key` to a model provider while another save changes `claude-key` to "GitHub App"
 - **THEN** exactly one of the two saves succeeds, and `claude-key` is never a `github-app` reference used by a model provider
+
+### Requirement: OAuth credential references in the list
+The credentials list SHALL show a credential reference of kind `oauth` with its name and the kind "OAuth" as a chip next to the name, and below them its OAuth client's full resource URL, or the host of its token endpoint when the client has no resource, both in monospace, or "not connected" in italic when it has no OAuth client. The credential form SHALL NOT offer the kind `oauth`, and no credential picker SHALL offer an `oauth` reference.
+
+#### Scenario: Connected OAuth credential
+- **WHEN** a board member opens the credentials list and `docs-mcp` is an `oauth` reference whose client has resource `https://mcp.example.com/mcp`
+- **THEN** its row shows `docs-mcp` with the chip "OAuth" next to it and, below them, `https://mcp.example.com/mcp` in monospace, and no token
+
+#### Scenario: Connected without resource
+- **WHEN** `forgejo-app` is an `oauth` reference whose client has no resource and token endpoint `https://git.example.com/login/oauth/access_token`
+- **THEN** its row shows `forgejo-app` with the chip "OAuth" and, below them, `git.example.com` in monospace
+
+#### Scenario: Not connected
+- **WHEN** a board member opens the credentials list and `forgejo-app` is an `oauth` reference without OAuth client
+- **THEN** its row shows `forgejo-app` with the chip "OAuth" and, below them, "not connected" in italic, not in monospace
+
+#### Scenario: No OAuth kind in the form
+- **WHEN** the credential form is rendered
+- **THEN** it offers no kind `oauth`
+
+#### Scenario: Not offered in pickers
+- **WHEN** a board member opens the project form and `forgejo-app` is an `oauth` reference
+- **THEN** the forge credential picker does not offer `forgejo-app`
+
+### Requirement: OAuth credential references are not edited in the form
+An `oauth` credential reference SHALL have no edit form, and saving it with another kind SHALL be refused, because a kind change would drop its OAuth client and grants.
+
+#### Scenario: No edit form
+- **WHEN** a board member opens the edit form of an `oauth` reference
+- **THEN** the page answers that the credential reference was not found
+
+#### Scenario: Kind change refused
+- **WHEN** a board member submits the credential form for an `oauth` reference with the kind `token`
+- **THEN** the form shows "This credential reference is connected through OAuth; its kind cannot change." and the reference stays of kind `oauth`

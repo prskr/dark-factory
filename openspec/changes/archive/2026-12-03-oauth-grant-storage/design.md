@@ -26,7 +26,7 @@ Current state:
 
 **Non-Goals:**
 
-Changes 5 (Forgejo OAuth applications; change 4 calls it backlog row "OAuth grant credentials for forges") and 6 (MCP OAuth) of the secret storage plan have no Kaneo key yet: backlog (proposed at archive) unless their tasks exist by then.
+Changes 5 (Forgejo OAuth applications; change 4 calls it backlog row "OAuth grant credentials for forges") and 6 (MCP OAuth) of the secret storage plan: change 5 is the OpenSpec change `forgejo-oauth-app`, change 6 is DF-184.
 
 - Authorization flows, PKCE, dynamic client registration and Client ID Metadata Documents, UI to connect, re-connect or revoke: changes 5 and 6 of the secret storage plan.
 - Managing a registration (RFC 7592 `registration_client_uri`, `registration_access_token`): change 6; D1 shows where the columns go.
@@ -34,7 +34,7 @@ Changes 5 (Forgejo OAuth applications; change 4 calls it backlog row "OAuth gran
 - Revocation at the OAuth server (RFC 7009) when a grant is deleted: changes 5 and 6.
 - An in-memory token cache for OAuth access tokens: rejected; the encrypted rows are the cache (change 4 keeps its in-memory cache for GitHub App tokens only).
 - Metrics for refreshes: rejected for now; refresh failures are logged (D9).
-- FIPS: backlog (proposed at archive), "FIPS build".
+- FIPS: DF-183, "FIPS build".
 
 ## Decisions
 

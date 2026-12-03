@@ -32,13 +32,13 @@ Forgejo OAuth apps and MCP servers with OAuth (changes 5 and 6 of the secret sto
 
 ## Out of scope
 
-The first four items are changes 5 and 6 of the secret storage plan. They have no Kaneo key yet: backlog (proposed at archive) unless their tasks exist by then.
+The first four items are changes 5 and 6 of the secret storage plan: change 5 is the OpenSpec change `forgejo-oauth-app`, change 6 is DF-184 (MCP OAuth).
 
 - The authorization flow (redirect, PKCE, callback), dynamic client registration and Client ID Metadata Documents, UI to connect, re-connect or revoke: changes 5 (Forgejo OAuth apps) and 6 (MCP OAuth) of the secret storage plan.
 - Managing a registration (RFC 7592 `registration_client_uri`, `registration_access_token`): change 6; design D1 shows where the columns go.
 - Checking that an MCP server's `oauth` credential has the server's URL as resource: change 6.
 - Accepting `oauth` credentials for projects and MCP servers: changes 5 and 6.
-- A FIPS build (`aws-lc-rs` with `fips` for the whole binary, including `rustls`): backlog (proposed at archive), "FIPS build".
+- A FIPS build (`aws-lc-rs` with `fips` for the whole binary, including `rustls`): DF-183, "FIPS build".
 - A background job that re-encrypts rows after a key change: rejected (board decision; refresh rewrites rows).
 - A table of data keys or a stored key fingerprint: rejected (ADR-0066).
 - An in-memory cache for OAuth access tokens: rejected; the encrypted rows are the cache.
