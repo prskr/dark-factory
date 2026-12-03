@@ -2,6 +2,7 @@
 //! per design D3.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::net::IpAddr;
 
 use async_trait::async_trait;
@@ -575,12 +576,212 @@ pub trait ForgeClient: Send + Sync {
 // SecretStore
 // ---------------------------------------------------------------------------
 
-/// A named, database-backed reference to a secret in a secret store.
+/// A named, database-backed credential. Its [`CredentialKind`] says what it holds; it never holds
+/// a secret value itself.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CredentialRef {
     pub id: CredentialRefId,
     pub name: String,
-    pub secret_ref: SecretRef,
+    #[serde(flatten)]
+    pub kind: CredentialKind,
+}
+
+/// What a credential reference stands for, and so how it yields its token.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum CredentialKind {
+    /// A fixed token; `secret_ref` names it.
+    Token { secret_ref: SecretRef },
+    /// A GitHub App installation; `secret_ref` names the App's private key (PEM).
+    #[serde(rename = "github-app")]
+    GitHubApp {
+        secret_ref: SecretRef,
+        app_id: u64,
+        installation_id: u64,
+        api_url: ApiUrl,
+    },
+}
+
+/// The kind of a credential without its values: how it is stored, submitted and labelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CredentialKindName {
+    Token,
+    GitHubApp,
+}
+
+impl CredentialKindName {
+    pub const ALL: [Self; 2] = [Self::Token, Self::GitHubApp];
+
+    /// The name as stored and submitted (`token`, `github-app`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Token => "token",
+            Self::GitHubApp => "github-app",
+        }
+    }
+
+    /// The name as shown (`Token`, `GitHub App`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Token => "Token",
+            Self::GitHubApp => "GitHub App",
+        }
+    }
+
+    /// The kind named `name` (as [`Self::as_str`] writes it).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+}
+
+impl CredentialKind {
+    pub fn kind_name(&self) -> CredentialKindName {
+        match self {
+            Self::Token { .. } => CredentialKindName::Token,
+            Self::GitHubApp { .. } => CredentialKindName::GitHubApp,
+        }
+    }
+
+    /// Whether this is a fixed token: model providers and MCP servers accept only these.
+    pub fn is_token(&self) -> bool {
+        self.kind_name() == CredentialKindName::Token
+    }
+
+    /// The secret the kind reads: the token, or the App's private key.
+    pub fn secret_ref(&self) -> &SecretRef {
+        match self {
+            Self::Token { secret_ref } | Self::GitHubApp { secret_ref, .. } => secret_ref,
+        }
+    }
+}
+
+impl CredentialRef {
+    /// The secret this credential reads: the token, or the App's private key.
+    pub fn secret_ref(&self) -> &SecretRef {
+        self.kind.secret_ref()
+    }
+}
+
+/// The base URL of a forge API, normalized as the routing table normalizes a route's `apiUrl`
+/// (lower-case host, default port and trailing `/` removed), so two URLs of one API compare as
+/// equal strings.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ApiUrl(String);
+
+/// A string that is not a usable API URL. Not echoed: the value may carry credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("invalid API URL")]
+pub struct ApiUrlError;
+
+impl ApiUrl {
+    /// Normalizes `raw`. Accepts `http://`: whether plain HTTP may be used is decided where the
+    /// URL is used (`network.allowPlainHttp`).
+    pub fn parse(raw: &str) -> Result<Self, ApiUrlError> {
+        crate::routing::normalize_api_url("", raw, true)
+            .map(Self)
+            .map_err(|_routing_error| ApiUrlError)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ApiUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for ApiUrl {
+    type Error = ApiUrlError;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::parse(&raw)
+    }
+}
+
+impl From<ApiUrl> for String {
+    fn from(url: ApiUrl) -> Self {
+        url.0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CredentialTokens
+// ---------------------------------------------------------------------------
+
+/// The token a credential acts with right now.
+#[derive(Debug, Clone)]
+pub struct CredentialToken {
+    pub value: SecretString,
+    /// When the token stops working; `None` for a fixed token.
+    pub expires_at: Option<jiff::Timestamp>,
+    /// The Git user name this token needs (`x-access-token` for a GitHub App); `None`: the
+    /// instance's `agent.gitUsername`.
+    pub git_username: Option<&'static str>,
+    /// The login of the account the token acts as, when the kind knows it (`<slug>[bot]` for a
+    /// GitHub App); `None` for a fixed token.
+    pub bot_login: Option<String>,
+}
+
+/// The token of a credential, whatever its kind. The plugin host and the gateway's policy
+/// snapshot get forge tokens only through it.
+#[async_trait]
+pub trait CredentialTokens: Send + Sync {
+    /// The token of `credential`, valid for at least the renewal margin
+    /// ([`crate::renewal`]).
+    async fn token(
+        &self,
+        credential: &CredentialRef,
+    ) -> Result<CredentialToken, CredentialTokenError>;
+
+    /// The upstream rejected `rejected`. The next [`Self::token`] call returns a new token, unless
+    /// another caller already replaced `rejected`; then it returns that one.
+    async fn reject(&self, credential: &CredentialRef, rejected: &SecretString);
+}
+
+/// Why a credential has no token. Never carries a secret, a JWT or a forge response body.
+#[derive(Debug, Clone, Error)]
+pub enum CredentialTokenError {
+    #[error("credential `{credential}`: {source}")]
+    Secret {
+        credential: String,
+        source: SecretError,
+    },
+    #[error("credential `{credential}`: {reason}")]
+    Invalid { credential: String, reason: String },
+    /// `retry`: why a later attempt may succeed; `None` for a failure that needs a person.
+    #[error("credential `{credential}`: obtaining a token failed: {reason}")]
+    Mint {
+        credential: String,
+        reason: String,
+        retry: Option<MintRetry>,
+    },
+}
+
+/// A mint failure that may pass on its own, and how long to wait before the next attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MintRetry {
+    /// The forge limits the requests: `429`, or a `403` that is a rate limit.
+    RateLimited { retry_after_seconds: Option<u32> },
+    /// `5xx`, a timeout or a connection error.
+    Unavailable { retry_after_seconds: Option<u32> },
+}
+
+impl MintRetry {
+    /// The wait before a new mint is possible, when known.
+    pub fn retry_after_seconds(self) -> Option<u32> {
+        match self {
+            Self::RateLimited {
+                retry_after_seconds,
+            }
+            | Self::Unavailable {
+                retry_after_seconds,
+            } => retry_after_seconds,
+        }
+    }
 }
 
 /// Errors returned by [`SecretStore`].
@@ -653,20 +854,106 @@ mod tests {
     }
 
     #[test]
-    fn credential_ref_serializes_secret_ref_as_string() {
+    fn token_credential_serializes_flat_without_github_app_fields() {
         let id = CredentialRefId::new();
         let r = CredentialRef {
             id,
             name: "claude".into(),
-            secret_ref: SecretRef::parse("k8s://claude-sub/token").unwrap(),
+            kind: CredentialKind::Token {
+                secret_ref: SecretRef::parse("k8s://claude-sub/token").unwrap(),
+            },
         };
         assert_eq!(
             serde_json::to_value(&r).unwrap(),
             serde_json::json!({
                 "id": id,
                 "name": "claude",
+                "kind": "token",
                 "secret_ref": "k8s://claude-sub/token"
             })
         );
+    }
+
+    #[test]
+    fn github_app_credential_serializes_flat_and_reads_back() {
+        let id = CredentialRefId::new();
+        let r = CredentialRef {
+            id,
+            name: "gh-app".into(),
+            kind: CredentialKind::GitHubApp {
+                secret_ref: SecretRef::parse("k8s://gh-app/private-key").unwrap(),
+                app_id: 12345,
+                installation_id: 678,
+                api_url: ApiUrl::parse("https://api.github.com").unwrap(),
+            },
+        };
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": id,
+                "name": "gh-app",
+                "kind": "github-app",
+                "secret_ref": "k8s://gh-app/private-key",
+                "app_id": 12345,
+                "installation_id": 678,
+                "api_url": "https://api.github.com"
+            })
+        );
+        assert_eq!(serde_json::from_value::<CredentialRef>(json).unwrap(), r);
+    }
+
+    #[test]
+    fn credential_kind_names_parse_back_and_have_labels() {
+        for kind in CredentialKindName::ALL {
+            assert_eq!(CredentialKindName::from_name(kind.as_str()), Some(kind));
+        }
+        assert_eq!(CredentialKindName::from_name("oauth"), None);
+        assert_eq!(CredentialKindName::GitHubApp.label(), "GitHub App");
+        assert_eq!(CredentialKindName::Token.as_str(), "token");
+    }
+
+    #[test]
+    fn api_url_normalizes_like_a_route_and_keeps_the_path() {
+        let plain = ApiUrl::parse("https://api.github.com").unwrap();
+        assert_eq!(ApiUrl::parse("https://API.github.com:443/").unwrap(), plain);
+        assert_eq!(plain.as_str(), "https://api.github.com");
+        assert_eq!(
+            ApiUrl::parse("https://ghe.example.org/api/v3")
+                .unwrap()
+                .as_str(),
+            "https://ghe.example.org/api/v3"
+        );
+    }
+
+    #[test]
+    fn api_url_rejects_what_the_route_parser_rejects() {
+        for raw in [
+            "not a url",
+            "https://user:pw@api.github.com",
+            "https://api.github.com?x=1",
+            "https://api.github.com#frag",
+            "ftp://api.github.com",
+            "",
+        ] {
+            assert_eq!(ApiUrl::parse(raw), Err(ApiUrlError), "{raw}");
+        }
+    }
+
+    #[test]
+    fn credential_token_error_names_the_credential_and_the_reason() {
+        let mint = CredentialTokenError::Mint {
+            credential: "gh-app".into(),
+            reason: "HTTP 404: the App is not installed for installation 678".into(),
+            retry: None,
+        };
+        let invalid = CredentialTokenError::Invalid {
+            credential: "gh-app".into(),
+            reason: "key is not an RSA key".into(),
+        };
+        for (error, reason) in [(mint, "HTTP 404"), (invalid, "not an RSA key")] {
+            let text = error.to_string();
+            assert!(text.contains("`gh-app`") && text.contains(reason), "{text}");
+        }
     }
 }

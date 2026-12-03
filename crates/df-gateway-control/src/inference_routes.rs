@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use df_core::header_template::{self, TemplateVars};
-use df_core::{CredentialRef, SecretStore, harness};
+use df_core::{CredentialKind, CredentialRef, SecretStore, harness};
 use df_db::ActiveRun;
 use df_db::model_providers::RunModelProvider;
 use df_proto::gateway::v1 as pb;
@@ -94,7 +94,12 @@ pub(super) async fn credentials_for(
         if !wanted.contains(key.as_str()) {
             continue;
         }
-        match secrets.get(&reference.secret_ref).await {
+        // A private key must never reach an upstream as a bearer token.
+        let CredentialKind::Token { secret_ref } = &reference.kind else {
+            tracing::warn!(credential = %reference.name, kind = reference.kind.kind_name().as_str(), "credential is not a token; its inference routes or MCP servers stay without credential");
+            continue;
+        };
+        match secrets.get(secret_ref).await {
             Ok(value) => {
                 found.insert(
                     key,
@@ -258,5 +263,31 @@ mod tests {
             "{{ nope }}",
         );
         assert!(route(&run(Uuid::now_v7()), &provider).is_none());
+    }
+
+    /// A model provider route or an MCP server whose reference is a GitHub App gets no
+    /// credential, and the secret store is not read for it: a private key must never reach an
+    /// upstream as a bearer token.
+    #[tokio::test]
+    async fn a_github_app_reference_gets_no_credential_and_its_key_is_not_read() {
+        let app = CredentialRef {
+            id: df_core::CredentialRefId::new(),
+            name: "gh-app".into(),
+            kind: CredentialKind::GitHubApp {
+                secret_ref: df_core::SecretRef::parse("k8s://gh-app/private-key").unwrap(),
+                app_id: 1,
+                installation_id: 2,
+                api_url: df_core::ApiUrl::parse("https://api.github.com").unwrap(),
+            },
+        };
+        let secrets = df_core::testing::FakeSecretStore::new();
+        secrets.insert(app.secret_ref(), "-----BEGIN RSA PRIVATE KEY-----");
+        let key = app.id.to_string();
+        let wanted = HashSet::from([key.as_str()]);
+
+        let found = credentials_for(&secrets, &wanted, std::slice::from_ref(&app)).await;
+
+        assert!(found.is_empty());
+        assert!(secrets.calls().is_empty());
     }
 }

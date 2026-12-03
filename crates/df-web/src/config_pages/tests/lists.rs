@@ -185,7 +185,13 @@ async fn the_credential_row_is_a_button_that_covers_it_with_the_secret_reference
         head.contains(">Name</th>") && !head.contains("Secret") && !head.contains("Actions"),
         "{head}"
     );
-    let button = tag_around(table, ">anthropic-api</button>");
+    // The kind chip stands 8 px after the name, inside the button that covers the row.
+    let button = tag_around(table, "<span class=\"truncate\">anthropic-api</span>");
+    assert!(
+        table.contains("<span class=\"truncate\">anthropic-api</span><span class=\"shrink-0\"><span class=\"inline-flex items-center rounded-full bg-sunk px-2.5 py-0.5 text-xs text-muted\">Token</span></span>"),
+        "{table}"
+    );
+    assert!(button.contains("gap-2"), "{button}");
     for part in [
         "aria-label=\"Edit credential reference anthropic-api\"",
         &format!("hx-get=\"/credentials/{id}/edit\""),

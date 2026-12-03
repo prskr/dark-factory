@@ -249,19 +249,16 @@ impl Scheduler {
         tracing::warn!(error = %e, run_id = %run_id, "provisioning a stale run again failed; retrying on a later tick");
     }
 
-    /// Creates `pending` runs for due tasks.
-    async fn start_runs(&self) -> Result<Vec<RunRow>, OrchestratorError> {
-        Ok(start_queued_runs(
+    /// Creates `pending` runs for due tasks and provisions each in the background.
+    pub(crate) async fn start_in_background(&self, background: &mut JoinSet<()>) {
+        let started = start_queued_runs(
             &self.ctx.pool,
             START_BATCH,
             self.ctx.config.runs.max_concurrent,
             self.ctx.config.runs.max_concurrent_chats,
         )
-        .await?)
-    }
-
-    pub(crate) async fn start_in_background(&self, background: &mut JoinSet<()>) {
-        match self.start_runs().await {
+        .await;
+        match started {
             Ok(runs) => {
                 for run in runs {
                     let scheduler = self.clone();

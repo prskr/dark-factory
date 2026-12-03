@@ -3,13 +3,19 @@
 mod common;
 mod github_openapi;
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use df_core::config::{HostRoute, HostWithApiUrl};
+use df_core::routing::RoutingTable;
+use df_core::testing::{self, FakeCredentialTokens, TokenCall};
 use df_core::{
-    AuthorRole, ForgeClient, IntegrationError, IssueState, NewPullRequest, ProjectId,
-    PullRequestUpdate, RateLimit,
+    AuthorRole, CredentialKind, CredentialRef, CredentialRefId, CredentialToken,
+    CredentialTokenError, ForgeClient, IntegrationError, IssueState, MintRetry, NewPullRequest,
+    PluginConfig, ProjectId, PullRequestUpdate, RateLimit, SecretRef,
 };
-use df_plugins::ForgeRouter;
+use df_plugins::{ForgeRouter, HostCredentialTokens};
 use serde_json::json;
 use wiremock::matchers::{
     body_json, body_partial_json, body_string_contains, header, header_regex, method, path,
@@ -441,5 +447,400 @@ async fn rate_limit_with_a_distant_reset_is_returned_without_a_retry() -> anyhow
         1
     );
     assert_requests_match_the_extract(&server).await;
+    Ok(())
+}
+
+// GitHub App credentials: tokens come from the `CredentialTokens` seam.
+
+fn expiring(value: &str) -> CredentialToken {
+    CredentialToken {
+        expires_at: Some(jiff::Timestamp::now() + jiff::SignedDuration::from_mins(60)),
+        git_username: Some("x-access-token"),
+        bot_login: Some("dark-factory-acme[bot]".into()),
+        ..testing::fixed_token(value)
+    }
+}
+
+fn unavailable(seconds: u32) -> CredentialTokenError {
+    CredentialTokenError::Mint {
+        credential: "gh-app".into(),
+        reason: "HTTP 503: GitHub is unavailable".into(),
+        retry: Some(MintRetry::Unavailable {
+            retry_after_seconds: Some(seconds),
+        }),
+    }
+}
+
+/// A router for a GitHub App credential, and the credential and fake behind it.
+fn app_router(
+    server: &MockServer,
+    api_url: &str,
+) -> anyhow::Result<(ForgeRouter, CredentialRef, FakeCredentialTokens)> {
+    let credential = common::github_app_credential(api_url);
+    let tokens = FakeCredentialTokens::new();
+    // The waits of the retry policy are skipped; the tests that check them own their sleeper.
+    let router = common::github_router_with_tokens(
+        Arc::new(tokens.clone()),
+        common::RecordingSleeper::new(None),
+        credential.clone(),
+        &server.uri(),
+        BTreeMap::new(),
+    )?;
+    Ok((router, credential, tokens))
+}
+
+async fn mount_pull(server: &MockServer, authorization: &str, status: u16) -> anyhow::Result<()> {
+    let response = if status == 200 {
+        github_response("pulls/get", 200, pr("DF-1: Fix login", false))?
+    } else {
+        ResponseTemplate::new(status).set_body_json(json!({"message": "denied"}))
+    };
+    Mock::given(method("GET"))
+        .and(path(format!("{PULLS}/7")))
+        .and(header("authorization", authorization))
+        .respond_with(response)
+        .mount(server)
+        .await;
+    Ok(())
+}
+
+// Scenario "Minted token".
+#[tokio::test]
+async fn minted_token_is_the_authorization_the_mock_sees() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    mount_pull(&server, "Bearer ghs_minted", 200).await?;
+    let (router, credential, tokens) = app_router(&server, &server.uri())?;
+    tokens.push(credential.id, Ok(expiring("ghs_minted")));
+
+    router.get_pull_request(&ProjectId::new(), 7).await?;
+
+    assert_eq!(tokens.token_calls(credential.id), 1);
+    Ok(())
+}
+
+// Scenario "Credential for another forge".
+#[tokio::test]
+async fn github_app_for_another_api_url_fails_before_any_token_is_asked() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let (router, credential, tokens) = app_router(&server, "https://api.github.com")?;
+    tokens.push(credential.id, Ok(expiring("ghs_minted")));
+
+    let err = router
+        .get_pull_request(&ProjectId::new(), 7)
+        .await
+        .unwrap_err();
+
+    let IntegrationError::Config(message) = &err else {
+        panic!("{err:?}");
+    };
+    for part in ["gh-app", "https://api.github.com", server.uri().as_str()] {
+        assert!(message.contains(part), "{message}");
+    }
+    assert_eq!(tokens.token_calls(credential.id), 0);
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
+    Ok(())
+}
+
+// Scenario "Mint answered with 503": the token is fetched inside each attempt.
+#[tokio::test]
+async fn call_waits_out_each_pause_after_a_failed_mint_and_succeeds() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    mount_pull(&server, "Bearer ghs_minted", 200).await?;
+    let credential = common::github_app_credential(&server.uri());
+    let tokens = FakeCredentialTokens::new();
+    let sleeper = common::RecordingSleeper::new(None);
+    let router = common::github_router_with_tokens(
+        Arc::new(tokens.clone()),
+        sleeper.clone(),
+        credential.clone(),
+        &server.uri(),
+        BTreeMap::new(),
+    )?;
+    tokens.push(credential.id, Err(unavailable(5)));
+    tokens.push(credential.id, Err(unavailable(7)));
+    tokens.push(credential.id, Ok(expiring("ghs_minted")));
+
+    router.get_pull_request(&ProjectId::new(), 7).await?;
+
+    assert_eq!(
+        sleeper.waits(),
+        [
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(7)
+        ]
+    );
+    assert_eq!(tokens.token_calls(credential.id), 3);
+    Ok(())
+}
+
+/// A mock GitHub that answers `GET /app`, the mint with `503` (no `retry-after`) `failures`
+/// times and then with the token `ghs_minted`, and the pull request read with that token.
+async fn mount_mint(server: &MockServer, failures: u64) -> anyhow::Result<()> {
+    Mock::given(method("GET"))
+        .and(path("/app"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"slug": "dark-factory-acme"})),
+        )
+        .mount(server)
+        .await;
+    let mint = || path("/app/installations/678/access_tokens");
+    if failures > 0 {
+        Mock::given(method("POST"))
+            .and(mint())
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(failures)
+            .mount(server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(mint())
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "token": "ghs_minted",
+            "expires_at": (jiff::Timestamp::now() + jiff::SignedDuration::from_mins(60)).to_string(),
+        })))
+        .mount(server)
+        .await;
+    mount_pull(server, "Bearer ghs_minted", 200).await
+}
+
+/// A router whose token implementation is the real one, on a clock that the retry waits move.
+fn minting_router(
+    server: &MockServer,
+    sleeper: Arc<common::RecordingSleeper>,
+    clock: Arc<common::TestClock>,
+) -> anyhow::Result<(ForgeRouter, String)> {
+    let pem = df_plugins_test_key();
+    let credential = common::github_app_credential(&server.uri());
+    let secrets = testing::FakeSecretStore::new();
+    secrets.insert(credential.secret_ref(), pem.clone());
+    let tokens = HostCredentialTokens::with_clock(Arc::new(secrets), routing_for(server), clock)?;
+    let router = common::github_router_with_tokens(
+        Arc::new(tokens),
+        sleeper,
+        credential,
+        &server.uri(),
+        BTreeMap::new(),
+    )?;
+    Ok((router, pem))
+}
+
+// Scenarios "Mint answered with 503" and "Recovery within a call", with the real token
+// implementation and a mock mint endpoint that answers two plain 503s (no `retry-after`).
+#[tokio::test]
+async fn call_waits_out_the_pause_of_two_plain_503s_and_succeeds_with_the_third_mint()
+-> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    mount_mint(&server, 2).await?;
+    let clock = common::TestClock::new();
+    let sleeper = common::RecordingSleeper::new(Some(clock.clone()));
+    let (router, _) = minting_router(&server, sleeper.clone(), clock)?;
+
+    router.get_pull_request(&ProjectId::new(), 7).await?;
+
+    let mints = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .count();
+    assert_eq!(mints, 3);
+    // The pause after a failed mint without `retry-after` is 5 s; each retry waits it out.
+    assert_eq!(
+        sleeper.waits(),
+        [
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(5)
+        ]
+    );
+    Ok(())
+}
+
+// Scenario "Token not persisted": the log of a plugin call at `trace` level holds neither the
+// token, the JWT nor the private key.
+#[tokio::test]
+async fn trace_log_of_a_plugin_call_with_a_minted_token_holds_no_token_jwt_or_key()
+-> anyhow::Result<()> {
+    let (captured, _guard) = df_telemetry::testing::capture("trace");
+    let server = MockServer::start().await;
+    mount_mint(&server, 0).await?;
+    let clock = common::TestClock::new();
+    let (router, pem) = minting_router(&server, common::RecordingSleeper::new(None), clock)?;
+
+    router.get_pull_request(&ProjectId::new(), 7).await?;
+
+    let requests = server.received_requests().await.unwrap_or_default();
+    let jwt = requests
+        .iter()
+        .find(|r| r.method.as_str() == "POST")
+        .and_then(|r| r.headers.get("authorization"))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::to_owned)
+        .expect("the mint request carries the JWT");
+    let log = captured.text();
+    assert!(!log.is_empty());
+    let key_body = pem.lines().nth(1).expect("a PEM body line");
+    for secret in ["ghs_minted", jwt.as_str(), key_body] {
+        assert!(!log.contains(secret), "a secret reached the log");
+    }
+    Ok(())
+}
+
+fn routing_for(server: &MockServer) -> RoutingTable {
+    let mut config = PluginConfig::new("/github.wasm");
+    config.hosts = vec![HostRoute::WithApiUrl(HostWithApiUrl {
+        host: "github.example".into(),
+        api_url: server.uri(),
+    })];
+    RoutingTable::from_plugins_allowing_plain_http(&BTreeMap::from([(
+        "github".to_string(),
+        config,
+    )]))
+    .expect("a valid table")
+}
+
+/// A 2048-bit RSA key as PKCS#1 PEM.
+fn df_plugins_test_key() -> String {
+    use rsa::pkcs1::EncodeRsaPrivateKey;
+    rsa::PrivateKey::new(&mut getrandom::SysRng, 2048)
+        .expect("a generated key")
+        .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
+        .expect("a PEM key")
+        .to_string()
+}
+
+// Scenario "Revoked GitHub App token".
+#[tokio::test]
+async fn revoked_token_is_rejected_once_and_the_call_runs_again_with_the_new_one()
+-> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    mount_pull(&server, "Bearer ghs_old", 401).await?;
+    mount_pull(&server, "Bearer ghs_new", 200).await?;
+    let (router, credential, tokens) = app_router(&server, &server.uri())?;
+    tokens.push(credential.id, Ok(expiring("ghs_old")));
+    tokens.push(credential.id, Ok(expiring("ghs_new")));
+
+    router.get_pull_request(&ProjectId::new(), 7).await?;
+
+    assert_eq!(
+        tokens.calls(),
+        [
+            TokenCall::Token(credential.id),
+            TokenCall::Reject {
+                credential: credential.id,
+                was_current: true
+            },
+            TokenCall::Token(credential.id),
+        ]
+    );
+    Ok(())
+}
+
+// Scenario "Still unauthorized".
+#[tokio::test]
+async fn second_unauthorized_answer_fails_without_a_third_attempt() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    mount_pull(&server, "Bearer ghs_old", 401).await?;
+    mount_pull(&server, "Bearer ghs_new", 401).await?;
+    let (router, credential, tokens) = app_router(&server, &server.uri())?;
+    tokens.push(credential.id, Ok(expiring("ghs_old")));
+    tokens.push(credential.id, Ok(expiring("ghs_new")));
+
+    let err = router
+        .get_pull_request(&ProjectId::new(), 7)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, IntegrationError::Unauthorized(_)), "{err:?}");
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        2
+    );
+    assert_eq!(tokens.reject_calls(credential.id), 1);
+    Ok(())
+}
+
+// Scenario "Missing permission".
+#[tokio::test]
+async fn forbidden_answer_keeps_the_token_and_makes_one_attempt() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    mount_pull(&server, "Bearer ghs_old", 403).await?;
+    let (router, credential, tokens) = app_router(&server, &server.uri())?;
+    tokens.push(credential.id, Ok(expiring("ghs_old")));
+
+    let err = router
+        .get_pull_request(&ProjectId::new(), 7)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, IntegrationError::Unauthorized(_)), "{err:?}");
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        1
+    );
+    assert_eq!(tokens.reject_calls(credential.id), 0);
+    Ok(())
+}
+
+// Scenario "Fixed token rejected".
+#[tokio::test]
+async fn fixed_token_rejected_with_401_is_not_replaced() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    mount_pull(&server, "Bearer fixed", 401).await?;
+    let credential = CredentialRef {
+        id: CredentialRefId::new(),
+        name: "forge".into(),
+        kind: CredentialKind::Token {
+            secret_ref: SecretRef::parse("k8s://forge/token")?,
+        },
+    };
+    let tokens = FakeCredentialTokens::new();
+    tokens.push_fixed(credential.id, "fixed");
+    let router = common::github_router_with_tokens(
+        Arc::new(tokens.clone()),
+        common::RecordingSleeper::new(None),
+        credential.clone(),
+        &server.uri(),
+        BTreeMap::new(),
+    )?;
+
+    let err = router
+        .get_pull_request(&ProjectId::new(), 7)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, IntegrationError::Unauthorized(_)), "{err:?}");
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        1
+    );
+    assert_eq!(tokens.reject_calls(credential.id), 0);
+    Ok(())
+}
+
+// Scenario "GitHub App bot": the host sets `bot-login`, so `whoami` needs no request.
+#[tokio::test]
+async fn whoami_returns_the_host_set_bot_login_without_a_request() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let (router, credential, tokens) = app_router(&server, &server.uri())?;
+    tokens.push(credential.id, Ok(expiring("ghs_minted")));
+
+    let login = router.whoami(&ProjectId::new()).await?;
+
+    assert_eq!(login, "dark-factory-acme[bot]");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
     Ok(())
 }

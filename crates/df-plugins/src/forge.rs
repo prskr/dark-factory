@@ -3,12 +3,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use df_core::routing::github_app_fits;
 use df_core::webhooks::ParsedEvent;
 use df_core::{
-    AuthScheme, AuthorRole, CiJobLog, CiStatus, Comment, CredentialRef, Feedback, IntegrationError,
-    Issue, IssueFilter, IssuePage, ListedPullRequest, NewIssue, NewPullRequest, PullRequest,
-    PullRequestFilter, PullRequestUpdate, RepoRef, SecretStore,
+    AuthScheme, AuthorRole, CiJobLog, CiStatus, Comment, CredentialKind, CredentialRef,
+    CredentialToken, CredentialTokenError, CredentialTokens, Feedback, ForgeKind, IntegrationError,
+    Issue, IssueFilter, IssuePage, ListedPullRequest, MintRetry, NewIssue, NewPullRequest,
+    PullRequest, PullRequestFilter, PullRequestUpdate, RateLimit, RepoRef,
 };
 use futures::future::BoxFuture;
 use secrecy::SecretString;
@@ -17,13 +20,15 @@ use wasmtime::Store;
 use crate::convert;
 use crate::host::{CiProvider, Export, Forge, InstanceSpec, PluginHost, wit};
 use crate::policy::HttpPolicy;
-use crate::retry::with_retries;
+use crate::retry::{Sleeper, TokioSleeper, with_retries};
 use crate::state::{State, WebhookCall};
 
 /// A forge call's resolved target: API base URL, how the credential is sent, repository and the
 /// credential acting on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RepoTarget {
+    /// The kind of the plugin the route serves, for the check of a GitHub App credential.
+    pub(crate) forge: ForgeKind,
     pub(crate) base_url: String,
     pub(crate) auth_scheme: AuthScheme,
     pub(crate) repo: RepoRef,
@@ -33,11 +38,12 @@ pub(crate) struct RepoTarget {
 /// One loaded forge plugin with its settings.
 pub struct PluginForgeClient {
     host: PluginHost,
-    secrets: Arc<dyn SecretStore>,
+    tokens: Arc<dyn CredentialTokens>,
     settings: BTreeMap<String, String>,
     webhook_secret: Option<SecretString>,
     allow_plain_http: bool,
     extra_hosts: Vec<String>,
+    sleeper: Arc<dyn Sleeper>,
 }
 
 /// Why a webhook delivery was not turned into events.
@@ -60,17 +66,26 @@ pub enum WebhookError {
 impl PluginForgeClient {
     pub fn new(
         host: PluginHost,
-        secrets: Arc<dyn SecretStore>,
+        tokens: Arc<dyn CredentialTokens>,
         settings: BTreeMap<String, String>,
     ) -> Self {
         Self {
             host,
-            secrets,
+            tokens,
             settings,
             webhook_secret: None,
             allow_plain_http: false,
             extra_hosts: Vec::new(),
+            sleeper: Arc::new(TokioSleeper),
         }
+    }
+
+    /// Waits between retries with `sleeper` instead of the tokio clock; for tests.
+    #[cfg(feature = "test-util")]
+    #[must_use]
+    pub fn with_sleeper(mut self, sleeper: Arc<dyn Sleeper>) -> Self {
+        self.sleeper = sleeper;
+        self
     }
 
     /// Lets the plugin reach `hosts` (`host` or `*.suffix`) without the forge credential.
@@ -108,9 +123,11 @@ impl PluginForgeClient {
         body: &[u8],
     ) -> Result<Vec<ParsedEvent>, WebhookError> {
         let secret = self.webhook_secret().ok_or(WebhookError::NotFound)?;
+        let mut settings: HashMap<String, String> = self.settings.clone().into_iter().collect();
+        settings.remove(BOT_LOGIN);
         let spec = InstanceSpec {
             policy: None,
-            settings: self.settings.clone().into_iter().collect(),
+            settings,
             webhook: Some(WebhookCall::new(secret, body)),
         };
         let (headers, body) = (headers.to_vec(), body.to_vec());
@@ -470,8 +487,9 @@ impl PluginForgeClient {
         .map(convert::from_comment)
     }
 
-    /// Reads the credential, then runs `op` on a fresh instance allowed to reach the target's base
-    /// URL, retrying rate limits and transport errors.
+    /// Runs `op` on a fresh instance allowed to reach the target's base URL with the credential's
+    /// token, retrying rate limits and transport errors. The token is obtained inside each attempt.
+    /// A `401` for an expiring token reports it as rejected and repeats the call once (design D6).
     /// `E` is the export `op` calls (`Forge`, or `CiProvider`, which a component may lack).
     async fn call<E, R, F>(&self, target: &RepoTarget, op: F) -> Result<R, IntegrationError>
     where
@@ -482,46 +500,265 @@ impl PluginForgeClient {
             ) -> BoxFuture<'a, wasmtime::Result<Result<R, wit::Error>>>
             + Sync,
     {
-        let token = self.credential(target).await?;
-        with_retries(|| async {
-            let spec = self.instance_spec(target, &token)?;
+        check_route(target)?;
+        let unauthorized = Arc::new(AtomicBool::new(false));
+        let (result, used) = self.attempts(target, &op, &unauthorized).await;
+        let is_unauthorized = matches!(result, Err(IntegrationError::Unauthorized(_)));
+        // A `403` is a missing permission, not a bad token: only an HTTP `401` counts, and a
+        // fixed token cannot be replaced.
+        let Some(token) = used.filter(|token| {
+            is_unauthorized && token.expires_at.is_some() && unauthorized.load(Ordering::SeqCst)
+        }) else {
+            return result;
+        };
+        self.tokens.reject(&target.credential, &token.value).await;
+        self.attempts(target, &op, &unauthorized).await.0
+    }
+
+    /// One `with_retries` run; also returns the token of its last attempt.
+    async fn attempts<E, R, F>(
+        &self,
+        target: &RepoTarget,
+        op: &F,
+        unauthorized: &Arc<AtomicBool>,
+    ) -> (Result<R, IntegrationError>, Option<CredentialToken>)
+    where
+        E: Export,
+        F: for<'a> Fn(
+                &'a E,
+                &'a mut Store<State>,
+            ) -> BoxFuture<'a, wasmtime::Result<Result<R, wit::Error>>>
+            + Sync,
+    {
+        let used = std::sync::Mutex::new(None);
+        let result = with_retries(self.sleeper.as_ref(), || async {
+            unauthorized.store(false, Ordering::SeqCst);
+            let token = self
+                .tokens
+                .token(&target.credential)
+                .await
+                .map_err(token_error)?;
+            let spec = self.instance_spec(target, &token, unauthorized)?;
+            *used
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token);
             self.host
                 .run(spec, |plugin, store| op(plugin, store))
                 .await
                 .map_err(convert::from_error)
         })
-        .await
-    }
-
-    async fn credential(&self, target: &RepoTarget) -> Result<SecretString, IntegrationError> {
-        self.secrets
-            .get(&target.credential.secret_ref)
-            .await
-            .map_err(|e| IntegrationError::Config(format!("reading forge credential: {e}")))
+        .await;
+        let used = used
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (result, used)
     }
 
     fn instance_spec(
         &self,
         target: &RepoTarget,
-        token: &SecretString,
+        token: &CredentialToken,
+        unauthorized: &Arc<AtomicBool>,
     ) -> Result<InstanceSpec, IntegrationError> {
         let mut policy =
-            HttpPolicy::for_base_url(&target.base_url, token.clone(), target.auth_scheme)
+            HttpPolicy::for_base_url(&target.base_url, token.value.clone(), target.auth_scheme)
                 .map_err(IntegrationError::Config)?
-                .with_extra_hosts(&self.extra_hosts);
+                .with_extra_hosts(&self.extra_hosts)
+                .flagging_unauthorized(unauthorized.clone());
         if self.allow_plain_http {
             policy = policy.allow_plain_http();
         }
-        let settings = self
-            .settings
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .chain([("base-url".to_string(), target.base_url.clone())])
-            .collect::<HashMap<_, _>>();
         Ok(InstanceSpec {
             policy: Some(policy),
-            settings,
+            settings: plugin_settings(&self.settings, &target.base_url, token.bot_login.as_deref()),
             webhook: None,
         })
+    }
+}
+
+/// The settings of a project's plugin instance: the configured ones, plus the `base-url` of the
+/// route and, for a GitHub App, `bot-login`. The host decides both: a configured value never
+/// reaches the plugin.
+fn plugin_settings(
+    configured: &BTreeMap<String, String>,
+    base_url: &str,
+    bot_login: Option<&str>,
+) -> HashMap<String, String> {
+    let mut settings: HashMap<String, String> = configured
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .chain([("base-url".to_string(), base_url.to_string())])
+        .collect();
+    settings.remove(BOT_LOGIN);
+    if let Some(bot_login) = bot_login {
+        settings.insert(BOT_LOGIN.to_string(), bot_login.to_string());
+    }
+    settings
+}
+
+/// The plugin setting the host sets for a GitHub App: the login of its bot.
+const BOT_LOGIN: &str = "bot-login";
+
+/// A GitHub App credential needs a route served by the GitHub plugin with the credential's own
+/// API URL (design D4); otherwise the App's token or JWT could go to another forge.
+fn check_route(target: &RepoTarget) -> Result<(), IntegrationError> {
+    let CredentialKind::GitHubApp { api_url, .. } = &target.credential.kind else {
+        return Ok(());
+    };
+    if github_app_fits(&target.forge, &target.base_url, api_url) {
+        return Ok(());
+    }
+    Err(IntegrationError::Config(format!(
+        "credential `{}` is a GitHub App for the API `{api_url}`, but the project's forge API is `{}` of the {} plugin",
+        target.credential.name,
+        target.base_url,
+        target.forge.label(),
+    )))
+}
+
+/// Maps a token failure to what the retry policy and the callers act on: a failure that may pass
+/// is `rate-limited` with the wait the error names, or `transport` without one; the rest is a
+/// configuration error.
+fn token_error(error: CredentialTokenError) -> IntegrationError {
+    let message = error.to_string();
+    match error {
+        CredentialTokenError::Mint {
+            retry: Some(retry), ..
+        } => match (retry, retry.retry_after_seconds()) {
+            (MintRetry::Unavailable { .. }, None) => IntegrationError::Transport(message),
+            (_, retry_after_seconds) => IntegrationError::RateLimited(RateLimit {
+                retry_after_seconds,
+                message,
+            }),
+        },
+        _ => IntegrationError::Config(message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use df_core::{ApiUrl, CredentialRefId, SecretRef};
+
+    use super::*;
+
+    fn settings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    // Scenario "GitHub App credential".
+    #[test]
+    fn github_app_credential_gives_the_plugin_its_bot_login() {
+        let got = plugin_settings(&settings(&[]), "https://api.github.com", Some("acme[bot]"));
+        assert_eq!(got.get("bot-login").map(String::as_str), Some("acme[bot]"));
+        assert_eq!(
+            got.get("base-url").map(String::as_str),
+            Some("https://api.github.com")
+        );
+    }
+
+    // Scenario "Token credential".
+    #[test]
+    fn token_credential_sets_no_bot_login() {
+        let got = plugin_settings(&settings(&[]), "https://api.github.com", None);
+        assert!(!got.contains_key("bot-login"));
+    }
+
+    // Scenario "Configured bot login".
+    #[test]
+    fn configured_bot_login_never_reaches_the_plugin() {
+        let configured = settings(&[("bot-login", "someone"), ("draft-mode", "auto")]);
+        let got = plugin_settings(&configured, "https://api.github.com", None);
+        assert!(!got.contains_key("bot-login"));
+        assert_eq!(got.get("draft-mode").map(String::as_str), Some("auto"));
+
+        let got = plugin_settings(&configured, "https://api.github.com", Some("acme[bot]"));
+        assert_eq!(got.get("bot-login").map(String::as_str), Some("acme[bot]"));
+    }
+
+    fn target(forge: ForgeKind, base_url: &str) -> RepoTarget {
+        RepoTarget {
+            forge,
+            base_url: base_url.into(),
+            auth_scheme: AuthScheme::Bearer,
+            repo: RepoRef {
+                owner: "o".into(),
+                name: "r".into(),
+            },
+            credential: CredentialRef {
+                id: CredentialRefId::new(),
+                name: "gh-app".into(),
+                kind: CredentialKind::GitHubApp {
+                    secret_ref: SecretRef::parse("k8s://gh-app/private-key").unwrap(),
+                    app_id: 1,
+                    installation_id: 2,
+                    api_url: ApiUrl::parse("https://api.github.com").unwrap(),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn github_app_credential_is_checked_against_the_route() {
+        assert!(check_route(&target(ForgeKind::GitHub, "https://api.github.com")).is_ok());
+
+        let wrong_url = check_route(&target(ForgeKind::GitHub, "https://git.example.org"));
+        let wrong_forge = check_route(&target(ForgeKind::Forgejo, "https://api.github.com"));
+        for error in [wrong_url, wrong_forge] {
+            let text = error.unwrap_err().to_string();
+            assert!(
+                text.contains("`gh-app`") && text.contains("https://api.github.com"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn token_failures_that_may_pass_are_retryable_and_the_rest_are_configuration_errors() {
+        let mint = |retry| CredentialTokenError::Mint {
+            credential: "gh-app".into(),
+            reason: "HTTP 503".into(),
+            retry,
+        };
+        let limited = |s| MintRetry::RateLimited {
+            retry_after_seconds: s,
+        };
+        let unavailable = |s| MintRetry::Unavailable {
+            retry_after_seconds: s,
+        };
+        let after_5 = |e| {
+            matches!(
+                token_error(e),
+                IntegrationError::RateLimited(RateLimit {
+                    retry_after_seconds: Some(5),
+                    ..
+                })
+            )
+        };
+
+        assert!(after_5(mint(Some(limited(Some(5))))));
+        assert!(after_5(mint(Some(unavailable(Some(5))))));
+        assert!(matches!(
+            token_error(mint(Some(limited(None)))),
+            IntegrationError::RateLimited(RateLimit {
+                retry_after_seconds: None,
+                ..
+            })
+        ));
+        assert!(matches!(
+            token_error(mint(Some(unavailable(None)))),
+            IntegrationError::Transport(_)
+        ));
+        assert!(matches!(
+            token_error(mint(None)),
+            IntegrationError::Config(_)
+        ));
+        let invalid = CredentialTokenError::Invalid {
+            credential: "gh-app".into(),
+            reason: "bad".into(),
+        };
+        assert!(matches!(token_error(invalid), IntegrationError::Config(_)));
     }
 }

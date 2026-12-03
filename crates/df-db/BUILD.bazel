@@ -19,15 +19,24 @@ write_file(
     content = ["SQLX_OFFLINE_DIR=.sqlx\n"],
 )
 
+# `df_db`, `df_db_test_util` and `df_db_test` build the same sources with the same inputs.
+DF_DB_COMPILE_DATA = glob(["migrations/*.sql"]) + [
+    "sqlx.toml",
+    ":sqlx_dotenv",
+    "//:sqlx_data",
+]
+
+DF_DB_DEPS = [
+    "//crates/df-core:df_core",
+    "//crates/df-proto:df_proto",
+    "//crates/df-sandbox-contract:df_sandbox_contract",
+]
+
 rust_library(
     name = "df_db",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
-    compile_data = glob(["migrations/*.sql"]) + [
-        "sqlx.toml",
-        ":sqlx_dotenv",
-        "//:sqlx_data",
-    ],
+    compile_data = DF_DB_COMPILE_DATA,
     crate_name = "df_db",
     edition = "2024",
     lint_config = ":lints",
@@ -35,11 +44,7 @@ rust_library(
     rustc_env = {
         "SQLX_OFFLINE": "true",
     },
-    deps = all_crate_deps(normal = True) + [
-        "//crates/df-core:df_core",
-        "//crates/df-proto:df_proto",
-        "//crates/df-sandbox-contract:df_sandbox_contract",
-    ],
+    deps = all_crate_deps(normal = True) + DF_DB_DEPS,
 )
 
 alias(
@@ -47,13 +52,28 @@ alias(
     actual = ":df_db",
 )
 
+# Same crate with the `test-util` feature (`task_events::set_status_for_test`), for the test
+# targets of other crates.
+rust_library(
+    name = "df_db_test_util",
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    compile_data = DF_DB_COMPILE_DATA,
+    crate_features = ["test-util"],
+    crate_name = "df_db",
+    edition = "2024",
+    lint_config = ":lints",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    rustc_env = {
+        "SQLX_OFFLINE": "true",
+    },
+    visibility = ["//crates:__subpackages__"],
+    deps = all_crate_deps(normal = True) + DF_DB_DEPS,
+)
+
 rust_test(
     name = "df_db_test",
-    compile_data = glob(["migrations/*.sql"]) + [
-        "sqlx.toml",
-        ":sqlx_dotenv",
-        "//:sqlx_data",
-    ],
+    compile_data = DF_DB_COMPILE_DATA,
     crate = ":df_db",
     lint_config = ":lints",
     proc_macro_deps = all_crate_deps(

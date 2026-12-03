@@ -23,7 +23,18 @@ async fn credential_form_has_no_value_field() {
                 .unwrap_or("")
         })
         .collect();
-    assert_eq!(controls, ["name", "secret_ref_rest"], "{html}");
+    assert_eq!(
+        controls,
+        [
+            "name",
+            "kind",
+            "app_id",
+            "installation_id",
+            "api_url",
+            "secret_ref_rest"
+        ],
+        "{html}"
+    );
     assert!(!html.contains("type=\"password\""));
     assert!(html.contains("Secret reference"), "{html}");
     assert!(
@@ -65,7 +76,11 @@ async fn credential_reference_is_created_listed_and_audited() {
     );
     assert_eq!(
         audit(&app, "credential_ref.create").await[0]["after"],
-        serde_json::json!({ "name": "claude-subscription", "secret_ref": "k8s://claude/token" })
+        serde_json::json!({
+            "name": "claude-subscription",
+            "kind": "token",
+            "secret_ref": "k8s://claude/token"
+        })
     );
 
     // Edit: change the key.
@@ -194,7 +209,8 @@ async fn with_a_plugin_store_the_field_offers_both_schemes_and_stores_the_chosen
         html.contains("name=\"secret_ref_scheme\"") && html.contains("aria-label=\"Scheme\""),
         "{html}"
     );
-    let select = &html[html.find("<select").unwrap()..html.find("</select>").unwrap()];
+    let scheme = html.find("name=\"secret_ref_scheme\"").unwrap();
+    let select = &html[scheme..scheme + html[scheme..].find("</select>").unwrap()];
     assert!(
         select.contains("<option value=\"k8s\" selected>k8s://</option>")
             && select.contains("<option value=\"bao\">bao://</option>"),
@@ -310,7 +326,11 @@ async fn a_stored_reference_of_a_removed_store_shows_a_note_instead_of_its_rest(
                 && note < html.find("id=\"secret_ref_rest-hint\"").unwrap(),
             "{html}"
         );
-        assert_eq!(html.contains("<select"), plugin, "{html}");
+        assert_eq!(
+            html.contains("name=\"secret_ref_scheme\""),
+            plugin,
+            "{html}"
+        );
         let input = tag_around(&html, "id=\"secret_ref_rest\"");
         let described_by = attribute_value(input, "aria-describedby").unwrap_or_default();
         assert!(described_by.contains("secret_ref_rest-note"), "{input}");

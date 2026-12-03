@@ -31,6 +31,10 @@ pub enum DbError {
     /// An MCP server cannot be saved; says which field is the problem.
     #[error("conflict: {}", .0.message())]
     McpServer(crate::mcp_servers::McpServerConflict),
+    /// The kind of a credential reference does not fit one of its consumers; the message is the
+    /// text the form shows.
+    #[error("conflict: {0}")]
+    CredentialKind(String),
     /// A model or wire API of a model provider is in use, or a persona's model does not fit its
     /// provider or harness.
     #[error("conflict: {0}")]

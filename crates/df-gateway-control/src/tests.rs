@@ -21,12 +21,15 @@ use tonic::Streaming;
 use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity};
 use uuid::Uuid;
 
-use super::snapshot::{self, GitSettings};
+use super::snapshot::GitSettings;
 use super::{PolicyService, serve_internal};
 use df_gateway::link::{GrpcConnector, MtlsConnector};
 
 mod mcp;
 mod read_cache;
+mod sources;
+
+pub(crate) use sources::{build_snapshot, policy_sources};
 
 /// Tokens are not checked here.
 struct NoTokens;
@@ -268,7 +271,7 @@ impl Replica {
         let service = PolicyService::new(
             pool.clone(),
             notifier,
-            Arc::new(TestSecrets::new("token")),
+            policy_sources(Arc::new(TestSecrets::new("token"))),
             git_settings(),
             stop.clone(),
         )
@@ -394,9 +397,9 @@ async fn snapshot_has_the_git_route_of_an_active_run_and_the_current_forge_crede
     insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
     let second = insert_task(&pool, seed.project, seed.persona, 2).await?;
     insert_run(&pool, second, 1, "running", Some("10.1.0.8")).await?;
-    let secrets = TestSecrets::new("token-1");
+    let secrets = Arc::new(TestSecrets::new("token-1"));
 
-    let first = snapshot::build(&pool, &secrets, &git_settings()).await?;
+    let first = build_snapshot(&pool, secrets.clone(), &git_settings()).await?;
     let snapshot = first.snapshot.unwrap();
     let route = snapshot.sandboxes[0].git.clone().unwrap();
     assert_eq!(route.upstream_url, "https://example.test/r.git");
@@ -417,7 +420,7 @@ async fn snapshot_has_the_git_route_of_an_active_run_and_the_current_forge_crede
     );
 
     secrets.set("token-2");
-    let second = snapshot::build(&pool, &secrets, &git_settings()).await?;
+    let second = build_snapshot(&pool, secrets.clone(), &git_settings()).await?;
     let credentials = second.snapshot.unwrap().forge_credentials;
     assert_eq!(credentials[&route.credential_ref].password, "token-2");
     Ok(())
@@ -437,7 +440,7 @@ async fn the_git_route_carries_the_identity_the_run_started_with_after_a_persona
     let second = insert_task(&pool, seed.project, seed.persona, 2).await?;
     insert_run(&pool, second, 1, "running", Some("10.1.0.8")).await?;
 
-    let update = snapshot::build(&pool, &TestSecrets::new("t"), &git_settings()).await?;
+    let update = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
 
     let identity: Vec<_> = update
         .snapshot
@@ -479,9 +482,9 @@ async fn the_git_route_carries_the_current_public_signing_key_of_the_persona_aft
     };
 
     key_of("ssh-ed25519 AAAAold").execute(&pool).await?;
-    let before = snapshot::build(&pool, &TestSecrets::new("t"), &git_settings()).await?;
+    let before = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
     key_of("ssh-ed25519 AAAAnew").execute(&pool).await?;
-    let after = snapshot::build(&pool, &TestSecrets::new("t"), &git_settings()).await?;
+    let after = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
 
     // The snapshot never carries private key material.
     assert!(!format!("{after:?}").contains("PRIVATE KEY"));
@@ -498,9 +501,9 @@ async fn snapshot_has_the_inference_route_of_an_active_run_and_the_current_provi
     insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
     let second = insert_task(&pool, seed.project, seed.persona, 2).await?;
     insert_run(&pool, second, 1, "running", Some("10.1.0.8")).await?;
-    let secrets = TestSecrets::new("sk-1");
+    let secrets = Arc::new(TestSecrets::new("sk-1"));
 
-    let first = snapshot::build(&pool, &secrets, &git_settings()).await?;
+    let first = build_snapshot(&pool, secrets.clone(), &git_settings()).await?;
     let snapshot = first.snapshot.unwrap();
     let route = snapshot.sandboxes[0].inference.clone().unwrap();
     assert_eq!(route.wire_api(), pb::WireApi::AnthropicMessages);
@@ -522,7 +525,7 @@ async fn snapshot_has_the_inference_route_of_an_active_run_and_the_current_provi
 
     // The Secret changed: the next snapshot carries the new value.
     secrets.set("sk-2");
-    let rotated = snapshot::build(&pool, &secrets, &git_settings()).await?;
+    let rotated = build_snapshot(&pool, secrets.clone(), &git_settings()).await?;
     let credentials = rotated.snapshot.unwrap().provider_credentials;
     assert_eq!(credentials[&route.credential_ref].value, "sk-2");
     Ok(())
@@ -621,12 +624,12 @@ async fn an_unreadable_provider_credential_leaves_its_route_without_credential_a
     let (other_credential, other_task) = seed_second_provider(&pool, seed.project).await?;
     insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
     insert_run(&pool, other_task, 1, "running", Some("10.1.0.8")).await?;
-    let secrets = SecretsExcept {
+    let secrets = Arc::new(SecretsExcept {
         unreadable: "df-claude",
         value: "sk-other",
-    };
+    });
 
-    let update = snapshot::build(&pool, &secrets, &git_settings()).await?;
+    let update = build_snapshot(&pool, secrets, &git_settings()).await?;
 
     let snapshot = update.snapshot.unwrap();
     assert_eq!(snapshot.sandboxes.len(), 2);
@@ -710,7 +713,7 @@ async fn a_reference_the_store_refuses_yields_no_credential_and_the_log_names_th
     insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
     let (logs, _guard) = df_telemetry::testing::capture("warn");
 
-    let update = snapshot::build(&pool, &RefusingStore, &git_settings()).await?;
+    let update = build_snapshot(&pool, Arc::new(RefusingStore), &git_settings()).await?;
 
     assert!(update.snapshot.unwrap().provider_credentials.is_empty());
     let logs = logs.text();
@@ -736,7 +739,7 @@ async fn a_task_entry_reaches_only_the_runs_of_its_task() -> Result<()> {
     .execute(&pool)
     .await?;
 
-    let update = snapshot::build(&pool, &TestSecrets::new("t"), &git_settings()).await?;
+    let update = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
 
     let sandboxes = update.snapshot.unwrap().sandboxes;
     let hosts = |key: &str| -> Vec<(String, u32, String, String)> {
@@ -795,7 +798,7 @@ async fn a_changed_forge_secret_reaches_the_watch_after_the_refresh_period() -> 
     let service = PolicyService::new(
         pool.clone(),
         Arc::new(Notifier::start(&pool).await?),
-        Arc::clone(&secrets) as Arc<dyn SecretStore>,
+        policy_sources(Arc::clone(&secrets) as Arc<dyn SecretStore>),
         git_settings(),
         CancellationToken::new(),
     )
@@ -1177,7 +1180,7 @@ async fn approving_a_network_access_request_for_the_task_reaches_the_run_snapsho
         anyhow::Ok(())
     })
     .await??;
-    let update = snapshot::build(&pool, &TestSecrets::new("t"), &git_settings()).await?;
+    let update = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
     let sandboxes = sandboxes(&update);
     let [sandbox] = sandboxes else {
         anyhow::bail!("expected one sandbox: {update:?}");
@@ -1217,7 +1220,7 @@ async fn snapshot_has_the_stored_push_policy_and_the_exceptions_of_the_task() ->
     .execute(&pool)
     .await?;
 
-    let update = snapshot::build(&pool, &TestSecrets::new("t"), &git_settings()).await?;
+    let update = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
 
     let snapshot = update.snapshot.unwrap();
     let policy = &snapshot.push_policies["DF"];

@@ -27,22 +27,22 @@ async fn credentials_come_from_the_read_cache_until_it_expires_and_an_expired_en
     };
 
     // Two snapshots within the lifetime read the store once.
-    let first = credential(snapshot::build(&pool, cached.as_ref(), &git_settings()).await?);
+    let first = credential(build_snapshot(&pool, cached.clone(), &git_settings()).await?);
     secrets.set("sk-2");
-    let second = credential(snapshot::build(&pool, cached.as_ref(), &git_settings()).await?);
+    let second = credential(build_snapshot(&pool, cached.clone(), &git_settings()).await?);
     assert_eq!((first.as_str(), second.as_str()), ("sk-1", "sk-1"));
     assert_eq!(secrets.reads(), 1);
 
     // After the lifetime the rotated value arrives.
     *now.lock().unwrap() += Duration::from_secs(31);
-    let third = credential(snapshot::build(&pool, cached.as_ref(), &git_settings()).await?);
+    let third = credential(build_snapshot(&pool, cached.clone(), &git_settings()).await?);
     assert_eq!(third, "sk-2");
     assert_eq!(secrets.reads(), 2);
 
     // An expired entry is not returned when the store fails.
     *now.lock().unwrap() += Duration::from_secs(31);
     secrets.fail();
-    let failed = snapshot::build(&pool, cached.as_ref(), &git_settings()).await?;
+    let failed = build_snapshot(&pool, cached.clone(), &git_settings()).await?;
     assert!(failed.snapshot.unwrap().provider_credentials.is_empty());
     Ok(())
 }

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,11 +16,12 @@ use df_core::config::{HostRoute, HostWithApiUrl};
 use df_core::routing::RoutingTable;
 use df_core::testing::FakeSecretStore;
 use df_core::{
-    AuthScheme, CredentialRef, CredentialRefId, IntegrationError, PluginConfig, ProjectId,
-    SecretRef,
+    AuthScheme, CredentialKind, CredentialRef, CredentialRefId, CredentialTokens, IntegrationError,
+    PluginConfig, ProjectId, SecretRef,
 };
 use df_plugins::{
-    ForgeRouter, ForgeTarget, PluginEngine, PluginForgeClient, PluginHost, ProjectDirectory,
+    Clock, ForgeRouter, ForgeTarget, HostCredentialTokens, PluginEngine, PluginForgeClient,
+    PluginHost, ProjectDirectory, Sleeper,
 };
 
 pub(crate) const TOKEN: &str = "s3cret-token";
@@ -110,7 +111,9 @@ impl ProjectDirectory for FixedDirectory {
             credential: Some(CredentialRef {
                 id: CredentialRefId::new(),
                 name: "forge".into(),
-                secret_ref: forge_token_ref(),
+                kind: CredentialKind::Token {
+                    secret_ref: forge_token_ref(),
+                },
             }),
         })
     }
@@ -288,6 +291,129 @@ fn routed(name: &str, client: PluginForgeClient, table: RoutingTable, repo_url: 
     )
 }
 
+/// A project directory whose project acts with `credential`.
+pub(crate) struct CredentialDirectory {
+    pub repo_url: String,
+    pub credential: CredentialRef,
+}
+
+#[async_trait]
+impl ProjectDirectory for CredentialDirectory {
+    async fn forge_target(&self, _: &ProjectId) -> Result<ForgeTarget, IntegrationError> {
+        Ok(ForgeTarget {
+            repo_url: self.repo_url.clone(),
+            credential: Some(self.credential.clone()),
+        })
+    }
+}
+
+/// A GitHub App credential for `api_url`.
+pub(crate) fn github_app_credential(api_url: &str) -> CredentialRef {
+    CredentialRef {
+        id: CredentialRefId::new(),
+        name: "gh-app".into(),
+        kind: CredentialKind::GitHubApp {
+            secret_ref: SecretRef::parse("k8s://gh-app/private-key").expect("a valid reference"),
+            app_id: 12345,
+            installation_id: 678,
+            api_url: df_core::ApiUrl::parse(api_url).expect("a valid API URL"),
+        },
+    }
+}
+
+/// A clock the test moves.
+pub(crate) struct TestClock(Mutex<jiff::Timestamp>);
+
+impl TestClock {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(jiff::Timestamp::now())))
+    }
+
+    pub(crate) fn advance(&self, by: Duration) {
+        let mut now = self.0.lock().expect("lock");
+        *now = now
+            .checked_add(jiff::SignedDuration::try_from(by).expect("a small duration"))
+            .expect("a time in range");
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> jiff::Timestamp {
+        *self.0.lock().expect("lock")
+    }
+}
+
+/// Records the waits of the retry policy and returns at once; with a clock it moves the clock by
+/// each wait, so a pause measured on that clock is over after the wait.
+#[derive(Default)]
+pub(crate) struct RecordingSleeper {
+    pub(crate) waits: Mutex<Vec<Duration>>,
+    clock: Option<Arc<TestClock>>,
+}
+
+impl RecordingSleeper {
+    pub(crate) fn new(clock: Option<Arc<TestClock>>) -> Arc<Self> {
+        Arc::new(Self {
+            waits: Mutex::default(),
+            clock,
+        })
+    }
+
+    pub(crate) fn waits(&self) -> Vec<Duration> {
+        self.waits.lock().expect("lock").clone()
+    }
+}
+
+impl Sleeper for RecordingSleeper {
+    fn sleep(&self, wait: Duration) -> futures::future::BoxFuture<'_, ()> {
+        self.waits.lock().expect("lock").push(wait);
+        if let Some(clock) = &self.clock {
+            clock.advance(wait);
+        }
+        Box::pin(std::future::ready(()))
+    }
+}
+
+/// A router for the plugin `github`, whose host `github.example` has its API at `api_url` (bearer
+/// authentication), with the tokens of `credential` coming from `tokens` and the waits of the
+/// retry policy going to `sleeper`.
+pub(crate) fn github_router_with_tokens(
+    tokens: Arc<dyn CredentialTokens>,
+    sleeper: Arc<dyn Sleeper>,
+    credential: CredentialRef,
+    api_url: &str,
+    settings: BTreeMap<String, String>,
+) -> anyhow::Result<Client> {
+    let host = PluginHost::from_bytes(
+        &PluginEngine::new()?,
+        "github",
+        &github(),
+        Duration::from_secs(30),
+        64 * 1024 * 1024,
+    )?;
+    let mut config = PluginConfig::new("/github.wasm");
+    config.hosts = vec![HostRoute::WithApiUrl(HostWithApiUrl {
+        host: "github.example".into(),
+        api_url: api_url.into(),
+    })];
+    config.auth_scheme = AuthScheme::Bearer.into();
+    let table = RoutingTable::from_plugins_allowing_plain_http(&BTreeMap::from([(
+        "github".to_string(),
+        config,
+    )]))?;
+    Ok(ForgeRouter::new(
+        Arc::new(CredentialDirectory {
+            repo_url: "https://github.example/o/r.git".into(),
+            credential,
+        }),
+        table,
+        BTreeMap::from([(
+            "github".to_string(),
+            PluginForgeClient::new(host, tokens, settings).with_sleeper(sleeper),
+        )]),
+    ))
+}
+
 /// The plugin `name` reading `token` as forge credential.
 fn named_plugin_client(
     engine: &PluginEngine,
@@ -300,9 +426,10 @@ fn named_plugin_client(
 ) -> anyhow::Result<PluginForgeClient> {
     let secrets = FakeSecretStore::new();
     secrets.insert(&forge_token_ref(), token);
+    let tokens = HostCredentialTokens::new(Arc::new(secrets), RoutingTable::default())?;
     Ok(PluginForgeClient::new(
         PluginHost::from_bytes(engine, name, component, timeout, memory_limit)?,
-        Arc::new(secrets),
+        Arc::new(tokens),
         settings,
     ))
 }

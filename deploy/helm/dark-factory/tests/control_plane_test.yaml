@@ -42,6 +42,13 @@ tests:
           path: data["migrate-config.yaml"]
         documentIndex: 1
 
+  - it: gives the control plane 10 s more than its shutdown budget of 30 s before SIGKILL
+    template: control-plane-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 40
+
   - it: renders control-plane Deployment with D7 ports and health/readiness probes
     template: control-plane-deployment.yaml
     asserts:

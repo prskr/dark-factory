@@ -170,34 +170,44 @@ cargo_build_script(
     deps = all_crate_deps(build = True),
 )
 
+# `df_web` and `df_web_test` build the same sources with the same inputs and dependencies; only
+# the `df-db` variant and the test-only inputs differ. A new asset or dependency goes in here.
+DF_WEB_SRCS = [
+    "build_assets.rs",
+    ":rs_srcs",
+]
+
+# `scripts/**`: the tests embed the TypeScript sources (`assets::script_source`);
+# `package.json`: a test compares the vendor table with it; the tests read the editor source
+# (`editor/markdown-editor.ts`).
+DF_WEB_COMPILE_DATA = glob([
+    "assets/**",
+    "scripts/**",
+]) + [
+    "editor/markdown-editor.ts",
+    "package.json",
+    "src/components/brands.json",
+] + glob(["src/components/icons/*.svg"])
+
+# Without `df-db`, which the two targets take in their own variant.
+DF_WEB_DEPS = [
+    ":build_script",
+    "//crates/df-core:df_core",
+    "//crates/df-proto:df_proto",
+    "//crates/df-sandbox-contract:df_sandbox_contract",
+]
+
 rust_library(
     name = "df_web",
-    srcs = [
-        "build_assets.rs",
-        ":rs_srcs",
-    ],
+    srcs = DF_WEB_SRCS,
     aliases = aliases(),
-    # `scripts/**`: the tests embed the TypeScript sources (`assets::script_source`);
-    # `package.json`: a test compares the vendor table with it.
-    compile_data = glob([
-        "assets/**",
-        "scripts/**",
-    ]) + [
-        # The tests read the editor source (`editor/markdown-editor.ts`).
-        "editor/markdown-editor.ts",
-        "package.json",
-        "src/components/brands.json",
-    ] + glob(["src/components/icons/*.svg"]),
+    compile_data = DF_WEB_COMPILE_DATA,
     crate_name = "df_web",
     edition = "2024",
     lint_config = ":lints",
     proc_macro_deps = all_crate_deps(proc_macro = True),
-    deps = all_crate_deps(normal = True) + [
-        ":build_script",
-        "//crates/df-core:df_core",
+    deps = all_crate_deps(normal = True) + DF_WEB_DEPS + [
         "//crates/df-db:df_db",
-        "//crates/df-proto:df_proto",
-        "//crates/df-sandbox-contract:df_sandbox_contract",
     ],
 )
 
@@ -206,15 +216,20 @@ alias(
     actual = ":df_web",
 )
 
+# Rebuilt from source (instead of `crate = ":df_web"`) so that the tests use the `test-util`
+# variant of `df-db` (`task_events::set_status_for_test`) without the library linking it.
 rust_test(
     name = "df_web_test",
-    compile_data = [
+    srcs = DF_WEB_SRCS,
+    aliases = aliases(),
+    compile_data = DF_WEB_COMPILE_DATA + [
         "styles/input.css",
         "//deploy:helm/dark-factory/values.schema.json",
         "//docs:design-system.md",
     ],
-    crate = ":df_web",
+    crate_name = "df_web",
     data = glob(["src/**/snapshots/*.snap"]) + [":vendor_scripts"],
+    edition = "2024",
     env = {
         "INSTA_UPDATE": "no",
         "INSTA_WORKSPACE_ROOT": ".",
@@ -226,11 +241,11 @@ rust_test(
         proc_macro_dev = True,
     ),
     tags = ["no-remote-exec"],
-    deps = all_crate_deps(normal_dev = True) + [
-        ":build_script",
-        "//crates/df-core:df_core",
-        "//crates/df-db:df_db",
-        "//crates/df-proto:df_proto",
+    deps = all_crate_deps(
+        normal = True,
+        normal_dev = True,
+    ) + DF_WEB_DEPS + [
+        "//crates/df-db:df_db_test_util",
         "//crates/df-telemetry:df_telemetry_test_util",
         "//crates/df-test-postgres:df_test_postgres",
     ],

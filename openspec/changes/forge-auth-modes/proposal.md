@@ -35,13 +35,14 @@ A project's forge credential is always a fixed token today: a long-lived persona
 ## Out of scope
 
 - The credential kind `oauth`: change 3 of the secret storage plan (`oauth-grant-storage`) adds the kind and its storage; changes 5 (Forgejo OAuth applications) and 6 (MCP OAuth) add the flows and allow it in the pickers. Backlog row "OAuth grant credentials for forges".
-- A credential kind for workload identities: backlog task (Kaneo, key pending) "Workload identity credential kind".
-- An App-level webhook (one webhook for all installations, configured on the App) instead of repository webhooks: backlog task (Kaneo, key pending) "GitHub App webhook".
-- Creating the App from a manifest through the UI: backlog task (Kaneo, key pending) "GitHub App creation from a manifest".
-- Finding the installation ID automatically from the repository (`GET /repos/{owner}/{repo}/installation`): backlog task (Kaneo, key pending) "Installation ID found from the repository".
+- A credential kind for workload identities.
+- An App-level webhook (one webhook for all installations, configured on the App) instead of repository webhooks.
+- Creating the App from a manifest through the UI: DF-181.
+- Finding the installation ID automatically from the repository (`GET /repos/{owner}/{repo}/installation`): DF-182.
 - One GitHub App per persona: rejected (ADR-0062 keeps one forge account).
 - Sharing GitHub App tokens between replicas (database or secret store): rejected; they stay in memory (ADR-0068).
 - TD-8 (provider teardown blocks the scheduler loop), TD-9 (session teardown awaited inline), TD-17 (tool-call timeouts and drain budgets), TD-49 (flow reasons as string literals) and TD-106 (webhook helpers copied between the forge plugins): unrelated refactors, each its own change.
+- TD-68 (keep-alive tests of `df-agent-channel` wait on real deadlines; this change only touches that file's stop helper and its test helper), TD-115 (a failed webhook delivery is lost until redelivered; `dark-factory/src/forge.rs` is touched only for the token wiring), TD-116 (`tasks.rs` and `task_events.rs` depend on each other; `task_events.rs` only gets the `test-util` helper) and TD-127 (the GitHub plugin's default `extraHosts`; `policy.rs` only gets the 401 flag): the files are touched, the entries are unrelated and stay open.
 
 ## Impact
 

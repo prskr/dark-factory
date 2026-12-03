@@ -4,10 +4,12 @@
 //! and the model provider credentials of those routes.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use df_core::TaskKey;
 use df_core::config::{AgentConfig, NetworkConfig};
-use df_core::{RewritePolicy, SecretStore};
+use df_core::routing::RoutingTable;
+use df_core::{CredentialKind, CredentialRef, CredentialTokens, RewritePolicy, SecretStore};
 use df_db::model_providers::{self, RunModelProvider};
 use df_db::push_checks::{self, CheckMode, PushPolicy};
 use df_db::{ActiveRun, DbError, HostEntry, PgPool};
@@ -39,14 +41,45 @@ impl GitSettings {
     }
 }
 
+/// What a policy snapshot reads besides the database: the secret store for the model provider
+/// and MCP server credentials, the forge tokens and the forge routes.
+#[derive(Clone)]
+pub struct PolicySources {
+    pub secrets: Arc<dyn SecretStore>,
+    pub tokens: Arc<dyn CredentialTokens>,
+    pub routes: RoutingTable,
+}
+
+impl PolicySources {
+    pub fn new(
+        secrets: Arc<dyn SecretStore>,
+        tokens: Arc<dyn CredentialTokens>,
+        routes: RoutingTable,
+    ) -> Self {
+        Self {
+            secrets,
+            tokens,
+            routes,
+        }
+    }
+}
+
 /// The next policy version and the snapshot of the database and the forge secrets as of now.
 ///
 /// The version comes first, so an update never has a higher version than data newer than it.
+///
+/// `sources` yield the forge tokens, the model provider and MCP server credentials, and which
+/// forge serves each repository (a GitHub App credential only goes to its own forge).
 pub async fn build(
     pool: &PgPool,
-    secrets: &dyn SecretStore,
+    sources: &PolicySources,
     git: &GitSettings,
 ) -> Result<PolicyUpdate, DbError> {
+    let PolicySources {
+        secrets,
+        tokens,
+        routes,
+    } = sources;
     let version = df_db::next_policy_version(pool).await?;
     let runs = df_db::active_runs(pool).await?;
     let entries = df_db::http_host_entries(pool).await?;
@@ -54,18 +87,25 @@ pub async fn build(
     let run_ids: Vec<Uuid> = runs.iter().map(|run| run.run_id).collect();
     let providers = model_providers::run_model_providers(pool, &run_ids).await?;
     let mcp = McpData::load(pool, &runs).await?;
-    let mut update = assemble(version, &runs, &entries, git, &push, &providers, &mcp);
+    let routing = Routing { git, routes };
+    let mut update = assemble(version, &runs, &entries, &routing, &push, &providers, &mcp);
     if let Some(snapshot) = update.snapshot.as_mut() {
         snapshot.forge_credentials =
-            forge_credentials(secrets, &runs, &snapshot.sandboxes, &git.username).await;
+            forge_credentials(tokens.as_ref(), &runs, &snapshot.sandboxes, &git.username).await;
         let references = df_db::catalog::list_credential_refs(pool).await?;
         snapshot.provider_credentials =
-            inference_routes::credentials(secrets, &snapshot.sandboxes, &references).await;
-        snapshot
-            .provider_credentials
-            .extend(mcp_servers::credentials(secrets, &snapshot.mcp_servers, &references).await);
+            inference_routes::credentials(secrets.as_ref(), &snapshot.sandboxes, &references).await;
+        snapshot.provider_credentials.extend(
+            mcp_servers::credentials(secrets.as_ref(), &snapshot.mcp_servers, &references).await,
+        );
     }
     Ok(update)
+}
+
+/// What the Git routes of a snapshot are built from besides the runs.
+struct Routing<'a> {
+    git: &'a GitSettings,
+    routes: &'a RoutingTable,
 }
 
 /// The stored push policies (by project id) and exceptions (by task id) of the active runs.
@@ -93,7 +133,7 @@ fn assemble(
     version: u64,
     runs: &[ActiveRun],
     entries: &[HostEntry],
-    git: &GitSettings,
+    routing: &Routing<'_>,
     push: &PushData,
     providers: &HashMap<Uuid, RunModelProvider>,
     mcp: &McpData,
@@ -118,7 +158,7 @@ fn assemble(
                     entry_id: entry.id.to_string(),
                 })
                 .collect(),
-            git: git_route(run, git),
+            git: git_route(run, routing),
             exceptions: push
                 .exceptions
                 .get(&run.task_id)
@@ -174,8 +214,10 @@ fn push_policy(policy: PushPolicy) -> pb::PushPolicy {
 /// The Git route of `run`: its project's repository, the base branch and the branches the run may
 /// push, as full ref names. `None` (with a warning) unless the URL is `https://`, or `http://`
 /// with `network.allowPlainHttp`.
-/// `credential_ref` is the id of the project's forge credential reference, empty without one.
-fn git_route(run: &ActiveRun, git: &GitSettings) -> Option<GitRoute> {
+/// `credential_ref` is the id of the project's forge credential reference, empty without one and
+/// when a GitHub App credential does not fit the route of the repository (design D4).
+fn git_route(run: &ActiveRun, routing: &Routing<'_>) -> Option<GitRoute> {
+    let git = routing.git;
     let plain_http_allowed = git.allow_plain_http && has_scheme(&run.repo_url, "http://");
     if !has_scheme(&run.repo_url, "https://") && !plain_http_allowed {
         tracing::warn!(run = %run.run_id, project = %run.project_key, "no Git route: the repository URL is not https");
@@ -199,9 +241,7 @@ fn git_route(run: &ActiveRun, git: &GitSettings) -> Option<GitRoute> {
             .wip_branch()
             .map_or_default(|branch| format!("refs/heads/{branch}")),
         read_only: key.is_chat(),
-        credential_ref: run
-            .forge_credential
-            .as_ref()
+        credential_ref: fitting_credential(run, routing.routes)
             .map_or_default(|reference| reference.id.to_string()),
         commit_name: run.commit_identity.name.clone(),
         commit_email: run.commit_identity.email.clone(),
@@ -214,16 +254,38 @@ fn git_route(run: &ActiveRun, git: &GitSettings) -> Option<GitRoute> {
     })
 }
 
+/// The project's forge credential, unless it is a GitHub App credential that the route of the
+/// repository does not accept: that one never reaches another forge. A warning names the
+/// credential and the project.
+fn fitting_credential<'a>(run: &'a ActiveRun, routes: &RoutingTable) -> Option<&'a CredentialRef> {
+    let reference = run.forge_credential.as_ref()?;
+    let CredentialKind::GitHubApp { api_url, .. } = &reference.kind else {
+        return Some(reference);
+    };
+    let fits = routes
+        .resolve(&run.repo_url)
+        .is_ok_and(|resolved| resolved.serves_github_app(api_url));
+    if !fits {
+        tracing::warn!(
+            credential = %reference.name,
+            project = %run.project_key,
+            "GitHub App credential does not fit the forge route of the project; Git route without credential"
+        );
+    }
+    fits.then_some(reference)
+}
+
 fn has_scheme(url: &str, scheme: &str) -> bool {
     url.get(..scheme.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
 }
 
-/// The forge credentials referenced by the built Git routes, read once per credential reference
-/// and keyed by its id. A credential that cannot be read is left out with a warning (never its
+/// The forge credentials referenced by the built Git routes, asked once per credential reference
+/// and keyed by its id, with the Git user name of its token (`x-access-token` for a GitHub App,
+/// else `username`). A credential without a token is left out with a warning (never its
 /// value); its routes stay, so the Git proxy answers their requests with its own error.
 async fn forge_credentials(
-    secrets: &dyn SecretStore,
+    tokens: &dyn CredentialTokens,
     runs: &[ActiveRun],
     sandboxes: &[SandboxEntry],
     username: &str,
@@ -242,13 +304,13 @@ async fn forge_credentials(
         if !wanted.contains(key.as_str()) || !seen.insert(key.clone()) {
             continue;
         }
-        match secrets.get(&reference.secret_ref).await {
+        match tokens.token(reference).await {
             Ok(token) => {
                 credentials.insert(
                     key,
                     ForgeCredential {
-                        username: username.to_string(),
-                        password: token.expose_secret().to_string(),
+                        username: token.git_username.unwrap_or(username).to_string(),
+                        password: token.value.expose_secret().to_string(),
                     },
                 );
             }
@@ -261,354 +323,4 @@ async fn forge_credentials(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use df_db::HostScope;
-    use uuid::Uuid;
-
-    fn run(project: Uuid, key: &str) -> ActiveRun {
-        ActiveRun {
-            run_id: Uuid::now_v7(),
-            pod_ip: "10.0.0.1".into(),
-            task_id: Uuid::now_v7(),
-            task_key: format!("{key}-1"),
-            run_number: 2,
-            project_id: project,
-            project_key: key.into(),
-            persona_id: Uuid::now_v7(),
-            repo_url: "https://example.test/r.git".into(),
-            base_branch: "main".into(),
-            task_branch: format!("factory/task/{key}-1"),
-            rewrite_policy: RewritePolicy::WithLease,
-            commit_identity: df_core::CommitIdentity {
-                name: "Linus".into(),
-                email: "linus@example.org".into(),
-            },
-            signing_public_key: None,
-            forge_credential: None,
-        }
-    }
-
-    fn settings() -> GitSettings {
-        GitSettings {
-            username: "dark-factory".into(),
-            allow_plain_http: false,
-        }
-    }
-
-    fn assemble(version: u64, runs: &[ActiveRun], entries: &[HostEntry]) -> PolicyUpdate {
-        super::assemble(
-            version,
-            runs,
-            entries,
-            &settings(),
-            &PushData::default(),
-            &HashMap::new(),
-            &McpData::default(),
-        )
-    }
-
-    fn entry(scope: HostScope, host: &str) -> HostEntry {
-        HostEntry {
-            id: Uuid::now_v7(),
-            scope,
-            host: host.into(),
-            port: 443,
-        }
-    }
-
-    #[test]
-    fn effective_allowlist_is_the_union_of_instance_own_project_and_own_task_entries() {
-        let (df, other) = (Uuid::now_v7(), Uuid::now_v7());
-        let (df_run, other_run) = (run(df, "DF"), run(other, "WEB"));
-        let update = assemble(
-            9,
-            &[df_run.clone(), other_run],
-            &[
-                entry(HostScope::Instance, "api.anthropic.com"),
-                entry(HostScope::Project(df), "*.crates.io"),
-                entry(HostScope::Project(other), "pypi.org"),
-                entry(HostScope::Task(df_run.task_id), "files.pythonhosted.org"),
-                entry(HostScope::Task(Uuid::now_v7()), "registry.npmjs.org"),
-            ],
-        );
-        assert_eq!(update.version, 9);
-        let sandboxes = update.snapshot.unwrap().sandboxes;
-        assert!(sandboxes.iter().all(|sandbox| sandbox.run_number == 2));
-        let hosts = |sandbox: &SandboxEntry| -> Vec<(String, String)> {
-            sandbox
-                .hosts
-                .iter()
-                .map(|h| (h.pattern.clone(), h.scope.clone()))
-                .collect()
-        };
-        assert_eq!(
-            hosts(&sandboxes[0]),
-            [
-                ("api.anthropic.com".to_string(), "instance".to_string()),
-                ("*.crates.io".to_string(), "project".to_string()),
-                ("files.pythonhosted.org".to_string(), "task".to_string())
-            ]
-        );
-        assert_eq!(
-            hosts(&sandboxes[1]),
-            [
-                ("api.anthropic.com".to_string(), "instance".to_string()),
-                ("pypi.org".to_string(), "project".to_string())
-            ]
-        );
-        assert_eq!(sandboxes[0].task_key, "DF-1");
-        assert_eq!(sandboxes[0].project_key, "DF");
-    }
-
-    #[test]
-    fn no_runs_is_an_empty_snapshot() {
-        let update = assemble(1, &[], &[entry(HostScope::Instance, "x.com")]);
-        assert!(update.snapshot.unwrap().sandboxes.is_empty());
-    }
-
-    #[test]
-    fn a_run_gets_full_ref_names_and_the_commit_identity_in_its_git_route() {
-        let update = assemble(1, &[run(Uuid::now_v7(), "DF")], &[]);
-        let route = update.snapshot.unwrap().sandboxes[0].git.clone().unwrap();
-        assert_eq!(route.upstream_url, "https://example.test/r.git");
-        assert_eq!(route.base_branch, "refs/heads/main");
-        assert_eq!(route.task_branch, "refs/heads/factory/task/DF-1");
-        assert_eq!(route.wip_branch, "refs/heads/factory/wip/DF-1");
-        assert_eq!(route.credential_ref, "");
-        assert_eq!(
-            (route.commit_name.as_str(), route.commit_email.as_str()),
-            ("Linus", "linus@example.org")
-        );
-    }
-
-    #[test]
-    fn a_chat_run_gets_a_read_only_git_route_without_task_and_wip_branches() {
-        let mut chat = run(Uuid::now_v7(), "DF");
-        chat.task_key = "DF-12-CHAT".into();
-        chat.task_branch = String::new();
-
-        let update = assemble(1, &[chat, run(Uuid::now_v7(), "DF")], &[]);
-
-        let sandboxes = update.snapshot.unwrap().sandboxes;
-        let chat_route = sandboxes[0].git.clone().unwrap();
-        assert!(chat_route.read_only);
-        assert_eq!(chat_route.task_branch, "");
-        assert_eq!(chat_route.wip_branch, "");
-        assert_eq!(chat_route.base_branch, "refs/heads/main");
-        assert!(!sandboxes[1].git.clone().unwrap().read_only);
-    }
-
-    #[test]
-    fn a_run_on_an_existing_branch_routes_that_branch_with_the_rewrite_policy() {
-        let mut existing = run(Uuid::now_v7(), "DF");
-        existing.task_branch = "renovate/serde-1.x".into();
-        existing.base_branch = "release/1.2".into();
-        existing.rewrite_policy = RewritePolicy::Never;
-        let update = assemble(1, &[existing], &[]);
-        let route = update.snapshot.unwrap().sandboxes[0].git.clone().unwrap();
-        assert_eq!(route.task_branch, "refs/heads/renovate/serde-1.x");
-        assert_eq!(route.base_branch, "refs/heads/release/1.2");
-        assert_eq!(route.wip_branch, "refs/heads/factory/wip/DF-1");
-        assert_eq!(route.rewrite_policy(), pb::RewritePolicy::Never);
-    }
-
-    #[test]
-    fn a_repository_that_is_not_https_gets_no_git_route() {
-        let mut ssh = run(Uuid::now_v7(), "DF");
-        ssh.repo_url = "ssh://git@example.test/r.git".into();
-        let update = assemble(1, &[ssh], &[]);
-        assert_eq!(update.snapshot.unwrap().sandboxes[0].git, None);
-    }
-
-    #[test]
-    fn a_plain_http_repository_gets_a_git_route_only_when_plain_http_is_allowed() {
-        let mut plain = run(Uuid::now_v7(), "DF");
-        plain.repo_url = "http://forgejo.forgejo.svc:3000/factory/demo".into();
-        let runs = [plain];
-        let update = assemble(1, &runs, &[]);
-        assert_eq!(update.snapshot.unwrap().sandboxes[0].git, None);
-
-        let allowing = GitSettings {
-            allow_plain_http: true,
-            ..settings()
-        };
-        let update = super::assemble(
-            1,
-            &runs,
-            &[],
-            &allowing,
-            &PushData::default(),
-            &HashMap::new(),
-            &McpData::default(),
-        );
-        let route = update.snapshot.unwrap().sandboxes[0].git.clone().unwrap();
-        assert_eq!(
-            route.upstream_url,
-            "http://forgejo.forgejo.svc:3000/factory/demo"
-        );
-    }
-
-    #[test]
-    fn every_project_of_a_run_gets_one_push_policy_with_the_defaults_unless_stored() {
-        let (df, web) = (Uuid::now_v7(), Uuid::now_v7());
-        let runs = [run(df, "DF"), run(df, "DF"), run(web, "WEB")];
-        let stored = PushPolicy {
-            protected_globs: vec!["deploy/**".into()],
-            protected_mode: CheckMode::Reject,
-            hidden_globs: vec!["talos/**".into()],
-            max_blob_bytes: 1024,
-            linear_history: true,
-            ..PushPolicy::default()
-        };
-        let push = PushData {
-            policies: HashMap::from([(web, stored)]),
-            ..PushData::default()
-        };
-
-        let update = super::assemble(
-            1,
-            &runs,
-            &[],
-            &settings(),
-            &push,
-            &HashMap::new(),
-            &McpData::default(),
-        );
-
-        let policies = update.snapshot.unwrap().push_policies;
-        assert_eq!(policies.len(), 2);
-        let defaults = &policies["DF"];
-        assert_eq!(
-            defaults.protected_globs,
-            push_checks::DEFAULT_PROTECTED_GLOBS
-        );
-        assert_eq!(
-            (
-                defaults.protected_mode(),
-                defaults.secret_mode(),
-                defaults.size_mode()
-            ),
-            (
-                pb::CheckMode::Approval,
-                pb::CheckMode::Approval,
-                pb::CheckMode::Approval
-            )
-        );
-        assert_eq!(defaults.max_blob_bytes, 5 * 1024 * 1024);
-        assert!(!defaults.linear_history);
-        let web = &policies["WEB"];
-        assert_eq!(web.protected_globs, ["deploy/**"]);
-        assert_eq!(web.hidden_globs, ["talos/**"]);
-        assert!(defaults.hidden_globs.is_empty());
-        assert_eq!(
-            (web.protected_mode(), web.secret_mode()),
-            (pb::CheckMode::Reject, pb::CheckMode::Approval)
-        );
-        assert_eq!((web.max_blob_bytes, web.linear_history), (1024, true));
-    }
-
-    #[test]
-    fn a_sandbox_gets_the_exceptions_of_its_task_only() {
-        let project = Uuid::now_v7();
-        let (first, second) = (run(project, "DF"), run(project, "DF"));
-        let push = PushData {
-            exceptions: HashMap::from([(first.task_id, vec!["path:CODEOWNERS".to_string()])]),
-            ..PushData::default()
-        };
-
-        let update = super::assemble(
-            1,
-            &[first, second],
-            &[],
-            &settings(),
-            &push,
-            &HashMap::new(),
-            &McpData::default(),
-        );
-
-        let sandboxes = update.snapshot.unwrap().sandboxes;
-        assert_eq!(sandboxes[0].exceptions, ["path:CODEOWNERS"]);
-        assert!(sandboxes[1].exceptions.is_empty());
-    }
-
-    /// Counts lookups and answers every reference with its secret name.
-    #[derive(Default)]
-    struct CountingSecrets(std::sync::Mutex<Vec<String>>);
-
-    #[async_trait::async_trait]
-    impl SecretStore for CountingSecrets {
-        fn check(&self, _reference: &df_core::SecretRef) -> Result<(), df_core::SecretError> {
-            Ok(())
-        }
-
-        async fn get(
-            &self,
-            reference: &df_core::SecretRef,
-        ) -> Result<secrecy::SecretString, df_core::SecretError> {
-            let name = reference.segments().next().unwrap_or_default();
-            self.0.lock().unwrap().push(name.to_owned());
-            Ok(name.to_owned().into())
-        }
-
-        async fn create_if_absent(
-            &self,
-            reference: &df_core::SecretRef,
-            _value: &secrecy::SecretString,
-        ) -> Result<secrecy::SecretString, df_core::SecretError> {
-            self.get(reference).await
-        }
-
-        async fn replace(
-            &self,
-            reference: &df_core::SecretRef,
-            _value: &secrecy::SecretString,
-        ) -> Result<(), df_core::SecretError> {
-            Err(df_core::SecretError::NotFound(reference.clone()))
-        }
-
-        async fn delete(
-            &self,
-            _reference: &df_core::SecretRef,
-        ) -> Result<(), df_core::SecretError> {
-            Ok(())
-        }
-    }
-
-    fn credential(name: &str) -> df_core::CredentialRef {
-        df_core::CredentialRef {
-            id: df_core::CredentialRefId::new(),
-            name: name.into(),
-            secret_ref: df_core::SecretRef::parse(&format!("k8s://{name}/token")).unwrap(),
-        }
-    }
-
-    #[tokio::test]
-    async fn only_credentials_of_built_git_routes_are_read_once_each() {
-        let shared = credential("shared");
-        let mut first = run(Uuid::now_v7(), "DF");
-        first.forge_credential = Some(shared.clone());
-        let mut second = run(Uuid::now_v7(), "WEB");
-        second.forge_credential = Some(shared.clone());
-        let mut no_route = run(Uuid::now_v7(), "SSH");
-        no_route.repo_url = "ssh://git@example.test/r.git".into();
-        no_route.forge_credential = Some(credential("unused"));
-        let runs = [first, second, no_route];
-        let update = assemble(1, &runs, &[]);
-        let secrets = CountingSecrets::default();
-
-        let credentials = forge_credentials(
-            &secrets,
-            &runs,
-            &update.snapshot.unwrap().sandboxes,
-            "dark-factory",
-        )
-        .await;
-
-        assert_eq!(*secrets.0.lock().unwrap(), ["shared"]);
-        assert_eq!(
-            credentials.keys().collect::<Vec<_>>(),
-            [&shared.id.to_string()]
-        );
-    }
-}
+mod tests;

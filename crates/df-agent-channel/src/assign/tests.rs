@@ -1097,7 +1097,9 @@ async fn enable_mcp_server(pool: &PgPool, env: &Env) -> anyhow::Result<()> {
         None,
         &CredentialRefInput {
             name: "context7-key".into(),
-            secret_ref: df_core::SecretRef::parse("k8s://mcp/key").unwrap(),
+            kind: df_core::CredentialKind::Token {
+                secret_ref: df_core::SecretRef::parse("k8s://mcp/key").unwrap(),
+            },
         },
     )
     .await?;

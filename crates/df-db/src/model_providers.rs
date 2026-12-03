@@ -147,6 +147,7 @@ pub async fn save_model_provider(
     input: &ModelProviderInput,
 ) -> Result<ModelProviderRecord, DbError> {
     let mut tx = pool.begin().await?;
+    crate::catalog::lock_token_credential(&mut tx, input.credential_ref_id).await?;
     crate::mcp_servers::check_credential_not_used_by_a_server(&mut tx, input.credential_ref_id)
         .await?;
     let before = match id {

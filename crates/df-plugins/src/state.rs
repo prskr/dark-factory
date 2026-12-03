@@ -159,10 +159,16 @@ impl WasiHttpHooks for PolicyHooks {
             tracing::warn!(?reason, host = ?uri.host(), "denied outgoing plugin request");
             return Box::new(async { Err(HttpError::HttpRequestDenied) });
         }
+        let unauthorized_flag = policy.unauthorized_flag_for(&uri);
         Box::new(async move {
             use http_body_util::BodyExt;
 
             let (response, io) = wasmtime_wasi_http::default_send_request(request, options).await?;
+            if let Some(flag) = unauthorized_flag
+                && response.status() == http::StatusCode::UNAUTHORIZED
+            {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             Ok((
                 response.map(BodyExt::boxed_unsync),
                 Box::new(io) as Box<dyn Future<Output = _> + Send>,

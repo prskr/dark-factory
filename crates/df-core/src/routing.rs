@@ -9,10 +9,11 @@ use url::Url;
 use crate::config::{AuthScheme, AuthSchemeSetting, HostRoute, HostWithApiUrl, PluginConfig};
 use crate::forge::ForgeKind;
 use crate::host::normalize_host;
-use crate::seams::RepoRef;
+use crate::seams::{ApiUrl, RepoRef};
 
 const HTTPS: &str = "https";
 const HTTP: &str = "http";
+const GITHUB_API_URL: &str = "https://api.github.com";
 
 /// Where forge calls for a host go.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +121,31 @@ impl RoutingTable {
             .map(|(host, route)| (host.as_str(), route))
     }
 
+    /// The distinct API URLs of the host routes whose plugin is of `kind`, ordered, with
+    /// `https://api.github.com` first when present.
+    pub fn api_urls(&self, kind: &ForgeKind) -> Vec<ApiUrl> {
+        let urls: BTreeSet<ApiUrl> = self
+            .hosts
+            .values()
+            .filter(|route| &ForgeKind::from_plugin(&route.plugin) == kind)
+            .filter_map(|route| ApiUrl::parse(route.api_url.as_deref()?).ok())
+            .collect();
+        let (first, rest): (Vec<ApiUrl>, Vec<ApiUrl>) = urls
+            .into_iter()
+            .partition(|url| url.as_str() == GITHUB_API_URL);
+        first.into_iter().chain(rest).collect()
+    }
+
+    /// Whether some host route accepts a GitHub App credential for `api_url`
+    /// ([`github_app_fits`]).
+    pub fn serves_github_app(&self, api_url: &ApiUrl) -> bool {
+        self.hosts.values().any(|route| {
+            route.api_url.as_deref().is_some_and(|base_url| {
+                github_app_fits(&ForgeKind::from_plugin(&route.plugin), base_url, api_url)
+            })
+        })
+    }
+
     /// The route of the plugin entry without `hosts`, if any.
     pub fn default_route(&self) -> Option<&Route> {
         self.default.as_ref()
@@ -165,6 +191,25 @@ pub struct Resolved {
     /// How the forge credential is sent.
     pub auth_scheme: AuthScheme,
     pub repo: RepoRef,
+}
+
+impl Resolved {
+    /// Whether a GitHub App credential for `api_url` may act on this route: the route is served
+    /// by the GitHub plugin and has exactly this API URL.
+    pub fn serves_github_app(&self, api_url: &ApiUrl) -> bool {
+        github_app_fits(
+            &ForgeKind::from_plugin(&self.plugin),
+            &self.base_url,
+            api_url,
+        )
+    }
+}
+
+/// The one rule for where a GitHub App credential may be used (design D4): the route is served
+/// by the GitHub plugin and its API URL (`base_url`) is the credential's. Otherwise the App's
+/// token or JWT could go to another forge.
+pub fn github_app_fits(forge: &ForgeKind, base_url: &str, api_url: &ApiUrl) -> bool {
+    *forge == ForgeKind::GitHub && base_url == api_url.as_str()
 }
 
 /// Why a repository URL has no route. Never echoes the URL: it may carry credentials.
@@ -235,6 +280,11 @@ impl ForgeRoutes {
             table,
             loaded: loaded.into_iter().collect(),
         }
+    }
+
+    /// The API URLs of the routes served by a plugin of `kind` ([`RoutingTable::api_urls`]).
+    pub fn api_urls(&self, kind: &ForgeKind) -> Vec<ApiUrl> {
+        self.table.api_urls(kind)
     }
 
     /// Whether a plugin of this kind is loaded (`ForgeKind::from_plugin` of its name).
@@ -355,8 +405,8 @@ fn host_route(
     Ok((host, route))
 }
 
-/// `https://Host:443/api/v3/` → `https://host/api/v3`.
-fn normalize_api_url(
+/// `https://Host:443/api/v3/` → `https://host/api/v3`. `http://` only when `allow_plain_http`.
+pub fn normalize_api_url(
     plugin: &str,
     api_url: &str,
     allow_plain_http: bool,
@@ -456,6 +506,98 @@ mod tests {
 
     fn plugin_for(table: &RoutingTable, host: &str) -> Option<String> {
         resolved(table, host).map(|r| r.plugin)
+    }
+
+    #[test]
+    fn api_urls_of_a_forge_kind_are_distinct_with_github_com_first() {
+        let table = table(vec![
+            (
+                "github",
+                plugin(vec![
+                    claim("ghe.example.org", "https://ghe.example.org/api/v3"),
+                    claim("github.com", "https://api.github.com"),
+                    claim("ghe2.example.org", "https://ghe.example.org/api/v3/"),
+                ]),
+            ),
+            (
+                "forgejo",
+                plugin(vec![claim("codeberg.org", "https://codeberg.org")]),
+            ),
+        ])
+        .unwrap();
+        let strings = |kind| -> Vec<String> {
+            table
+                .api_urls(&kind)
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        assert_eq!(
+            strings(ForgeKind::GitHub),
+            ["https://api.github.com", "https://ghe.example.org/api/v3"]
+        );
+        assert_eq!(strings(ForgeKind::Forgejo), ["https://codeberg.org"]);
+    }
+
+    #[test]
+    fn only_a_github_route_with_the_credentials_api_url_serves_a_github_app() {
+        let table = table(vec![
+            (
+                "github",
+                plugin(vec![claim("github.com", "https://api.github.com")]),
+            ),
+            (
+                "forgejo",
+                plugin(vec![claim("codeberg.org", "https://codeberg.org")]),
+            ),
+        ])
+        .unwrap();
+        for (url, expected) in [
+            ("https://api.github.com", true),
+            ("https://codeberg.org", false),
+            ("https://other.example.org", false),
+        ] {
+            let api = ApiUrl::parse(url).unwrap();
+            assert_eq!(table.serves_github_app(&api), expected, "{url}");
+        }
+        // The route of one repository applies the same rule.
+        let github = ApiUrl::parse("https://api.github.com").unwrap();
+        for (host, expected) in [("github.com", true), ("codeberg.org", false)] {
+            let route = resolved(&table, host).unwrap();
+            assert_eq!(route.serves_github_app(&github), expected, "{host}");
+        }
+    }
+
+    #[test]
+    fn github_app_fits_only_a_github_route_with_its_api_url() {
+        let table = table(vec![
+            (
+                "github",
+                plugin(vec![claim("github.com", "https://api.github.com")]),
+            ),
+            (
+                "forgejo",
+                plugin(vec![claim("codeberg.org", "https://api.github.com/x")]),
+            ),
+        ])
+        .unwrap();
+        let api = ApiUrl::parse("https://api.github.com").unwrap();
+        assert!(
+            resolved(&table, "github.com")
+                .unwrap()
+                .serves_github_app(&api)
+        );
+        let other = ApiUrl::parse("https://api.github.com/x").unwrap();
+        assert!(
+            !resolved(&table, "codeberg.org")
+                .unwrap()
+                .serves_github_app(&other)
+        );
+        assert!(
+            !resolved(&table, "github.com")
+                .unwrap()
+                .serves_github_app(&other)
+        );
     }
 
     #[test]

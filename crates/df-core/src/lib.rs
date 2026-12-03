@@ -16,6 +16,7 @@ pub mod model_provider;
 pub mod persona;
 pub mod public_address;
 pub mod question;
+pub mod renewal;
 pub mod routing;
 pub mod run_transition;
 pub mod seams;
@@ -24,6 +25,7 @@ pub mod secret_ref;
 pub mod secret_router;
 pub mod secret_stores;
 pub mod signing_key;
+pub mod stop;
 pub mod task_transition;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
@@ -58,13 +60,14 @@ pub use question::{
     RawOption, RawQuestion, SpecError,
 };
 pub use seams::{
-    Author, AuthorRole, CiCheck, CiJobLog, CiState, CiStatus, Comment, CredentialRef, Feedback,
-    ForgeClient, IntegrationError, Issue, IssueFilter, IssuePage, IssueRef, IssueState,
-    IssueStateFilter, ListedPullRequest, NewIssue, NewPullRequest, PeerIdentity, PrComment,
-    ProviderError, PullRequest, PullRequestFilter, PullRequestRef, PullRequestState,
-    PullRequestUpdate, RateLimit, RepoRef, Review, ReviewComment, ReviewThread, ReviewVerdict,
-    RunSandboxSpec, SandboxEvent, SandboxProvider, SecretError, SecretStore, TaskVolumeSpec,
-    UpstreamError, random_hex_secret,
+    ApiUrl, ApiUrlError, Author, AuthorRole, CiCheck, CiJobLog, CiState, CiStatus, Comment,
+    CredentialKind, CredentialKindName, CredentialRef, CredentialToken, CredentialTokenError,
+    CredentialTokens, Feedback, ForgeClient, IntegrationError, Issue, IssueFilter, IssuePage,
+    IssueRef, IssueState, IssueStateFilter, ListedPullRequest, MintRetry, NewIssue, NewPullRequest,
+    PeerIdentity, PrComment, ProviderError, PullRequest, PullRequestFilter, PullRequestRef,
+    PullRequestState, PullRequestUpdate, RateLimit, RepoRef, Review, ReviewComment, ReviewThread,
+    ReviewVerdict, RunSandboxSpec, SandboxEvent, SandboxProvider, SecretError, SecretStore,
+    TaskVolumeSpec, UpstreamError, random_hex_secret,
 };
 pub use secret_ref::{SecretRef, SecretRefError};
 pub use secret_router::SecretStoreRouter;

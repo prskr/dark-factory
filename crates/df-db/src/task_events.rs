@@ -517,20 +517,23 @@ async fn discard_messages(
 }
 
 /// Sets the status of a task with SQL and publishes `task_changed`, for tests that need a status
-/// the events reach only through a long history.
-#[cfg(test)]
-pub(crate) async fn set_status_for_test(
+/// the events reach only through a long history. Not for production code: it skips the
+/// transition rules.
+#[cfg(any(test, feature = "test-util"))]
+pub async fn set_status_for_test(
     pool: &sqlx::PgPool,
     task_id: TaskId,
     status: df_core::TaskStatus,
 ) {
-    sqlx::query("UPDATE tasks SET status = $2, updated_at = now() WHERE id = $1")
-        .bind(task_id.as_uuid())
-        .bind(status.as_str())
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query!(
+        "UPDATE tasks SET status = $2, updated_at = now() WHERE id = $1",
+        task_id.as_uuid(),
+        status.as_str()
+    )
+    .execute(pool)
+    .await
+    .expect("a test database accepts the status");
     publish(pool, &Notification::TaskChanged { task_id })
         .await
-        .unwrap();
+        .expect("a test database publishes the change");
 }

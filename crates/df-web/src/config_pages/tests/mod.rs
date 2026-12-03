@@ -3,6 +3,7 @@
 
 mod adapter_command;
 mod branches;
+mod credential_kinds;
 mod credentials;
 mod forge_hints;
 mod forms;

@@ -35,7 +35,7 @@ plugins:
 | `plugins.<name>.hosts[].apiUrl` | no | `https://<host>` | API base URL for this host. Must start with `https://` and have no userinfo, query or fragment; host lowercased, port `443` and a trailing `/` dropped, the path is kept (`https://ghe.example.org/api/v3`). Becomes the plugin's `base-url` and the only authority its requests may reach. Only valid in the `{host, apiUrl}` form, which rejects unknown keys. |
 | `plugins.<name>.authScheme` | no | `token` | How the project's forge credential is sent: `token` → `Authorization: token <credential>`, `bearer` → `Authorization: Bearer <credential>`. The host sets the header on every request and replaces one set by the plugin. Applies to all hosts of the entry, the default plugin included. |
 | `plugins.<name>.extraHosts` | no | `[]` | Further hosts the plugin may reach over HTTPS (port 443) besides the host of its `base-url`: a host name (`logs.example.org`) or `*.suffix` for every subdomain of `suffix` (not `suffix` itself, not a host that only ends with it). Requests to them carry no credential, whatever the plugin sets. For storage hosts a forge redirects to: the `github` plugin reads job logs from the host GitHub redirects to ([CI reads](ci-reads.md#github-job-logs-and-the-redirect-hosts)). Written to the instance config only when set; the Helm chart sets it for `github`. |
-| `plugins.<name>.settings` | no | `{}` | String map handed to the plugin unchanged. The host adds `base-url` (the route's `apiUrl`; for the default plugin scheme and authority of the project's `repo_url`) and it wins over a configured one. Keys are documented by the plugin (Forgejo: `wip-prefixes`, see `plugins/forgejo/README.md`; GitHub: `draft-mode`, `wip-prefixes`, `api-version`, see `plugins/github/README.md`). |
+| `plugins.<name>.settings` | no | `{}` | String map handed to the plugin unchanged. The host adds `base-url` (the route's `apiUrl`; for the default plugin scheme and authority of the project's `repo_url`) and it wins over a configured one. For a project whose forge credential is a GitHub App it also adds `bot-login` (`<slug>[bot]`, the login of the account behind the token); for any other credential kind a configured `bot-login` is removed and none is set. Keys are documented by the plugin (Forgejo: `wip-prefixes`, see `plugins/forgejo/README.md`; GitHub: `draft-mode`, `wip-prefixes`, `api-version`, see `plugins/github/README.md`). |
 | `plugins.<name>.webhookSecret` | no | unset | `{ref, generate}`: the secret reference `ref` (for example `k8s://forge-webhooks/forgejo`, the key `forgejo` of the Kubernetes Secret `forge-webhooks` in the instance namespace) names the shared secret the forge signs webhooks with (HMAC-SHA256). A reference that breaks the grammar, and the former fields `name` and `key`, fail parsing the instance configuration. Read once at startup, after the sandbox backend started, and only for plugins that export `webhooks`. Set, it enables `POST /webhooks/<name>`; unset, that endpoint answers `404`. `generate` (default `false`): create the value with 32 random bytes, hex-encoded (64 characters), when it does not exist; the control plane never changes an existing value. Secrets it creates carry the labels `app.kubernetes.io/name`, `app.kubernetes.io/managed-by` (both `dark-factory`) and `app.kubernetes.io/instance`. Trailing line breaks of the value are ignored. An existing Secret without the key fails startup. The secret stays in the host: plugins check signatures through `webhook-signature.verify`. The Helm chart sets it from `plugins.<name>.webhookSecret`. A user with the role `admin` reads it in the web UI (a project's settings page, tab Integrations, group Incoming webhook); each read is audited. `webhookSecretFile` is no longer accepted. |
 
 Unknown keys fail parsing the configuration. An unknown `authScheme` value fails startup naming the
@@ -228,6 +228,16 @@ values route `github.com` to it.
 No egress rule for `github.com` is needed. The sandbox clones and pushes through the gateway's Git
 proxy, which sends `agent.gitUsername` and the token upstream; API calls come from the control
 plane.
+
+### Use a GitHub App instead of a token
+
+A project's forge credential can have the kind **GitHub App**: the control plane mints a one-hour
+installation token from the App's private key and uses it for API calls and, with the user name
+`x-access-token`, for Git. The credential's API URL must be the `apiUrl` of a route served by the
+`github` plugin; the form offers exactly those URLs, and a project on another route fails with a
+configuration error naming both URLs. `authScheme` works as for a token (`token` and `bearer` both
+accept an installation token). Setup, permissions and errors:
+[Connect GitHub with a GitHub App](github-app.md).
 
 ### Use title-prefix drafts
 

@@ -58,8 +58,8 @@ pub use shell::{
     page_header_with_subtitle, phone_profile_menu, profile_menu, rail, settings_sidebar,
 };
 pub use table::{
-    Cell, actions_cell, data_table, entry_button, entry_link, entry_tr, name_cell, separator, td,
-    th, tr, tr_with_id,
+    Cell, actions_cell, data_table, entry_button, entry_button_with_chip, entry_link, entry_tr,
+    name_cell, separator, td, th, tr, tr_with_id,
 };
 pub use tabs::{MarkerInset, TAB_CLASS, TabItem, TabsStyle, tab_class, tab_marker, tabs};
 pub use task_row::{RowLevel, TaskRow, task_row};

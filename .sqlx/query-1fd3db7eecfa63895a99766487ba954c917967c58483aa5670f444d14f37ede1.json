@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, name, kind, secret_ref, github_app_id, github_installation_id,\n                        github_api_url\n                 FROM credential_refs WHERE id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "secret_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "secret_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "github_app_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "github_app_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "github_installation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "github_installation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "github_api_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "github_api_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "1fd3db7eecfa63895a99766487ba954c917967c58483aa5670f444d14f37ede1"
+}

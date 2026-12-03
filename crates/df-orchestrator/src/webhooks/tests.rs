@@ -225,6 +225,44 @@ async fn webhook_review_from_the_bot_is_dropped() {
     assert_eq!(whoami_calls(&env), 1);
 }
 
+// Scenario "Comment by the GitHub App".
+#[tokio::test]
+async fn webhook_comment_by_the_github_app_is_dropped_as_bot_authored() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+    env.forge.set_bot_login("dark-factory-acme[bot]");
+    set_wake(&env, "anyone").await;
+    let comment = parsed(WebhookEvent::CommentCreated {
+        number: 42,
+        is_pull_request: false,
+        actor: "dark-factory-acme[bot]".into(),
+        mentions: vec!["dark-factory-acme".into()],
+    });
+
+    applier(&env).apply(&[comment]).await.unwrap();
+
+    assert_eq!(queued(&env, env.task.id).await, 0);
+}
+
+// Scenario "Mention of a GitHub App".
+#[tokio::test]
+async fn webhook_mention_of_the_github_app_slug_wakes_the_task() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+    env.forge.set_bot_login("dark-factory-acme[bot]");
+    env.forge.set_author_role("alice", AuthorRole::Member);
+    let mention = parsed(WebhookEvent::CommentCreated {
+        number: 42,
+        is_pull_request: false,
+        actor: "alice".into(),
+        mentions: vec!["dark-factory-acme".into()],
+    });
+
+    applier(&env).apply(&[mention]).await.unwrap();
+
+    assert_eq!(queued(&env, env.task.id).await, 1);
+}
+
 #[tokio::test]
 async fn webhook_comment_without_a_mention_of_the_bot_is_dropped() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;

@@ -8,6 +8,11 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = []
+# `task_events::set_status_for_test`, for the tests of other crates.
+test-util = []
+
 [dependencies]
 async-trait.workspace = true
 df-core.workspace = true

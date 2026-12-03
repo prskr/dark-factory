@@ -80,7 +80,9 @@ async fn register(pool: &PgPool, name: &str) -> Result<Uuid> {
         None,
         &CredentialRefInput {
             name: format!("{name}-key"),
-            secret_ref: SecretRef::parse(&format!("k8s://mcp-{name}/key")).unwrap(),
+            kind: df_core::CredentialKind::Token {
+                secret_ref: SecretRef::parse(&format!("k8s://mcp-{name}/key")).unwrap(),
+            },
         },
     )
     .await?;
@@ -117,7 +119,8 @@ async fn snapshot_carries_the_servers_of_active_runs_with_their_credentials_and_
     register(&pool, "billing").await?;
     enable(&pool, seed.project, &[context7]).await?;
 
-    let update = snapshot::build(&pool, &Secrets { unreadable: "" }, &git_settings()).await?;
+    let update =
+        build_snapshot(&pool, Arc::new(Secrets { unreadable: "" }), &git_settings()).await?;
 
     let snapshot = update.snapshot.unwrap();
     assert_eq!(snapshot.sandboxes[0].mcp_server_ids, [context7.to_string()]);
@@ -161,7 +164,7 @@ async fn a_server_of_a_project_without_active_runs_is_not_in_the_snapshot() -> R
     let server = register(&pool, "context7").await?;
     enable(&pool, seed.project, &[server]).await?;
 
-    let snapshot = snapshot::build(&pool, &Secrets { unreadable: "" }, &git_settings())
+    let snapshot = build_snapshot(&pool, Arc::new(Secrets { unreadable: "" }), &git_settings())
         .await?
         .snapshot
         .unwrap();
@@ -181,11 +184,11 @@ async fn an_unreadable_mcp_credential_leaves_the_server_without_credential_and_o
     let working = register(&pool, "context7").await?;
     enable(&pool, seed.project, &[broken, working]).await?;
 
-    let snapshot = snapshot::build(
+    let snapshot = build_snapshot(
         &pool,
-        &Secrets {
+        Arc::new(Secrets {
             unreadable: "mcp-wiki",
-        },
+        }),
         &git_settings(),
     )
     .await?

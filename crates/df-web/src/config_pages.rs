@@ -243,6 +243,19 @@ impl FormTarget {
     }
 }
 
+/// The credential reference that the form of a consumer accepting only tokens (a model provider,
+/// an MCP server) submitted as `raw`: its id, or the message for the field.
+pub(crate) fn chosen_token(credentials: &[CredentialRef], raw: &str) -> Result<Uuid, &'static str> {
+    let chosen = Uuid::parse_str(raw)
+        .ok()
+        .and_then(|id| credentials.iter().find(|c| c.id.as_uuid() == id));
+    match chosen {
+        Some(c) if c.kind.is_token() => Ok(c.id.as_uuid()),
+        Some(_) => Err("This credential reference is not a token."),
+        None => Err("Choose a credential reference."),
+    }
+}
+
 /// Puts a database conflict on the field it belongs to; any other error is an error page.
 fn conflict(errors: &mut FormErrors, field: &'static str, error: DbError) -> Option<Response> {
     match error {

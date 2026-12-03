@@ -80,12 +80,14 @@ impl WebhookEvent {
     }
 
     /// Whether the event is meant for the bot: a comment only when it mentions `bot_login`
-    /// (case-insensitively, as on both forges), every other event always.
+    /// (case-insensitively, as on both forges) or, for a GitHub App's `<slug>[bot]`, its slug;
+    /// every other event always.
     pub fn addresses(&self, bot_login: &str) -> bool {
+        let slug = bot_login.strip_suffix("[bot]").unwrap_or(bot_login);
         match self {
-            Self::CommentCreated { mentions, .. } => {
-                mentions.iter().any(|m| m.eq_ignore_ascii_case(bot_login))
-            }
+            Self::CommentCreated { mentions, .. } => mentions
+                .iter()
+                .any(|m| m.eq_ignore_ascii_case(bot_login) || m.eq_ignore_ascii_case(slug)),
             _ => true,
         }
     }
@@ -365,6 +367,21 @@ mod tests {
         assert!(comment(false, "alice", &["DF-Bot"]).addresses("df-bot"));
         assert!(review("factory/task/DF-1", "alice").addresses("df-bot"));
         assert!(closed(false, "bob").addresses("df-bot"));
+    }
+
+    #[test]
+    fn mention_of_a_github_app_slug_addresses_its_bot() {
+        let event = comment(true, "alice", &["dark-factory-acme"]);
+        assert!(event.addresses("dark-factory-acme[bot]"));
+        assert!(
+            comment(true, "alice", &["dark-factory-acme[bot]"]).addresses("dark-factory-acme[bot]")
+        );
+    }
+
+    #[test]
+    fn mention_of_a_longer_name_does_not_address_a_token_bot() {
+        assert!(!comment(true, "alice", &["factory-bot-x"]).addresses("factory-bot"));
+        assert!(!comment(true, "alice", &["factory-bot-x"]).addresses("factory-bot[bot]x"));
     }
 
     #[test]

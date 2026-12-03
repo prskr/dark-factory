@@ -25,11 +25,11 @@ const FEEDBACK_QUERY: &str = r"query($owner: String!, $name: String!, $number: I
     pullRequest(number: $number) {
       comments(last: 100) {
         pageInfo { hasPreviousPage }
-        nodes { id author { login } authorAssociation body url createdAt updatedAt }
+        nodes { id author { __typename login } authorAssociation body url createdAt updatedAt }
       }
       reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
         pageInfo { hasPreviousPage }
-        nodes { id author { login } authorAssociation state body url submittedAt updatedAt }
+        nodes { id author { __typename login } authorAssociation state body url submittedAt updatedAt }
       }
       reviewThreads(last: 100) {
         pageInfo { hasPreviousPage }
@@ -37,7 +37,7 @@ const FEEDBACK_QUERY: &str = r"query($owner: String!, $name: String!, $number: I
           id isResolved path line
           comments(last: 100) {
             pageInfo { hasPreviousPage }
-            nodes { id author { login } authorAssociation state body url createdAt updatedAt }
+            nodes { id author { __typename login } authorAssociation state body url createdAt updatedAt }
           }
         }
       }
@@ -95,10 +95,12 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
                 .flatten()
                 .any(|t| t.comments.page_info.has_previous_page);
         let newer = |timestamps: &[&str]| since.is_none_or(|s| touched_since(timestamps, s));
+        // The `viewer` of this query costs no extra request; `bot-login` costs none either.
+        let bot = self.settings.bot_login.clone().unwrap_or(data.viewer.login);
         let mut roles = Roles {
             github: self,
             repo: &id.repo,
-            bot: data.viewer.login,
+            bot,
             known: HashMap::new(),
         };
 
@@ -140,8 +142,12 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
         })
     }
 
-    /// Login of the account owning the token.
+    /// Login of the account owning the token: `bot-login` when the host sets it (a GitHub App),
+    /// else the GraphQL `viewer`.
     pub fn whoami(&self) -> Result<String, Error> {
+        if let Some(login) = &self.settings.bot_login {
+            return Ok(login.clone());
+        }
         let data: ViewerData = self.query(VIEWER_QUERY, json!({}))?;
         Ok(data.viewer.login)
     }
@@ -154,7 +160,7 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
             bot: self.whoami()?,
             known: HashMap::new(),
         }
-        .role(login, None)
+        .role(login, None, None)
     }
 
     /// Replies in `thread` after checking that it belongs to the pull request `id`.
@@ -207,16 +213,22 @@ struct Roles<'a, T, C, L> {
 
 impl<T: Transport, C: Clock, L: Log> Roles<'_, T, C, L> {
     fn author(&mut self, author: Option<ApiAuthor>, association: &str) -> Result<Author, Error> {
-        let login = author.map_or_default(|a| a.login);
-        let role = self.role(&login, Some(association))?;
+        let (login, actor_type) = author.map_or_default(|a| (a.login, a.actor_type));
+        let role = self.role(&login, Some(&actor_type), Some(association))?;
         Ok(Author { login, role })
     }
 
-    fn role(&mut self, login: &str, association: Option<&str>) -> Result<AuthorRole, Error> {
+    /// `actor_type` is the GraphQL `__typename` of the author, `None` for a login alone.
+    fn role(
+        &mut self,
+        login: &str,
+        actor_type: Option<&str>,
+        association: Option<&str>,
+    ) -> Result<AuthorRole, Error> {
         if login.is_empty() {
             return Ok(AuthorRole::Outside);
         }
-        if login.eq_ignore_ascii_case(&self.bot) {
+        if self.is_bot(login, actor_type) {
             return Ok(AuthorRole::Bot);
         }
         // Other associations never have write access; they need no lookup.
@@ -259,6 +271,18 @@ impl<T: Transport, C: Clock, L: Log> Roles<'_, T, C, L> {
         };
         self.known.insert(key, role);
         Ok(role)
+    }
+
+    /// The bot's login, or, for a GitHub App (`<slug>[bot]`), the slug of an author whose actor
+    /// type is `Bot`: GraphQL names a bot by its slug. A user may own the slug as a login, so the
+    /// type decides.
+    fn is_bot(&self, login: &str, actor_type: Option<&str>) -> bool {
+        if login.eq_ignore_ascii_case(&self.bot) {
+            return true;
+        }
+        self.bot
+            .strip_suffix("[bot]")
+            .is_some_and(|slug| actor_type == Some("Bot") && login.eq_ignore_ascii_case(slug))
     }
 
     fn pr_comment(&mut self, c: GqlComment) -> Result<PrComment, Error> {
@@ -367,6 +391,9 @@ struct PageInfo {
 #[derive(Deserialize)]
 struct ApiAuthor {
     login: String,
+    /// `User`, `Bot`, `Organization`, `Mannequin`, ...
+    #[serde(rename = "__typename", default)]
+    actor_type: String,
 }
 
 /// A PR comment or a review comment; only review comments have a `state`.

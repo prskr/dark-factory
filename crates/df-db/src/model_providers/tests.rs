@@ -17,7 +17,9 @@ async fn credential(pool: &PgPool, actor: Actor<'_>, name: &str) -> Uuid {
         None,
         &CredentialRefInput {
             name: name.into(),
-            secret_ref: SecretRef::parse("k8s://llm/key").unwrap(),
+            kind: df_core::CredentialKind::Token {
+                secret_ref: SecretRef::parse("k8s://llm/key").unwrap(),
+            },
         },
     )
     .await
@@ -26,7 +28,7 @@ async fn credential(pool: &PgPool, actor: Actor<'_>, name: &str) -> Uuid {
     .as_uuid()
 }
 
-fn input(name: &str, credential: Uuid) -> ModelProviderInput {
+pub(crate) fn input(name: &str, credential: Uuid) -> ModelProviderInput {
     ModelProviderInput {
         name: name.into(),
         credential_ref_id: credential,

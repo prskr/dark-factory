@@ -219,6 +219,35 @@ async fn rate_limited_and_transport_failures_are_retried_for_up_to_an_hour_until
     }
 }
 
+// Scenario "Issue creation during an outage": a failed token mint reaches the job as the rate
+// limit with the rest of the pause that the plugin host maps it to.
+#[tokio::test]
+async fn issue_creation_during_a_mint_outage_is_queued_again_and_not_recorded_as_failed() {
+    let f = Fixture::new().await;
+    let id = f.approved().await;
+    f.env
+        .forge
+        .push_create_issue_result(Err(IntegrationError::RateLimited(RateLimit {
+            retry_after_seconds: Some(5),
+            message:
+                "credential `gh-app`: obtaining a token failed: HTTP 503: GitHub is unavailable"
+                    .into(),
+        })));
+
+    let first = f.run(id).await;
+
+    assert!(matches!(first, Err(JobError::Retry(_))), "{first:?}");
+    assert!(
+        f.issue_messages().await.is_empty(),
+        "no failure is reported"
+    );
+    let request = get_request(&f.env.ctx.pool, id).await.unwrap().unwrap();
+    assert_eq!(created_issue(&request), None);
+    assert_eq!(issue_error(&request), None);
+    f.run(id).await.unwrap();
+    assert_eq!(f.creates().len(), 2);
+}
+
 #[tokio::test]
 async fn invalid_input_and_unauthorized_are_reported_to_the_task_and_not_retried() {
     for failure in [

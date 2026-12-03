@@ -1,6 +1,6 @@
 # ADR-0068: Forge credentials can mint short-lived tokens
 
-- **Status:** Proposed (change `forge-auth-modes`)
+- **Status:** Accepted (change `forge-auth-modes`)
 - **Date:** 2026-11-30
 - **Related:** [ADR-0002](0002-wasi-plugins-wasmtime-component-model.md), [ADR-0020](0020-configuration-in-database.md), [ADR-0062](0062-persona-identity.md), [ADR-0063](0063-generated-per-persona-signing-keys.md), [ADR-0065](0065-secret-references-are-opaque-strings.md)
 

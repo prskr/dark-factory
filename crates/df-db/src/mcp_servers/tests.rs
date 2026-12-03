@@ -22,7 +22,9 @@ async fn credential(pool: &PgPool, actor: Actor<'_>, name: &str) -> Uuid {
         None,
         &CredentialRefInput {
             name: name.into(),
-            secret_ref: SecretRef::parse("k8s://mcp/key").unwrap(),
+            kind: df_core::CredentialKind::Token {
+                secret_ref: SecretRef::parse("k8s://mcp/key").unwrap(),
+            },
         },
     )
     .await

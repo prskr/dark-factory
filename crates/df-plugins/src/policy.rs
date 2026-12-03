@@ -1,5 +1,8 @@
 //! Which outgoing HTTP requests a plugin instance may make, and the credential they carry.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use df_core::AuthScheme;
 use http::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use http::uri::{Authority, Scheme, Uri};
@@ -19,6 +22,8 @@ pub(crate) struct HttpPolicy {
     plain_http_to_authority: bool,
     /// Further HTTPS hosts, reached without the credential: `host` or `*.suffix`.
     extra_hosts: Vec<String>,
+    /// Set when a request that carried the credential got HTTP `401`.
+    unauthorized: Option<Arc<AtomicBool>>,
 }
 
 impl HttpPolicy {
@@ -58,6 +63,30 @@ impl HttpPolicy {
             allow_plain_http: false,
             plain_http_to_authority: false,
             extra_hosts: Vec::new(),
+            unauthorized: None,
+        })
+    }
+
+    /// Sets `flag` when a request that carried the credential gets HTTP `401`.
+    pub(crate) fn flagging_unauthorized(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.unauthorized = Some(flag);
+        self
+    }
+
+    /// The flag to set when the answer to a request to `uri` is HTTP `401`: only for a request
+    /// that carries the credential.
+    pub(crate) fn unauthorized_flag_for(&self, uri: &Uri) -> Option<Arc<AtomicBool>> {
+        let carries_credential = self.credential.is_some() && self.is_own_authority(uri);
+        self.unauthorized.clone().filter(|_| carries_credential)
+    }
+
+    fn is_own_authority(&self, uri: &Uri) -> bool {
+        let scheme = uri.scheme().cloned().unwrap_or(Scheme::HTTPS);
+        let default_port = if scheme == Scheme::HTTP { 80 } else { 443 };
+        uri.authority().is_some_and(|target| {
+            target.host().eq_ignore_ascii_case(self.authority.host())
+                && target.port_u16().unwrap_or(default_port)
+                    == self.authority.port_u16().unwrap_or(default_port)
         })
     }
 

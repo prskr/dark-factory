@@ -9,7 +9,7 @@ pub mod demo;
 
 use anyhow::{Context, Result};
 use df_core::model_provider::{CredentialScheme, ProviderApi, ProviderModel, WireApi};
-use df_core::{CredentialRef, Principal, SecretRef};
+use df_core::{CredentialKind, CredentialRef, Principal, SecretRef};
 use df_db::PgPool;
 use df_db::catalog::{
     Actor, CredentialRefInput, PersonaInput, ProjectInput, get_project_by_key,
@@ -230,7 +230,7 @@ async fn ensure_credentials_and_persona(pool: &PgPool, actor: Actor<'_>) -> Resu
         actor,
         &CredentialRefInput {
             name: data::CREDENTIAL_NAME.into(),
-            secret_ref: k8s_ref(data::CREDENTIAL_SECRET, data::CREDENTIAL_KEY)?,
+            kind: token(data::CREDENTIAL_SECRET, data::CREDENTIAL_KEY)?,
         },
     )
     .await?
@@ -241,7 +241,7 @@ async fn ensure_credentials_and_persona(pool: &PgPool, actor: Actor<'_>) -> Resu
         actor,
         &CredentialRefInput {
             name: data::MODEL_CREDENTIAL_NAME.into(),
-            secret_ref: k8s_ref(data::MODEL_CREDENTIAL_SECRET, data::MODEL_CREDENTIAL_KEY)?,
+            kind: token(data::MODEL_CREDENTIAL_SECRET, data::MODEL_CREDENTIAL_KEY)?,
         },
     )
     .await?;
@@ -250,7 +250,7 @@ async fn ensure_credentials_and_persona(pool: &PgPool, actor: Actor<'_>) -> Resu
         actor,
         &CredentialRefInput {
             name: data::MCP_CREDENTIAL_NAME.into(),
-            secret_ref: k8s_ref(data::MCP_CREDENTIAL_SECRET, data::MCP_CREDENTIAL_KEY)?,
+            kind: token(data::MCP_CREDENTIAL_SECRET, data::MCP_CREDENTIAL_KEY)?,
         },
     )
     .await?;
@@ -297,6 +297,13 @@ pub(crate) fn k8s_ref(secret: &str, key: &str) -> Result<SecretRef> {
     SecretRef::parse(&format!("k8s://{secret}/{key}")).context("secret reference")
 }
 
+/// The kind of a seeded reference: a fixed token in key `key` of Secret `secret`.
+pub(crate) fn token(secret: &str, key: &str) -> Result<CredentialKind> {
+    Ok(CredentialKind::Token {
+        secret_ref: k8s_ref(secret, key)?,
+    })
+}
+
 /// The credential reference `wanted`, written when it is missing or differs.
 pub(crate) async fn ensure_credential(
     pool: &PgPool,
@@ -308,7 +315,7 @@ pub(crate) async fn ensure_credential(
         .into_iter()
         .find(|c| c.name == wanted.name);
     match existing {
-        Some(c) if c.secret_ref == wanted.secret_ref => Ok(c),
+        Some(c) if c.kind == wanted.kind => Ok(c),
         other => save_credential_ref(pool, actor, other.map(|c| c.id.as_uuid()), wanted)
             .await
             .context("save credential reference"),

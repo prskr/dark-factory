@@ -42,6 +42,18 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Forge credential kinds
+
+A credential reference has a **kind**: `token` (a fixed token, what every reference was before) or
+`github-app` ([Connect GitHub with a GitHub App](../integrations/forges/github-app.md)).
+
+- The migration of the `migrate` job adds the kind; every existing reference becomes `token` and
+  nothing else changes. The control plane's `terminationGracePeriodSeconds` is now 40 seconds, 10
+  seconds above its shutdown budget.
+- **Before a rollback**, switch every project that uses a GitHub App reference to a token credential
+  and delete all `github-app` references. The previous version reads such a reference as a fixed
+  token and would send the App's private key to GitHub as a password for Git.
+
 ### Secret stores
 
 - **Credential values are cached for 30 seconds** per control plane replica

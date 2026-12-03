@@ -1,5 +1,5 @@
 use super::*;
-use df_core::{SecretRef, UserId};
+use df_core::{CredentialKind, SecretRef, UserId};
 
 fn actor() -> (Principal, Vec<String>) {
     (
@@ -62,18 +62,24 @@ async fn credential_refs_and_personas_are_audited_with_before_and_after() {
         None,
         &CredentialRefInput {
             name: "claude-subscription".into(),
-            secret_ref: SecretRef::parse("k8s://claude/token").unwrap(),
+            kind: CredentialKind::Token {
+                secret_ref: SecretRef::parse("k8s://claude/token").unwrap(),
+            },
         },
     )
     .await
     .unwrap();
     // Stored as written.
-    assert_eq!(cred.secret_ref.as_str(), "k8s://claude/token");
+    assert_eq!(cred.secret_ref().as_str(), "k8s://claude/token");
     assert!(list_credential_refs(&pool).await.unwrap().contains(&cred));
     let created = audit_details(&pool, "credential_ref.create").await;
     assert_eq!(
         created[0]["after"],
-        serde_json::json!({ "name": "claude-subscription", "secret_ref": "k8s://claude/token" })
+        serde_json::json!({
+            "name": "claude-subscription",
+            "kind": "token",
+            "secret_ref": "k8s://claude/token"
+        })
     );
     assert!(created[0]["before"].is_null());
 

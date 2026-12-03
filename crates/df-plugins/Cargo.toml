@@ -8,15 +8,28 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = []
+# `Clock` and `HostCredentialTokens::with_clock`, and the retry sleeper of the forge client, for
+# tests that move time.
+test-util = []
+
 [dependencies]
 async-trait.workspace = true
+base64.workspace = true
 bytes.workspace = true
 futures.workspace = true
 df-core.workspace = true
 http.workspace = true
 http-body-util.workspace = true
+jiff.workspace = true
+reqwest.workspace = true
 ring.workspace = true
+rustls.workspace = true
 secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -28,12 +41,14 @@ wasmtime-wasi-http.workspace = true
 [dev-dependencies]
 anyhow.workspace = true
 df-core = { workspace = true, features = ["test-util"] }
+df-plugins = { path = ".", features = ["test-util"] }
 df-telemetry = { workspace = true, features = ["test-util"] }
+getrandom.workspace = true
 hex.workspace = true
 jsonschema.workspace = true
+rsa.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 wiremock.workspace = true
 wit-parser.workspace = true

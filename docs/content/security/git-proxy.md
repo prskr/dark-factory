@@ -28,6 +28,14 @@ any `Authorization` header from the client, and never returns the credential to 
 writes it to a log. The runtime's Git configuration has no credential helper, so nothing in the
 sandbox could hold a credential either.
 
+For a forge credential of the kind **GitHub App** the credential is a minted installation token
+with the user name `x-access-token` instead of `agent.gitUsername`. Each policy snapshot carries a
+token that is valid for at least 9 more minutes, or no credential when none can be obtained
+(the control plane logs the credential's name). A GitHub App credential is only sent for
+repositories whose route is served by the GitHub plugin with the credential's API URL; a project
+on another forge gets a Git route without credential, also when it shares the reference with a
+GitHub project ([Connect GitHub with a GitHub App](../integrations/forges/github-app.md)).
+
 `http://` repositories get no route unless the instance setting `network.allowPlainHttp` is on; the
 sandbox always talks HTTPS to the gateway.
 

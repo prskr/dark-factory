@@ -58,7 +58,9 @@ sequenceDiagram
     CP-->>F: 202
 ```
 
-Reviews and comments written by the bot account itself are ignored. Merged, closed and CI events
+Reviews and comments written by the bot account itself are ignored. For a
+[GitHub App](github-app.md) the bot account is `<slug>[bot]`: its own comments are ignored, and
+`@<slug>` and `@<slug>[bot]` both mention it. Merged, closed and CI events
 apply whoever triggered them. Reviews, closes and CI runs of pull requests from a fork are ignored,
 even if the fork's branch is named `factory/task/<key>`.
 

@@ -21,8 +21,8 @@ use uuid::Uuid;
 
 use self::models::{ModelRow, PresetModel};
 use super::{
-    FormTarget, Tab, conflict, create_button, form_grid, full_row, list_header, list_page,
-    tabbed_form, wider_modal,
+    FormTarget, Tab, chosen_token, conflict, create_button, form_grid, full_row, list_header,
+    list_page, tabbed_form, wider_modal,
 };
 use crate::WebState;
 use crate::auth::CurrentUser;
@@ -370,19 +370,20 @@ fn error_field(error: &ProviderError) -> &'static str {
     }
 }
 
-fn validate(form: &ProviderForm, credentials: &[Uuid]) -> Result<ModelProviderInput, FormErrors> {
+fn validate(
+    form: &ProviderForm,
+    credentials: &[CredentialRef],
+) -> Result<ModelProviderInput, FormErrors> {
     let mut errors = FormErrors::default();
     let name = form.name.trim().to_string();
     if name.is_empty() {
         errors.add("name", "Name is required.");
     }
-    let credential_ref_id = match Uuid::parse_str(&form.credential_ref_id) {
-        Ok(id) if credentials.contains(&id) => id,
-        _ => {
-            errors.add("credential_ref_id", "Choose a credential reference.");
+    let credential_ref_id =
+        chosen_token(credentials, &form.credential_ref_id).unwrap_or_else(|message| {
+            errors.add("credential_ref_id", message);
             Uuid::nil()
-        }
-    };
+        });
     let scheme = form.scheme.parse::<CredentialScheme>().unwrap_or_else(|_| {
         errors.add("scheme", "Choose a credential scheme.");
         CredentialScheme::Bearer
@@ -437,7 +438,8 @@ fn validate(form: &ProviderForm, credentials: &[Uuid]) -> Result<ModelProviderIn
 fn credential_options(credentials: &[CredentialRef]) -> Vec<(String, String)> {
     credentials
         .iter()
-        .map(|c| (c.id.to_string(), format!("{} ({})", c.name, c.secret_ref)))
+        .filter(|c| c.kind.is_token())
+        .map(|c| (c.id.to_string(), format!("{} ({})", c.name, c.secret_ref())))
         .collect()
 }
 
@@ -723,7 +725,7 @@ fn row(entry: &ListEntry, credentials: &[CredentialRef]) -> Markup {
                 (input.scheme.label())
                 (separator("·"))
                 span class="font-mono" {
-                    @if let Some(c) = credential { (c.name) " (" (c.secret_ref.as_str()) ")" } @else { "missing" }
+                    @if let Some(c) = credential { (c.name) " (" (c.secret_ref().as_str()) ")" } @else { "missing" }
                 }
             }))
             // Natural width keeps a short list on one line; the cap wraps a long one (inside a
@@ -917,8 +919,7 @@ async fn save(
         Ok(credentials) => credentials,
         Err(e) => return internal_error(&e),
     };
-    let known: Vec<Uuid> = credentials.iter().map(|c| c.id.as_uuid()).collect();
-    let errors = match validate(&form, &known) {
+    let errors = match validate(&form, &credentials) {
         Ok(input) => match store(&state, &user, id, &input).await {
             Ok(Stored::Refused(errors)) => errors,
             Ok(Stored::Saved(record)) => {
@@ -975,6 +976,10 @@ async fn store(
         Err(DbError::NotFound(_)) => Err(Box::new(not_found("The model provider"))),
         Err(DbError::ModelConflict(message)) => {
             errors.add("models", message);
+            Ok(Stored::Refused(errors))
+        }
+        Err(DbError::CredentialKind(message)) => {
+            errors.add("credential_ref_id", message);
             Ok(Stored::Refused(errors))
         }
         Err(e) => match conflict(&mut errors, "name", e) {

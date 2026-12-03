@@ -23,6 +23,7 @@ pub mod usage_records;
 pub use internal::serve_internal;
 pub use policy_service::PolicyService;
 pub use relay::{DnsDirectory, GatewayDirectory, Relay};
+pub use snapshot::PolicySources;
 pub use usage_records::TokenCounter;
 
 #[cfg(test)]
