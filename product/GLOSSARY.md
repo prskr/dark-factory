@@ -295,12 +295,20 @@ How long a token must still be valid when Dark Factory hands it out: 10 minutes,
 _Avoid_: Refresh skew, grace period
 
 **OAuth client**:
-The registration Dark Factory uses at one OAuth server, owned by one credential reference of kind `oauth`: client ID, token endpoint, scopes, optional resource and, for a confidential client, its client secret, which an operator provides or Dark Factory gets when it registers the client. A credential reference without one is not connected.
+The registration Dark Factory uses at one OAuth server, owned by one credential reference of kind `oauth`: the OAuth server it belongs to, client ID, authorization and token endpoint, scopes, optional resource and, for a confidential client, its client secret, which an operator provides or Dark Factory gets when it registers the client. A credential reference without one is not connected.
 _Avoid_: OAuth app (the forge's name for it), OAuth config
 
 **OAuth grant**:
 The access token and refresh token Dark Factory got through an OAuth flow for one OAuth client and one subject. Dark Factory refreshes it itself. If it is lost, a human authorizes again.
 _Avoid_: OAuth token, OAuth credential, session
+
+**Connect**:
+What a board member does to give a credential reference of kind `oauth` its OAuth grant: authorize Dark Factory at the OAuth server, logged in as the account Dark Factory shall act as. A credential reference that lost its grant without a person asking for it needs authorization until someone connects it again or disconnects it.
+_Avoid_: Link, log in, install
+
+**Board alert**:
+A message shown to every board member on every page while something of the instance needs a person, such as a credential reference that needs authorization. It disappears when the cause is gone, not when someone dismisses it.
+_Avoid_: Notice (that is a transcript event), notification, banner, warning
 
 **Data key**:
 A key Dark Factory generates to protect the OAuth grants and registered client secrets it keeps. Each data key has a key ID; losing it loses what it protects.
