@@ -18,7 +18,9 @@ use crate::pool::DbError;
 pub struct CredentialRefAuditDetails {
     pub name: String,
     pub kind: String,
-    pub secret_ref: String,
+    /// Not set for an `oauth` credential.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_ref: Option<String>,
     /// GitHub App only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<u64>,
@@ -41,12 +43,12 @@ impl From<&CredentialRef> for CredentialRefAuditDetails {
                 Some(*installation_id),
                 Some(api_url.to_string()),
             ),
-            CredentialKind::Token { .. } => (None, None, None),
+            CredentialKind::Token { .. } | CredentialKind::OAuth => (None, None, None),
         };
         Self {
             name: r.name.clone(),
             kind: r.kind.kind_name().as_str().to_owned(),
-            secret_ref: r.secret_ref().to_string(),
+            secret_ref: r.secret_ref().map(ToString::to_string),
             app_id,
             installation_id,
             api_url,

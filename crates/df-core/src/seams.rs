@@ -600,6 +600,10 @@ pub enum CredentialKind {
         installation_id: u64,
         api_url: ApiUrl,
     },
+    /// An OAuth grant Dark Factory obtained and refreshes itself. It has no secret reference: the
+    /// OAuth client and its grants are in their own tables, the client secret on the client.
+    #[serde(rename = "oauth")]
+    OAuth,
 }
 
 /// The kind of a credential without its values: how it is stored, submitted and labelled.
@@ -607,24 +611,33 @@ pub enum CredentialKind {
 pub enum CredentialKindName {
     Token,
     GitHubApp,
+    OAuth,
 }
 
 impl CredentialKindName {
-    pub const ALL: [Self; 2] = [Self::Token, Self::GitHubApp];
+    pub const ALL: [Self; 3] = [Self::Token, Self::GitHubApp, Self::OAuth];
 
-    /// The name as stored and submitted (`token`, `github-app`).
+    /// The name as stored and submitted (`token`, `github-app`, `oauth`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Token => "token",
             Self::GitHubApp => "github-app",
+            Self::OAuth => "oauth",
         }
     }
 
-    /// The name as shown (`Token`, `GitHub App`).
+    /// Whether credentials of this kind are connected by a flow, not created or edited in the
+    /// credential form.
+    pub fn is_connected_by_flow(self) -> bool {
+        self == Self::OAuth
+    }
+
+    /// The name as shown (`Token`, `GitHub App`, `OAuth`).
     pub fn label(self) -> &'static str {
         match self {
             Self::Token => "Token",
             Self::GitHubApp => "GitHub App",
+            Self::OAuth => "OAuth",
         }
     }
 
@@ -639,7 +652,14 @@ impl CredentialKind {
         match self {
             Self::Token { .. } => CredentialKindName::Token,
             Self::GitHubApp { .. } => CredentialKindName::GitHubApp,
+            Self::OAuth => CredentialKindName::OAuth,
         }
+    }
+
+    /// Whether this credential is connected by a flow, not created or edited in the credential
+    /// form ([`CredentialKindName::is_connected_by_flow`]).
+    pub fn is_connected_by_flow(&self) -> bool {
+        self.kind_name().is_connected_by_flow()
     }
 
     /// Whether this is a fixed token: model providers and MCP servers accept only these.
@@ -647,17 +667,19 @@ impl CredentialKind {
         self.kind_name() == CredentialKindName::Token
     }
 
-    /// The secret the kind reads: the token, or the App's private key.
-    pub fn secret_ref(&self) -> &SecretRef {
+    /// The secret the kind reads: the token, or the App's private key. `None` for `OAuth`.
+    pub fn secret_ref(&self) -> Option<&SecretRef> {
         match self {
-            Self::Token { secret_ref } | Self::GitHubApp { secret_ref, .. } => secret_ref,
+            Self::Token { secret_ref } | Self::GitHubApp { secret_ref, .. } => Some(secret_ref),
+            Self::OAuth => None,
         }
     }
 }
 
 impl CredentialRef {
-    /// The secret this credential reads: the token, or the App's private key.
-    pub fn secret_ref(&self) -> &SecretRef {
+    /// The secret this credential reads: the token, or the App's private key. `None` for an
+    /// `oauth` credential.
+    pub fn secret_ref(&self) -> Option<&SecretRef> {
         self.kind.secret_ref()
     }
 }
@@ -752,6 +774,9 @@ pub enum CredentialTokenError {
     },
     #[error("credential `{credential}`: {reason}")]
     Invalid { credential: String, reason: String },
+    /// An `oauth` credential without an OAuth client or without a grant: a person connects it.
+    #[error("credential `{credential}` is not connected")]
+    NotConnected { credential: String },
     /// `retry`: why a later attempt may succeed; `None` for a failure that needs a person.
     #[error("credential `{credential}`: obtaining a token failed: {reason}")]
     Mint {
@@ -908,8 +933,9 @@ mod tests {
         for kind in CredentialKindName::ALL {
             assert_eq!(CredentialKindName::from_name(kind.as_str()), Some(kind));
         }
-        assert_eq!(CredentialKindName::from_name("oauth"), None);
+        assert_eq!(CredentialKindName::from_name("basic"), None);
         assert_eq!(CredentialKindName::GitHubApp.label(), "GitHub App");
+        assert_eq!(CredentialKindName::OAuth.label(), "OAuth");
         assert_eq!(CredentialKindName::Token.as_str(), "token");
     }
 

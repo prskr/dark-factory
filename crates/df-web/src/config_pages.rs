@@ -256,6 +256,14 @@ pub(crate) fn chosen_token(credentials: &[CredentialRef], raw: &str) -> Result<U
     }
 }
 
+/// `name (secret reference)`, or the name alone for a reference without one (`oauth`).
+fn credential_label(c: &CredentialRef) -> String {
+    match c.secret_ref() {
+        Some(secret_ref) => format!("{} ({secret_ref})", c.name),
+        None => c.name.clone(),
+    }
+}
+
 /// Puts a database conflict on the field it belongs to; any other error is an error page.
 fn conflict(errors: &mut FormErrors, field: &'static str, error: DbError) -> Option<Response> {
     match error {
@@ -542,8 +550,11 @@ fn project_values(p: &ProjectRecord, push_policy: &PushPolicy) -> ProjectForm {
 }
 
 fn credential_options(credentials: &[CredentialRef]) -> Vec<(String, String)> {
+    // The picker leaves out the kinds a flow connects (`oauth`) because no project accepts them
+    // yet; that is a rule of its own, which a later change lifts.
     credentials
         .iter()
+        .filter(|c| !c.kind.is_connected_by_flow())
         .map(|c| (c.id.to_string(), c.name.clone()))
         .collect()
 }

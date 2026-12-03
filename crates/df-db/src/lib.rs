@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod chat_views;
 pub mod chats;
 pub mod create_issue;
+pub mod data_keys;
 pub mod egress;
 pub mod event_subscriptions;
 pub mod git_pushes;
@@ -25,6 +26,8 @@ pub mod model_providers;
 pub mod model_usage;
 pub mod network_access;
 pub mod notify;
+pub mod oauth_clients;
+pub mod oauth_grants;
 pub mod outbox;
 pub mod persona_keys;
 pub mod placement;
@@ -46,6 +49,8 @@ pub mod webhooks;
 
 #[cfg(test)]
 mod index_predicates;
+#[cfg(test)]
+mod oauth_testing;
 
 pub use audit::{AuditLogRow, CredentialRefAuditDetails, NewAuditEntry, write_audit_entry};
 pub use blobs::{BlobRow, PgBlobStore, sha256_hex};

@@ -45,6 +45,13 @@ A reference has a **kind**, chosen in the field "Kind":
 | Token (default) | the token | forge credential of a project, model providers, MCP servers |
 | GitHub App | the App's private key (label "Private key"); the form adds "App ID", "Installation ID" and "API URL" | forge credential of a project only |
 
+A third kind, **OAuth**, appears in the list but not in the form: it has no secret reference
+([OAuth grants](../operations/oauth-grants.md)). No flow in this version creates or connects one, so
+the list shows such a row only for a reference created outside the UI. Its row has the chip
+"OAuth" and, below the name, the full resource URL of its OAuth client, or the host of its token
+endpoint, or "not connected" while it has no client. It cannot be edited here and no picker offers
+it.
+
 The row of a GitHub App also shows its IDs (`k8s://gh-app/private-key · App 12345 / 678`). The
 pickers of model providers and MCP servers offer only tokens, and a reference cannot change its
 kind while one of them uses it. How to set up a GitHub App:

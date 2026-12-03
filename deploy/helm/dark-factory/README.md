@@ -130,6 +130,9 @@ Every key in `values.yaml` is documented below:
 | `plugins.github.webhookSecret.key` | `string` | `""` | As `plugins.forgejo.webhookSecret.key`. |
 | `plugins.forgejo.webhookSecret.ref` | `string` | `""` | A secret reference in any configured store, for example `bao://secret/forge/webhooks#forgejo`. Wins over `existingSecret`; rendered with `generate: false`. Without `ref` and `existingSecret`, the generated reference is `k8s://<fullname>-webhook-<name>/secret`, or `<secretStore.generatedPrefix>/<fullname>-webhook-<name>` with a prefix. |
 | `plugins.github.webhookSecret.ref` | `string` | `""` | As `plugins.forgejo.webhookSecret.ref`. |
+| `dataKey.id` | `int` | `1` | Key ID (1 to 999999999) that seals new OAuth grants and registered client secrets. The key is generated in the default secret store as `df-db-key-<id>`, not by the chart. Set a new ID to rotate. |
+| `dataKey.algorithm` | `string` | `"xchacha20poly1305"` | `xchacha20poly1305` or `aes-256-gcm`. A new algorithm needs a new `dataKey.id`. |
+| `dataKey.discardUnreadable` | `list` | `[]` | Key IDs whose sealed values are discarded at start when their key is lost. Set it with a new `dataKey.id` and remove it right after. |
 | `secretStore.cacheTtlSeconds` | `int` | `30` | Seconds a successful secret read stays cached per control plane replica (0 to 300; 0 turns the cache off). |
 | `secretStore.generatedPrefix` | `string` | `""` | Reference prefix without a field, at most 512 bytes, for example `bao://secret/dark-factory`. Generated secrets (persona signing keys, generated webhook secrets) go there. Empty: the Kubernetes store. Its scheme must be served by a `secretStore.plugins` entry (the render fails otherwise). |
 | `secretStore.plugins.<name>.scheme` | `string` | required | Scheme the plugin serves: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter. Not `k8s`; unique across entries (the render fails otherwise). |

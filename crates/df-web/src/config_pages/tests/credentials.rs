@@ -71,7 +71,9 @@ async fn credential_reference_is_created_listed_and_audited() {
         "{list}"
     );
     assert!(
-        list.contains("References to secrets in a secret store. The values never reach the control plane database."),
+        list.contains(
+            "References to secrets in a secret store, and OAuth connections with encrypted tokens."
+        ),
         "{list}"
     );
     assert_eq!(

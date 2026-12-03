@@ -124,7 +124,7 @@ impl Retention {
 
 /// Why [`every_period_while_leader`] returned.
 #[derive(Debug, PartialEq, Eq)]
-enum LoopEnd {
+pub(crate) enum LoopEnd {
     Stopped,
     ElectionEnded,
 }
@@ -132,7 +132,7 @@ enum LoopEnd {
 /// Calls `scan` at the start of every `period` in which `is_leader` is `true`. Returns once `stop`
 /// turns `true` or its sender is gone (checked between scans), or once the sender of `is_leader`
 /// is gone.
-async fn every_period_while_leader<F, Fut>(
+pub(crate) async fn every_period_while_leader<F, Fut>(
     period: Duration,
     mut is_leader: watch::Receiver<bool>,
     mut stop: watch::Receiver<bool>,

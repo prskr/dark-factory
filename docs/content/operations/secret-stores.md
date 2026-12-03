@@ -155,7 +155,8 @@ references.
 ## The default secret store
 
 Secrets Dark Factory generates without an operator-given reference go to the **default secret
-store**: persona signing keys, and generated webhook secrets. Without `generatedPrefix` it is the
+store**: persona signing keys, generated webhook secrets and the data keys of
+[OAuth grants](oauth-grants.md) (`k8s://df-db-key-<id>/key`, or `<generatedPrefix>/df-db-key-<id>`). Without `generatedPrefix` it is the
 Kubernetes store with the usual names (`k8s://df-persona-key-<id>/id_ed25519`). With
 `generatedPrefix: bao://secret/dark-factory` the key is at
 `bao://secret/dark-factory/df-persona-key-<id>` and a generated webhook secret at
@@ -178,6 +179,11 @@ Setting, changing or removing `generatedPrefix` changes the references of everyt
   signs with the old one, and deliveries fail. Enter the new value in the forge's webhook settings
   (shown to admins on the project settings page) and redeliver.
 
+- **Data keys** (`df-db-key-<id>`). They are not recreated while stored OAuth grants use them: without
+  a copy the control plane refuses to start, naming the new reference. Remove
+  `dataKey.discardUnreadable` before the change; with it set, the unreadable grants are discarded
+  ([OAuth grants](oauth-grants.md#a-lost-data-key)).
+
 To keep the values, copy each one from the old reference to the new one before the change. Credential
 references are not affected: they keep their own schemes.
 
@@ -190,8 +196,9 @@ plugin was removed fails as invalid, names the reference, and shows a note in th
 ## Roll a plugin back
 
 1. If `generatedPrefix` uses its scheme, copy the generated values back to their Kubernetes
-   references (`k8s://df-persona-key-<id>/id_ed25519`, `k8s://<fullname>-webhook-<name>/secret`) or
-   accept new persona keys and webhook secrets.
+   references (`k8s://df-persona-key-<id>/id_ed25519`, `k8s://<fullname>-webhook-<name>/secret`,
+   `k8s://df-db-key-<id>/key`) or accept new persona keys and webhook secrets. Without the data keys
+   the control plane refuses to start while OAuth grants exist.
 2. Remove `generatedPrefix`. Startup refuses a prefix whose scheme no store serves, so it goes first
    or together with the plugin entry.
 3. Remove the plugin entry and change its credential references back to `k8s://`.
@@ -199,4 +206,5 @@ plugin was removed fails as invalid, names the reference, and shows a note in th
 ## Backup
 
 Every configured store holds values of its own and needs its own backup. With `generatedPrefix` the
-persona keys and generated webhook secrets are in the default store ([Backup and restore](backup.md)).
+persona keys, generated webhook secrets and the data keys of OAuth grants are in the default store
+([Backup and restore](backup.md)).

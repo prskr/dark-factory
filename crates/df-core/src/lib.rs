@@ -19,6 +19,7 @@ pub mod question;
 pub mod renewal;
 pub mod routing;
 pub mod run_transition;
+pub mod sealed;
 pub mod seams;
 pub mod secret_cache;
 pub mod secret_ref;

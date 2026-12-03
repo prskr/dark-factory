@@ -54,6 +54,18 @@ A credential reference has a **kind**: `token` (a fixed token, what every refere
   and delete all `github-app` references. The previous version reads such a reference as a fixed
   token and would send the App's private key to GitHub as a password for Git.
 
+### OAuth grants
+
+- The migration adds the tables `oauth_clients` and `oauth_grants` (empty) and the credential kind
+  `oauth`, which has no secret reference. Existing references are unchanged. The first stored grant
+  creates data key 1 in the default secret store ([OAuth grants](oauth-grants.md)); new values
+  `dataKey.id`, `dataKey.algorithm` and `dataKey.discardUnreadable` (defaults 1,
+  `xchacha20poly1305`, none).
+- The control plane's Role in the instance namespace gets `delete` on Secrets (next to `create`,
+  `update` and `get`), to discard a lost data key.
+- No `oauth` reference exists before the connect flows do, so an older image still starts after a
+  rollback.
+
 ### Secret stores
 
 - **Credential values are cached for 30 seconds** per control plane replica

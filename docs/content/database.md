@@ -23,6 +23,9 @@ kubectl -n dark-factory create secret generic dark-factory-db-owner --from-liter
 kubectl -n dark-factory create secret generic dark-factory-db-app   --from-literal=password='<app-password>'
 ```
 
+The tables `oauth_grants` and `oauth_clients` hold encrypted values (the access and refresh tokens of OAuth
+grants and registered client secrets); their key is not in the database ([OAuth grants](operations/oauth-grants.md)).
+
 ## Option A: the migration job manages the application role (default)
 
 Only the owner exists beforehand, and it needs `CREATEROLE`:

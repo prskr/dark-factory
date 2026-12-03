@@ -6,6 +6,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::ids::PersonaId;
+use crate::sealed::KeyId;
 use crate::seams::{SecretError, SecretStore};
 use crate::secret_cache::ReadCache;
 use crate::secret_ref::SecretRef;
@@ -78,6 +79,17 @@ impl GeneratedSecrets {
         SecretRef::parse(&reference)
             .expect("a checked prefix and a persona id form a valid reference")
     }
+
+    /// Where data key `id` lives: `k8s://df-db-key-<id>/key`, or `<prefix>/df-db-key-<id>`.
+    pub fn data_key(&self, id: KeyId) -> SecretRef {
+        let reference = match self {
+            Self::Kubernetes => format!("k8s://df-db-key-{id}/key"),
+            Self::Prefix(GeneratedPrefix(prefix)) => {
+                format!("{}://{}/df-db-key-{id}", prefix.scheme(), prefix.path())
+            }
+        };
+        SecretRef::parse(&reference).expect("a checked prefix and a key ID form a valid reference")
+    }
 }
 
 /// The secrets Dark Factory generates, in the default secret store. Reads never come from the
@@ -92,6 +104,11 @@ impl DefaultSecretStore {
     /// The store and the reference of the signing key of `persona`.
     pub fn persona_key(&self, persona: PersonaId) -> (&dyn SecretStore, SecretRef) {
         (&*self.store, self.generated.persona_key(persona))
+    }
+
+    /// The store (uncached view) and the reference of data key `id`.
+    pub fn data_key(&self, id: KeyId) -> (&dyn SecretStore, SecretRef) {
+        (&*self.store, self.generated.data_key(id))
     }
 
     /// A default secret store over any store, for tests of the code that uses it.

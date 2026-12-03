@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM oauth_grants WHERE split_part(access_token, '$', 3) = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f6b032928ed5a6c5edeb65f08ad64f1681cca5f541a58ec80d627efd72ceae7d"
+}

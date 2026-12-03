@@ -171,9 +171,9 @@ fn minutes(n: i64) -> SignedDuration {
 async fn fixed_token_is_read_from_the_secret_store_at_each_call() {
     let f = Fixture::new();
     let credential = token_credential();
-    f.secrets.insert(credential.secret_ref(), "first");
+    f.secrets.insert(credential.secret_ref().unwrap(), "first");
     assert_eq!(f.value(&credential).await, "first");
-    f.secrets.insert(credential.secret_ref(), "second");
+    f.secrets.insert(credential.secret_ref().unwrap(), "second");
     assert_eq!(f.value(&credential).await, "second");
 
     let token = f.tokens.token(&credential).await.unwrap();
@@ -239,7 +239,7 @@ async fn slow_mint_of_one_credential_does_not_delay_another() {
     let minter = FakeMinter::gated(&clock);
     let f = Fixture::with(clock, minter.clone());
     let (slow, other) = (github_app(1), token_credential());
-    f.secrets.insert(other.secret_ref(), "fixed");
+    f.secrets.insert(other.secret_ref().unwrap(), "fixed");
 
     let stuck = f.tokens.token(&slow);
     tokio::pin!(stuck);

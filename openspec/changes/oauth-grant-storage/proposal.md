@@ -42,9 +42,10 @@ The first four items are changes 5 and 6 of the secret storage plan. They have n
 - A background job that re-encrypts rows after a key change: rejected (board decision; refresh rewrites rows).
 - A table of data keys or a stored key fingerprint: rejected (ADR-0066).
 - An in-memory cache for OAuth access tokens: rejected; the encrypted rows are the cache.
+- TD-17 (tool-call timeouts and drain budgets): the change only adds wiring to `crates/dark-factory/src/main.rs` (start-up check, `OAuthGrants`, refresh sweep); tool-call timeouts and drain budgets in `df-agent-channel` are unrelated.
 ## Impact
 
-- **Code**: `df-core` (new `sealed` module; config section `dataKey`; `CredentialKind::OAuth` in `seams.rs`; `data_key(id)` on `GeneratedSecrets` and `DefaultSecretStore`), `df-db` (migration, new modules `oauth_clients`, `oauth_grants`, `data_keys`, `catalog.rs` for the kind, `.sqlx/`), `df-orchestrator` (new `oauth` module: token endpoint client, `OAuthGrants` behind `CredentialTokens`, sweep), `df-web` (credentials list), `dark-factory` (start-up check, seam composition, sweep wiring), Helm chart (values, schema, `_helpers.tpl`, `rbac.yaml`, tests).
+- **Code**: `df-core` (new `sealed` module; config section `dataKey`; `CredentialKind::OAuth` in `seams.rs`; `data_key(id)` on `GeneratedSecrets` and `DefaultSecretStore`), `df-db` (migration, new modules `oauth_clients`, `oauth_grants`, `data_keys`, `catalog.rs` for the kind, `.sqlx/`), `df-orchestrator` (new `oauth` module: token endpoint client, `OAuthGrants` behind `CredentialTokens`, sweep), `df-web` (credentials list), `dark-factory` (start-up check, seam composition, sweep wiring), Helm chart (values, schema, `configmap.yaml`, `rbac.yaml`, tests).
 - **Dependencies**: new workspace dependencies `chacha20poly1305` and `aes-gcm` (`aes-gcm` is already in `Cargo.lock` as a transitive dependency); `reqwest` in `df-orchestrator`.
 - **Depends on**: `secret-store-opaque-ref` (change 1), `secret-store-plugins` (change 2: default secret store, `DefaultSecretStore`) and `forge-auth-modes` (change 4: credential kind, `CredentialTokens`) are implemented first. Design D1 and D6 follow change 4's column names and seam as they stand on its branch.
 - **APIs**: instance configuration section `dataKey`; `CredentialRef` gets the kind `OAuth`. No protobuf or WIT change.
