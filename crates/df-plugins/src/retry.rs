@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use df_core::IntegrationError;
+use futures::future::BoxFuture;
 
 const MAX_RETRIES: usize = 3;
 /// Longest `retry-after` hint the host waits for; a longer one returns the error at once.
@@ -11,7 +12,29 @@ const RETRY_AFTER_CAP: Duration = Duration::from_secs(30);
 /// Wait for rate limits without a hint and between transport retries.
 const DEFAULT_BACKOFF: Duration = Duration::from_secs(1);
 
-pub(crate) async fn with_retries<T, F, Fut>(mut call: F) -> Result<T, IntegrationError>
+/// How the retry policy waits. Public (`test-util` feature) so a test can record the waits and
+/// skip them.
+#[cfg_attr(
+    not(feature = "test-util"),
+    expect(unreachable_pub, reason = "exported only with the test-util feature")
+)]
+pub trait Sleeper: Send + Sync {
+    fn sleep(&self, wait: Duration) -> BoxFuture<'_, ()>;
+}
+
+/// Waits on the tokio clock.
+pub(crate) struct TokioSleeper;
+
+impl Sleeper for TokioSleeper {
+    fn sleep(&self, wait: Duration) -> BoxFuture<'_, ()> {
+        Box::pin(tokio::time::sleep(wait))
+    }
+}
+
+pub(crate) async fn with_retries<T, F, Fut>(
+    sleeper: &dyn Sleeper,
+    mut call: F,
+) -> Result<T, IntegrationError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, IntegrationError>>,
@@ -37,7 +60,7 @@ where
             wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
             "retrying plugin call"
         );
-        tokio::time::sleep(wait).await;
+        sleeper.sleep(wait).await;
     }
 }
 
@@ -61,7 +84,7 @@ mod tests {
     async fn waits_for_retry_after_then_succeeds() {
         let calls = Cell::new(0);
         let start = Instant::now();
-        let result = with_retries(|| {
+        let result = with_retries(&TokioSleeper, || {
             calls.set(calls.get() + 1);
             let first = calls.get() == 1;
             std::future::ready(if first {
@@ -80,7 +103,7 @@ mod tests {
     async fn rate_limit_without_hint_waits_default_backoff_then_succeeds() {
         let calls = Cell::new(0);
         let start = Instant::now();
-        let result = with_retries(|| {
+        let result = with_retries(&TokioSleeper, || {
             calls.set(calls.get() + 1);
             let first = calls.get() == 1;
             std::future::ready(if first {
@@ -99,7 +122,7 @@ mod tests {
     async fn persistent_rate_limit_gives_up_after_three_retries() {
         let calls = Cell::new(0);
         let start = Instant::now();
-        let result: Result<(), _> = with_retries(|| {
+        let result: Result<(), _> = with_retries(&TokioSleeper, || {
             calls.set(calls.get() + 1);
             std::future::ready(Err(rate_limited(Some(1))))
         })
@@ -112,7 +135,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn gives_up_after_three_retries() {
         let calls = Cell::new(0);
-        let result: Result<(), _> = with_retries(|| {
+        let result: Result<(), _> = with_retries(&TokioSleeper, || {
             calls.set(calls.get() + 1);
             async { Err(IntegrationError::Transport("down".into())) }
         })
@@ -125,7 +148,7 @@ mod tests {
     async fn retry_after_beyond_the_cap_is_returned_at_once() {
         let start = Instant::now();
         let calls = Cell::new(0);
-        let result = with_retries(|| {
+        let result = with_retries(&TokioSleeper, || {
             calls.set(calls.get() + 1);
             let first = calls.get() == 1;
             std::future::ready(if first {
@@ -144,7 +167,7 @@ mod tests {
     async fn retry_after_equal_to_the_cap_is_retried() {
         let start = Instant::now();
         let calls = Cell::new(0);
-        let result = with_retries(|| {
+        let result = with_retries(&TokioSleeper, || {
             calls.set(calls.get() + 1);
             let first = calls.get() == 1;
             std::future::ready(if first {
@@ -162,7 +185,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn other_errors_are_not_retried() {
         let calls = Cell::new(0);
-        let result: Result<(), _> = with_retries(|| {
+        let result: Result<(), _> = with_retries(&TokioSleeper, || {
             calls.set(calls.get() + 1);
             async { Err(IntegrationError::Conflict("dup".into())) }
         })

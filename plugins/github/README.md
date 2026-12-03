@@ -16,7 +16,7 @@ Title prefixes, timestamps, the stderr log and the `wasi:http` transport are sha
 
 ## Configuration (`wasi:config/store`)
 
-`base-url` is set by the host from the route's `apiUrl`; all other keys come from `plugins.github.settings` in the instance configuration.
+`base-url` and `bot-login` are set by the host (`base-url` from the route's `apiUrl`, `bot-login` for a GitHub App credential); all other keys come from `plugins.github.settings` in the instance configuration.
 
 | Key | Required | Default | Effect |
 |---|---|---|---|
@@ -24,6 +24,7 @@ Title prefixes, timestamps, the stderr log and the `wasi:http` transport are sha
 | `draft-mode` | no | `native` | How new drafts are marked: `native`, `title-prefix` or `auto` (see below). Any other value → `config` error. |
 | `wip-prefixes` | no | `WIP:,[WIP]` | Comma-separated work-in-progress title prefixes; the first one marks new drafts in `title-prefix` and `auto` mode, where an empty list is a `config` error. |
 | `api-version` | no | `2026-03-10` | `X-GitHub-Api-Version`. Use `2022-11-28` for older GitHub Enterprise Server releases. |
+| `bot-login` | no | none | Set by the host when the project's forge credential is a GitHub App: the App's bot, `<slug>[bot]`. `whoami` returns it without a request, and it is the bot login of the feedback roles. A configured value never reaches the plugin. |
 
 GraphQL goes to `https://<host>/api/graphql` when `base-url` ends with `/api/v3`, else to
 `<base-url>/graphql`.
@@ -114,7 +115,9 @@ Switching the mode while drafts are open is safe: reading recognizes both forms.
 - Pending reviews (`states` filter) and comments of a pending review are not listed; a thread with
   only such comments is dropped. A dismissed review is listed as `commented`.
 - IDs of comments and reviews are GraphQL node ids, also the one `reply` returns.
-- Roles: the `viewer` login (case-insensitive) is `bot`. An author with `authorAssociation`
+- Roles: the bot login (`bot-login` when set, else the `viewer` login; case-insensitive) is `bot`.
+  With a GitHub App (`bot-login` `<slug>[bot]`) an author of actor type `Bot` with the login `<slug>`
+  (GraphQL names a bot by its slug) is `bot` too; a user who owns the slug as a login is not. An author with `authorAssociation`
   `OWNER`, `MEMBER` or `COLLABORATOR` is `member` only if the permission lookup returns `admin` or
   `write` (`maintain` is reported as `write`); `read`, `none` or a 404 is `outside`. The
   association alone says nothing about write access: an organization member with read access is
@@ -146,7 +149,7 @@ malformed header (also only the legacy `X-Hub-Signature`) or a mismatch is `unau
 | `issue_comment` | action `created` | `comment-created` (`is-pull-request` if the issue has `pull_request`) |
 
 Any other event or action (also `ping`) yields no event. `mentions` are `@login` outside code spans
-and fenced blocks; `@org/team` and e-mail addresses are skipped. `whoami` is the GraphQL `viewer`;
+and fenced blocks; `@org/team` and e-mail addresses are skipped. `whoami` is `bot-login` when the host sets it, else the GraphQL `viewer`;
 `author-role` maps the permission lookup like the roles in review feedback, without the
 `authorAssociation` filter.
 

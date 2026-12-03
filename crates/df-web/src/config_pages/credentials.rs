@@ -1,12 +1,12 @@
 //! Credential reference pages (`specs/configuration-management/spec.md`): the list and the form
-//! with its scheme choice and the check against the store of the scheme (ADR-0067).
+//! with its kind, its scheme choice and the check against the store of the scheme (ADR-0067).
 
 use axum::extract::{Form, Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
-use df_core::{CredentialRef, SecretRef};
+use df_core::{ApiUrl, CredentialKind, CredentialKindName, CredentialRef, ForgeKind, SecretRef};
 use df_db::DbError;
 use df_db::catalog::{Actor, CredentialRefInput};
 use maud::{Markup, html};
@@ -19,14 +19,19 @@ use super::{
 };
 use crate::WebState;
 use crate::auth::CurrentUser;
-use crate::components::forms::{described_by, field, invalid as invalid_attr};
+use crate::components::forms::{
+    INPUT_CLASS, described_by, field, field_label, invalid as invalid_attr,
+};
 use crate::components::{
-    Cell, FormErrors, Icon, data_table, empty_panel, entry_button, entry_tr, form_error, icon,
-    name_cell, text_field, th,
+    Cell, FormErrors, Icon, chip, data_table, empty_panel, entry_button_with_chip, entry_tr,
+    form_error, icon, name_cell, separator, text_field, th,
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell};
 use crate::responses::{internal_error, invalid, not_found};
+
+const WHOLE_NUMBER: &str = "Enter a whole number above 0.";
+const API_URL_CHOICE: &str = "Choose one of the offered API URLs.";
 
 pub(super) fn routes() -> Router<WebState> {
     Router::new()
@@ -43,6 +48,12 @@ pub(super) fn routes() -> Router<WebState> {
 #[serde(default)]
 pub(crate) struct CredentialForm {
     name: String,
+    /// `token` (the default) or `github-app`.
+    kind: String,
+    /// GitHub App only; ignored for a token.
+    app_id: String,
+    installation_id: String,
+    api_url: String,
     /// The scheme of the secret reference, without `://`. Empty when the form shows the fixed
     /// `k8s://` segment (only the Kubernetes store is served).
     secret_ref_scheme: String,
@@ -51,6 +62,12 @@ pub(crate) struct CredentialForm {
     /// The stored reference of an edit whose scheme no secret store serves any more.
     #[serde(skip)]
     unserved_reference: Option<SecretRef>,
+}
+
+impl CredentialForm {
+    fn is_github_app(&self) -> bool {
+        CredentialKindName::from_name(&self.kind) == Some(CredentialKindName::GitHubApp)
+    }
 }
 
 /// The scheme a submitted credential form chose: the submitted one if a store serves it, the only
@@ -80,24 +97,94 @@ fn submitted_scheme<'a>(
     }
 }
 
-/// Checks the form: the grammar, then the static check of the store that serves the scheme.
+/// The values of the GitHub App fields of a form.
+struct AppFields {
+    app_id: u64,
+    installation_id: u64,
+    api_url: ApiUrl,
+}
+
+/// A positive integer, or an error at `field`.
+fn whole_number(errors: &mut FormErrors, field: &'static str, value: &str) -> Option<u64> {
+    let number = value.trim().parse::<u64>().ok().filter(|n| *n > 0);
+    if number.is_none() {
+        errors.add(field, WHOLE_NUMBER);
+    }
+    number
+}
+
+/// The App ID, the installation ID and the API URL, which must be one of `api_urls`. `None` after
+/// an error at one of the fields.
+fn app_fields(
+    errors: &mut FormErrors,
+    form: &CredentialForm,
+    api_urls: &[ApiUrl],
+) -> Option<AppFields> {
+    let app_id = whole_number(errors, "app_id", &form.app_id);
+    let installation_id = whole_number(errors, "installation_id", &form.installation_id);
+    let api_url = ApiUrl::parse(&form.api_url)
+        .ok()
+        .filter(|submitted| api_urls.contains(submitted));
+    if api_url.is_none() {
+        errors.add("api_url", API_URL_CHOICE);
+    }
+    Some(AppFields {
+        app_id: app_id?,
+        installation_id: installation_id?,
+        api_url: api_url?,
+    })
+}
+
+/// Checks the form: the kind and its fields, the grammar of the secret reference, then the static
+/// check of the store that serves the scheme. `api_urls` are the API URLs the form offers.
 fn validate_credential(
     form: &CredentialForm,
     stores: &df_core::SecretStores,
+    api_urls: &[ApiUrl],
 ) -> Result<CredentialRefInput, FormErrors> {
     let mut errors = FormErrors::default();
     let name = required(&mut errors, "name", &form.name, "Name");
+    // No kind is a token: the form of a browser without the select.
+    let kind = if form.kind.is_empty() {
+        Some(CredentialKindName::Token)
+    } else {
+        CredentialKindName::from_name(&form.kind)
+    };
+    let app = match kind {
+        Some(CredentialKindName::Token) => None,
+        Some(CredentialKindName::GitHubApp) => Some(app_fields(&mut errors, form, api_urls)),
+        None => {
+            errors.add("kind", "Choose a kind.");
+            None
+        }
+    };
     let entered = required(
         &mut errors,
         "secret_ref_rest",
         &form.secret_ref_rest,
-        "Secret reference",
+        if form.is_github_app() {
+            "Private key"
+        } else {
+            "Secret reference"
+        },
     );
     let scheme = submitted_scheme(&mut errors, form, stores);
     let secret_ref = scheme.map(|scheme| SecretRef::parse(&format!("{scheme}://{entered}")));
     match secret_ref {
         Some(Ok(secret_ref)) => match stores.check(&secret_ref) {
-            Ok(()) => errors.into_result(CredentialRefInput { name, secret_ref }),
+            Ok(()) => {
+                let kind = match app {
+                    None => CredentialKind::Token { secret_ref },
+                    Some(Some(fields)) => CredentialKind::GitHubApp {
+                        secret_ref,
+                        app_id: fields.app_id,
+                        installation_id: fields.installation_id,
+                        api_url: fields.api_url,
+                    },
+                    Some(None) => return Err(errors),
+                };
+                errors.into_result(CredentialRefInput { name, kind })
+            }
             Err(df_core::SecretError::InvalidReference { reason, .. }) => {
                 errors.add("secret_ref_rest", reason);
                 Err(errors)
@@ -117,35 +204,60 @@ fn validate_credential(
     }
 }
 
-/// The form of a new reference: the default secret store's scheme preselected.
-fn new_credential_values(stores: &df_core::SecretStores) -> CredentialForm {
+/// The form of a new reference: the default secret store's scheme preselected, the kind "Token"
+/// and the first offered API URL.
+fn new_credential_values(stores: &df_core::SecretStores, api_urls: &[ApiUrl]) -> CredentialForm {
     CredentialForm {
+        kind: CredentialKindName::Token.as_str().to_owned(),
+        api_url: api_urls.first().map_or_default(ToString::to_string),
         secret_ref_scheme: stores.default_scheme().to_owned(),
         ..CredentialForm::default()
     }
 }
 
-/// The form of a stored reference: its scheme and the rest. A reference whose scheme no secret
-/// store serves (its plugin was removed) gives an empty input, the default scheme and a note.
-fn credential_values(c: &CredentialRef, stores: &df_core::SecretStores) -> CredentialForm {
-    let scheme = c.secret_ref.scheme();
+/// The form of a stored reference: its kind, its scheme and the rest. A reference whose scheme no
+/// secret store serves (its plugin was removed) gives an empty input, the default scheme and a
+/// note.
+fn credential_values(
+    c: &CredentialRef,
+    stores: &df_core::SecretStores,
+    api_urls: &[ApiUrl],
+) -> CredentialForm {
+    let secret_ref = c.secret_ref();
+    let scheme = secret_ref.scheme();
+    let mut values = CredentialForm {
+        name: c.name.clone(),
+        kind: c.kind.kind_name().as_str().to_owned(),
+        ..new_credential_values(stores, api_urls)
+    };
+    if let CredentialKind::GitHubApp {
+        app_id,
+        installation_id,
+        api_url,
+        ..
+    } = &c.kind
+    {
+        values = CredentialForm {
+            app_id: app_id.to_string(),
+            installation_id: installation_id.to_string(),
+            api_url: api_url.to_string(),
+            ..values
+        };
+    }
     if !stores.schemes().iter().any(|s| s == scheme) {
         return CredentialForm {
-            unserved_reference: Some(c.secret_ref.clone()),
-            name: c.name.clone(),
-            ..new_credential_values(stores)
+            unserved_reference: Some(secret_ref.clone()),
+            ..values
         };
     }
     CredentialForm {
-        name: c.name.clone(),
         secret_ref_scheme: scheme.to_owned(),
-        secret_ref_rest: c
-            .secret_ref
+        secret_ref_rest: secret_ref
             .as_str()
             .strip_prefix(&format!("{scheme}://"))
             .unwrap_or_default()
             .to_owned(),
-        unserved_reference: None,
+        ..values
     }
 }
 
@@ -172,7 +284,18 @@ fn scheme_part(values: &CredentialForm, stores: &df_core::SecretStores) -> Marku
     }
 }
 
-/// The field "Secret reference": the scheme part and the input for the rest.
+/// Two texts, the first for a token and the second for a GitHub App; Alpine shows the one of the
+/// chosen kind, `app` is what the server renders before it runs.
+fn by_kind(token: Markup, app_text: Markup, app: bool) -> Markup {
+    let hidden = "display: none";
+    html! {
+        span x-show="kind !== 'github-app'" style=[app.then_some(hidden)] { (token) }
+        span x-show="kind === 'github-app'" style=[(!app).then_some(hidden)] { (app_text) }
+    }
+}
+
+/// The field "Secret reference" (for a GitHub App "Private key"): the scheme part and the input
+/// for the rest.
 fn secret_reference_field(
     values: &CredentialForm,
     errors: &FormErrors,
@@ -181,6 +304,7 @@ fn secret_reference_field(
     const HINT_FIXED: &str =
         "Secret name and key in the instance namespace, for example claude/token.";
     const HINT_CHOICE: &str = "k8s: Secret name and key in the instance namespace, for example claude/token. Other schemes: as the secret store plugin describes it.";
+    const HINT_APP: &str = "Secret reference to the App's private key (PEM).";
     let border = if errors.get("secret_ref_rest").is_some() {
         "border-failed"
     } else {
@@ -202,12 +326,14 @@ fn secret_reference_field(
             .collect();
         (!ids.is_empty()).then(|| ids.join(" "))
     };
-    field(
-        "Secret reference",
-        "secret_ref_rest",
-        errors,
-        Some(hint),
-        html! {
+    let app = values.is_github_app();
+    html! {
+        div class="space-y-1" {
+            (by_kind(
+                field_label("secret_ref_rest", "Secret reference"),
+                field_label("secret_ref_rest", "Private key"),
+                app,
+            ))
             div class={"flex min-h-11 items-stretch overflow-hidden rounded-lg border bg-panel lg:min-h-10 " (border)} {
                 (scheme_part(values, stores))
                 input id="secret_ref_rest" name="secret_ref_rest" type="text" value=(values.secret_ref_rest)
@@ -221,8 +347,102 @@ fn secret_reference_field(
                     " is not served by any secret store of this instance. Enter a new reference."
                 }
             }
+            p id="secret_ref_rest-hint" class="text-xs text-faint" {
+                (by_kind(html! { (hint) }, html! { (HINT_APP) }, app))
+            }
+            @if let Some(error) = errors.get("secret_ref_rest") {
+                p id="secret_ref_rest-error" class="text-sm text-failed" role="alert" { (error) }
+            }
+        }
+    }
+}
+
+/// A full-width select in the input style with a chevron at the right.
+fn chevron_select(
+    label: &str,
+    name: &str,
+    options: &[(String, String)],
+    selected: &str,
+    hint: Option<&str>,
+    errors: &FormErrors,
+    x_model: Option<&str>,
+) -> Markup {
+    let border = if errors.get(name).is_some() {
+        "border-2 border-failed"
+    } else {
+        "border-border-strong"
+    };
+    field(
+        label,
+        name,
+        errors,
+        hint,
+        html! {
+            div class="relative" {
+                select id=(name) name=(name) x-model=[x_model]
+                    aria-invalid=[invalid_attr(name, errors)]
+                    aria-describedby=[described_by(name, hint.is_some(), errors)]
+                    class={(INPUT_CLASS) " cursor-pointer appearance-none pr-9 " (border)} {
+                    @for (value, text) in options {
+                        // An empty value is the placeholder of an empty list: it cannot be submitted.
+                        option value=(value) selected[value == selected] disabled[value.is_empty()] { (text) }
+                    }
+                }
+                span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted" {
+                    (icon(Icon::ChevronDown))
+                }
+            }
         },
     )
+}
+
+/// A numeric input of the GitHub App fields.
+fn number_field(label: &str, name: &str, value: &str, errors: &FormErrors) -> Markup {
+    let border = if errors.get(name).is_some() {
+        "border-2 border-failed"
+    } else {
+        "border-border-strong"
+    };
+    field(
+        label,
+        name,
+        errors,
+        None,
+        html! {
+            input id=(name) name=(name) type="text" inputmode="numeric" value=(value)
+                aria-invalid=[invalid_attr(name, errors)]
+                aria-describedby=[described_by(name, false, errors)]
+                class={(INPUT_CLASS) " " (border)};
+        },
+    )
+}
+
+/// The GitHub App fields; Alpine shows them for the kind "GitHub App".
+fn github_app_fields(values: &CredentialForm, errors: &FormErrors, api_urls: &[ApiUrl]) -> Markup {
+    let mut options: Vec<(String, String)> = api_urls
+        .iter()
+        .map(|url| (url.to_string(), url.to_string()))
+        .collect();
+    if options.is_empty() {
+        options.push((String::new(), "No GitHub forge is configured".to_owned()));
+    }
+    html! {
+        div x-show="kind === 'github-app'" style=[(!values.is_github_app()).then_some("display: none")] class="space-y-4" {
+            div class="grid grid-cols-1 gap-3 sm:grid-cols-2" {
+                (number_field("App ID", "app_id", &values.app_id, errors))
+                (number_field("Installation ID", "installation_id", &values.installation_id, errors))
+            }
+            (chevron_select(
+                "API URL",
+                "api_url",
+                &options,
+                &values.api_url,
+                Some("The API URLs of this instance's GitHub forges."),
+                errors,
+                None,
+            ))
+        }
+    }
 }
 
 fn credential_form(
@@ -231,13 +451,30 @@ fn credential_form(
     errors: &FormErrors,
     submit: &str,
     stores: &df_core::SecretStores,
+    api_urls: &[ApiUrl],
 ) -> Markup {
+    let kinds =
+        CredentialKindName::ALL.map(|kind| (kind.as_str().to_owned(), kind.label().to_owned()));
+    let state = serde_json::json!({ "kind": values.kind }).to_string();
     html! {
-        form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" {
+        form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" x-data=(state) {
             (form_error(errors))
             (text_field("Name", "name", &values.name, errors, None))
+            (chevron_select("Kind", "kind", &kinds, &values.kind, None, errors, Some("kind")))
+            (github_app_fields(values, errors, api_urls))
             (secret_reference_field(values, errors, stores))
             (form_footer(submit))
+        }
+    }
+}
+
+/// The second line of a list row: the secret reference, and for a GitHub App its IDs.
+fn details(c: &CredentialRef) -> Markup {
+    html! {
+        span class="font-mono" { (c.secret_ref().as_str()) }
+        @if let CredentialKind::GitHubApp { app_id, installation_id, .. } = &c.kind {
+            (separator("·"))
+            span class="font-mono" { "App " (app_id) " / " (installation_id) }
         }
     }
 }
@@ -265,8 +502,13 @@ fn credentials_region(refs: &[CredentialRef]) -> Markup {
                         @for c in refs {
                             (entry_tr(html! {
                                 (name_cell(
-                                    entry_button(&format!("/credentials/{}/edit", c.id), &format!("Edit credential reference {}", c.name), &c.name),
-                                    html! { span class="font-mono" { (c.secret_ref.as_str()) } },
+                                    entry_button_with_chip(
+                                        &format!("/credentials/{}/edit", c.id),
+                                        &format!("Edit credential reference {}", c.name),
+                                        &c.name,
+                                        chip(c.kind.kind_name().label()),
+                                    ),
+                                    details(c),
                                 ))
                             }))
                         }
@@ -291,18 +533,25 @@ async fn credentials_list(State(state): State<WebState>, shell: Shell) -> Respon
     }
 }
 
+/// The API URLs of the GitHub forges of this instance, which the form offers.
+fn offered_api_urls(state: &WebState) -> Vec<ApiUrl> {
+    state.forges.api_urls(&ForgeKind::GitHub)
+}
+
 async fn credential_new(State(state): State<WebState>, headers: HeaderMap) -> Response {
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to("/credentials").into_response();
     }
+    let api_urls = offered_api_urls(&state);
     modal(
         "New credential reference",
         credential_form(
             "/credentials",
-            &new_credential_values(&state.secrets),
+            &new_credential_values(&state.secrets, &api_urls),
             &FormErrors::default(),
             "Create credential reference",
             &state.secrets,
+            &api_urls,
         ),
     )
 }
@@ -315,15 +564,17 @@ async fn credential_edit(
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to("/credentials").into_response();
     }
+    let api_urls = offered_api_urls(&state);
     match df_db::catalog::get_credential_ref(&state.pool, id).await {
         Ok(Some(c)) => modal(
             "Edit credential reference",
             credential_form(
                 &format!("/credentials/{id}"),
-                &credential_values(&c, &state.secrets),
+                &credential_values(&c, &state.secrets, &api_urls),
                 &FormErrors::default(),
                 "Save",
                 &state.secrets,
+                &api_urls,
             ),
         ),
         Ok(None) => not_found("The credential reference"),
@@ -363,7 +614,8 @@ async fn save_credential(
     } else {
         "Create credential reference"
     };
-    let errors = match validate_credential(&form, &state.secrets) {
+    let api_urls = offered_api_urls(&state);
+    let errors = match validate_credential(&form, &state.secrets, &api_urls) {
         Ok(input) => {
             let principal = user.principal();
             let actor = Actor {
@@ -378,6 +630,11 @@ async fn save_credential(
                     };
                 }
                 Err(DbError::NotFound(_)) => return not_found("The credential reference"),
+                Err(DbError::CredentialKind(message)) => {
+                    let mut errors = FormErrors::default();
+                    errors.add("kind", message);
+                    errors
+                }
                 Err(e) => {
                     let mut errors = FormErrors::default();
                     if let Some(response) = conflict(&mut errors, "name", e) {
@@ -395,5 +652,6 @@ async fn save_credential(
         &errors,
         submit,
         &state.secrets,
+        &api_urls,
     ))
 }

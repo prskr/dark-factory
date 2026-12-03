@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use df_core::routing::RoutingTable;
 use df_core::webhooks::ParsedEvent;
 use df_core::{
-    AuthorRole, CiJobLog, CiStatus, Comment, CredentialRef, Feedback, ForgeClient,
+    AuthorRole, CiJobLog, CiStatus, Comment, CredentialRef, Feedback, ForgeClient, ForgeKind,
     IntegrationError, Issue, IssueFilter, IssuePage, ListedPullRequest, NewIssue, NewPullRequest,
     ProjectId, PullRequest, PullRequestFilter, PullRequestUpdate,
 };
@@ -101,6 +101,7 @@ impl ForgeRouter {
         Ok((
             client,
             RepoTarget {
+                forge: ForgeKind::from_plugin(&resolved.plugin),
                 base_url: resolved.base_url,
                 auth_scheme: resolved.auth_scheme,
                 repo: resolved.repo,

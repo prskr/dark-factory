@@ -4,17 +4,17 @@
 use std::sync::Arc;
 
 use df_core::InstanceConfig;
+use df_core::stop::stop_requested;
 use df_db::PgPool;
+use df_gateway_control::PolicySources;
 use tokio::sync::watch;
 use tracing::error;
 
-use crate::stopped;
-
-/// What `PolicyWatch` builds its snapshots from.
-pub(crate) struct PolicySources {
+/// What the `PolicyWatch` server is built from.
+pub(crate) struct PolicyWatchContext {
     pool: PgPool,
     notifier: Arc<df_db::Notifier>,
-    secrets: Arc<dyn df_core::SecretStore>,
+    sources: PolicySources,
     git: df_gateway_control::snapshot::GitSettings,
     metrics: Arc<df_agent_channel::Metrics>,
 }
@@ -28,18 +28,18 @@ impl df_gateway_control::TokenCounter for AgentTokens {
     }
 }
 
-impl PolicySources {
+impl PolicyWatchContext {
     pub(crate) fn new(
         cfg: &InstanceConfig,
         pool: &PgPool,
         notifier: &Arc<df_db::Notifier>,
-        secrets: &Arc<dyn df_core::SecretStore>,
+        sources: PolicySources,
         metrics: &Arc<df_agent_channel::Metrics>,
     ) -> Self {
         Self {
             pool: pool.clone(),
             notifier: notifier.clone(),
-            secrets: secrets.clone(),
+            sources,
             git: df_gateway_control::snapshot::GitSettings::from_config(&cfg.agent, &cfg.network),
             metrics: metrics.clone(),
         }
@@ -49,27 +49,27 @@ impl PolicySources {
 /// Serves `PolicyWatch` to the gateway pods on the internal port until `stop` is set.
 pub(crate) async fn serve_policy_watch(
     gateway: String,
-    sources: PolicySources,
+    ctx: PolicyWatchContext,
     incoming: df_tls::MtlsIncoming,
-    stop: watch::Receiver<bool>,
+    mut stop: watch::Receiver<bool>,
 ) {
     let token = tokio_util::sync::CancellationToken::new();
     let service = df_gateway_control::PolicyService::new(
-        sources.pool,
-        sources.notifier,
-        sources.secrets,
-        sources.git,
+        ctx.pool,
+        ctx.notifier,
+        ctx.sources,
+        ctx.git,
         token.clone(),
     );
     let cancel = token.clone();
     let canceller = async move {
-        stopped(stop).await;
+        stop_requested(&mut stop).await;
         cancel.cancel();
     };
     let (served, ()) = tokio::join!(
         df_gateway_control::serve_internal(
             service,
-            Arc::new(AgentTokens(sources.metrics)),
+            Arc::new(AgentTokens(ctx.metrics)),
             incoming,
             Some(gateway),
             token

@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.repo_url, c.id AS credential_id, c.name AS credential_name,\n                c.kind AS credential_kind, c.secret_ref, c.github_app_id,\n                c.github_installation_id, c.github_api_url\n         FROM projects p LEFT JOIN credential_refs c ON c.id = p.forge_credential_id\n         WHERE p.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repo_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "repo_url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "credential_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "credential_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "credential_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "secret_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "secret_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "github_app_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "github_app_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "github_installation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "github_installation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "github_api_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "github_api_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a0465f3d24d64390fc19e665f8462bf280c865721684efa93dfdd581b1a1ea4b"
+}

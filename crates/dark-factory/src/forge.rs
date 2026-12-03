@@ -9,7 +9,9 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use df_core::config::WebhookSecretConfig;
 use df_core::routing::{ForgeRoutes, RoutingTable};
-use df_core::{IntegrationError, PluginConfig, ProjectId, SecretStore, random_hex_secret};
+use df_core::{
+    CredentialTokens, IntegrationError, PluginConfig, ProjectId, SecretStore, random_hex_secret,
+};
 use df_db::PgPool;
 use df_orchestrator::webhooks::WebhookApplier;
 use df_plugins::{
@@ -122,6 +124,11 @@ pub(crate) fn load_forge_plugins(
 }
 
 impl ForgePlugins {
+    /// The routing table of the configured plugins.
+    pub(crate) fn routes(&self) -> &RoutingTable {
+        &self.routes
+    }
+
     /// The routing table with the loaded plugins, for the web UI (design D7).
     pub(crate) fn forge_routes(&self) -> ForgeRoutes {
         ForgeRoutes::new(self.routes.clone(), self.loaded.keys().cloned())
@@ -225,14 +232,14 @@ pub(crate) fn load_forge_plugin(
 pub(crate) fn forge_client(
     plugins: ForgePlugins,
     pool: PgPool,
-    secrets: Arc<dyn SecretStore>,
+    tokens: Arc<dyn CredentialTokens>,
 ) -> Arc<ForgeRouter> {
     let mut webhook_secrets = plugins.webhook_secrets;
     let clients = plugins
         .loaded
         .into_iter()
         .map(|(name, (host, config))| {
-            let mut client = PluginForgeClient::new(host, secrets.clone(), config.settings)
+            let mut client = PluginForgeClient::new(host, tokens.clone(), config.settings)
                 .with_extra_hosts(config.extra_hosts);
             if let Some(secret) = webhook_secrets.remove(&name) {
                 client = client.with_webhook_secret(secret);
@@ -837,7 +844,7 @@ mod tests {
         let mut plugins = load_forge_plugins(&engine(), &plugins, true).unwrap();
         env.secrets.insert(&webhook_ref(), "s3cret");
         plugins.resolve_webhook_secrets(&env.secrets).await.unwrap();
-        let forge = forge_client(plugins, pool.clone(), Arc::new(env.secrets.clone()));
+        let forge = forge_client(plugins, pool.clone(), fixed_tokens(env.secrets.clone()));
         let receiver = ForgeWebhooks::new(forge, pool.clone());
 
         let (headers, body) = closed_pr_delivery("other");
@@ -867,7 +874,12 @@ mod tests {
         let plugins = BTreeMap::from([("forgejo".to_string(), config)]);
         let mut plugins = load_forge_plugins(&engine(), &plugins, true).unwrap();
         plugins.resolve_webhook_secrets(store).await.unwrap();
-        forge_client(plugins, pool, Arc::new(store.clone()))
+        forge_client(plugins, pool, fixed_tokens(store.clone()))
+    }
+
+    /// The tokens of fixed-token credentials read from `store`; no forge route needs a GitHub App.
+    fn fixed_tokens(store: FakeSecretStore) -> Arc<dyn CredentialTokens> {
+        crate::credential_tokens::build(Arc::new(store), RoutingTable::default()).unwrap()
     }
 
     async fn accepts(forge: &ForgeRouter, signed_with: &str) -> bool {
@@ -924,8 +936,10 @@ mod tests {
         let mut plugins = load_forge_plugins(&engine(), &plugins, true).unwrap();
         let store = FakeSecretStore::new();
         plugins.resolve_webhook_secrets(&store).await.unwrap();
-        let receiver =
-            ForgeWebhooks::new(forge_client(plugins, pool.clone(), Arc::new(store)), pool);
+        let receiver = ForgeWebhooks::new(
+            forge_client(plugins, pool.clone(), fixed_tokens(store)),
+            pool,
+        );
 
         assert_eq!(receiver.setup("forgejo"), WebhookSetup::NoSecret);
         assert!(receiver.secret("forgejo").is_none());

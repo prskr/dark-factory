@@ -1,8 +1,9 @@
 # Design boards: forge-auth-modes
 
 - Status: approved (2026-12-02)
+- Re-checked (2026-12-02): commits `d3aed173` (retry, rate-limit and CHECK fixes) and `b5a4b127` (tech debt tasks) change no UI; boards unchanged.
 - Tokens added: none
-- Components added or changed: none (the kind uses the existing `chip()` of `crates/df-web/src/components/badges.rs`; the selects reuse the input and chevron of the scheme select)
+- Components added or changed: `entry_button_with_chip()` (`crates/df-web/src/components/table.rs`), the row entry button with a chip 8 px after the name inside the control, so the row cover still covers both; it renders the existing `chip()` of `crates/df-web/src/components/badges.rs` for the kind. The selects reuse the input and chevron of the scheme select.
 
 ## Boards
 

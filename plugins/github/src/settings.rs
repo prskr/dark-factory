@@ -63,10 +63,13 @@ pub struct Settings {
     pub(crate) draft_mode: DraftMode,
     /// Recognized work-in-progress prefixes; the first one marks new drafts.
     pub(crate) prefixes: Vec<String>,
+    /// `bot-login`, which the host sets for a GitHub App: the login of the account the token acts
+    /// as (`<slug>[bot]`).
+    pub(crate) bot_login: Option<String>,
 }
 
 impl Settings {
-    /// Reads `base-url`, `api-version`, `draft-mode` and `wip-prefixes` through `get`.
+    /// Reads `base-url`, `api-version`, `draft-mode`, `wip-prefixes` and `bot-login` through `get`.
     pub fn read(get: impl Fn(&str) -> Result<Option<String>, Error>) -> Result<Self, Error> {
         let base_url = get("base-url")?
             .ok_or_else(|| Error::Config("`base-url` is not configured".to_string()))?;
@@ -96,6 +99,7 @@ impl Settings {
             api_version: get("api-version")?.unwrap_or_else(|| DEFAULT_API_VERSION.to_string()),
             draft_mode,
             prefixes,
+            bot_login: get("bot-login")?.filter(|login| !login.is_empty()),
         })
     }
 }

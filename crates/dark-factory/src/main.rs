@@ -21,6 +21,7 @@ use df_agent_channel::{ChannelConfig, ChannelContext};
 use df_core::InstanceConfig;
 use df_core::config::DEFAULT_CONFIG_PATH;
 use df_core::public_address::ProjectTargets;
+use df_core::stop::stop_requested;
 use df_db::PgPool;
 use df_gateway::git::policy_checks::PolicyChecks;
 use df_gateway::git::secret_rules::SecretRules;
@@ -30,7 +31,7 @@ use df_telemetry::logging;
 use df_telemetry::otel as telemetry;
 use df_tls::TlsReloader;
 use kube::Client;
-use policy_watch::{PolicySources, serve_policy_watch};
+use policy_watch::{PolicyWatchContext, serve_policy_watch};
 #[cfg(any(test, feature = "dev-tools"))]
 use sandbox::UnconfiguredBackend;
 use sandbox::{KubernetesBackend, RelayFlows, SandboxBackend, SandboxWiring};
@@ -39,6 +40,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
+mod credential_tokens;
 #[cfg(feature = "dev-tools")]
 mod demo_flows;
 mod forge;
@@ -368,7 +370,11 @@ where
         .resolve_webhook_secrets(secrets.direct.as_ref())
         .await?;
     let forge_routes = forge_plugins.forge_routes();
-    let forge = forge::forge_client(forge_plugins, pool.clone(), secrets.credentials.clone());
+    // One token source for the plugin host and the policy snapshot: both use the same token for a
+    // credential.
+    let routes = forge_plugins.routes().clone();
+    let tokens = credential_tokens::build(secrets.credentials.clone(), routes.clone())?;
+    let forge = forge::forge_client(forge_plugins, pool.clone(), tokens.clone());
     let flows = dev
         .demo_flows()
         .or_else(|| egress_log_relay(&cfg, tls_config));
@@ -390,7 +396,13 @@ where
         &delivery,
     )?;
     let metrics: Arc<df_agent_channel::Metrics> = Arc::default();
-    let ctx_policy = PolicySources::new(&cfg, &pool, &notifier, &secrets.credentials, &metrics);
+    let ctx_policy = PolicyWatchContext::new(
+        &cfg,
+        &pool,
+        &notifier,
+        df_gateway_control::PolicySources::new(secrets.credentials.clone(), tokens, routes),
+        &metrics,
+    );
     let orch = OrchestratorContext {
         notifier,
         pool,
@@ -419,20 +431,11 @@ where
 
     let mut listeners = JoinSet::new();
     listeners.spawn(until_stopped(stop_rx.clone(), serve_ui(http_listener, web)));
-    let agent_ctx = ctx.clone();
-    let agent_stop = stop_rx.clone();
-    listeners.spawn(async move {
-        if let Err(err) =
-            df_agent_channel::serve(agent_ctx, agent_listener, tls, stopped(agent_stop)).await
-        {
-            error!(error = %err, "agent port failed");
-        }
-    });
-    let scheduler_stop = stop_rx.clone();
+    spawn_agent_port(&mut listeners, ctx, agent_listener, tls, stop_rx.clone());
     if let Some(is_leader) = is_leader {
         spawn_leader_tasks(&mut listeners, &orch, is_leader, &stop_rx, delivery)?;
     }
-    listeners.spawn(async move { Scheduler::new(orch).run(stopped(scheduler_stop)).await });
+    spawn_scheduler(&mut listeners, orch, stop_rx.clone());
     listeners.spawn(serve_policy_watch(
         cfg.gateway.identity_name(&cfg.instance_name),
         ctx_policy,
@@ -444,6 +447,34 @@ where
     }
 
     supervise_listeners("control plane", listeners, shutdown, SHUTDOWN_GRACE).await
+}
+
+/// Serves the mTLS agent port until `stop` is set.
+fn spawn_agent_port(
+    listeners: &mut JoinSet<()>,
+    ctx: ChannelContext,
+    listener: TcpListener,
+    tls: TlsReloader,
+    mut stop: watch::Receiver<bool>,
+) {
+    listeners.spawn(async move {
+        let stop = async move { stop_requested(&mut stop).await };
+        if let Err(err) = df_agent_channel::serve(ctx, listener, tls, stop).await {
+            error!(error = %err, "agent port failed");
+        }
+    });
+}
+
+/// Runs the scheduler until `stop` is set.
+fn spawn_scheduler(
+    listeners: &mut JoinSet<()>,
+    orch: OrchestratorContext,
+    mut stop: watch::Receiver<bool>,
+) {
+    listeners.spawn(async move {
+        let stop = async move { stop_requested(&mut stop).await };
+        Scheduler::new(orch).run(stop).await;
+    });
 }
 
 /// The signing key and receiver URL rules of the lifecycle event deliveries.
@@ -487,19 +518,13 @@ fn spawn_leader_tasks(
     Ok(())
 }
 
-/// Resolves once `stop` was set.
-async fn stopped(mut stop: watch::Receiver<bool>) {
-    // An error means the sender is gone, which is a stop as well.
-    stop.wait_for(|stop| *stop).await.ok();
-}
-
 pub(crate) async fn until_stopped(
-    stop: watch::Receiver<bool>,
+    mut stop: watch::Receiver<bool>,
     task: impl std::future::Future<Output = ()>,
 ) {
     tokio::select! {
         () = task => {}
-        () = stopped(stop) => {}
+        () = stop_requested(&mut stop) => {}
     }
 }
 
@@ -681,11 +706,11 @@ where
 {
     tokio::select! {
         () = shutdown => {
-            info!("received shutdown signal; terminating {component} listeners");
+            info!(component, "received shutdown signal; terminating listeners");
             if !grace.is_zero() {
                 let finished = async { while listeners.join_next().await.is_some() {} };
                 if tokio::time::timeout(grace, finished).await.is_err() {
-                    error!("{component} listeners still running after the grace period");
+                    error!(component, "listeners still running after the grace period");
                 }
             }
             listeners.abort_all();
@@ -1088,11 +1113,11 @@ mod tests {
 
     #[tokio::test]
     async fn supervise_listeners_lets_listeners_finish_within_the_grace_period() {
-        let (stop_tx, stop_rx) = watch::channel(false);
+        let (stop_tx, mut stop_rx) = watch::channel(false);
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let mut set = JoinSet::new();
         set.spawn(async move {
-            stopped(stop_rx).await;
+            stop_requested(&mut stop_rx).await;
             // Work that outlasts the shutdown signal.
             tokio::time::sleep(Duration::from_millis(50)).await;
             done_tx.send(()).ok();

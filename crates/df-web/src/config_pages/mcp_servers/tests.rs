@@ -23,7 +23,9 @@ async fn credential(app: &TestApp, name: &str) -> Uuid {
         None,
         &CredentialRefInput {
             name: name.into(),
-            secret_ref: df_core::SecretRef::parse(&format!("k8s://secret-{name}/key")).unwrap(),
+            kind: df_core::CredentialKind::Token {
+                secret_ref: df_core::SecretRef::parse(&format!("k8s://secret-{name}/key")).unwrap(),
+            },
         },
     )
     .await

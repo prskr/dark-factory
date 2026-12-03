@@ -9,7 +9,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::audit::{NewAuditEntry, write_audit_entry};
-use crate::catalog::{Actor, credential_ref};
+use crate::catalog::{Actor, CredentialRow, credential_ref};
 use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::requests::Scope;
@@ -233,7 +233,8 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
                   p.branch_rewrite_policy, r.commit_name, r.commit_email,
                   pe.signing_public_key,
                   c.id AS "credential_id?", c.name AS "credential_name?",
-                  c.secret_ref AS "secret_ref?"
+                  c.kind AS "credential_kind?", c.secret_ref AS "secret_ref?",
+                  c.github_app_id, c.github_installation_id, c.github_api_url
            FROM runs r
            JOIN tasks t ON t.id = r.task_id
            JOIN projects p ON p.id = t.project_id
@@ -262,12 +263,19 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
     rows.into_iter()
         .map(|row| {
             Ok(ActiveRun {
-                forge_credential: match (row.credential_id, row.credential_name, row.secret_ref) {
-                    (Some(id), Some(name), Some(secret_ref)) => {
-                        Some(credential_ref(id, name, &secret_ref)?)
-                    }
-                    _ => None,
-                },
+                forge_credential: CredentialRow::joined(
+                    row.credential_id,
+                    row.credential_name,
+                    row.credential_kind,
+                    row.secret_ref,
+                    (
+                        row.github_app_id,
+                        row.github_installation_id,
+                        row.github_api_url,
+                    ),
+                )
+                .map(credential_ref)
+                .transpose()?,
                 run_id: row.run_id,
                 pod_ip: row.pod_ip,
                 task_id: row.task_id,
@@ -1263,7 +1271,7 @@ mod tests {
             reference.id,
             df_core::CredentialRefId::from_uuid(credential)
         );
-        assert_eq!(reference.secret_ref.as_str(), "k8s://df-forge/token");
+        assert_eq!(reference.secret_ref().as_str(), "k8s://df-forge/token");
 
         insert_rule(&pool, "instance", None, "http-host", "x", &[]).await;
         // A corrupt port narrows the policy: the entry is left out.

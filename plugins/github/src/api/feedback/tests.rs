@@ -120,6 +120,7 @@ fn list_feedback_sends_one_graphql_query_for_viewer_comments_reviews_and_threads
     let query = sent["query"].as_str().unwrap_or_default();
     for part in [
         "viewer { login }",
+        "author { __typename login }",
         "comments(last: 100)",
         "reviews(last: 100",
         "reviewThreads(last: 100)",
@@ -429,6 +430,59 @@ fn whoami_is_the_graphql_viewer() -> anyhow::Result<()> {
     let fake = fake(vec![viewer()]);
     assert_eq!(github(&fake, &[]).whoami()?, "factory-bot");
     assert_eq!(calls(&fake), [(Method::Post, GRAPHQL_URL.to_string())]);
+    Ok(())
+}
+
+const APP_BOT: &str = "dark-factory-acme[bot]";
+
+// Scenario "GitHub App bot".
+#[test]
+fn bot_login_setting_is_whoami_without_a_request_and_its_own_author_role() -> anyhow::Result<()> {
+    let fake = fake(vec![]);
+    let github = github(&fake, &[("bot-login", APP_BOT)]);
+
+    assert_eq!(github.whoami()?, APP_BOT);
+    assert_eq!(
+        github.author_role(&pr_ref().repo, APP_BOT)?,
+        AuthorRole::Bot
+    );
+    assert!(calls(&fake).is_empty());
+    Ok(())
+}
+
+/// Feedback with a PR comment by `login`, whose actor type is `actor_type`.
+fn comment_by(login: &str, actor_type: &str) -> Value {
+    let mut response = scenario();
+    // The viewer is another account: the test fails when `bot-login` is ignored.
+    response["data"]["viewer"] = json!({ "login": "someone-else" });
+    let mut comment = comment("IC_60", login, "NONE", "2026-11-03T08:00:00Z");
+    comment["author"]["__typename"] = json!(actor_type);
+    let pull_request = &mut response["data"]["repository"]["pullRequest"];
+    pull_request["comments"] = connection(json!([comment]));
+    pull_request["reviews"] = connection(json!([]));
+    pull_request["reviewThreads"] = connection(json!([]));
+    response
+}
+
+fn first_comment_role(response: Value) -> anyhow::Result<AuthorRole> {
+    let fake = fake(vec![reply(200, response)]);
+    let feedback = github(&fake, &[("bot-login", APP_BOT)]).list_feedback(&pr_ref(), None)?;
+    Ok(feedback.comments[0].author.role)
+}
+
+// Scenario "App bot in feedback".
+#[test]
+fn app_bot_in_feedback_has_the_bot_role_by_its_actor_type_and_slug() -> anyhow::Result<()> {
+    let role = first_comment_role(comment_by("dark-factory-acme", "Bot"))?;
+    assert_eq!(role, AuthorRole::Bot);
+    Ok(())
+}
+
+// Scenario "User with the slug as login".
+#[test]
+fn user_with_the_slug_as_login_is_not_the_app_bot() -> anyhow::Result<()> {
+    let role = first_comment_role(comment_by("dark-factory-acme", "User"))?;
+    assert_ne!(role, AuthorRole::Bot);
     Ok(())
 }
 

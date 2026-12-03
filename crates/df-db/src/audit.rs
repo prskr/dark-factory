@@ -5,7 +5,7 @@
 //! struct containing a `SecretString` is rejected at compile time when passed to
 //! [`AuditEntry::with_details`].
 
-use df_core::{CredentialRef, Principal};
+use df_core::{CredentialKind, CredentialRef, Principal};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,14 +17,39 @@ use crate::pool::DbError;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialRefAuditDetails {
     pub name: String,
+    pub kind: String,
     pub secret_ref: String,
+    /// GitHub App only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installation_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
 }
 
 impl From<&CredentialRef> for CredentialRefAuditDetails {
     fn from(r: &CredentialRef) -> Self {
+        let (app_id, installation_id, api_url) = match &r.kind {
+            CredentialKind::GitHubApp {
+                app_id,
+                installation_id,
+                api_url,
+                ..
+            } => (
+                Some(*app_id),
+                Some(*installation_id),
+                Some(api_url.to_string()),
+            ),
+            CredentialKind::Token { .. } => (None, None, None),
+        };
         Self {
             name: r.name.clone(),
-            secret_ref: r.secret_ref.to_string(),
+            kind: r.kind.kind_name().as_str().to_owned(),
+            secret_ref: r.secret_ref().to_string(),
+            app_id,
+            installation_id,
+            api_url,
         }
     }
 }
@@ -173,7 +198,9 @@ mod tests {
         let cred_ref = CredentialRef {
             id: CredentialRefId::new(),
             name: "claude-sub".into(),
-            secret_ref: SecretRef::parse("k8s://k8s-claude-secret/oauth-token").unwrap(),
+            kind: CredentialKind::Token {
+                secret_ref: SecretRef::parse("k8s://k8s-claude-secret/oauth-token").unwrap(),
+            },
         };
         let cred_details = CredentialRefAuditDetails::from(&cred_ref);
         let entry3 = NewAuditEntry::new(
@@ -191,6 +218,7 @@ mod tests {
             saved3.details,
             serde_json::json!({
                 "name": "claude-sub",
+                "kind": "token",
                 "secret_ref": "k8s://k8s-claude-secret/oauth-token"
             })
         );

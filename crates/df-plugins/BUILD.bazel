@@ -12,26 +12,45 @@ extract_cargo_lints(
 
 exports_files(["Cargo.toml"])
 
+# `df_plugins` and `df_plugins_test_util` build the same sources with the same inputs.
+DF_PLUGINS_COMPILE_DATA = [
+    "//contract:wit_integrations",
+    "//contract:wit_secret_store",
+]
+
+DF_PLUGINS_DEPS = ["//crates/df-core:df_core"]
+
 rust_library(
     name = "df_plugins",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
-    compile_data = [
-        "//contract:wit_integrations",
-        "//contract:wit_secret_store",
-    ],
+    compile_data = DF_PLUGINS_COMPILE_DATA,
     crate_name = "df_plugins",
     edition = "2024",
     lint_config = ":lints",
     proc_macro_deps = all_crate_deps(proc_macro = True),
-    deps = all_crate_deps(normal = True) + [
-        "//crates/df-core:df_core",
-    ],
+    deps = all_crate_deps(normal = True) + DF_PLUGINS_DEPS,
 )
 
 alias(
     name = "df-plugins",
     actual = ":df_plugins",
+)
+
+# Same crate with the `test-util` feature (`Clock`, `Sleeper`, `HostCredentialTokens::with_clock`),
+# for the integration tests and for tests of other crates.
+rust_library(
+    name = "df_plugins_test_util",
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    compile_data = DF_PLUGINS_COMPILE_DATA,
+    crate_features = ["test-util"],
+    crate_name = "df_plugins",
+    edition = "2024",
+    lint_config = ":lints",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    visibility = ["//crates:__subpackages__"],
+    deps = all_crate_deps(normal = True) + DF_PLUGINS_DEPS,
 )
 
 rust_test(
@@ -82,6 +101,8 @@ EXTRAS = {
     # `tests/secret_store.rs` captures the log events of the host.
     "secret_store": {"deps": ["//crates/df-telemetry:df_telemetry_test_util"]},
     "github": {
+        # The log test captures the host's events.
+        "deps": ["//crates/df-telemetry:df_telemetry_test_util"],
         "compile_data": ["//plugins/github:tests/fixtures/github-openapi.json"],
         "srcs": glob(["tests/github_openapi/**/*.rs"]),
     },
@@ -115,7 +136,7 @@ EXTRAS = {
             normal = True,
             normal_dev = True,
         ) + [
-            ":df_plugins",
+            ":df_plugins_test_util",
             "//crates/df-core:df_core",
         ] + EXTRAS.get(name, {}).get("deps", []),
     )
@@ -130,6 +151,7 @@ EXTRAS = {
             "TEST_PROBE_WASM": PROBE,
         },
         "github": {"GITHUB_PLUGIN_WASM": GITHUB},
+        "github_app_live": {"GITHUB_PLUGIN_WASM": GITHUB},
         "github_live": {"GITHUB_PLUGIN_WASM": GITHUB},
         "homelab": {
             "FORGEJO_PLUGIN_WASM": FORGEJO,

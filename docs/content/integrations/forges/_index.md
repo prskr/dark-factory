@@ -36,6 +36,10 @@ failures: [Forge webhooks](webhooks.md).
 4. **Projects → New project**: the repository URL (`https://git.example.org/<owner>/<repo>.git`) and
    that credential as forge credential. The hint below the URL names the plugin that serves it.
 
+On GitHub, a **GitHub App** can replace the bot account's token: the control plane mints a
+short-lived token from the App's private key on demand. See
+[Connect GitHub with a GitHub App](github-app.md).
+
 ## Review feedback
 
 The agent reads the reviews on its pull request with the tool `read_pull_request_feedback`: PR

@@ -23,6 +23,9 @@ spec:
     spec:
       serviceAccountName: {{ include "dark-factory.controlPlane.serviceAccountName" . }}
       automountServiceAccountToken: true
+      # 10 s above SHUTDOWN_GRACE (30 s, crates/dark-factory/src/main.rs): the supervisor gives up
+      # before the kubelet sends SIGKILL.
+      terminationGracePeriodSeconds: 40
       {{- include "dark-factory.podAffinity" (dict "ctx" . "values" .Values.controlPlane "selector" "dark-factory.controlPlane.selectorLabels") | nindent 6 }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets:

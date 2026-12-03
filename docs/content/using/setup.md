@@ -35,8 +35,20 @@ only the scheme when saving; its own path rules apply when the reference is used
 error that names the reference. When you edit a reference whose scheme no store serves any more (its
 plugin was removed), the input is empty and a note names the stored reference; enter a new one.
 
-The list shows each reference as a row with its name and, below it, the secret reference
-(`k8s://claude-token/token`). Click the row to edit the reference in a dialog.
+The list shows each reference as a row with its name, its kind as a chip and, below it, the secret
+reference (`k8s://claude-token/token`). Click the row to edit the reference in a dialog.
+
+A reference has a **kind**, chosen in the field "Kind":
+
+| Kind | The secret reference names | Accepted by |
+| --- | --- | --- |
+| Token (default) | the token | forge credential of a project, model providers, MCP servers |
+| GitHub App | the App's private key (label "Private key"); the form adds "App ID", "Installation ID" and "API URL" | forge credential of a project only |
+
+The row of a GitHub App also shows its IDs (`k8s://gh-app/private-key · App 12345 / 678`). The
+pickers of model providers and MCP servers offer only tokens, and a reference cannot change its
+kind while one of them uses it. How to set up a GitHub App:
+[Connect GitHub with a GitHub App](../integrations/forges/github-app.md).
 
 Two kinds of credentials are referenced:
 

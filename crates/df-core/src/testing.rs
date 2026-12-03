@@ -10,8 +10,10 @@ use futures::stream::BoxStream;
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 
+mod credential_tokens;
 mod secret_store;
 
+pub use credential_tokens::{FakeCredentialTokens, TokenCall, fixed as fixed_token};
 pub use secret_store::FakeSecretStore;
 
 use crate::ids::{ProjectId, RunId};

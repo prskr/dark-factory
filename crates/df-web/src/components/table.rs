@@ -100,6 +100,18 @@ pub fn entry_button(href: &str, label: &str, name: &str) -> Markup {
     }
 }
 
+/// [`entry_button`] with `chip` 8 px after the name, inside the control, so the row cover keeps
+/// covering both.
+pub fn entry_button_with_chip(href: &str, label: &str, name: &str, chip: Markup) -> Markup {
+    html! {
+        button type="button" hx-get=(href) hx-target=(Region::ComposerSlot.selector()) hx-swap="innerHTML" aria-label=(label)
+            class="flex w-full items-center gap-2 text-left font-medium outline-none group-hover:underline after:absolute after:inset-0 row-focus" {
+            span class="truncate" { (name) }
+            span class="shrink-0" { (chip) }
+        }
+    }
+}
+
 /// The action cell of a two-line row: its content sits above the row's cover (`relative z-10`).
 pub fn actions_cell(content: Markup) -> Markup {
     td(

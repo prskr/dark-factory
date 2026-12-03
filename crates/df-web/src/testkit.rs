@@ -281,6 +281,31 @@ pub(crate) fn forge_with_api(plugin: &str, host: &str, api_url: &str) -> ForgeRo
     ForgeRoutes::new(table, [plugin.to_string()])
 }
 
+/// Routes with the loaded plugin `github` claiming github.com (API `https://api.github.com`) and
+/// the loaded plugin `forgejo` claiming codeberg.org (API `https://codeberg.org`).
+pub(crate) fn github_and_forgejo_forges() -> ForgeRoutes {
+    let claim = |host: &str, api_url: &str| {
+        let mut config = PluginConfig::new("/plugins/p.wasm");
+        config.hosts = vec![HostRoute::WithApiUrl(df_core::config::HostWithApiUrl {
+            host: host.into(),
+            api_url: api_url.into(),
+        })];
+        config
+    };
+    let table = RoutingTable::from_plugins(&BTreeMap::from([
+        (
+            "github".to_string(),
+            claim("github.com", "https://api.github.com"),
+        ),
+        (
+            "forgejo".to_string(),
+            claim("codeberg.org", "https://codeberg.org"),
+        ),
+    ]))
+    .unwrap();
+    ForgeRoutes::new(table, ["github".to_string(), "forgejo".to_string()])
+}
+
 /// Routes with `plugin` as the loaded default plugin: it serves every HTTPS repository.
 pub(crate) fn default_forge(plugin: &str) -> ForgeRoutes {
     forge_routes(&[(plugin, &[])], &[plugin])
@@ -710,7 +735,9 @@ pub(crate) async fn seed_provider(pool: &PgPool) -> uuid::Uuid {
         None,
         &CredentialRefInput {
             name: "claude-subscription".into(),
-            secret_ref: df_core::SecretRef::parse("k8s://claude/token").unwrap(),
+            kind: df_core::CredentialKind::Token {
+                secret_ref: df_core::SecretRef::parse("k8s://claude/token").unwrap(),
+            },
         },
     )
     .await
@@ -908,21 +935,7 @@ pub(crate) async fn add_persona(
 
 /// Sets a task's status with SQL and publishes `task_changed`: tests reach states that the task
 /// events get to only through a long history.
-pub(crate) async fn set_task_status(
-    pool: &PgPool,
-    task: df_core::TaskId,
-    status: df_core::TaskStatus,
-) {
-    sqlx::query("UPDATE tasks SET status = $2, updated_at = now() WHERE id = $1")
-        .bind(task.as_uuid())
-        .bind(status.as_str())
-        .execute(pool)
-        .await
-        .unwrap();
-    df_db::publish(pool, &df_db::Notification::TaskChanged { task_id: task })
-        .await
-        .unwrap();
-}
+pub(crate) use df_db::task_events::set_status_for_test as set_task_status;
 
 /// A persisted turn event (`turn_started` or `turn_ended`) of `turn` as event `seq` of `run`.
 pub(crate) async fn insert_turn_event(

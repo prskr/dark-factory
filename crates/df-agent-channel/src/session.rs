@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use df_core::run_transition::{FinalizeReason, RunCommand, RunEnd, cancel_deadline};
+use df_core::stop::stop_requested;
 use df_core::{RunOutcome, RunState};
 use df_db::runs::{
     EndedRun, RunRow, get_run, mark_connected, persist_state, set_idle_tx, set_last_persisted_seq,
@@ -611,13 +612,6 @@ impl Session {
                 "run ended"
             );
         }
-    }
-}
-
-/// Resolves when a stop was requested. A dropped sender never stops a session.
-async fn stop_requested(stop: &mut watch::Receiver<bool>) {
-    if stop.wait_for(|stop| *stop).await.is_err() {
-        std::future::pending::<()>().await;
     }
 }
 

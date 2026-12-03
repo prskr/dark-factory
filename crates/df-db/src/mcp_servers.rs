@@ -182,6 +182,7 @@ pub async fn save_mcp_server(
     input: &McpServerInput,
 ) -> Result<McpServerRecord, DbError> {
     let mut tx = pool.begin().await?;
+    crate::catalog::lock_token_credential(&mut tx, input.credential_ref_id).await?;
     check_credential_free_of_factory_use(&mut tx, input.credential_ref_id).await?;
     let before = match id {
         Some(id) => Some(lock_server(&mut tx, id).await?),

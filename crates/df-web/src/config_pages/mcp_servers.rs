@@ -20,8 +20,8 @@ use std::fmt;
 use uuid::Uuid;
 
 use super::{
-    create_button, form_footer, form_grid, full_row, list_header_with_subtitle, list_page, modal,
-    saved,
+    chosen_token, create_button, form_footer, form_grid, full_row, list_header_with_subtitle,
+    list_page, modal, saved,
 };
 use crate::WebState;
 use crate::auth::{CurrentUser, require_admin};
@@ -135,11 +135,11 @@ fn error_field(error: &McpError) -> &'static str {
     }
 }
 
-/// Checks the form. `known` are the ids of the credential references; with `editing` the name is
-/// not checked, the stored one stays.
+/// Checks the form. `credentials` are the credential references, of which only tokens are
+/// accepted; with `editing` the name is not checked, the stored one stays.
 fn validate(
     form: &ServerForm,
-    known: &[Uuid],
+    credentials: &[CredentialRef],
     allow_plain_http: bool,
     editing: bool,
 ) -> Result<McpServerInput, FormErrors> {
@@ -148,13 +148,11 @@ fn validate(
     if !editing && let Err(error) = mcp::validate_name(&name) {
         errors.add(error_field(&error), error.to_string());
     }
-    let credential_ref_id = match Uuid::parse_str(&form.credential_ref_id) {
-        Ok(id) if known.contains(&id) => id,
-        _ => {
-            errors.add("credential_ref_id", "Choose a credential reference.");
+    let credential_ref_id =
+        chosen_token(credentials, &form.credential_ref_id).unwrap_or_else(|message| {
+            errors.add("credential_ref_id", message);
             Uuid::nil()
-        }
-    };
+        });
     let scheme = match form.effective_scheme() {
         McpSchemeKind::Header => McpCredentialScheme::Header {
             name: form.credential_header.trim().to_owned(),
@@ -190,7 +188,8 @@ fn validate(
 fn credential_options(credentials: &[CredentialRef]) -> Vec<(String, String)> {
     credentials
         .iter()
-        .map(|c| (c.id.to_string(), format!("{} ({})", c.name, c.secret_ref)))
+        .filter(|c| c.kind.is_token())
+        .map(|c| (c.id.to_string(), format!("{} ({})", c.name, c.secret_ref())))
         .collect()
 }
 
@@ -383,7 +382,7 @@ fn row(server: &McpServerRecord, credentials: &[CredentialRef]) -> Markup {
                     (scheme_text(&input.scheme))
                     (separator("·"))
                     span class="font-mono" {
-                        @if let Some(c) = credential { (c.name) " (" (c.secret_ref.as_str()) ")" } @else { "missing" }
+                        @if let Some(c) = credential { (c.name) " (" (c.secret_ref().as_str()) ")" } @else { "missing" }
                     }
                 },
             ))
@@ -506,8 +505,7 @@ async fn save(
             Err(e) => return internal_error(&e),
         }
     }
-    let known: Vec<Uuid> = credentials.iter().map(|c| c.id.as_uuid()).collect();
-    let errors = match validate(&form, &known, state.allow_plain_http, id.is_some()) {
+    let errors = match validate(&form, &credentials, state.allow_plain_http, id.is_some()) {
         Ok(input) => {
             let principal = user.principal();
             let actor = Actor {
@@ -522,6 +520,11 @@ async fn save(
                     };
                 }
                 Err(DbError::NotFound(_)) => return not_found("The MCP server"),
+                Err(DbError::CredentialKind(message)) => {
+                    let mut errors = FormErrors::default();
+                    errors.add("credential_ref_id", message);
+                    errors
+                }
                 Err(DbError::McpServer(conflict)) => {
                     let field = match &conflict {
                         McpServerConflict::Name(_) => "name",

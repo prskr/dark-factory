@@ -76,7 +76,10 @@ pub(super) async fn run_session_with_output(
 }
 
 fn never_stops() -> watch::Receiver<bool> {
-    watch::channel(false).1
+    let (sender, stop) = watch::channel(false);
+    // A dropped sender counts as a stop: keep this one alive for the rest of the test process.
+    std::mem::forget(sender);
+    stop
 }
 
 #[tokio::test]

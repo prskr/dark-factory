@@ -71,4 +71,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0065](0065-secret-references-are-opaque-strings.md) | Secret references are opaque strings | Accepted (amended by ADR-0067) |
 | [ADR-0066](0066-oauth-grants-encrypted-in-the-database.md) | OAuth grants encrypted in the database | Proposed (change `oauth-grant-storage`) |
 | [ADR-0067](0067-secret-store-plugins-routed-by-scheme.md) | Secret store plugins, routed by scheme | Accepted |
-| [ADR-0068](0068-forge-credentials-can-mint-short-lived-tokens.md) | Forge credentials can mint short-lived tokens | Proposed (change `forge-auth-modes`) |
+| [ADR-0068](0068-forge-credentials-can-mint-short-lived-tokens.md) | Forge credentials can mint short-lived tokens | Accepted |

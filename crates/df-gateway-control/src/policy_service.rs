@@ -9,7 +9,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use df_core::SecretStore;
 use df_db::{Notification, Notifier, PgPool};
 use df_proto::gateway::v1::gateway_policy_server::GatewayPolicy;
 use df_proto::gateway::v1::{PolicyUpdate, PolicyWatchRequest};
@@ -19,7 +18,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
-use super::snapshot::{self, GitSettings};
+use super::snapshot::{self, GitSettings, PolicySources};
 
 /// Wait after a notification before rebuilding, so a burst of changes causes one update.
 pub const DEBOUNCE: Duration = Duration::from_millis(100);
@@ -31,7 +30,7 @@ pub const REFRESH: Duration = Duration::from_secs(60);
 pub struct PolicyService {
     pub(super) pool: PgPool,
     notifier: Arc<Notifier>,
-    secrets: Arc<dyn SecretStore>,
+    sources: PolicySources,
     git: GitSettings,
     debounce: Duration,
     refresh: Duration,
@@ -45,14 +44,14 @@ impl PolicyService {
     pub fn new(
         pool: PgPool,
         notifier: Arc<Notifier>,
-        secrets: Arc<dyn SecretStore>,
+        sources: PolicySources,
         git: GitSettings,
         stop: CancellationToken,
     ) -> Self {
         Self {
             pool,
             notifier,
-            secrets,
+            sources,
             git,
             debounce: DEBOUNCE,
             refresh: REFRESH,
@@ -87,7 +86,7 @@ impl GatewayPolicy for PolicyService {
         // Subscribed before the first snapshot is read: a change in between is not lost.
         let watch = Watch {
             pool: self.pool.clone(),
-            secrets: Arc::clone(&self.secrets),
+            sources: self.sources.clone(),
             git: self.git.clone(),
             changes: self.notifier.subscribe(),
             debounce: self.debounce,
@@ -125,7 +124,7 @@ fn refresh_interval(period: Duration) -> Interval {
 /// The state of one `PolicyWatch` stream.
 struct Watch {
     pool: PgPool,
-    secrets: Arc<dyn SecretStore>,
+    sources: PolicySources,
     git: GitSettings,
     changes: broadcast::Receiver<Notification>,
     debounce: Duration,
@@ -141,7 +140,7 @@ impl Watch {
         if !std::mem::take(&mut self.first) && !self.wait_for_change().await {
             return None;
         }
-        let built = snapshot::build(&self.pool, self.secrets.as_ref(), &self.git).await;
+        let built = snapshot::build(&self.pool, &self.sources, &self.git).await;
         // The period starts once the snapshot is ready, however long the build took.
         self.refresh.reset();
         Some(built.map_err(|error| {
@@ -186,7 +185,7 @@ mod tests {
         Watch {
             // Never connected: these tests only wait.
             pool: PgPool::connect_lazy("postgres://unused@127.0.0.1:1/none").unwrap(),
-            secrets: Arc::new(TestSecrets::new("token")),
+            sources: crate::tests::policy_sources(Arc::new(TestSecrets::new("token"))),
             git: git_settings(),
             changes,
             debounce: DEBOUNCE,

@@ -4,7 +4,10 @@
 //! transaction. Credential references hold a secret reference, never a value.
 
 use df_core::webhooks::WebhookWake;
-use df_core::{CredentialRef, CredentialRefId, Principal, SecretRef};
+use df_core::{
+    ApiUrl, CredentialKind, CredentialKindName, CredentialRef, CredentialRefId, Principal,
+    SecretRef,
+};
 use df_core::{RewritePolicy, SubtaskMerge};
 use df_sandbox_contract::glob::protected_glob;
 use serde::Serialize;
@@ -16,6 +19,10 @@ use crate::persona_keys::PublicSigningKey;
 use crate::pool::DbError;
 use crate::push_checks::{PushPolicy, save_push_policy};
 
+/// The error of a model provider or MCP server save with a reference that is not a token: a
+/// backstop behind the check of the form.
+const NOT_A_TOKEN: &str = "This credential reference is not a token.";
+
 /// Who performs a change; recorded in the audit entry.
 #[derive(Debug, Clone, Copy)]
 pub struct Actor<'a> {
@@ -23,11 +30,13 @@ pub struct Actor<'a> {
     pub roles: &'a [String],
 }
 
-/// Fields of a credential reference.
+/// Fields of a credential reference. Serialized flat (`name`, `kind`, `secret_ref`, and for a
+/// GitHub App `app_id`, `installation_id`, `api_url`) as the audit entry holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CredentialRefInput {
     pub name: String,
-    pub secret_ref: SecretRef,
+    #[serde(flatten)]
+    pub kind: CredentialKind,
 }
 
 /// Fields of a project.
@@ -161,28 +170,88 @@ impl From<PersonaRow> for PersonaRecord {
     }
 }
 
-struct CredentialRow {
-    id: Uuid,
-    name: String,
-    secret_ref: String,
+/// The columns of a `credential_refs` row that make a [`CredentialRef`].
+pub(crate) struct CredentialRow {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) secret_ref: String,
+    pub(crate) github_app_id: Option<i64>,
+    pub(crate) github_installation_id: Option<i64>,
+    pub(crate) github_api_url: Option<String>,
 }
 
-/// Builds a [`CredentialRef`] from its columns. A `secret_ref` that does not parse is
+impl CredentialRow {
+    /// The row of a `LEFT JOIN credential_refs`: `None` unless the join found a row.
+    pub(crate) fn joined(
+        id: Option<Uuid>,
+        name: Option<String>,
+        kind: Option<String>,
+        secret_ref: Option<String>,
+        github: (Option<i64>, Option<i64>, Option<String>),
+    ) -> Option<Self> {
+        let (github_app_id, github_installation_id, github_api_url) = github;
+        Some(Self {
+            id: id?,
+            name: name?,
+            kind: kind?,
+            secret_ref: secret_ref?,
+            github_app_id,
+            github_installation_id,
+            github_api_url,
+        })
+    }
+}
+
+/// Builds a [`CredentialRef`] from its columns. A value that does not map is
 /// [`DbError::InvalidData`] naming the credential reference id, never the stored text.
-pub(crate) fn credential_ref(
-    id: Uuid,
-    name: String,
-    secret_ref: &str,
-) -> Result<CredentialRef, DbError> {
-    let secret_ref = SecretRef::parse(secret_ref).map_err(|error| {
+pub(crate) fn credential_ref(r: CredentialRow) -> Result<CredentialRef, DbError> {
+    let id = r.id;
+    let secret_ref = SecretRef::parse(&r.secret_ref).map_err(|error| {
         DbError::InvalidData(format!(
             "secret reference of credential reference `{id}`: {error}"
         ))
     })?;
+    let kind = match CredentialKindName::from_name(&r.kind) {
+        Some(CredentialKindName::Token) => CredentialKind::Token { secret_ref },
+        Some(CredentialKindName::GitHubApp) => github_app_kind(id, secret_ref, &r)?,
+        None => {
+            return Err(DbError::InvalidData(format!(
+                "unknown kind of credential reference `{id}`"
+            )));
+        }
+    };
     Ok(CredentialRef {
         id: CredentialRefId::from_uuid(id),
-        name,
+        name: r.name,
+        kind,
+    })
+}
+
+fn github_app_kind(
+    id: Uuid,
+    secret_ref: SecretRef,
+    r: &CredentialRow,
+) -> Result<CredentialKind, DbError> {
+    let missing = |what: &str| {
+        DbError::InvalidData(format!("{what} of credential reference `{id}` is missing"))
+    };
+    let positive = |value: Option<i64>, what: &str| {
+        value
+            .and_then(|value| u64::try_from(value).ok())
+            .ok_or_else(|| missing(what))
+    };
+    let api_url = r
+        .github_api_url
+        .as_deref()
+        .ok_or_else(|| missing("API URL"))?;
+    Ok(CredentialKind::GitHubApp {
         secret_ref,
+        app_id: positive(r.github_app_id, "App ID")?,
+        installation_id: positive(r.github_installation_id, "installation ID")?,
+        api_url: ApiUrl::parse(api_url).map_err(|_invalid_url| {
+            DbError::InvalidData(format!("API URL of credential reference `{id}` is invalid"))
+        })?,
     })
 }
 
@@ -190,8 +259,33 @@ impl TryFrom<CredentialRow> for CredentialRef {
     type Error = DbError;
 
     fn try_from(r: CredentialRow) -> Result<Self, DbError> {
-        credential_ref(r.id, r.name, &r.secret_ref)
+        credential_ref(r)
     }
+}
+
+/// The values of `github_app_id`, `github_installation_id` and `github_api_url`.
+type GithubColumns<'a> = (Option<i64>, Option<i64>, Option<&'a str>);
+
+/// The GitHub App columns of `kind`; all `None` for a token.
+fn github_columns(kind: &CredentialKind) -> Result<GithubColumns<'_>, DbError> {
+    let CredentialKind::GitHubApp {
+        app_id,
+        installation_id,
+        api_url,
+        ..
+    } = kind
+    else {
+        return Ok((None, None, None));
+    };
+    let to_i64 = |value: u64| {
+        i64::try_from(value)
+            .map_err(|_overflow| DbError::InvalidData("GitHub App ID out of range".into()))
+    };
+    Ok((
+        Some(to_i64(*app_id)?),
+        Some(to_i64(*installation_id)?),
+        Some(api_url.as_str()),
+    ))
 }
 
 /// A project row as `query_as!` reads it; the enum columns are parsed by [`ProjectRecord::try_from`].
@@ -238,7 +332,9 @@ impl TryFrom<ProjectRow> for ProjectRecord {
 pub async fn list_credential_refs(pool: &PgPool) -> Result<Vec<CredentialRef>, DbError> {
     let rows = sqlx::query_as!(
         CredentialRow,
-        "SELECT id, name, secret_ref FROM credential_refs ORDER BY name",
+        "SELECT id, name, kind, secret_ref, github_app_id, github_installation_id,
+                github_api_url
+         FROM credential_refs ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
@@ -256,7 +352,9 @@ async fn get_credential_row(
 ) -> Result<Option<CredentialRow>, sqlx::Error> {
     sqlx::query_as!(
         CredentialRow,
-        "SELECT id, name, secret_ref FROM credential_refs WHERE id = $1",
+        "SELECT id, name, kind, secret_ref, github_app_id, github_installation_id,
+                github_api_url
+         FROM credential_refs WHERE id = $1",
         id
     )
     .fetch_optional(executor)
@@ -372,12 +470,15 @@ pub async fn save_credential_ref(
     id: Option<Uuid>,
     input: &CredentialRefInput,
 ) -> Result<CredentialRef, DbError> {
+    let (github_app_id, github_installation_id, github_api_url) = github_columns(&input.kind)?;
     let mut tx = pool.begin().await?;
     let before: Option<CredentialRow> = match id {
         Some(id) => Some(
             sqlx::query_as!(
                 CredentialRow,
-                "SELECT id, name, secret_ref FROM credential_refs WHERE id = $1 FOR UPDATE",
+                "SELECT id, name, kind, secret_ref, github_app_id, github_installation_id,
+                        github_api_url
+                 FROM credential_refs WHERE id = $1 FOR UPDATE",
                 id
             )
             .fetch_optional(&mut *tx)
@@ -386,19 +487,31 @@ pub async fn save_credential_ref(
         ),
         None => None,
     };
+    if let Some(b) = &before
+        && !matches!(input.kind, CredentialKind::Token { .. })
+    {
+        check_users_accept_only_tokens(&mut tx, b.id).await?;
+    }
     let row: CredentialRow = match &before {
         Some(b) => {
             sqlx::query_as!(
                 CredentialRow,
                 r#"
                 UPDATE credential_refs
-                SET name = $2, secret_ref = $3, updated_at = now()
+                SET name = $2, secret_ref = $3, kind = $4, github_app_id = $5,
+                    github_installation_id = $6, github_api_url = $7, updated_at = now()
                 WHERE id = $1
-                RETURNING id AS "id!", name AS "name!", secret_ref AS "secret_ref!"
+                RETURNING id AS "id!", name AS "name!", kind AS "kind!",
+                          secret_ref AS "secret_ref!", github_app_id, github_installation_id,
+                          github_api_url
                 "#,
                 b.id,
                 input.name,
-                input.secret_ref.as_str()
+                input.kind.secret_ref().as_str(),
+                input.kind.kind_name().as_str(),
+                github_app_id,
+                github_installation_id,
+                github_api_url
             )
             .fetch_one(&mut *tx)
             .await
@@ -407,13 +520,20 @@ pub async fn save_credential_ref(
             sqlx::query_as!(
                 CredentialRow,
                 r#"
-                INSERT INTO credential_refs (id, name, secret_ref)
-                VALUES ($1, $2, $3)
-                RETURNING id AS "id!", name AS "name!", secret_ref AS "secret_ref!"
+                INSERT INTO credential_refs (id, name, secret_ref, kind, github_app_id,
+                                             github_installation_id, github_api_url)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                RETURNING id AS "id!", name AS "name!", kind AS "kind!",
+                          secret_ref AS "secret_ref!", github_app_id, github_installation_id,
+                          github_api_url
                 "#,
                 Uuid::now_v7(),
                 input.name,
-                input.secret_ref.as_str()
+                input.kind.secret_ref().as_str(),
+                input.kind.kind_name().as_str(),
+                github_app_id,
+                github_installation_id,
+                github_api_url
             )
             .fetch_one(&mut *tx)
             .await
@@ -425,7 +545,7 @@ pub async fn save_credential_ref(
         .map(|b| {
             CredentialRef::try_from(b).map(|b| CredentialRefInput {
                 name: b.name,
-                secret_ref: b.secret_ref,
+                kind: b.kind,
             })
         })
         .transpose()?;
@@ -443,6 +563,41 @@ pub async fn save_credential_ref(
     row.try_into()
 }
 
+/// Refuses a kind other than `token` for a reference that a model provider or an MCP server uses,
+/// naming the first one. The caller holds the row lock of the reference.
+async fn check_users_accept_only_tokens(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<(), DbError> {
+    let users = credential_users(conn, id).await?;
+    let message = if let Some(name) = users.model_providers.first() {
+        format!("Model provider {name} uses this reference and accepts only tokens.")
+    } else if let Some(name) = users.mcp_servers.first() {
+        format!("MCP server {name} uses this reference and accepts only tokens.")
+    } else {
+        return Ok(());
+    };
+    Err(DbError::CredentialKind(message))
+}
+
+/// Locks credential reference `id` against a kind change until the transaction ends and refuses
+/// it unless it is a token: model providers and MCP servers accept only tokens. A missing
+/// reference passes; the foreign key refuses it.
+pub(crate) async fn lock_token_credential(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+) -> Result<(), DbError> {
+    let kind = sqlx::query_scalar!(
+        "SELECT kind FROM credential_refs WHERE id = $1 FOR SHARE",
+        id
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    match kind.as_deref().map(CredentialKindName::from_name) {
+        None | Some(Some(CredentialKindName::Token)) => Ok(()),
+        Some(_) => Err(DbError::CredentialKind(NOT_A_TOKEN.into())),
+    }
+}
 /// What uses a credential reference, as the guards of the MCP servers need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CredentialUsers {
@@ -859,6 +1014,12 @@ pub(crate) async fn audit<T: Serialize>(
 
 #[cfg(test)]
 mod credential_migration_tests;
+
+#[cfg(test)]
+mod credential_kind_tests;
+
+#[cfg(test)]
+mod kind_migration_tests;
 
 #[cfg(test)]
 mod identity_migration_tests;
