@@ -52,6 +52,8 @@ ALTER TABLE credential_refs DROP CONSTRAINT credential_refs_kind,
         (kind = 'token' AND secret_ref IS NOT NULL
             AND github_app_id IS NULL AND github_installation_id IS NULL AND github_api_url IS NULL)
      OR (kind = 'github-app' AND secret_ref IS NOT NULL
+            -- IS NOT NULL first, as change 4 has it: a comparison with NULL is NULL, and a CHECK accepts NULL.
+            AND github_app_id IS NOT NULL AND github_installation_id IS NOT NULL AND github_api_url IS NOT NULL
             AND github_app_id > 0 AND github_installation_id > 0
             AND github_api_url ~ '^https?://' AND octet_length(github_api_url) <= 2048)
      OR (kind = 'oauth' AND secret_ref IS NULL
@@ -254,14 +256,14 @@ trait CredentialTokens {
     async fn reject(&self, credential: &CredentialRef, rejected: &SecretString);   // returns nothing
 }
 enum CredentialTokenError { Secret { .. }, Invalid { .. }, Mint { credential, reason, retry: Option<MintRetry> } }
-enum MintRetry { RateLimited, Unavailable }
+enum MintRetry { RateLimited { retry_after_seconds: Option<u32> }, Unavailable { retry_after_seconds: Option<u32> } }   // as built by change 4; this change sets None
 ```
 
-Change 4's `CredentialRef` carries the kind (`CredentialKind::Token`, `GitHubApp`; this change adds `OAuth`, with no secret reference; D1).
+Change 4's `CredentialRef` carries the kind (`CredentialKind::Token`, `GitHubApp`; this change adds `OAuth`, with no secret reference; D1). `CredentialKind::secret_ref()` and `CredentialRef::secret_ref()` therefore return `Option<&SecretRef>` (`None` for `OAuth`).
 
 `df_orchestrator::oauth::OAuthGrants` (needs `PgPool`, `reqwest`, the data keys, `network.allowPlainHttp`, and the cached view `SecretStores::credentials` for operator-provided client secrets, which are credentials like any other) implements `CredentialTokens` for `OAuth` credentials. It looks up the credential's OAuth client and its grant with subject `instance`:
 
-- `token` returns `CredentialToken { value: <access token>, expires_at: Some(expires_at), git_username: None, bot_login: None }`. `expires_at` is always `Some`, also for `NO_EXPIRY`: change 4's plugin host calls `reject` after a `401` only for tokens with an expiry, so a no-expiry OAuth token must still reach `refresh_rejected`. `git_username` and `bot_login` stay `None` until change 5 needs them for Forgejo.
+- `token` returns `CredentialToken { value: <access token>, expires_at: Some(expires_at), git_username: None, bot_login: None }`. `expires_at` is always `Some`, also for `NO_EXPIRY`: change 4's plugin host calls `reject` after a `401` only for tokens with an expiry, so an access token without expiry must still reach `refresh_rejected`. `git_username` and `bot_login` stay `None` until change 5 needs them for Forgejo.
 - `reject(credential, rejected)` calls `refresh_rejected` and returns nothing, as change 4 defines it. An error is logged at `warn` (grant, client, error kind) and dropped; the caller's next `token` reports the state, for example `NotConnected` after an `invalid_grant` deleted the grant.
 - Error mapping to `CredentialTokenError`:
 
@@ -270,7 +272,7 @@ Change 4's `CredentialRef` carries the kind (`CredentialKind::Token`, `GitHubApp
 | `Refresh` after a timeout, a connection error or HTTP `5xx` | `Mint { retry: Some(Unavailable) }` |
 | `Refresh` after HTTP `429` | `Mint { retry: Some(RateLimited) }` |
 | `Refresh` for any other reason, `Expired`, `ReauthorizationNeeded`, `Unreadable` | `Mint { retry: None }` (needs a person: connect again) |
-| `PlainHttpRefused` (D8) | `Invalid` naming `network.allowPlainHttp` |
+| `PlainHttpRefused` (D8), when no unexpired stored token stands in | `Invalid` naming `network.allowPlainHttp` |
 | client secret from the secret store fails | `Secret` |
 | no OAuth client or no grant | `NotConnected` (new variant, as change 4 D2 foresees) |
 
@@ -337,7 +339,7 @@ So several replicas that see the same `401` refresh once, which matters for serv
 
 Refresh:
 
-0. **Plain HTTP**: a `token_endpoint` with `http://` is refused before any request unless `network.allowPlainHttp` is set (the same switch that admits plain HTTP for forge plugins, secret store plugins and change 4's GitHub App minter). `OAuthError::PlainHttpRefused` names the OAuth client and `network.allowPlainHttp`. The refresh token and client secret never travel in clear text by a typo. The database CHECK still accepts `http://`, because the switch is instance configuration, not data.
+0. **Plain HTTP**: a `token_endpoint` with `http://` is refused before any request unless `network.allowPlainHttp` is set (the same switch that admits plain HTTP for forge plugins, secret store plugins and change 4's GitHub App minter). `OAuthError::PlainHttpRefused` names the OAuth client and `network.allowPlainHttp`. It is a failed refresh like any other (step 4 of `access_token`): a stored token that has not expired is still returned, with the `warn` log naming the setting; an expired one gives the error. The refresh token and client secret never travel in clear text by a typo. The database CHECK still accepts `http://`, because the switch is instance configuration, not data.
 1. Load the client; get the client secret: `SecretStore::get(client_secret_ref)` through the cached view, or open `client_secret`. A registered `client_secret` sealed with an older key is re-sealed with the current key in the same transaction (D4, rotation).
 2. POST to the token endpoint: `grant_type=refresh_token`, `refresh_token`, `resource` when the client has one, client authentication by `token_endpoint_auth` (`client_secret_basic`: HTTP Basic with form-encoded ID and secret, RFC 6749 §2.3.1; `client_secret_post`: both in the body; `none`: `client_id` in the body). No `scope` parameter: the server keeps the granted scopes.
 3. Success: seal the new access token, and the new refresh token or else the old one, with the **current** key (rows move to it); set `obtained_at = now`, `expires_at`, `scopes` (the response's `scope` split on spaces, else unchanged), `updated_at`; commit.
@@ -371,11 +373,11 @@ then `refresh_if_due` for each, one after the other. Failures are logged at `war
 
 ### D10: Credential list
 
-The credential form does not offer the kind `oauth`: changes 5 and 6 create such references through their "Connect" step. The credentials list must still render them: the row shows the name, the kind "OAuth" and the client's full resource URL, or the host of its token endpoint when it has no resource, or "not connected" without a client. Pickers of projects, model providers and MCP servers do not offer `oauth` references until changes 5 and 6.
+The credential form does not offer the kind `oauth`: changes 5 and 6 create such references through their "Connect" step. The credentials list must still render them: the row shows the name, the kind "OAuth" and the client's full resource URL, or the host of its token endpoint when it has no resource, or "not connected" without a client. Pickers of projects, model providers and MCP servers do not offer `oauth` references until changes 5 and 6. Nothing edits such a reference in the form either: its edit route answers "not found", and saving it as another kind is refused ("This credential reference is connected through OAuth; its kind cannot change."), because a kind change would drop its client and grants. `CredentialKindName::is_connected_by_flow` names this rule once.
 
 ### D11: Helm
 
-- Values `dataKey.id` (integer, default 1), `dataKey.algorithm` (enum, default `xchacha20poly1305`), `dataKey.discardUnreadable` (list of integers, default `[]`), with schema; `_helpers.tpl` renders the `dataKey` section into the instance configuration.
+- Values `dataKey.id` (integer, default 1), `dataKey.algorithm` (enum, default `xchacha20poly1305`), `dataKey.discardUnreadable` (list of integers, default `[]`), with schema; `configmap.yaml` renders the `dataKey` section into the instance configuration.
 - `rbac.yaml`: the Secret rule becomes `create`, `update`, `delete`. Like `create`, `delete` cannot be limited by name: Kubernetes `resourceNames` has no patterns. The comment names its use (discarded data keys). The Kubernetes store is always active (change 2), and the Kubernetes store is the default store unless `generatedPrefix` is set, so the verb is granted always, like `create` (change 2 leaves the Secret permissions to this change). With a plugin as default store, the plugin's own `delete` and its backend permissions apply instead. Startup RBAC checks (`df-k8s`) do not check `delete`: it is needed only for a discard, which reports the error itself.
 - The `Least-privilege RBAC` requirement is out of date today (it says `create` only while a plugin generates a webhook secret; the chart has granted `create` and `update` always since persona signing keys). The modified requirement states what the chart grants.
 

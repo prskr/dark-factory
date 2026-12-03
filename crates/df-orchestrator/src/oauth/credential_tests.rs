@@ -1,0 +1,226 @@
+use axum::Router;
+use axum::http::StatusCode;
+use axum::routing::post;
+use df_core::{CredentialRef, CredentialTokenError, CredentialTokens};
+use df_db::oauth_clients::NewClient;
+
+use super::fixture::{Fixture, HOUR, key_config, minutes, secret};
+use super::*;
+
+async fn token_of(f: &Fixture) -> Result<df_core::CredentialToken, CredentialTokenError> {
+    f.grants.token(&f.credential).await
+}
+
+#[tokio::test]
+async fn the_token_of_an_oauth_credential_is_the_access_token_of_its_instance_grant() {
+    let f = Fixture::new().await;
+    let grant = f.store_expiring("t1", Some("r1"), minutes(60), HOUR).await;
+    let expires = f.read(grant).await.unwrap().tokens.expires_at;
+
+    let token = token_of(&f).await.unwrap();
+
+    assert_eq!(token.value.expose_secret(), "t1");
+    assert_eq!(token.expires_at, Some(expires));
+    assert!(token.git_username.is_none() && token.bot_login.is_none());
+    assert!(f.endpoint.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_token_without_expiry_still_carries_one_and_a_rejection_refreshes_it() {
+    let f = Fixture::new().await;
+    f.store_tokens(
+        "instance",
+        &TokenSet {
+            access_token: secret("t1"),
+            refresh_token: Some(secret("r1")),
+            obtained_at: Timestamp::now(),
+            expires_at: NO_EXPIRY,
+            scopes: vec![],
+        },
+    )
+    .await;
+    f.endpoint.push_token("t2", Some("r2"), Some(3600));
+
+    let token = token_of(&f).await.unwrap();
+    assert_eq!(token.expires_at, Some(NO_EXPIRY));
+    f.grants.reject(&f.credential, &token.value).await;
+
+    assert_eq!(token_of(&f).await.unwrap().value.expose_secret(), "t2");
+    assert_eq!(f.endpoint.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unavailable_token_endpoint_is_retryable_and_a_rate_limit_says_so() {
+    let f = Fixture::new().await;
+    f.store("t1", Some("r1"), minutes(90), HOUR).await;
+    f.endpoint.push_status(503, None);
+    f.endpoint.push_status(429, None);
+
+    let unavailable = token_of(&f).await.unwrap_err();
+    let limited = token_of(&f).await.unwrap_err();
+
+    assert!(
+        matches!(
+            unavailable,
+            CredentialTokenError::Mint {
+                retry: Some(MintRetry::Unavailable { .. }),
+                ..
+            }
+        ),
+        "{unavailable}"
+    );
+    assert!(
+        matches!(
+            limited,
+            CredentialTokenError::Mint {
+                retry: Some(MintRetry::RateLimited { .. }),
+                ..
+            }
+        ),
+        "{limited}"
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_refresh_token_needs_a_person_and_the_next_request_is_not_connected() {
+    let f = Fixture::new().await;
+    f.store_expiring("t1", Some("r1"), minutes(5), HOUR).await;
+    f.endpoint.push_status(400, Some("invalid_grant"));
+
+    let first = token_of(&f).await.unwrap_err();
+    let second = token_of(&f).await.unwrap_err();
+
+    assert!(
+        matches!(first, CredentialTokenError::Mint { retry: None, .. }),
+        "{first}"
+    );
+    assert!(
+        matches!(second, CredentialTokenError::NotConnected { .. }),
+        "{second}"
+    );
+}
+
+#[tokio::test]
+async fn a_credential_without_client_is_not_connected() {
+    let f = Fixture::new().await;
+    let other = df_db::catalog::save_credential_ref(
+        &f.pool,
+        df_db::catalog::Actor {
+            principal: &df_core::Principal::system("test"),
+            roles: &[],
+        },
+        None,
+        &df_db::catalog::CredentialRefInput {
+            name: "linear-mcp".into(),
+            kind: CredentialKind::OAuth,
+        },
+    )
+    .await
+    .unwrap();
+
+    let error = f.grants.token(&other).await.unwrap_err();
+
+    assert!(
+        matches!(error, CredentialTokenError::NotConnected { .. }),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_credential_of_another_kind_is_invalid_here() {
+    let f = Fixture::new().await;
+    let token = CredentialRef {
+        kind: CredentialKind::Token {
+            secret_ref: df_core::SecretRef::parse("k8s://t/token").unwrap(),
+        },
+        ..f.credential.clone()
+    };
+
+    let error = f.grants.token(&token).await.unwrap_err();
+
+    assert!(
+        matches!(error, CredentialTokenError::Invalid { .. }),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_plain_http_endpoint_is_invalid_naming_the_setting() {
+    let f = Fixture::with(key_config(1), |client| NewClient {
+        token_endpoint: "http://auth.example.com/token".into(),
+        ..client
+    })
+    .await;
+    // Expired: no stored token can stand in for the refresh.
+    f.store("t1", Some("r1"), minutes(90), HOUR).await;
+
+    let error = token_of(&f).await.unwrap_err();
+
+    assert!(
+        matches!(&error, CredentialTokenError::Invalid { reason, .. } if reason.contains("network.allowPlainHttp")),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_client_secret_the_store_cannot_read_is_a_secret_error() {
+    let reference = df_core::SecretRef::parse("k8s://docs/client-secret").unwrap();
+    let f = Fixture::with(key_config(1), |client| NewClient {
+        auth: TokenEndpointAuth::Basic,
+        secret: oauth_clients::ClientSecret::Reference(reference.clone()),
+        ..client
+    })
+    .await;
+    f.store("t1", Some("r1"), minutes(90), HOUR).await;
+
+    let error = token_of(&f).await.unwrap_err();
+
+    assert!(
+        matches!(error, CredentialTokenError::Secret { .. }),
+        "{error}"
+    );
+}
+
+/// A token endpoint whose error body contains the refresh token.
+async fn leaking_endpoint() -> String {
+    let app = Router::new().route(
+        "/token",
+        post(|| async { (StatusCode::BAD_REQUEST, "secret-body: refresh-token-value") }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/token", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+#[tokio::test]
+async fn a_failed_refresh_logs_neither_the_refresh_token_nor_the_response_body() {
+    let url = leaking_endpoint().await;
+    let f = Fixture::with(key_config(1), |client| NewClient {
+        token_endpoint: url,
+        ..client
+    })
+    .await;
+    f.store("t1", Some("refresh-token-value"), minutes(90), HOUR)
+        .await;
+    let http = OAuthGrants::new(
+        f.pool.clone(),
+        Arc::clone(&f.keys),
+        Arc::new(f.client_secrets.clone()),
+        Arc::new(HttpTokenEndpoint::new().unwrap()),
+        true,
+    );
+    let (logs, _guard) = df_telemetry::testing::capture("debug");
+
+    let error = http.token(&f.credential).await.unwrap_err();
+
+    let logged = logs.text();
+    assert!(
+        logged.contains("refreshing an OAuth grant failed"),
+        "{logged}"
+    );
+    for text in [error.to_string(), logged] {
+        assert!(!text.contains("refresh-token-value"), "{text}");
+        assert!(!text.contains("secret-body"), "{text}");
+    }
+}

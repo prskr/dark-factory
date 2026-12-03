@@ -114,6 +114,71 @@ async fn audit_entry_of_a_github_app_reference_holds_kind_ids_url_and_secret_ref
     );
 }
 
+fn oauth(name: &str) -> CredentialRefInput {
+    CredentialRefInput {
+        name: name.into(),
+        kind: CredentialKind::OAuth,
+    }
+}
+
+#[tokio::test]
+async fn an_oauth_reference_round_trips_with_no_secret_reference() {
+    let fixture = Fixture::new().await;
+    let id = fixture.save(None, &oauth("docs-mcp")).await.unwrap();
+
+    let read = get_credential_ref(&fixture.pool, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.kind, CredentialKind::OAuth);
+    assert_eq!(read.secret_ref(), None);
+    let listed = super::list_credential_refs(&fixture.pool).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    let details: serde_json::Value =
+        sqlx::query_scalar("SELECT details FROM audit_log WHERE action = 'credential_ref.create'")
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        details["after"],
+        serde_json::json!({"name": "docs-mcp", "kind": "oauth"})
+    );
+}
+
+#[tokio::test]
+async fn an_oauth_reference_cannot_change_to_another_kind() {
+    let fixture = Fixture::new().await;
+    let id = fixture.save(None, &oauth("docs-mcp")).await.unwrap();
+
+    let error = fixture
+        .save(Some(id), &token("docs-mcp"))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, DbError::CredentialKind(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_row_of_kind_oauth_with_a_secret_reference_is_invalid_data_naming_the_id() {
+    let fixture = Fixture::new().await;
+    let row = super::CredentialRow {
+        id: Uuid::now_v7(),
+        name: "x".into(),
+        kind: "oauth".into(),
+        secret_ref: Some("k8s://s/k".into()),
+        github_app_id: None,
+        github_installation_id: None,
+        github_api_url: None,
+    };
+    let id = row.id;
+    let error = super::credential_ref(row).unwrap_err();
+    assert!(
+        matches!(&error, DbError::InvalidData(m) if m.contains(&id.to_string())),
+        "{error}"
+    );
+    let _ = fixture;
+}
+
 #[tokio::test]
 async fn kind_change_of_a_reference_used_by_a_model_provider_names_the_provider() {
     let fixture = Fixture::new().await;

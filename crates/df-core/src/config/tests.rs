@@ -1062,3 +1062,49 @@ fn sandbox_affinity_that_is_not_an_object_is_rejected() {
         assert!(err.contains("sandbox.affinity"), "{body}: {err}");
     }
 }
+
+#[test]
+fn data_key_defaults_to_id_1_and_xchacha20poly1305() {
+    let cfg = InstanceConfig::from_yaml_str(VALID_FIXTURE).unwrap();
+    assert_eq!(cfg.data_key.id.get(), 1);
+    assert_eq!(
+        cfg.data_key.algorithm,
+        crate::sealed::Algorithm::XChaCha20Poly1305
+    );
+    assert!(cfg.data_key.discard_unreadable.is_empty());
+}
+
+#[test]
+fn data_key_section_is_read() {
+    let yaml = format!(
+        "{VALID_FIXTURE}dataKey:\n  id: 2\n  algorithm: aes-256-gcm\n  discardUnreadable: [1]\n"
+    );
+    let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
+    assert_eq!(cfg.data_key.id.get(), 2);
+    assert_eq!(cfg.data_key.algorithm, crate::sealed::Algorithm::Aes256Gcm);
+    assert_eq!(cfg.data_key.discard_unreadable[0].get(), 1);
+}
+
+#[test]
+fn unknown_data_key_algorithm_fails_naming_data_key() {
+    let yaml = format!("{VALID_FIXTURE}dataKey:\n  algorithm: aes-128-cbc\n");
+    let err = InstanceConfig::from_yaml_str(&yaml)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("aes-128-cbc") || err.contains("algorithm"),
+        "{err}"
+    );
+    assert!(err.contains("dataKey"), "{err}");
+}
+
+#[test]
+fn data_key_id_0_fails_naming_data_key() {
+    for body in ["  id: 0\n", "  discardUnreadable: [0]\n"] {
+        let yaml = format!("{VALID_FIXTURE}dataKey:\n{body}");
+        let err = InstanceConfig::from_yaml_str(&yaml)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("dataKey"), "{body}: {err}");
+    }
+}

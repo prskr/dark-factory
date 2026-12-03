@@ -189,7 +189,7 @@ fn credential_options(credentials: &[CredentialRef]) -> Vec<(String, String)> {
     credentials
         .iter()
         .filter(|c| c.kind.is_token())
-        .map(|c| (c.id.to_string(), format!("{} ({})", c.name, c.secret_ref())))
+        .map(|c| (c.id.to_string(), super::credential_label(c)))
         .collect()
 }
 
@@ -382,7 +382,7 @@ fn row(server: &McpServerRecord, credentials: &[CredentialRef]) -> Markup {
                     (scheme_text(&input.scheme))
                     (separator("·"))
                     span class="font-mono" {
-                        @if let Some(c) = credential { (c.name) " (" (c.secret_ref().as_str()) ")" } @else { "missing" }
+                        @if let Some(c) = credential { (super::credential_label(c)) } @else { "missing" }
                     }
                 },
             ))

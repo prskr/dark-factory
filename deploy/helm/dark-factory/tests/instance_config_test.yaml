@@ -237,6 +237,33 @@ tests:
           pattern: 'network:\n  allowPlainHttp: true\n'
         documentIndex: 0
 
+  - it: renders the default data key and no data key Secret
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'dataKey:\n  id: 1\n  algorithm: xchacha20poly1305\n  discardUnreadable: \[\]\n'
+        documentIndex: 0
+
+  - it: renders a rotated data key
+    template: configmap.yaml
+    set:
+      dataKey.id: 2
+      dataKey.algorithm: aes-256-gcm
+      dataKey.discardUnreadable: [1]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'dataKey:\n  id: 2\n  algorithm: aes-256-gcm\n  discardUnreadable: \[1\]\n'
+        documentIndex: 0
+
+  - it: rejects an unknown data key algorithm
+    template: configmap.yaml
+    set:
+      dataKey.algorithm: aes-128-cbc
+    asserts:
+      - failedTemplate: {}
+
   - it: hides hidden transcript blocks by default
     template: configmap.yaml
     asserts:

@@ -554,7 +554,7 @@ async fn token_with_8_minutes_left_is_renewed_in_the_next_snapshot() {
     let key = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
     let secrets = df_core::testing::FakeSecretStore::new();
     secrets.insert(
-        app.secret_ref(),
+        app.secret_ref().unwrap(),
         key.to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
             .unwrap()
             .to_string(),

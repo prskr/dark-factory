@@ -32,6 +32,13 @@ boundary of the sandbox instead of inside it.
   through it and with its own login credential: it can read, change and leak them, because it has
   network access to its backend. The host limits it to the hosts configured for it and sends it only
   references of its own scheme ([Secret stores](../operations/secret-stores.md#trust)).
+- **OAuth grants are encrypted in the database.** Access and refresh tokens Dark Factory obtains
+  are stored with XChaCha20-Poly1305 or AES-256-GCM, bound to their row; the data key is in the
+  default secret store, not in the database. This protects against readers of the database and its
+  backups, not against someone who can write to it (for example change a client's token endpoint):
+  write access to the database is control of the instance. The control plane's Role may delete
+  Secrets in the instance namespace, to discard a lost data key
+  ([OAuth grants](../operations/oauth-grants.md)).
 - **Git is the only durable store for code.** The task volume is a cache; the runtime regenerates
   the files it owns (`.git/config`, hooks path) before using the repository.
 - **Default deny on the network.** A sandbox reaches the control plane, the gateway and nothing else

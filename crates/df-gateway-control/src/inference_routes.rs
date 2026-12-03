@@ -281,7 +281,7 @@ mod tests {
             },
         };
         let secrets = df_core::testing::FakeSecretStore::new();
-        secrets.insert(app.secret_ref(), "-----BEGIN RSA PRIVATE KEY-----");
+        secrets.insert(app.secret_ref().unwrap(), "-----BEGIN RSA PRIVATE KEY-----");
         let key = app.id.to_string();
         let wanted = HashSet::from([key.as_str()]);
 

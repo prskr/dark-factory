@@ -83,12 +83,13 @@ rules:
   - apiGroups: [""]
     resources: ["secrets", "services"]
     verbs: ["get"]
-  # The control plane creates the generated webhook Secrets and the persona signing keys
-  # (`df-persona-key-<id>`) and replaces a signing key when a board member rotates it. Neither
-  # verb can be limited by name: the persona ids are not known in advance.
+  # The control plane creates the generated webhook Secrets, the persona signing keys
+  # (`df-persona-key-<id>`) and the data keys (`df-db-key-<id>`), replaces a signing key when a
+  # board member rotates it, and deletes a data key it discards (`dataKey.discardUnreadable`).
+  # None of the verbs can be limited by name: the ids are not known in advance.
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["create", "update"]
+    verbs: ["create", "update", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

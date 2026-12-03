@@ -70,7 +70,7 @@ async fn credential_refs_and_personas_are_audited_with_before_and_after() {
     .await
     .unwrap();
     // Stored as written.
-    assert_eq!(cred.secret_ref().as_str(), "k8s://claude/token");
+    assert_eq!(cred.secret_ref().unwrap().as_str(), "k8s://claude/token");
     assert!(list_credential_refs(&pool).await.unwrap().contains(&cred));
     let created = audit_details(&pool, "credential_ref.create").await;
     assert_eq!(

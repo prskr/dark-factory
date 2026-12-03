@@ -254,6 +254,16 @@ plugins:
       key: ''
       ref: ''
 
+# Data key of encrypted OAuth grants. The key itself is generated in the default secret store
+# (`df-db-key-<id>`), never by the chart. See docs/content/operations/oauth-grants.md.
+dataKey:
+  # Key ID for new writes. A new algorithm needs a new ID.
+  id: 1
+  # xchacha20poly1305 or aes-256-gcm.
+  algorithm: xchacha20poly1305
+  # Key IDs whose values may be discarded at start when their key is lost. Remove right after use.
+  discardUnreadable: []
+
 # Secret stores. The Kubernetes store always serves `k8s://`; each `plugins` entry (a WebAssembly
 # component) serves one more scheme. See docs/content/operations/secret-stores.md.
 secretStore:

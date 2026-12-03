@@ -618,7 +618,10 @@ fn minting_router(
     let pem = df_plugins_test_key();
     let credential = common::github_app_credential(&server.uri());
     let secrets = testing::FakeSecretStore::new();
-    secrets.insert(credential.secret_ref(), pem.clone());
+    let key_ref = credential
+        .secret_ref()
+        .ok_or_else(|| anyhow::anyhow!("a GitHub App credential has a private key reference"))?;
+    secrets.insert(key_ref, pem.clone());
     let tokens = HostCredentialTokens::with_clock(Arc::new(secrets), routing_for(server), clock)?;
     let router = common::github_router_with_tokens(
         Arc::new(tokens),

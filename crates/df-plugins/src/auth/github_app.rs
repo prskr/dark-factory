@@ -110,7 +110,12 @@ impl GitHubAppMinter {
         &self,
         credential: &CredentialRef,
     ) -> Result<ring::signature::RsaKeyPair, CredentialTokenError> {
-        let secret_ref = credential.secret_ref();
+        let CredentialKind::GitHubApp { secret_ref, .. } = &credential.kind else {
+            return Err(CredentialTokenError::Invalid {
+                credential: credential.name.clone(),
+                reason: "not a GitHub App credential".into(),
+            });
+        };
         let pem =
             self.secrets
                 .get(secret_ref)
@@ -265,7 +270,7 @@ fn installation_id(credential: &CredentialRef) -> u64 {
         CredentialKind::GitHubApp {
             installation_id, ..
         } => *installation_id,
-        CredentialKind::Token { .. } => 0,
+        CredentialKind::Token { .. } | CredentialKind::OAuth => 0,
     }
 }
 

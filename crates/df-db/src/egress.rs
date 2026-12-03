@@ -1271,7 +1271,10 @@ mod tests {
             reference.id,
             df_core::CredentialRefId::from_uuid(credential)
         );
-        assert_eq!(reference.secret_ref().as_str(), "k8s://df-forge/token");
+        assert_eq!(
+            reference.secret_ref().unwrap().as_str(),
+            "k8s://df-forge/token"
+        );
 
         insert_rule(&pool, "instance", None, "http-host", "x", &[]).await;
         // A corrupt port narrows the policy: the entry is left out.

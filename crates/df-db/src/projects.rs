@@ -88,7 +88,7 @@ mod tests {
         let target = forge_target(&pool, &with).await.unwrap().unwrap();
         assert_eq!(target.repo_url, "https://git.example.org/o/r.git");
         let c = target.credential.unwrap();
-        assert_eq!(c.secret_ref().as_str(), "k8s://forge-token/token");
+        assert_eq!(c.secret_ref().unwrap().as_str(), "k8s://forge-token/token");
 
         let without = insert_project(&pool, "WITHOUT", None).await;
         let target = forge_target(&pool, &without).await.unwrap().unwrap();

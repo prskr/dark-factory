@@ -99,6 +99,44 @@ fn a_prefix_with_a_field_or_over_512_bytes_cannot_hold_generated_secrets() {
     assert!(GeneratedSecrets::with_prefix(&r(&longest)).is_ok());
 }
 
+fn key_id(n: u32) -> KeyId {
+    KeyId::new(n).unwrap()
+}
+
+#[test]
+fn data_keys_have_their_own_name_in_the_default_store() {
+    assert_eq!(
+        GeneratedSecrets::Kubernetes.data_key(key_id(1)),
+        r("k8s://df-db-key-1/key")
+    );
+    let prefix = GeneratedSecrets::with_prefix(&r("bao://secret/dark-factory")).unwrap();
+    let reference = prefix.data_key(key_id(1));
+    assert_eq!(reference, r("bao://secret/dark-factory/df-db-key-1"));
+    assert_eq!(reference.field(), None);
+}
+
+#[test]
+fn a_512_byte_prefix_and_key_id_999999999_give_a_valid_reference() {
+    let longest = format!("bao://{}", "a".repeat(MAX_PREFIX_BYTES - "bao://".len()));
+    let prefix = GeneratedSecrets::with_prefix(&r(&longest)).unwrap();
+    let reference = prefix.data_key(key_id(999_999_999));
+    assert!(reference.as_str().ends_with("/df-db-key-999999999"));
+    assert!(SecretRef::parse(reference.as_str()).is_ok());
+}
+
+#[tokio::test]
+async fn data_keys_are_read_through_the_uncached_view() {
+    let (stores, k8s, _bao) = stores(Duration::from_secs(30), None);
+    let reference = r("k8s://df-db-key-1/key");
+    k8s.insert(&reference, "v");
+    // A cached read first, then the data key read: it still reaches the store.
+    stores.credentials.get(&reference).await.unwrap();
+    let (store, data_key) = stores.default_store.data_key(key_id(1));
+    assert_eq!(data_key, reference);
+    store.get(&data_key).await.unwrap();
+    assert_eq!(k8s.calls().len(), 2);
+}
+
 #[tokio::test]
 async fn generated_secrets_are_read_uncached_and_checks_go_through_the_router() {
     let id = PersonaId::new();

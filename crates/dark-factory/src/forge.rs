@@ -879,7 +879,12 @@ mod tests {
 
     /// The tokens of fixed-token credentials read from `store`; no forge route needs a GitHub App.
     fn fixed_tokens(store: FakeSecretStore) -> Arc<dyn CredentialTokens> {
-        crate::credential_tokens::build(Arc::new(store), RoutingTable::default()).unwrap()
+        crate::credential_tokens::build(
+            Arc::new(store),
+            RoutingTable::default(),
+            Arc::new(df_core::testing::FakeCredentialTokens::new()),
+        )
+        .unwrap()
     }
 
     async fn accepts(forge: &ForgeRouter, signed_with: &str) -> bool {

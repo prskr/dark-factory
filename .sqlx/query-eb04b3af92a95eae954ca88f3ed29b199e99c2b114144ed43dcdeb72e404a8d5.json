@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                UPDATE credential_refs\n                SET name = $2, secret_ref = $3, kind = $4, github_app_id = $5,\n                    github_installation_id = $6, github_api_url = $7, updated_at = now()\n                WHERE id = $1\n                RETURNING id AS \"id!\", name AS \"name!\", kind AS \"kind!\",\n                          secret_ref AS \"secret_ref!\", github_app_id, github_installation_id,\n                          github_api_url\n                ",
+  "query": "\n                UPDATE credential_refs\n                SET name = $2, secret_ref = $3, kind = $4, github_app_id = $5,\n                    github_installation_id = $6, github_api_url = $7, updated_at = now()\n                WHERE id = $1\n                RETURNING id AS \"id!\", name AS \"name!\", kind AS \"kind!\",\n                          secret_ref AS \"secret_ref?\", github_app_id, github_installation_id,\n                          github_api_url\n                ",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "secret_ref!",
+        "name": "secret_ref?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -96,11 +96,11 @@
       false,
       false,
       false,
-      false,
+      true,
       true,
       true,
       true
     ]
   },
-  "hash": "a5d7b2c37733a5eed0b29773cbb494bc68fe971e49f1cb85be874ea2ab4f7f90"
+  "hash": "eb04b3af92a95eae954ca88f3ed29b199e99c2b114144ed43dcdeb72e404a8d5"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                INSERT INTO credential_refs (id, name, secret_ref, kind, github_app_id,\n                                             github_installation_id, github_api_url)\n                VALUES ($1, $2, $3, $4, $5, $6, $7)\n                RETURNING id AS \"id!\", name AS \"name!\", kind AS \"kind!\",\n                          secret_ref AS \"secret_ref!\", github_app_id, github_installation_id,\n                          github_api_url\n                ",
+  "query": "\n                INSERT INTO credential_refs (id, name, secret_ref, kind, github_app_id,\n                                             github_installation_id, github_api_url)\n                VALUES ($1, $2, $3, $4, $5, $6, $7)\n                RETURNING id AS \"id!\", name AS \"name!\", kind AS \"kind!\",\n                          secret_ref AS \"secret_ref?\", github_app_id, github_installation_id,\n                          github_api_url\n                ",
   "describe": {
     "columns": [
       {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "secret_ref!",
+        "name": "secret_ref?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -96,11 +96,11 @@
       false,
       false,
       false,
-      false,
+      true,
       true,
       true,
       true
     ]
   },
-  "hash": "dab9e8eab8ba8f8b45f166a7aefc8344b135fa2234bf607e257f1d4b10c5a4cb"
+  "hash": "54e6c5486737402d8e08c6235cb34cf0a8b165891ec8b2536c0f550ed2ec1262"
 }

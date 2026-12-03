@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use secrecy::SecretString;
+use tokio::sync::Notify;
 
 use crate::seams::{SecretError, SecretStore};
 use crate::secret_ref::SecretRef;
@@ -15,7 +16,35 @@ struct SecretStoreState {
     entries: HashMap<SecretRef, Result<SecretString, SecretError>>,
     created: Vec<(SecretRef, SecretString)>,
     replace_error: Option<SecretError>,
+    delete_error: Option<SecretError>,
+    deleted: Vec<SecretRef>,
     check_errors: HashMap<SecretRef, SecretError>,
+    gates: HashMap<SecretRef, Gate>,
+}
+
+/// Holds a call of a fake until the test releases it, so a test orders two tasks without timing.
+#[derive(Clone, Default)]
+pub struct Gate {
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+impl Gate {
+    /// Called by the held code: announces itself, then waits for [`Gate::release`].
+    pub async fn hold(&self) {
+        self.entered.notify_one();
+        self.release.notified().await;
+    }
+
+    /// Resolves once held code has reached the gate.
+    pub async fn entered(&self) {
+        self.entered.notified().await;
+    }
+
+    /// Lets the held call (or the next one) go on.
+    pub fn release(&self) {
+        self.release.notify_one();
+    }
 }
 
 /// In-memory fake [`SecretStore`] that records [`SecretRef`] lookups and returns seeded secrets.
@@ -27,6 +56,17 @@ pub struct FakeSecretStore {
 impl FakeSecretStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Makes every `get` of `r` wait at the returned gate until it is released.
+    pub fn hold_get(&self, r: &SecretRef) -> Gate {
+        let gate = Gate::default();
+        self.state
+            .lock()
+            .expect("lock poisoned")
+            .gates
+            .insert(r.clone(), gate.clone());
+        gate
     }
 
     /// Returns all [`SecretRef`] lookups recorded so far.
@@ -60,6 +100,16 @@ impl FakeSecretStore {
     /// Makes every later [`SecretStore::replace`] fail with `err`; `None` lets it work again.
     pub fn fail_replace(&self, err: Option<SecretError>) {
         self.state.lock().expect("lock poisoned").replace_error = err;
+    }
+
+    /// Makes every later [`SecretStore::delete`] fail with `err`; `None` lets it work again.
+    pub fn fail_delete(&self, err: Option<SecretError>) {
+        self.state.lock().expect("lock poisoned").delete_error = err;
+    }
+
+    /// The references [`SecretStore::delete`] removed, in order.
+    pub fn deleted(&self) -> Vec<SecretRef> {
+        self.state.lock().expect("lock poisoned").deleted.clone()
     }
 
     /// Makes [`SecretStore::check`] of `r` fail with `reason`, as a store with path rules does.
@@ -99,6 +149,16 @@ impl SecretStore for FakeSecretStore {
     }
 
     async fn get(&self, r: &SecretRef) -> Result<SecretString, SecretError> {
+        let gate = self
+            .state
+            .lock()
+            .expect("lock poisoned")
+            .gates
+            .get(r)
+            .cloned();
+        if let Some(gate) = gate {
+            gate.hold().await;
+        }
         let mut state = self.state.lock().expect("lock poisoned");
         state.calls.push(r.clone());
         match state.entries.get(r) {
@@ -136,7 +196,12 @@ impl SecretStore for FakeSecretStore {
     }
 
     async fn delete(&self, r: &SecretRef) -> Result<(), SecretError> {
-        self.state.lock().expect("lock poisoned").entries.remove(r);
+        let mut state = self.state.lock().expect("lock poisoned");
+        if let Some(err) = state.delete_error.clone() {
+            return Err(err);
+        }
+        state.entries.remove(r);
+        state.deleted.push(r.clone());
         Ok(())
     }
 }

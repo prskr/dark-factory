@@ -175,7 +175,8 @@ pub(crate) struct CredentialRow {
     pub(crate) id: Uuid,
     pub(crate) name: String,
     pub(crate) kind: String,
-    pub(crate) secret_ref: String,
+    /// `None` for an `oauth` reference.
+    pub(crate) secret_ref: Option<String>,
     pub(crate) github_app_id: Option<i64>,
     pub(crate) github_installation_id: Option<i64>,
     pub(crate) github_api_url: Option<String>,
@@ -195,7 +196,7 @@ impl CredentialRow {
             id: id?,
             name: name?,
             kind: kind?,
-            secret_ref: secret_ref?,
+            secret_ref,
             github_app_id,
             github_installation_id,
             github_api_url,
@@ -207,14 +208,31 @@ impl CredentialRow {
 /// [`DbError::InvalidData`] naming the credential reference id, never the stored text.
 pub(crate) fn credential_ref(r: CredentialRow) -> Result<CredentialRef, DbError> {
     let id = r.id;
-    let secret_ref = SecretRef::parse(&r.secret_ref).map_err(|error| {
-        DbError::InvalidData(format!(
-            "secret reference of credential reference `{id}`: {error}"
-        ))
-    })?;
+    let secret_ref = || {
+        let text = r.secret_ref.as_deref().ok_or_else(|| {
+            DbError::InvalidData(format!(
+                "secret reference of credential reference `{id}` is missing"
+            ))
+        })?;
+        SecretRef::parse(text).map_err(|error| {
+            DbError::InvalidData(format!(
+                "secret reference of credential reference `{id}`: {error}"
+            ))
+        })
+    };
     let kind = match CredentialKindName::from_name(&r.kind) {
-        Some(CredentialKindName::Token) => CredentialKind::Token { secret_ref },
-        Some(CredentialKindName::GitHubApp) => github_app_kind(id, secret_ref, &r)?,
+        Some(CredentialKindName::Token) => CredentialKind::Token {
+            secret_ref: secret_ref()?,
+        },
+        Some(CredentialKindName::GitHubApp) => github_app_kind(id, secret_ref()?, &r)?,
+        Some(CredentialKindName::OAuth) => {
+            if r.secret_ref.is_some() {
+                return Err(DbError::InvalidData(format!(
+                    "credential reference `{id}` of kind oauth has a secret reference"
+                )));
+            }
+            CredentialKind::OAuth
+        }
         None => {
             return Err(DbError::InvalidData(format!(
                 "unknown kind of credential reference `{id}`"
@@ -487,6 +505,9 @@ pub async fn save_credential_ref(
         ),
         None => None,
     };
+    if let Some(b) = &before {
+        refuse_kind_change_of_connected(b, &input.kind)?;
+    }
     if let Some(b) = &before
         && !matches!(input.kind, CredentialKind::Token { .. })
     {
@@ -502,12 +523,12 @@ pub async fn save_credential_ref(
                     github_installation_id = $6, github_api_url = $7, updated_at = now()
                 WHERE id = $1
                 RETURNING id AS "id!", name AS "name!", kind AS "kind!",
-                          secret_ref AS "secret_ref!", github_app_id, github_installation_id,
+                          secret_ref AS "secret_ref?", github_app_id, github_installation_id,
                           github_api_url
                 "#,
                 b.id,
                 input.name,
-                input.kind.secret_ref().as_str(),
+                input.kind.secret_ref().map(SecretRef::as_str),
                 input.kind.kind_name().as_str(),
                 github_app_id,
                 github_installation_id,
@@ -524,12 +545,12 @@ pub async fn save_credential_ref(
                                              github_installation_id, github_api_url)
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 RETURNING id AS "id!", name AS "name!", kind AS "kind!",
-                          secret_ref AS "secret_ref!", github_app_id, github_installation_id,
+                          secret_ref AS "secret_ref?", github_app_id, github_installation_id,
                           github_api_url
                 "#,
                 Uuid::now_v7(),
                 input.name,
-                input.kind.secret_ref().as_str(),
+                input.kind.secret_ref().map(SecretRef::as_str),
                 input.kind.kind_name().as_str(),
                 github_app_id,
                 github_installation_id,
@@ -561,6 +582,22 @@ pub async fn save_credential_ref(
     .await?;
     tx.commit().await?;
     row.try_into()
+}
+
+/// Refuses a new kind for the stored reference `before` when a flow connects it: a kind change
+/// would drop its OAuth client and grants.
+fn refuse_kind_change_of_connected(
+    before: &CredentialRow,
+    new_kind: &CredentialKind,
+) -> Result<(), DbError> {
+    let connected = CredentialKindName::from_name(&before.kind)
+        .is_some_and(CredentialKindName::is_connected_by_flow);
+    if connected && !new_kind.is_connected_by_flow() {
+        return Err(DbError::CredentialKind(
+            "This credential reference is connected through OAuth; its kind cannot change.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses a kind other than `token` for a reference that a model provider or an MCP server uses,

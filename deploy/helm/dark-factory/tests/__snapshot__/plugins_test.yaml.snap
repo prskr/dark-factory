@@ -112,6 +112,10 @@ renders the instance config the same way twice:
 
       secretStore:
         cacheTtlSeconds: 30
+      dataKey:
+        id: 1
+        algorithm: xchacha20poly1305
+        discardUnreadable: []
       lifecycleEvents:
         signingKeyFile: /run/secrets/lifecycle-events/tls.key
       agent:

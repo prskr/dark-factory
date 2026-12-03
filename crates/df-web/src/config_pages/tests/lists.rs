@@ -205,7 +205,7 @@ async fn the_credential_row_is_a_button_that_covers_it_with_the_secret_reference
     );
     // The credentials page says what the references are, below the title.
     assert!(
-        html.contains("<p class=\"mt-1 text-sm text-muted\">References to secrets in a secret store. The values never reach the control plane database.</p>"),
+        html.contains("<p class=\"mt-1 text-sm text-muted\">References to secrets in a secret store, and OAuth connections with encrypted tokens.</p>"),
         "{html}"
     );
     assert!(!table.contains("<svg"), "no pencil: {table}");

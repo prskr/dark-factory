@@ -14,7 +14,7 @@ mod credential_tokens;
 mod secret_store;
 
 pub use credential_tokens::{FakeCredentialTokens, TokenCall, fixed as fixed_token};
-pub use secret_store::FakeSecretStore;
+pub use secret_store::{FakeSecretStore, Gate};
 
 use crate::ids::{ProjectId, RunId};
 use crate::seams::{

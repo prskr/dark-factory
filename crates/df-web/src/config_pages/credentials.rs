@@ -9,6 +9,7 @@ use axum::{Extension, Router};
 use df_core::{ApiUrl, CredentialKind, CredentialKindName, CredentialRef, ForgeKind, SecretRef};
 use df_db::DbError;
 use df_db::catalog::{Actor, CredentialRefInput};
+use df_db::oauth_clients::ClientSummary;
 use maud::{Markup, html};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -153,7 +154,8 @@ fn validate_credential(
     let app = match kind {
         Some(CredentialKindName::Token) => None,
         Some(CredentialKindName::GitHubApp) => Some(app_fields(&mut errors, form, api_urls)),
-        None => {
+        // A kind a connect flow creates (`oauth`) is not this form's to create.
+        Some(CredentialKindName::OAuth) | None => {
             errors.add("kind", "Choose a kind.");
             None
         }
@@ -223,13 +225,16 @@ fn credential_values(
     stores: &df_core::SecretStores,
     api_urls: &[ApiUrl],
 ) -> CredentialForm {
-    let secret_ref = c.secret_ref();
-    let scheme = secret_ref.scheme();
     let mut values = CredentialForm {
         name: c.name.clone(),
         kind: c.kind.kind_name().as_str().to_owned(),
         ..new_credential_values(stores, api_urls)
     };
+    // An `oauth` reference has no form (it is not offered), so it has no secret reference to show.
+    let Some(secret_ref) = c.secret_ref() else {
+        return values;
+    };
+    let scheme = secret_ref.scheme();
     if let CredentialKind::GitHubApp {
         app_id,
         installation_id,
@@ -453,8 +458,12 @@ fn credential_form(
     stores: &df_core::SecretStores,
     api_urls: &[ApiUrl],
 ) -> Markup {
-    let kinds =
-        CredentialKindName::ALL.map(|kind| (kind.as_str().to_owned(), kind.label().to_owned()));
+    // No `oauth`: those references are created by the connect flows, not by this form.
+    let kinds: Vec<(String, String)> = CredentialKindName::ALL
+        .into_iter()
+        .filter(|kind| !kind.is_connected_by_flow())
+        .map(|kind| (kind.as_str().to_owned(), kind.label().to_owned()))
+        .collect();
     let state = serde_json::json!({ "kind": values.kind }).to_string();
     html! {
         form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" x-data=(state) {
@@ -468,10 +477,23 @@ fn credential_form(
     }
 }
 
-/// The second line of a list row: the secret reference, and for a GitHub App its IDs.
-fn details(c: &CredentialRef) -> Markup {
+/// The second line of a list row: the secret reference, and for a GitHub App its IDs. For an
+/// `oauth` reference the OAuth client's resource URL, or the host of its token endpoint, or "not
+/// connected".
+fn details(c: &CredentialRef, oauth: &[ClientSummary]) -> Markup {
+    if c.kind.is_connected_by_flow() {
+        let client = oauth.iter().find(|s| s.credential_ref_id == c.id.as_uuid());
+        return html! {
+            @match client {
+                Some(client) => span class="font-mono" { (oauth_target(client)) },
+                None => span class="italic text-faint" { "not connected" },
+            }
+        };
+    }
     html! {
-        span class="font-mono" { (c.secret_ref().as_str()) }
+        @if let Some(secret_ref) = c.secret_ref() {
+            span class="font-mono" { (secret_ref.as_str()) }
+        }
         @if let CredentialKind::GitHubApp { app_id, installation_id, .. } = &c.kind {
             (separator("·"))
             span class="font-mono" { "App " (app_id) " / " (installation_id) }
@@ -479,13 +501,34 @@ fn details(c: &CredentialRef) -> Markup {
     }
 }
 
-fn credentials_region(refs: &[CredentialRef]) -> Markup {
+/// What an OAuth client stands for in the list: its full resource URL, else the host of its token
+/// endpoint.
+fn oauth_target(client: &ClientSummary) -> String {
+    client.resource.clone().unwrap_or_else(|| {
+        url::Url::parse(&client.token_endpoint)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_else(|| client.token_endpoint.clone())
+    })
+}
+
+/// The name line of an `oauth` row: no form edits these references, so it is no button.
+fn oauth_name(c: &CredentialRef) -> Markup {
+    html! {
+        div class="flex w-full items-center gap-2 font-medium" {
+            span class="truncate" { (c.name) }
+            span class="shrink-0" { (chip(c.kind.kind_name().label())) }
+        }
+    }
+}
+
+fn credentials_region(refs: &[CredentialRef], oauth: &[ClientSummary]) -> Markup {
     html! {
         div id=(Region::ConfigList.id()) {
             (list_header_with_subtitle(
                 "Credentials",
                 refs.len(),
-                Some("References to secrets in a secret store. The values never reach the control plane database."),
+                Some("References to secrets in a secret store, and OAuth connections with encrypted tokens."),
                 create_button("/credentials/new", "New credential reference"),
                 None,
             ))
@@ -500,17 +543,17 @@ fn credentials_region(refs: &[CredentialRef]) -> Markup {
                     html! { (th(Cell::First, html! { "Name" })) },
                     html! {
                         @for c in refs {
-                            (entry_tr(html! {
-                                (name_cell(
-                                    entry_button_with_chip(
-                                        &format!("/credentials/{}/edit", c.id),
-                                        &format!("Edit credential reference {}", c.name),
-                                        &c.name,
-                                        chip(c.kind.kind_name().label()),
-                                    ),
-                                    details(c),
-                                ))
-                            }))
+                            @let entry = if c.kind.is_connected_by_flow() {
+                                oauth_name(c)
+                            } else {
+                                entry_button_with_chip(
+                                    &format!("/credentials/{}/edit", c.id),
+                                    &format!("Edit credential reference {}", c.name),
+                                    &c.name,
+                                    chip(c.kind.kind_name().label()),
+                                )
+                            };
+                            (entry_tr(html! { (name_cell(entry, details(c, oauth))) }))
                         }
                     },
                 ))
@@ -523,7 +566,10 @@ async fn credentials_markup(state: &WebState) -> Result<Markup, Box<Response>> {
     let refs = df_db::catalog::list_credential_refs(&state.pool)
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
-    Ok(credentials_region(&refs))
+    let oauth = df_db::oauth_clients::summaries(&state.pool)
+        .await
+        .map_err(|e| Box::new(internal_error(&e)))?;
+    Ok(credentials_region(&refs, &oauth))
 }
 
 async fn credentials_list(State(state): State<WebState>, shell: Shell) -> Response {
@@ -566,6 +612,8 @@ async fn credential_edit(
     }
     let api_urls = offered_api_urls(&state);
     match df_db::catalog::get_credential_ref(&state.pool, id).await {
+        // Connected by its flow, not edited here.
+        Ok(Some(c)) if c.kind.is_connected_by_flow() => not_found("The credential reference"),
         Ok(Some(c)) => modal(
             "Edit credential reference",
             credential_form(

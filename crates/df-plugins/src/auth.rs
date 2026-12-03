@@ -130,14 +130,17 @@ impl HostCredentialTokens {
         &self,
         credential: &CredentialRef,
     ) -> Result<CredentialToken, CredentialTokenError> {
-        let value = self
-            .secrets
-            .get(credential.secret_ref())
-            .await
-            .map_err(|source| CredentialTokenError::Secret {
-                credential: credential.name.clone(),
-                source,
-            })?;
+        let CredentialKind::Token { secret_ref } = &credential.kind else {
+            return Err(not_handled(credential));
+        };
+        let value =
+            self.secrets
+                .get(secret_ref)
+                .await
+                .map_err(|source| CredentialTokenError::Secret {
+                    credential: credential.name.clone(),
+                    source,
+                })?;
         Ok(CredentialToken {
             value,
             expires_at: None,
@@ -288,6 +291,17 @@ fn with_rest_of_pause(
     }
 }
 
+/// The kind of `credential` is not one this implementation serves (`oauth` has its own).
+fn not_handled(credential: &CredentialRef) -> CredentialTokenError {
+    CredentialTokenError::Invalid {
+        credential: credential.name.clone(),
+        reason: format!(
+            "kind `{}` is not served here",
+            credential.kind.kind_name().as_str()
+        ),
+    }
+}
+
 #[async_trait]
 impl CredentialTokens for HostCredentialTokens {
     async fn token(
@@ -297,6 +311,7 @@ impl CredentialTokens for HostCredentialTokens {
         match &credential.kind {
             CredentialKind::Token { .. } => self.fixed(credential).await,
             CredentialKind::GitHubApp { .. } => self.github_app(credential).await,
+            CredentialKind::OAuth => Err(not_handled(credential)),
         }
     }
 

@@ -15,8 +15,11 @@ use thiserror::Error;
 
 use crate::secret_ref::SecretRef;
 
+mod data_key;
 mod sandbox_pod;
 mod secret_store;
+
+pub use data_key::DataKeyConfig;
 
 pub use secret_store::{
     BASE_URL_SETTING, MAX_CACHE_TTL_SECONDS, SecretStoreConfig, SecretStorePluginConfig,
@@ -97,6 +100,9 @@ pub struct InstanceConfig {
     /// Secret store plugins, the read cache and the default secret store.
     #[serde(default)]
     pub secret_store: SecretStoreConfig,
+    /// The data key that seals OAuth grants in the database.
+    #[serde(default)]
+    pub data_key: DataKeyConfig,
     #[serde(default)]
     pub lifecycle_events: crate::lifecycle::LifecycleEventsConfig,
     #[serde(default)]

@@ -82,7 +82,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Config - Personas | Personas: cards (full screen), identity (main column only), edit modal and its states (modal only); phone edit sheet |
 | Config - Personas Signing | Grouped persona edit modal with the Commits group (modal only); Commits group states (group only); rotate key confirmations (dialog only); "Verify key on Forgejo" dialog and its states (dialog only); phone edit sheet |
 | Config - Persona page | Persona settings page: general, with a model error, commits (main column only); system prompt in the split, preview and editor views and the Markdown field states (partial boards); new persona modal (modal only); phone |
-| Config - Credentials | Credentials: two-line list rows (full screen); new with invalid secret reference, new with scheme choice, edit of a removed store, new GitHub App, edit with GitHub App errors (dialog only); error page (not found) |
+| Config - Credentials | Credentials: list rows with kinds and OAuth rows (full screen); new with invalid secret reference, new with scheme choice, edit of a removed store, new GitHub App, edit with GitHub App errors (dialog only); error page (not found) |
 | Config - Model providers | Model providers: two-line list rows (full screen); new provider modal per credential scheme (modal only); provider settings page general, models, model errors (main column only) |
 | Config - MCP Servers | MCP servers: two-line list rows (full screen); new server modal per credential scheme with errors, edit (modal only); project tab MCP servers (full screen), none registered (panel only); phone project tab and form sheet |
 | Empty states | One board per empty state |
@@ -249,7 +249,7 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Tasks - Phone / Phone · task list sort | `/tasks` | fixture tasks (not built) | 390 |
 | Tasks - Phone / Phone · task list sort open | `/tasks` | as above; sort button tapped | 390 |
 | Config - Model providers / Model providers · two-line rows (1350) | `/model-providers` | `just serve-local` + `just seed-demo`; pointer on the first row | 1350 |
-| Config - Credentials / Credentials · two-line rows, secret reference (1350) | `/credentials` | `just serve-local` + `just seed-demo`; pointer on the first row | 1350 |
+| Config - Credentials / Credentials · kinds, OAuth rows | `/credentials` | manual seed (not built): `token` references `anthropic-api` and `forgejo-bot`, `github-app` reference `gh-app` (`k8s://gh-app/private-key`), `oauth` references `docs-mcp` (resource `https://mcp.example.com/mcp`), `forgejo-app` (no resource, token endpoint on `git.example.com`) and `linear-mcp` (no OAuth client); pointer on the first row | 1350 |
 | Config - Credentials / Credentials · new, invalid secret reference | `/credentials/new` | "New credential reference" clicked, name `openai-team`, kind "Token", path `factory-openai/../api-key`, submitted. Partial board: dialog only | 1440 |
 | Config - Credentials / Credentials · new, scheme choice | `/credentials/new` | plugin store serving `bao`, no `generatedPrefix`; "New credential reference" clicked, name `openai-team`; kind "Token" (default). Partial board: dialog only | 1440 |
 | Config - Credentials / Credentials · edit, removed store | `/credentials/<id>/edit` | plugin store serving `bao`; reference `claude-subscription` (kind "Token") stored as `azkv://vault/a`; its edit button clicked. Partial board: dialog only | 1440 |

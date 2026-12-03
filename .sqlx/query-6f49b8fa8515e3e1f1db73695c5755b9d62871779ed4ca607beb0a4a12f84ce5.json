@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oauth_grants\n         SET access_token = $2, refresh_token = $3, obtained_at = $4, expires_at = $5,\n             scopes = $6, updated_at = now()\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6f49b8fa8515e3e1f1db73695c5755b9d62871779ed4ca607beb0a4a12f84ce5"
+}

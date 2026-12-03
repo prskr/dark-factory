@@ -39,6 +39,13 @@ The task's details show the outcome of each run; the control plane log has the r
 | No pull request appears | The task branch has no commit ahead of the base branch yet, or the forge plugin failed. Pull request actions are outbox jobs, retried with backoff (`scheduling.forgeRetryBaseSeconds`, 30 s by default, doubling to 10 min) for an hour, also across control plane restarts; see `df.outbox.jobs{kind="pr.sync"}` and the control plane log. After the hour the next push ahead of the base branch or run end that pushed opens it. A run that never pushed the task branch opens none. |
 | Pull request stays a draft after completion | Same cause: marking it ready failed and is retried for an hour (`df.outbox.jobs{kind="pr.sync"}`, control plane log). A new message after the completion keeps the pull request a draft on purpose. After the hour, the next completed run or **Mark done** marks it ready. |
 
+## The control plane does not start
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `data key <id> at <reference> cannot read …` | The data key of the stored [OAuth grants](oauth-grants.md#start-up-check) is lost, wrong or in another store. Restore it at the named reference, or discard the grants with `dataKey.discardUnreadable` ([A lost data key](oauth-grants.md#a-lost-data-key)). |
+| `` `dataKey`: key ID <id> is used with … `` | The algorithm changed without a new `dataKey.id`. |
+
 ## Login problems
 
 See the troubleshooting tables of [Keycloak](../authentication/keycloak.md#troubleshooting) and

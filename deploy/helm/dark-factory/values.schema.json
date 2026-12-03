@@ -248,6 +248,18 @@
         }
       }
     },
+    "dataKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "integer", "minimum": 1, "maximum": 999999999 },
+        "algorithm": { "enum": ["xchacha20poly1305", "aes-256-gcm"] },
+        "discardUnreadable": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1, "maximum": 999999999 }
+        }
+      }
+    },
     "secretStore": {
       "type": "object",
       "additionalProperties": false,
