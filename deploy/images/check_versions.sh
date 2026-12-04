@@ -29,6 +29,9 @@ for f in crates/df-core/src/config.rs crates/df-core/src/config/tests.rs crates/
   found="$(grep -o 'opencode-harness:[0-9][0-9.]*' "$f" | head -n 1 | cut -d: -f2 || true)"
   check "$f" "$found" "$want_opencode" "opencode harness"
 done
+snap=deploy/helm/dark-factory/tests/__snapshot__/plugins_test.yaml.snap
+found="$(grep -o 'opencode-harness:[0-9][0-9.]*' "$snap" | head -n 1 | cut -d: -f2 || true)"
+check "$snap" "$found" "$want_opencode" "opencode harness"
 chart_tag() { # <harness block name>
   awk -v block="$1" '$0 ~ "^    " block ":"{h=1} h&&/tag:/{print $2; exit}' deploy/helm/dark-factory/values.yaml | tr -d "' "
 }
