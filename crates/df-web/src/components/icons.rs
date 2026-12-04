@@ -1,4 +1,5 @@
-//! Icons: a subset of Lucide (ISC licence, `LICENSE-Lucide.txt`), inlined as SVG.
+//! Icons: a subset of Lucide (ISC licence, `LICENSE-Lucide.txt`), inlined as SVG, and the Dark
+//! Factory logo.
 
 use maud::{Markup, PreEscaped, html};
 
@@ -53,8 +54,6 @@ pub enum Icon {
     Pause,
     /// Resume the live view (Lucide `play`).
     Play,
-    /// The factory mark; also `assets/logo.svg`.
-    Logo,
     /// A tool call (Lucide `wrench`).
     Wrench,
     /// A row written by the system, not the agent (Lucide `bot-message-square`).
@@ -139,7 +138,6 @@ impl Icon {
         Self::Filter,
         Self::Pause,
         Self::Play,
-        Self::Logo,
         Self::Wrench,
         Self::BotMessage,
         Self::Git,
@@ -199,7 +197,6 @@ impl Icon {
             Self::Send => include_str!("icons/send.svg"),
             Self::Stop => include_str!("icons/stop.svg"),
             Self::ArrowUp => include_str!("icons/arrow_up.svg"),
-            Self::Logo => include_str!("icons/logo.svg"),
             Self::Git => include_str!("icons/git.svg"),
             Self::GitCommit => include_str!("icons/git_commit.svg"),
             Self::Maximize => include_str!("icons/maximize.svg"),
@@ -268,12 +265,23 @@ fn forgejo_logo() -> Markup {
     }
 }
 
-/// The factory mark in the text colour, sized by `class`. Decorative like [`icon`].
-pub fn logo(class: &str) -> Markup {
+/// The Dark Factory mark on a 32-unit grid: a saw-tooth roof over six sandboxes, four of them
+/// lit. Brand colours instead of tokens, because it always sits on its dark tile. The favicon
+/// `assets/logo.svg` is the same mark on the tile without the accent edge. Tailwind scans this
+/// file: a word here that names a utility adds its rule to `app.css`.
+const LOGO_MARK: &str = include_str!("icons/logo.svg");
+
+/// The logo of the navigation rail: the mark on a dark 44 px tile with a 1.5 px accent edge.
+/// Decorative like [`icon`]: the link around it carries the name.
+pub fn logo() -> Markup {
     html! {
-        svg class=(class) viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
-            (PreEscaped(Icon::Logo.body()))
+        svg class="size-11 shrink-0" viewBox="0 0 44 44" aria-hidden="true" {
+            rect x="0.75" y="0.75" width="42.5" height="42.5" rx="11.25"
+                fill="#0c0a09" stroke="#00ff41" stroke-width="1.5" {}
+            // The mark cropped to its content (3 to 29), 24 px in the middle of the tile.
+            svg x="10" y="10" width="24" height="24" viewBox="3 3 26 26" {
+                (PreEscaped(LOGO_MARK.trim_end()))
+            }
         }
     }
 }
@@ -292,6 +300,43 @@ pub fn icon(icon: Icon) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FAVICON: &str = include_str!("../../assets/logo.svg");
+
+    #[test]
+    fn the_rail_logo_is_the_mark_on_a_dark_tile_with_an_accent_edge() {
+        let html = logo().into_string();
+        assert!(html.contains(LOGO_MARK.trim_end()), "{html}");
+        assert!(
+            html.contains("fill=\"#0c0a09\" stroke=\"#00ff41\" stroke-width=\"1.5\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("class=\"size-11 shrink-0\"") && html.contains("aria-hidden=\"true\""),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn the_favicon_is_the_same_mark_on_the_tile_without_the_accent_edge() {
+        assert!(FAVICON.contains(LOGO_MARK.trim_end()), "{FAVICON}");
+        assert!(
+            FAVICON.contains("<rect width=\"32\" height=\"32\" rx=\"7\" fill=\"#0c0a09\"/>"),
+            "{FAVICON}"
+        );
+        assert!(!FAVICON.contains("stroke"), "no accent edge: {FAVICON}");
+    }
+
+    #[test]
+    fn the_mark_uses_only_the_brand_colours() {
+        for fill in LOGO_MARK.split("fill=\"").skip(1) {
+            let colour = &fill[..fill.find('"').unwrap()];
+            assert!(
+                ["#e7e5e4", "#00ff41", "#44403c"].contains(&colour),
+                "{colour}"
+            );
+        }
+    }
 
     #[test]
     fn every_icon_has_a_body_of_inner_svg_elements() {

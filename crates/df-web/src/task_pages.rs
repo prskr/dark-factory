@@ -27,9 +27,7 @@ use serde::Deserialize;
 use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::PersonaLabel;
-use crate::components::{
-    ButtonKind, EmptyPanel, EmptySize, FormErrors, Icon, action_class, icon, logo,
-};
+use crate::components::{ButtonKind, EmptyPanel, EmptySize, FormErrors, Icon, action_class, icon};
 use crate::htmx::Region;
 use crate::layout::{Shell, View, workspace_layout};
 use crate::responses::{htmx_redirect, internal_error, invalid, not_found};
@@ -182,7 +180,7 @@ async fn workspace(
                     None => section class="ws-main items-center justify-center" aria-label="Task" {
                         (EmptyPanel {
                             size: EmptySize::Workspace,
-                            icon: Some(logo("size-7")),
+                            icon: Some(icon(Icon::Tasks)),
                             title: "No task selected",
                             text: "Pick a task from the list, or describe a new one and a persona starts on it.",
                             phone_hint: None,

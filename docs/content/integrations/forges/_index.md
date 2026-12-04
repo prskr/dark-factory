@@ -25,6 +25,10 @@ failures: [Forge webhooks](webhooks.md).
      admin for correct roles ([token scopes](configuration.md#forgejo-token-scopes)).
    - GitHub: a fine-grained token with Pull requests, Issues and Contents read/write and Metadata
      read ([connect a GitHub repository](configuration.md#connect-a-github-repository)).
+
+   Optional: give the bot account the Dark Factory avatar, 512 × 512 px as
+   [PNG](https://github.com/prskr/dark-factory/blob/main/docs/brand/avatar.png) or
+   [WebP](https://github.com/prskr/dark-factory/blob/main/docs/brand/avatar.webp).
 2. Store it in a Secret in the instance namespace:
 
    ```bash
