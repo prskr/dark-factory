@@ -152,7 +152,7 @@ async fn workspace(
     picked: usize,
     selected: Option<Selected>,
 ) -> Response {
-    let shell = Shell::new(user, state);
+    let shell = Shell::new(user, state).await;
     let Some(project) = projects.get(picked) else {
         let body = html! {
             div class="flex min-h-dvh items-center justify-center p-6" {

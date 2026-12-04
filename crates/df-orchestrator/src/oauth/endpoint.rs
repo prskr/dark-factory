@@ -46,6 +46,18 @@ pub struct RefreshRequest<'a> {
     pub resource: Option<&'a str>,
 }
 
+/// One `grant_type=authorization_code` request (RFC 6749 §4.1.3, PKCE RFC 7636).
+pub struct ExchangeRequest<'a> {
+    pub endpoint: &'a str,
+    pub client_id: &'a str,
+    pub auth: ClientAuth<'a>,
+    pub code: &'a str,
+    pub redirect_uri: &'a str,
+    pub code_verifier: &'a SecretString,
+    /// RFC 8707 resource indicator, sent when the client has one.
+    pub resource: Option<&'a str>,
+}
+
 /// A checked token response.
 #[derive(Debug, Clone)]
 pub struct TokenResponse {
@@ -78,9 +90,11 @@ fn error_suffix(error: Option<&str>) -> String {
 }
 
 impl TokenEndpointError {
-    /// `400` with `error=invalid_grant`: the refresh token is dead.
+    /// `400` with `error=invalid_grant` (revoked) or `unauthorized_client` (Forgejo's answer to a
+    /// refresh token it already rotated): the refresh token is dead.
     pub fn is_invalid_grant(&self) -> bool {
-        matches!(self, Self::Status { status: 400, error: Some(code) } if code == "invalid_grant")
+        matches!(self, Self::Status { status: 400, error: Some(code) }
+            if code == "invalid_grant" || code == "unauthorized_client")
     }
 
     /// Whether and how a later attempt may succeed: a timeout, a connection error, `5xx` or `429`.
@@ -107,6 +121,12 @@ pub trait TokenEndpoint: Send + Sync {
         &self,
         request: &RefreshRequest<'_>,
     ) -> Result<TokenResponse, TokenEndpointError>;
+
+    /// Exchanges the code of an authorization response for tokens.
+    async fn exchange(
+        &self,
+        request: &ExchangeRequest<'_>,
+    ) -> Result<TokenResponse, TokenEndpointError>;
 }
 
 /// The `reqwest` implementation: rustls, no redirects, 10 second timeout.
@@ -130,27 +150,25 @@ impl HttpTokenEndpoint {
     }
 }
 
-/// The form fields of `request`.
-fn form(request: &RefreshRequest<'_>) -> Vec<(&'static str, String)> {
-    let mut fields = vec![
-        ("grant_type", "refresh_token".to_owned()),
-        (
-            "refresh_token",
-            request.refresh_token.expose_secret().to_owned(),
-        ),
-    ];
-    if let Some(resource) = request.resource {
+/// Adds the fields every token request carries after its grant: the resource and the client
+/// authentication.
+fn client_fields(
+    fields: &mut Vec<(&'static str, String)>,
+    resource: Option<&str>,
+    client_id: &str,
+    auth: &ClientAuth<'_>,
+) {
+    if let Some(resource) = resource {
         fields.push(("resource", resource.to_owned()));
     }
-    match &request.auth {
-        ClientAuth::None => fields.push(("client_id", request.client_id.to_owned())),
+    match auth {
+        ClientAuth::None => fields.push(("client_id", client_id.to_owned())),
         ClientAuth::Post(secret) => {
-            fields.push(("client_id", request.client_id.to_owned()));
+            fields.push(("client_id", client_id.to_owned()));
             fields.push(("client_secret", secret.expose_secret().to_owned()));
         }
         ClientAuth::Basic(_) => {}
     }
-    fields
 }
 
 /// `application/x-www-form-urlencoded` encoding of one value, as RFC 6749 §2.3.1 asks for the
@@ -159,20 +177,23 @@ fn form_encode(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
-#[async_trait]
-impl TokenEndpoint for HttpTokenEndpoint {
-    async fn refresh(
+impl HttpTokenEndpoint {
+    /// Posts `fields` to `endpoint` and checks the answer.
+    async fn post(
         &self,
-        request: &RefreshRequest<'_>,
+        endpoint: &str,
+        client_id: &str,
+        auth: &ClientAuth<'_>,
+        fields: &[(&'static str, String)],
     ) -> Result<TokenResponse, TokenEndpointError> {
         let mut http = self
             .http
-            .post(request.endpoint)
+            .post(endpoint)
             .header(ACCEPT, "application/json")
-            .form(&form(request));
-        if let ClientAuth::Basic(secret) = &request.auth {
+            .form(fields);
+        if let ClientAuth::Basic(secret) = auth {
             http = http.basic_auth(
-                form_encode(request.client_id),
+                form_encode(client_id),
                 Some(form_encode(secret.expose_secret())),
             );
         }
@@ -186,6 +207,53 @@ impl TokenEndpoint for HttpTokenEndpoint {
             });
         }
         parse_response(&body)
+    }
+}
+
+#[async_trait]
+impl TokenEndpoint for HttpTokenEndpoint {
+    async fn refresh(
+        &self,
+        request: &RefreshRequest<'_>,
+    ) -> Result<TokenResponse, TokenEndpointError> {
+        let mut fields = vec![
+            ("grant_type", "refresh_token".to_owned()),
+            (
+                "refresh_token",
+                request.refresh_token.expose_secret().to_owned(),
+            ),
+        ];
+        client_fields(
+            &mut fields,
+            request.resource,
+            request.client_id,
+            &request.auth,
+        );
+        self.post(request.endpoint, request.client_id, &request.auth, &fields)
+            .await
+    }
+
+    async fn exchange(
+        &self,
+        request: &ExchangeRequest<'_>,
+    ) -> Result<TokenResponse, TokenEndpointError> {
+        let mut fields = vec![
+            ("grant_type", "authorization_code".to_owned()),
+            ("code", request.code.to_owned()),
+            ("redirect_uri", request.redirect_uri.to_owned()),
+            (
+                "code_verifier",
+                request.code_verifier.expose_secret().to_owned(),
+            ),
+        ];
+        client_fields(
+            &mut fields,
+            request.resource,
+            request.client_id,
+            &request.auth,
+        );
+        self.post(request.endpoint, request.client_id, &request.auth, &fields)
+            .await
     }
 }
 

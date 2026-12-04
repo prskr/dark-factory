@@ -145,7 +145,7 @@ Every key in `values.yaml` is documented below:
 | `secretStore.plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may also reach over HTTPS. |
 | `secretStore.plugins.<name>.callTimeoutSeconds` | `int` | `30` | Upper bound of one plugin call (1 to 300). |
 | `secretStore.plugins.<name>.memoryMib` | `int` | `64` | Linear memory limit of a plugin instance. |
-| `plugins.<name>.hosts` | `list` | unset | Forge hosts the plugin serves: a host (`ghe.example.org`) or `{host, apiUrl}` with an `https://` API URL. Written to the instance config only when set; an entry without `hosts` is the default plugin and serves every other project. See [Plugins](#plugins) for rollback. |
+| `plugins.<name>.hosts` | `list` | unset | Forge hosts the plugin serves: a host (`ghe.example.org`) or `{host, apiUrl}` with an API URL (`https://`; `http://` only with `network.allowPlainHttp`, else the control plane refuses to start). Written to the instance config only when set; an entry without `hosts` is the default plugin and serves every other project. See [Plugins](#plugins) for rollback. |
 | `plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may reach over HTTPS besides its forge, without the credential: `host` or `*.suffix`. Written to the instance config only when set. |
 | `plugins.<name>.authScheme` | `string` | unset (`token`) | `token` or `bearer`: how the control plane sends the forge credential (`Authorization: token …` / `Bearer …`). Written to the instance config only when set. |
 | `runs.keepAliveSeconds` | `int` | `600` | Seconds a run stays up after a normal turn end before the control plane releases it (`runs.keepAliveSeconds` of the instance config). `0` releases right after the turn. |

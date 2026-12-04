@@ -1,7 +1,7 @@
 //! Which outgoing HTTP requests a plugin instance may make, and the credential they carry.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU16};
 
 use df_core::AuthScheme;
 use http::header::{AUTHORIZATION, HeaderMap, HeaderValue};
@@ -24,6 +24,8 @@ pub(crate) struct HttpPolicy {
     extra_hosts: Vec<String>,
     /// Set when a request that carried the credential got HTTP `401`.
     unauthorized: Option<Arc<AtomicBool>>,
+    /// Receives the HTTP status of the last answer to a request that carried the credential.
+    last_status: Option<Arc<AtomicU16>>,
 }
 
 impl HttpPolicy {
@@ -64,7 +66,21 @@ impl HttpPolicy {
             plain_http_to_authority: false,
             extra_hosts: Vec::new(),
             unauthorized: None,
+            last_status: None,
         })
+    }
+
+    /// Stores the HTTP status of the answer to each request that carries the credential in `sink`.
+    pub(crate) fn recording_status(mut self, sink: Arc<AtomicU16>) -> Self {
+        self.last_status = Some(sink);
+        self
+    }
+
+    /// The sink for the status of the answer to a request to `uri`: only for a request that
+    /// carries the credential.
+    pub(crate) fn status_sink_for(&self, uri: &Uri) -> Option<Arc<AtomicU16>> {
+        let carries_credential = self.credential.is_some() && self.is_own_authority(uri);
+        self.last_status.clone().filter(|_| carries_credential)
     }
 
     /// Sets `flag` when a request that carried the credential gets HTTP `401`.

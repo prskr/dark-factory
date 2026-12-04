@@ -59,7 +59,7 @@ pub(crate) fn public_client(credential: Uuid) -> NewClient {
     NewClient {
         resource: Some("https://mcp.example.com/mcp".into()),
         scopes: vec!["read".into()],
-        ..NewClient::public(credential, "docs-client", "https://auth.example.com/token")
+        ..NewClient::public(credential, "docs-client", "https://auth.example.com")
     }
 }
 

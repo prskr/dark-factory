@@ -166,7 +166,7 @@ async fn workspace(
     };
     let current = selected.as_ref().map(|s| s.detail.key.as_str());
     let compose = filters.compose_href();
-    let shell = Shell::new(user, state);
+    let shell = Shell::new(user, state).await;
     let (title, view) = match &selected {
         Some(s) => (format!("{} {}", s.detail.key, s.detail.title), View::Task),
         None => ("Tasks".to_string(), View::List),

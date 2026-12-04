@@ -80,7 +80,7 @@ pub(super) async fn page(
     layout(
         &project.name,
         Nav::ProjectSettings,
-        &Shell::new(&user, &state),
+        &Shell::new(&user, &state).await,
         body,
     )
     .into_response()

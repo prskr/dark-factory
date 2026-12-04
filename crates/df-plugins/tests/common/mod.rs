@@ -414,6 +414,55 @@ pub(crate) fn github_router_with_tokens(
     ))
 }
 
+/// A router for the plugin `forgejo`, whose host `forgejo.example` has its API at `api_url` with
+/// the route's `auth_scheme`, and the tokens of `credential` coming from `tokens`.
+pub(crate) fn forgejo_router_with_tokens(
+    tokens: Arc<dyn CredentialTokens>,
+    credential: CredentialRef,
+    api_url: &str,
+    auth_scheme: AuthScheme,
+) -> anyhow::Result<Client> {
+    let host = PluginHost::from_bytes(
+        &PluginEngine::new()?,
+        "forgejo",
+        &forgejo(),
+        Duration::from_secs(30),
+        64 * 1024 * 1024,
+    )?;
+    let mut config = PluginConfig::new("/forgejo.wasm");
+    config.hosts = vec![HostRoute::WithApiUrl(HostWithApiUrl {
+        host: "forgejo.example".into(),
+        api_url: api_url.into(),
+    })];
+    config.auth_scheme = auth_scheme.into();
+    let table = RoutingTable::from_plugins_allowing_plain_http(&BTreeMap::from([(
+        "forgejo".to_string(),
+        config,
+    )]))?;
+    Ok(ForgeRouter::new(
+        Arc::new(CredentialDirectory {
+            repo_url: "https://forgejo.example/o/r.git".into(),
+            credential,
+        }),
+        table,
+        BTreeMap::from([(
+            "forgejo".to_string(),
+            PluginForgeClient::new(host, tokens, BTreeMap::new()),
+        )]),
+    ))
+}
+
+/// An `oauth` credential whose client has the issuer `issuer`.
+pub(crate) fn oauth_credential(issuer: &str) -> CredentialRef {
+    CredentialRef {
+        id: CredentialRefId::new(),
+        name: "forgejo-app".into(),
+        kind: CredentialKind::OAuth {
+            issuer: Some(df_core::ApiUrl::parse(issuer).expect("a valid API URL")),
+        },
+    }
+}
+
 /// The plugin `name` reading `token` as forge credential.
 fn named_plugin_client(
     engine: &PluginEngine,

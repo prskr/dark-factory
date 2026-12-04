@@ -19,6 +19,15 @@ use crate::persona_keys::PublicSigningKey;
 use crate::pool::DbError;
 use crate::push_checks::{PushPolicy, save_push_policy};
 
+mod oauth;
+
+pub(crate) use oauth::parse_reason;
+pub use oauth::{
+    INSTANCE_SUBJECT, OAuthCredentialInput, OAuthState, authorization_needed,
+    clear_authorization_needed, credential_of_client, disconnect_oauth_credential,
+    mark_authorization_needed, oauth_states, save_oauth_credential, store_connected,
+};
+
 /// The error of a model provider or MCP server save with a reference that is not a token: a
 /// backstop behind the check of the form.
 const NOT_A_TOKEN: &str = "This credential reference is not a token.";
@@ -180,6 +189,9 @@ pub(crate) struct CredentialRow {
     pub(crate) github_app_id: Option<i64>,
     pub(crate) github_installation_id: Option<i64>,
     pub(crate) github_api_url: Option<String>,
+    /// The issuer of the OAuth client of an `oauth` reference (`LEFT JOIN oauth_clients`); `None`
+    /// for another kind and for an `oauth` reference without client.
+    pub(crate) oauth_issuer: Option<String>,
 }
 
 impl CredentialRow {
@@ -190,6 +202,7 @@ impl CredentialRow {
         kind: Option<String>,
         secret_ref: Option<String>,
         github: (Option<i64>, Option<i64>, Option<String>),
+        oauth_issuer: Option<String>,
     ) -> Option<Self> {
         let (github_app_id, github_installation_id, github_api_url) = github;
         Some(Self {
@@ -200,6 +213,7 @@ impl CredentialRow {
             github_app_id,
             github_installation_id,
             github_api_url,
+            oauth_issuer,
         })
     }
 }
@@ -231,7 +245,18 @@ pub(crate) fn credential_ref(r: CredentialRow) -> Result<CredentialRef, DbError>
                     "credential reference `{id}` of kind oauth has a secret reference"
                 )));
             }
-            CredentialKind::OAuth
+            CredentialKind::OAuth {
+                issuer: r
+                    .oauth_issuer
+                    .as_deref()
+                    .map(ApiUrl::parse)
+                    .transpose()
+                    .map_err(|_invalid_url| {
+                        DbError::InvalidData(format!(
+                            "issuer of credential reference `{id}` is invalid"
+                        ))
+                    })?,
+            }
         }
         None => {
             return Err(DbError::InvalidData(format!(
@@ -350,9 +375,10 @@ impl TryFrom<ProjectRow> for ProjectRecord {
 pub async fn list_credential_refs(pool: &PgPool) -> Result<Vec<CredentialRef>, DbError> {
     let rows = sqlx::query_as!(
         CredentialRow,
-        "SELECT id, name, kind, secret_ref, github_app_id, github_installation_id,
-                github_api_url
-         FROM credential_refs ORDER BY name",
+        r#"SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id, c.github_installation_id,
+                  c.github_api_url, o.issuer AS "oauth_issuer?"
+           FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
+           ORDER BY c.name"#,
     )
     .fetch_all(pool)
     .await?;
@@ -370,9 +396,10 @@ async fn get_credential_row(
 ) -> Result<Option<CredentialRow>, sqlx::Error> {
     sqlx::query_as!(
         CredentialRow,
-        "SELECT id, name, kind, secret_ref, github_app_id, github_installation_id,
-                github_api_url
-         FROM credential_refs WHERE id = $1",
+        r#"SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id, c.github_installation_id,
+                  c.github_api_url, o.issuer AS "oauth_issuer?"
+           FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
+           WHERE c.id = $1"#,
         id
     )
     .fetch_optional(executor)
@@ -494,9 +521,10 @@ pub async fn save_credential_ref(
         Some(id) => Some(
             sqlx::query_as!(
                 CredentialRow,
-                "SELECT id, name, kind, secret_ref, github_app_id, github_installation_id,
-                        github_api_url
-                 FROM credential_refs WHERE id = $1 FOR UPDATE",
+                r#"SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id,
+                          c.github_installation_id, c.github_api_url, o.issuer AS "oauth_issuer?"
+                   FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
+                   WHERE c.id = $1 FOR UPDATE OF c"#,
                 id
             )
             .fetch_optional(&mut *tx)
@@ -513,7 +541,7 @@ pub async fn save_credential_ref(
     {
         check_users_accept_only_tokens(&mut tx, b.id).await?;
     }
-    let row: CredentialRow = match &before {
+    let mut row: CredentialRow = match &before {
         Some(b) => {
             sqlx::query_as!(
                 CredentialRow,
@@ -524,7 +552,7 @@ pub async fn save_credential_ref(
                 WHERE id = $1
                 RETURNING id AS "id!", name AS "name!", kind AS "kind!",
                           secret_ref AS "secret_ref?", github_app_id, github_installation_id,
-                          github_api_url
+                          github_api_url, NULL::text AS "oauth_issuer?"
                 "#,
                 b.id,
                 input.name,
@@ -546,7 +574,7 @@ pub async fn save_credential_ref(
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 RETURNING id AS "id!", name AS "name!", kind AS "kind!",
                           secret_ref AS "secret_ref?", github_app_id, github_installation_id,
-                          github_api_url
+                          github_api_url, NULL::text AS "oauth_issuer?"
                 "#,
                 Uuid::now_v7(),
                 input.name,
@@ -561,6 +589,8 @@ pub async fn save_credential_ref(
         }
     }
     .map_err(|e| conflict_or(e, "a credential reference with this name already exists"))?;
+    // The issuer is the client's, which this statement does not touch.
+    row.oauth_issuer = before.as_ref().and_then(|b| b.oauth_issuer.clone());
 
     let before_input = before
         .map(|b| {
@@ -584,18 +614,20 @@ pub async fn save_credential_ref(
     row.try_into()
 }
 
-/// Refuses a new kind for the stored reference `before` when a flow connects it: a kind change
-/// would drop its OAuth client and grants.
+/// The error of a kind change to or from `oauth`.
+pub(crate) const KIND_FIXED: &str = "Create a new credential reference for another kind.";
+
+/// Refuses a kind change of the stored reference `before` to or from a kind that a flow connects:
+/// a change from it would drop its OAuth client and grants, one to it would need a client from
+/// nothing.
 fn refuse_kind_change_of_connected(
     before: &CredentialRow,
     new_kind: &CredentialKind,
 ) -> Result<(), DbError> {
     let connected = CredentialKindName::from_name(&before.kind)
         .is_some_and(CredentialKindName::is_connected_by_flow);
-    if connected && !new_kind.is_connected_by_flow() {
-        return Err(DbError::CredentialKind(
-            "This credential reference is connected through OAuth; its kind cannot change.".into(),
-        ));
+    if connected != new_kind.is_connected_by_flow() {
+        return Err(DbError::CredentialKind(KIND_FIXED.into()));
     }
     Ok(())
 }
@@ -693,8 +725,22 @@ pub async fn save_project(
     id: Option<Uuid>,
     input: &ProjectInput,
 ) -> Result<ProjectRecord, DbError> {
+    save_project_checked(pool, actor, id, input, &|_, _| true).await
+}
+
+/// Like [`save_project`], and refuses the forge credential unless `fits` accepts its kind for the
+/// repository URL ([`DbError::CredentialOnAnotherForge`]). The check runs under a share lock of the
+/// credential reference, so an edit of its Forgejo instance that runs at the same time cannot leave
+/// a project with a credential that does not fit.
+pub async fn save_project_checked(
+    pool: &PgPool,
+    actor: Actor<'_>,
+    id: Option<Uuid>,
+    input: &ProjectInput,
+    fits: &CredentialFit<'_>,
+) -> Result<ProjectRecord, DbError> {
     let mut tx = pool.begin().await?;
-    let record = save_project_in(&mut tx, actor, id, input).await?;
+    let record = save_project_in(&mut tx, actor, id, input, fits).await?;
     tx.commit().await?;
     Ok(record)
 }
@@ -708,11 +754,51 @@ pub async fn update_project_with_push_policy(
     input: &ProjectInput,
     push_policy: &PushPolicy,
 ) -> Result<ProjectRecord, DbError> {
+    update_project_with_push_policy_checked(pool, actor, id, input, push_policy, &|_, _| true).await
+}
+
+/// [`update_project_with_push_policy`] with the credential check of [`save_project_checked`].
+pub async fn update_project_with_push_policy_checked(
+    pool: &PgPool,
+    actor: Actor<'_>,
+    id: Uuid,
+    input: &ProjectInput,
+    push_policy: &PushPolicy,
+    fits: &CredentialFit<'_>,
+) -> Result<ProjectRecord, DbError> {
     let mut tx = pool.begin().await?;
-    let record = save_project_in(&mut tx, actor, Some(id), input).await?;
+    let record = save_project_in(&mut tx, actor, Some(id), input, fits).await?;
     save_push_policy(&mut tx, actor, record.id, &record.key, push_policy).await?;
     tx.commit().await?;
     Ok(record)
+}
+
+/// Whether a forge credential of the kind may act on the repository URL.
+pub type CredentialFit<'a> = dyn Fn(&CredentialKind, &str) -> bool + Sync + 'a;
+
+/// Locks the forge credential of `input` against a change and refuses one that does not fit.
+async fn check_forge_credential_fits(
+    tx: &mut Transaction<'_, Postgres>,
+    input: &ProjectInput,
+    fits: &CredentialFit<'_>,
+) -> Result<(), DbError> {
+    let Some(credential) = input.forge_credential_id else {
+        return Ok(());
+    };
+    sqlx::query!(
+        "SELECT id FROM credential_refs WHERE id = $1 FOR SHARE",
+        credential
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = get_credential_row(&mut **tx, credential).await? else {
+        return Ok(()); // the foreign key refuses it
+    };
+    if fits(&credential_ref(row)?.kind, &input.repo_url) {
+        Ok(())
+    } else {
+        Err(DbError::CredentialOnAnotherForge)
+    }
 }
 
 async fn save_project_in(
@@ -720,7 +806,9 @@ async fn save_project_in(
     actor: Actor<'_>,
     id: Option<Uuid>,
     input: &ProjectInput,
+    fits: &CredentialFit<'_>,
 ) -> Result<ProjectRecord, DbError> {
+    check_forge_credential_fits(tx, input, fits).await?;
     let before: Option<ProjectRecord> = match id {
         Some(id) => {
             sqlx::query!("SELECT 1 AS one FROM projects WHERE id = $1 FOR UPDATE", id)

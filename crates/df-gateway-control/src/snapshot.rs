@@ -254,25 +254,36 @@ fn git_route(run: &ActiveRun, routing: &Routing<'_>) -> Option<GitRoute> {
     })
 }
 
-/// The project's forge credential, unless it is a GitHub App credential that the route of the
-/// repository does not accept: that one never reaches another forge. A warning names the
-/// credential and the project.
+/// The project's forge credential, unless the route of the repository does not accept its kind
+/// (`credential_fits`): a GitHub App or OAuth credential never reaches another forge. A warning
+/// names the credential, the project and both URLs, because the Git client gets no `config`
+/// error.
 fn fitting_credential<'a>(run: &'a ActiveRun, routes: &RoutingTable) -> Option<&'a CredentialRef> {
     let reference = run.forge_credential.as_ref()?;
-    let CredentialKind::GitHubApp { api_url, .. } = &reference.kind else {
+    if reference.kind.is_token() {
         return Some(reference);
-    };
-    let fits = routes
-        .resolve(&run.repo_url)
-        .is_ok_and(|resolved| resolved.serves_github_app(api_url));
-    if !fits {
-        tracing::warn!(
-            credential = %reference.name,
-            project = %run.project_key,
-            "GitHub App credential does not fit the forge route of the project; Git route without credential"
-        );
     }
-    fits.then_some(reference)
+    let resolved = routes.resolve(&run.repo_url);
+    if resolved
+        .as_ref()
+        .is_ok_and(|resolved| resolved.fits(&reference.kind))
+    {
+        return Some(reference);
+    }
+    let credential_url = match &reference.kind {
+        CredentialKind::GitHubApp { api_url, .. } => Some(api_url.to_string()),
+        CredentialKind::OAuth { issuer } => issuer.as_ref().map(ToString::to_string),
+        CredentialKind::Token { .. } => None,
+    };
+    tracing::warn!(
+        credential = %reference.name,
+        kind = reference.kind.kind_name().as_str(),
+        project = %run.project_key,
+        credential_url = credential_url.as_deref().unwrap_or("none"),
+        route_url = resolved.as_ref().map_or("none", |resolved| resolved.base_url.as_str()),
+        "credential does not fit the forge route of the project; Git route without credential"
+    );
+    None
 }
 
 fn has_scheme(url: &str, scheme: &str) -> bool {

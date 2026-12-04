@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                INSERT INTO credential_refs (id, name, secret_ref, kind, github_app_id,\n                                             github_installation_id, github_api_url)\n                VALUES ($1, $2, $3, $4, $5, $6, $7)\n                RETURNING id AS \"id!\", name AS \"name!\", kind AS \"kind!\",\n                          secret_ref AS \"secret_ref?\", github_app_id, github_installation_id,\n                          github_api_url\n                ",
+  "query": "\n                UPDATE credential_refs\n                SET name = $2, secret_ref = $3, kind = $4, github_app_id = $5,\n                    github_installation_id = $6, github_api_url = $7, updated_at = now()\n                WHERE id = $1\n                RETURNING id AS \"id!\", name AS \"name!\", kind AS \"kind!\",\n                          secret_ref AS \"secret_ref?\", github_app_id, github_installation_id,\n                          github_api_url, NULL::text AS \"oauth_issuer?\"\n                ",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,12 @@
             "name": "github_api_url"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "oauth_issuer?",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -99,8 +105,9 @@
       true,
       true,
       true,
-      true
+      true,
+      null
     ]
   },
-  "hash": "54e6c5486737402d8e08c6235cb34cf0a8b165891ec8b2536c0f550ed2ec1262"
+  "hash": "54feb2cdc31416f118310f50a0e54cd8f417721e80a836c8f1616bb269eb5055"
 }

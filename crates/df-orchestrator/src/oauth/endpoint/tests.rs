@@ -136,7 +136,7 @@ fn has(fields: &[(String, String)], key: &str) -> bool {
 #[tokio::test]
 async fn client_secret_basic_sends_the_form_encoded_credentials_in_the_header_only() {
     let server = Server::start(vec![json(200, OK)]).await;
-    let secret_value = secret("s;ecret");
+    let secret_value = secret("s;e;cret");
 
     let response = send(
         &server,
@@ -151,7 +151,7 @@ async fn client_secret_basic_sends_the_form_encoded_credentials_in_the_header_on
     let (headers, body) = server.request();
     assert_eq!(
         headers[header::AUTHORIZATION],
-        "Basic ZG9jcytjbGllbnQ6cyUzQmVjcmV0"
+        "Basic ZG9jcytjbGllbnQ6cyUzQmUlM0JjcmV0"
     );
     let form = fields(&body);
     assert!(form.contains(&("grant_type".into(), "refresh_token".into())));
@@ -181,6 +181,44 @@ async fn client_secret_post_sends_both_in_the_body_and_no_authorization_header()
     let form = fields(&body);
     assert!(form.contains(&("client_id".into(), "docs-client".into())));
     assert!(form.contains(&("client_secret".into(), "plainsecret".into())));
+}
+
+#[tokio::test]
+async fn a_code_exchange_sends_the_authorization_code_grant_with_the_client_secret_in_the_body() {
+    let server = Server::start(vec![json(200, OK)]).await;
+    let url = server.token_url();
+    let client_secret = secret("plainsecret");
+    let verifier = secret("the-verifier");
+
+    HttpTokenEndpoint::new()
+        .unwrap()
+        .exchange(&ExchangeRequest {
+            endpoint: &url,
+            client_id: "docs-client",
+            auth: ClientAuth::Post(&client_secret),
+            code: "the-code",
+            redirect_uri: "https://df.example.org/oauth/callback",
+            code_verifier: &verifier,
+            resource: None,
+        })
+        .await
+        .unwrap();
+
+    let (_headers, body) = server.request();
+    let form = fields(&body);
+    for expected in [
+        ("grant_type", "authorization_code"),
+        ("code", "the-code"),
+        ("redirect_uri", "https://df.example.org/oauth/callback"),
+        ("code_verifier", "the-verifier"),
+        ("client_id", "docs-client"),
+        ("client_secret", "plainsecret"),
+    ] {
+        assert!(
+            form.contains(&(expected.0.into(), expected.1.into())),
+            "{expected:?} in {body}"
+        );
+    }
 }
 
 #[tokio::test]

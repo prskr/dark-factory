@@ -460,6 +460,93 @@ async fn github_app_asked_for_by_no_route_is_not_asked_for_a_token() {
     assert_eq!(tokens.token_calls(app.id), 0);
 }
 
+fn oauth(name: &str, issuer: &str) -> CredentialRef {
+    CredentialRef {
+        id: CredentialRefId::new(),
+        name: name.into(),
+        kind: CredentialKind::OAuth {
+            issuer: Some(ApiUrl::parse(issuer).unwrap()),
+        },
+    }
+}
+
+// Scenario "Push with an OAuth credential" and "Token renewed in the snapshot".
+#[tokio::test]
+async fn oauth_credential_is_sent_with_the_instance_git_user_name_and_the_current_token() {
+    let app = oauth("forgejo-app", "https://git.example.org");
+    let runs = [run_on("https://git.example.org/o/r.git", "DF", &app)];
+    let update = assemble_routed(1, &runs, &[], &routes(), &settings(), &PushData::default());
+    let sandboxes = update.snapshot.unwrap().sandboxes;
+    let tokens = FakeCredentialTokens::new();
+    tokens.push_fixed(app.id, "oauth-1");
+    tokens.push_fixed(app.id, "oauth-2");
+
+    let first = forge_credentials(&tokens, &runs, &sandboxes, "dark-factory").await;
+    let second = forge_credentials(&tokens, &runs, &sandboxes, "dark-factory").await;
+
+    let sent = &first[&app.id.to_string()];
+    assert_eq!(
+        (sent.username.as_str(), sent.password.as_str()),
+        ("dark-factory", "oauth-1")
+    );
+    assert_eq!(second[&app.id.to_string()].password, "oauth-2");
+}
+
+// Scenario "Credential of another Forgejo instance".
+#[tokio::test]
+async fn oauth_credential_of_another_instance_gets_no_route_credential_and_a_warning_with_both_urls()
+ {
+    let (captured, _guard) = df_telemetry::testing::capture("warn");
+    let app = oauth("forgejo-app", "https://elsewhere.example.com");
+    let runs = [run_on("https://git.example.org/o/r.git", "FJ", &app)];
+    let update = assemble_routed(1, &runs, &[], &routes(), &settings(), &PushData::default());
+    let tokens = FakeCredentialTokens::new();
+    tokens.push_fixed(app.id, "oauth-1");
+
+    let sandboxes = update.snapshot.unwrap().sandboxes;
+    let credentials = forge_credentials(&tokens, &runs, &sandboxes, "dark-factory").await;
+
+    assert_eq!(sandboxes[0].git.as_ref().unwrap().credential_ref, "");
+    assert!(credentials.is_empty());
+    assert_eq!(tokens.token_calls(app.id), 0);
+    let log = captured.text();
+    for part in [
+        "forgejo-app",
+        "https://elsewhere.example.com",
+        "https://git.example.org",
+    ] {
+        assert!(log.contains(part), "{part} in {log}");
+    }
+}
+
+// Scenario "Credential that needs authorization".
+#[tokio::test]
+async fn credential_that_needs_authorization_is_left_out_with_a_warning_naming_it() {
+    let (captured, _guard) = df_telemetry::testing::capture("warn");
+    let app = oauth("forgejo-app", "https://git.example.org");
+    let runs = [run_on("https://git.example.org/o/r.git", "DF", &app)];
+    let update = assemble_routed(1, &runs, &[], &routes(), &settings(), &PushData::default());
+    let tokens = FakeCredentialTokens::new();
+    tokens.push(
+        app.id,
+        Err(CredentialTokenError::NotConnected {
+            credential: "forgejo-app".into(),
+            reason: Some(df_core::AuthorizationNeededReason::RefreshRejected),
+        }),
+    );
+
+    let credentials = forge_credentials(
+        &tokens,
+        &runs,
+        &update.snapshot.unwrap().sandboxes,
+        "dark-factory",
+    )
+    .await;
+
+    assert!(credentials.is_empty());
+    assert!(captured.text().contains("forgejo-app"));
+}
+
 #[tokio::test]
 async fn token_error_leaves_the_credential_out_and_logs_its_name_without_a_value() {
     let (captured, _guard) = df_telemetry::testing::capture("warn");

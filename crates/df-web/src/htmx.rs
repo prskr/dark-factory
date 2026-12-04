@@ -71,6 +71,8 @@ regions! {
     Form => "form",
     ProjectEgress => "project-egress",
     ArchiveBody => "archive-body",
+    // Where the page of an OAuth credential shows why a connect was refused.
+    ConnectRefusal => "connect-refusal",
     // The traffic page, which its stream updates.
     CountAll => "count-all",
     CountBlocked => "count-blocked",

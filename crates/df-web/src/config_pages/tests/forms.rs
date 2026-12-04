@@ -56,9 +56,11 @@ async fn forms_are_modal_fragments_and_plain_requests_go_to_the_list() {
 async fn the_full_page_form_routes_are_gone() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
+    // `GET /credentials/{id}` is the page of a credential (design D7), no form: an unknown one is
+    // a 404, and the form routes are only the modal fragments.
     let path = "/credentials/00000000-0000-0000-0000-000000000000";
     let response = app.get(path, &cookie).await;
-    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED, "{path}");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
 }
 
 #[tokio::test]

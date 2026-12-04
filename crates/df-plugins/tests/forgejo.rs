@@ -344,3 +344,184 @@ async fn create_branch_posts_to_the_branches_endpoint() -> anyhow::Result<()> {
         .await?;
     Ok(())
 }
+
+// Forgejo OAuth credentials: the token comes from the `CredentialTokens` seam, goes only to the
+// route of its issuer and is always sent as `Bearer`.
+
+fn oauth_router(
+    server: &MockServer,
+    issuer: &str,
+    scheme: df_core::AuthScheme,
+) -> anyhow::Result<(
+    common::Client,
+    df_core::CredentialRef,
+    df_core::testing::FakeCredentialTokens,
+)> {
+    let credential = common::oauth_credential(issuer);
+    let tokens = df_core::testing::FakeCredentialTokens::new();
+    let router = common::forgejo_router_with_tokens(
+        std::sync::Arc::new(tokens.clone()),
+        credential.clone(),
+        &server.uri(),
+        scheme,
+    )?;
+    Ok((router, credential, tokens))
+}
+
+// Scenario "Route with the token scheme".
+#[tokio::test]
+async fn an_oauth_token_is_sent_as_bearer_on_a_route_with_the_token_scheme() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PULLS}/7")))
+        .and(header("authorization", "Bearer oauth-access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pr("DF-1: Fix login")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (router, credential, tokens) =
+        oauth_router(&server, &server.uri(), df_core::AuthScheme::Token)?;
+    tokens.push_fixed(credential.id, "oauth-access");
+
+    router.get_pull_request(&ProjectId::new(), 7).await?;
+    Ok(())
+}
+
+// Scenarios "Credential of another Forgejo instance" and "Route URL changed".
+#[tokio::test]
+async fn an_oauth_credential_of_another_instance_fails_before_any_token_is_asked()
+-> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let (router, credential, tokens) = oauth_router(
+        &server,
+        "https://git.example.org",
+        df_core::AuthScheme::Token,
+    )?;
+    tokens.push_fixed(credential.id, "oauth-access");
+
+    let err = router
+        .get_pull_request(&ProjectId::new(), 7)
+        .await
+        .unwrap_err();
+
+    let IntegrationError::Config(message) = &err else {
+        panic!("{err:?}");
+    };
+    for part in [
+        "forgejo-app",
+        "https://git.example.org",
+        server.uri().as_str(),
+    ] {
+        assert!(message.contains(part), "{message}");
+    }
+    assert_eq!(tokens.token_calls(credential.id), 0);
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
+    Ok(())
+}
+
+fn router_of(
+    server: &MockServer,
+    issuer: &str,
+) -> anyhow::Result<(df_plugins::ForgeRouter, df_core::CredentialRef)> {
+    let (router, credential, _tokens) = oauth_router(server, issuer, df_core::AuthScheme::Token)?;
+    Ok((router, credential))
+}
+
+async fn whoami_with(
+    server: &MockServer,
+    issuer: &str,
+    token: &str,
+) -> Result<String, IntegrationError> {
+    let (router, credential) = router_of(server, issuer).expect("router");
+    let issuer = df_core::ApiUrl::parse(issuer).expect("url");
+    router
+        .whoami_with(&issuer, &credential, secrecy::SecretString::from(token))
+        .await
+}
+
+#[tokio::test]
+async fn whoami_with_reads_the_login_with_the_given_token_as_bearer() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/user"))
+        .and(header("authorization", "Bearer given-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"login": "df-bot"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let login = whoami_with(&server, &server.uri(), "given-token").await;
+
+    assert_eq!(login.unwrap(), "df-bot");
+}
+
+#[tokio::test]
+async fn whoami_with_for_another_issuer_is_a_config_error_and_sends_no_request() {
+    let server = MockServer::start().await;
+
+    let error = whoami_with(&server, "https://git.example.org", "given-token")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, IntegrationError::Config(_)), "{error:?}");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn whoami_with_a_forbidden_answer_names_the_status_and_not_the_body() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/user"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({"message": "secret-detail"})))
+        .mount(&server)
+        .await;
+
+    let error = whoami_with(&server, &server.uri(), "given-token")
+        .await
+        .unwrap_err();
+
+    let text = error.to_string();
+    assert!(text.contains("403"), "{text}");
+    assert!(!text.contains("secret-detail"), "{text}");
+}
+
+#[tokio::test]
+async fn a_credential_that_needs_authorization_is_a_configuration_error_naming_it()
+-> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    let (router, credential, tokens) =
+        oauth_router(&server, &server.uri(), df_core::AuthScheme::Token)?;
+    tokens.push(
+        credential.id,
+        Err(df_core::CredentialTokenError::NotConnected {
+            credential: "forgejo-app".into(),
+            reason: Some(df_core::AuthorizationNeededReason::RefreshRejected),
+        }),
+    );
+
+    let err = router
+        .get_pull_request(&ProjectId::new(), 7)
+        .await
+        .unwrap_err();
+
+    let IntegrationError::Config(message) = &err else {
+        panic!("{err:?}");
+    };
+    assert!(
+        message.contains("forgejo-app") && message.contains("needs authorization"),
+        "{message}"
+    );
+    Ok(())
+}

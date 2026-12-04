@@ -9,7 +9,7 @@ use url::Url;
 use crate::config::{AuthScheme, AuthSchemeSetting, HostRoute, HostWithApiUrl, PluginConfig};
 use crate::forge::ForgeKind;
 use crate::host::normalize_host;
-use crate::seams::{ApiUrl, RepoRef};
+use crate::seams::{ApiUrl, CredentialKind, RepoRef};
 
 const HTTPS: &str = "https";
 const HTTP: &str = "http";
@@ -136,12 +136,11 @@ impl RoutingTable {
         first.into_iter().chain(rest).collect()
     }
 
-    /// Whether some host route accepts a GitHub App credential for `api_url`
-    /// ([`github_app_fits`]).
-    pub fn serves_github_app(&self, api_url: &ApiUrl) -> bool {
+    /// Whether some host route accepts a credential of `kind` ([`credential_fits`]).
+    pub fn serves(&self, kind: &CredentialKind) -> bool {
         self.hosts.values().any(|route| {
             route.api_url.as_deref().is_some_and(|base_url| {
-                github_app_fits(&ForgeKind::from_plugin(&route.plugin), base_url, api_url)
+                credential_fits(&ForgeKind::from_plugin(&route.plugin), base_url, kind)
             })
         })
     }
@@ -194,22 +193,29 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// Whether a GitHub App credential for `api_url` may act on this route: the route is served
-    /// by the GitHub plugin and has exactly this API URL.
-    pub fn serves_github_app(&self, api_url: &ApiUrl) -> bool {
-        github_app_fits(
-            &ForgeKind::from_plugin(&self.plugin),
-            &self.base_url,
-            api_url,
-        )
+    /// Whether a credential of `kind` may act on this route ([`credential_fits`]).
+    pub fn fits(&self, kind: &CredentialKind) -> bool {
+        credential_fits(&ForgeKind::from_plugin(&self.plugin), &self.base_url, kind)
     }
 }
 
-/// The one rule for where a GitHub App credential may be used (design D4): the route is served
-/// by the GitHub plugin and its API URL (`base_url`) is the credential's. Otherwise the App's
-/// token or JWT could go to another forge.
-pub fn github_app_fits(forge: &ForgeKind, base_url: &str, api_url: &ApiUrl) -> bool {
-    *forge == ForgeKind::GitHub && base_url == api_url.as_str()
+/// The one rule for where a forge credential may be used: a token fits every route; a GitHub App
+/// fits a GitHub route whose API URL (`base_url`) is the App's; an OAuth credential fits a Forgejo
+/// route whose API URL is the issuer of its OAuth client (none without a client). Otherwise the
+/// token could go to another forge.
+pub fn credential_fits(forge: &ForgeKind, base_url: &str, kind: &CredentialKind) -> bool {
+    match kind {
+        CredentialKind::Token { .. } => true,
+        CredentialKind::GitHubApp { api_url, .. } => {
+            *forge == ForgeKind::GitHub && base_url == api_url.as_str()
+        }
+        CredentialKind::OAuth { issuer } => {
+            *forge == ForgeKind::Forgejo
+                && issuer
+                    .as_ref()
+                    .is_some_and(|issuer| issuer.as_str() == base_url)
+        }
+    }
 }
 
 /// Why a repository URL has no route. Never echoes the URL: it may carry credentials.
@@ -319,6 +325,17 @@ impl ForgeRoutes {
             let default = !self.table.hosts.contains_key(&host);
             ForgeServing::NotLoaded { plugin, default }
         }
+    }
+
+    /// Whether a credential of `kind` may act on the repository `repo_url`: the route that
+    /// serves it accepts the kind ([`credential_fits`]). A token fits any URL; the other kinds
+    /// fit no unrouted URL.
+    pub fn fits(&self, repo_url: &str, kind: &CredentialKind) -> bool {
+        kind.is_token()
+            || self
+                .table
+                .resolve(repo_url)
+                .is_ok_and(|resolved| resolved.fits(kind))
     }
 
     /// The normalized host of the API of the route that serves `repo_url`, when it differs from
@@ -558,13 +575,87 @@ mod tests {
             ("https://other.example.org", false),
         ] {
             let api = ApiUrl::parse(url).unwrap();
-            assert_eq!(table.serves_github_app(&api), expected, "{url}");
+            assert_eq!(table.serves(&github_app(&api)), expected, "{url}");
         }
         // The route of one repository applies the same rule.
-        let github = ApiUrl::parse("https://api.github.com").unwrap();
+        let github = github_app(&ApiUrl::parse("https://api.github.com").unwrap());
         for (host, expected) in [("github.com", true), ("codeberg.org", false)] {
             let route = resolved(&table, host).unwrap();
-            assert_eq!(route.serves_github_app(&github), expected, "{host}");
+            assert_eq!(route.fits(&github), expected, "{host}");
+        }
+    }
+
+    fn github_app(api_url: &ApiUrl) -> CredentialKind {
+        CredentialKind::GitHubApp {
+            secret_ref: crate::SecretRef::parse("k8s://app/key").unwrap(),
+            app_id: 1,
+            installation_id: 2,
+            api_url: api_url.clone(),
+        }
+    }
+
+    fn oauth(issuer: Option<&str>) -> CredentialKind {
+        CredentialKind::OAuth {
+            issuer: issuer.map(|url| ApiUrl::parse(url).unwrap()),
+        }
+    }
+
+    #[test]
+    fn forge_routes_say_whether_a_credential_fits_the_route_of_a_repository() {
+        let routes = ForgeRoutes::new(
+            table(vec![(
+                "forgejo",
+                plugin(vec![claim("git.example.org", "https://git.example.org")]),
+            )])
+            .unwrap(),
+            ["forgejo".to_string()],
+        );
+        let own = oauth(Some("https://git.example.org"));
+        let other = oauth(Some("https://codeberg.org"));
+
+        assert!(routes.fits("https://git.example.org/o/r.git", &own));
+        assert!(!routes.fits("https://git.example.org/o/r.git", &other));
+        assert!(!routes.fits("https://unrouted.example.org/o/r.git", &own));
+        let token = CredentialKind::Token {
+            secret_ref: crate::SecretRef::parse("k8s://t/token").unwrap(),
+        };
+        assert!(routes.fits("https://unrouted.example.org/o/r.git", &token));
+    }
+
+    #[test]
+    fn credential_fits_decides_per_kind_where_a_credential_may_go() {
+        let token = CredentialKind::Token {
+            secret_ref: crate::SecretRef::parse("k8s://t/token").unwrap(),
+        };
+        let git = "https://git.example.org";
+        let cases = [
+            // a token goes everywhere
+            (&ForgeKind::Forgejo, git, &token, true),
+            (&ForgeKind::GitHub, "https://api.github.com", &token, true),
+            // an OAuth credential only to the Forgejo route of its issuer
+            (&ForgeKind::Forgejo, git, &oauth(Some(git)), true),
+            (
+                &ForgeKind::Forgejo,
+                git,
+                &oauth(Some("https://other.example.org")),
+                false,
+            ),
+            (&ForgeKind::GitHub, git, &oauth(Some(git)), false),
+            (
+                &ForgeKind::Other("gitea".into()),
+                git,
+                &oauth(Some(git)),
+                false,
+            ),
+            // without a client it fits nowhere
+            (&ForgeKind::Forgejo, git, &oauth(None), false),
+        ];
+        for (forge, base_url, kind, expected) in cases {
+            assert_eq!(
+                credential_fits(forge, base_url, kind),
+                expected,
+                "{forge:?} {base_url} {kind:?}"
+            );
         }
     }
 
@@ -585,19 +676,11 @@ mod tests {
         assert!(
             resolved(&table, "github.com")
                 .unwrap()
-                .serves_github_app(&api)
+                .fits(&github_app(&api))
         );
-        let other = ApiUrl::parse("https://api.github.com/x").unwrap();
-        assert!(
-            !resolved(&table, "codeberg.org")
-                .unwrap()
-                .serves_github_app(&other)
-        );
-        assert!(
-            !resolved(&table, "github.com")
-                .unwrap()
-                .serves_github_app(&other)
-        );
+        let other = github_app(&ApiUrl::parse("https://api.github.com/x").unwrap());
+        assert!(!resolved(&table, "codeberg.org").unwrap().fits(&other));
+        assert!(!resolved(&table, "github.com").unwrap().fits(&other));
     }
 
     #[test]

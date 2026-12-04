@@ -123,6 +123,8 @@ All targets come from the environment, so the same tests run against any instanc
 | `E2E_FORGEJO_URL` | yes (tests) | Forgejo as the test host reaches it. |
 | `E2E_FORGEJO_TOKEN` | yes (tests) | Token of the bot user. |
 | `E2E_FORGEJO_REVIEWER_TOKEN` | yes (tests) | Token of `reviewer`, a second user with write access to the repository. |
+| `E2E_KUBE_CONTEXT`, `E2E_NAMESPACE` | yes (tests) | Kube context and release namespace; a test reads the data keys `df-db-key-<id>` there with `kubectl` to open a stored token. |
+| `E2E_FORGEJO_OAUTH_CLIENT_ID` | yes (tests) | Client ID of the bot's OAuth application in Forgejo (redirect URI `<control plane>/oauth/callback`); its client secret is the Secret `forgejo-oauth`. |
 | `E2E_USER`, `E2E_PASSWORD` | yes (tests) | Login at the identity provider. |
 | `E2E_LANDLOCK` | no | `disabled` skips the `landlock` test (the cluster kernel has no Landlock ABI 6 and the release runs with `sandbox.landlock: disabled`). Anything else, or unset, runs it. |
 | `E2E_RECEIVER_URL` | yes (`lifecycle_events`) | The lifecycle event receiver as the test host reaches it, e.g. `http://127.0.0.1:13002`. The control plane reaches it as `http://receiver.receiver.svc:8080/hook`. |

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_refs\n                 SET authorization_needed_since = now(), authorization_needed_reason = 'key-discarded'\n                 WHERE kind = 'oauth' AND authorization_needed_since IS NULL AND id IN (\n                     SELECT credential_ref_id FROM oauth_clients\n                     WHERE split_part(client_secret, '$', 3) = $1\n                     UNION\n                     SELECT c.credential_ref_id FROM oauth_grants g\n                     JOIN oauth_clients c ON c.id = g.oauth_client_id\n                     WHERE split_part(g.access_token, '$', 3) = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0a435a0fa415d8878fef0bd5631cd8213acd442bd2232a6b0bd0633a8ce376f7"
+}

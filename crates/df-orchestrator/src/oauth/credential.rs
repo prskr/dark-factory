@@ -11,7 +11,14 @@ use super::{OAuthError, OAuthGrants};
 pub(super) fn token_error(credential: &CredentialRef, error: OAuthError) -> CredentialTokenError {
     let name = credential.name.clone();
     match error {
-        OAuthError::NotConnected => CredentialTokenError::NotConnected { credential: name },
+        OAuthError::NotConnected => CredentialTokenError::NotConnected {
+            credential: name,
+            reason: None,
+        },
+        OAuthError::AuthorizationNeeded(reason) => CredentialTokenError::NotConnected {
+            credential: name,
+            reason: Some(reason),
+        },
         OAuthError::PlainHttpRefused { .. } => CredentialTokenError::Invalid {
             credential: name,
             reason: error.to_string(),

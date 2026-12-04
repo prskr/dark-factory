@@ -30,7 +30,9 @@ use crate::webhooks::{WebhookReceiver, WebhookRejection, WebhookSetup};
 use crate::{WebState, router};
 
 mod classes;
+mod oauth;
 pub(crate) use classes::{forbidden_class, forbidden_classes, selector_classes};
+pub(crate) use oauth::FakeOAuthConnector;
 
 pub(crate) const CLIENT_ID: &str = "dark-factory";
 
@@ -226,6 +228,8 @@ pub(crate) struct TestApp {
     pub secrets: df_core::testing::FakeSecretStore,
     /// The clock of the auth middleware; follows the system clock until a test freezes it.
     pub clock: Arc<TestClock>,
+    /// The connect protocol the handlers call; scripted and recording.
+    pub oauth: FakeOAuthConnector,
     _dir: tempfile::TempDir,
 }
 
@@ -233,12 +237,19 @@ pub(crate) struct TestApp {
 #[derive(Debug, Default)]
 pub(crate) struct TestClock {
     frozen: Mutex<Option<i64>>,
+    /// Seconds the clock runs ahead of the system clock ([`TestClock::advance`]).
+    ahead: Mutex<i64>,
 }
 
 impl TestClock {
     /// Stops the clock at the current system time.
     pub(crate) fn freeze(&self) {
         *self.frozen.lock().unwrap() = Some(SystemClock.now_unix());
+    }
+
+    /// Moves the clock `seconds` ahead.
+    pub(crate) fn advance(&self, seconds: i64) {
+        *self.ahead.lock().unwrap() += seconds;
     }
 }
 
@@ -248,6 +259,7 @@ impl Clock for TestClock {
             .lock()
             .unwrap()
             .unwrap_or_else(|| SystemClock.now_unix())
+            + *self.ahead.lock().unwrap()
     }
 }
 
@@ -556,6 +568,7 @@ impl TestApp {
             df_core::GeneratedSecrets::from_config(prefix.as_ref()).unwrap(),
         );
         let clock = Arc::new(TestClock::default());
+        let oauth = FakeOAuthConnector::new(pool.clone());
         let state = WebState {
             clock: clock.clone(),
             forge: Arc::new(forge.clone()),
@@ -584,8 +597,10 @@ impl TestApp {
             public_url: public_url.as_deref().map(|u| url::Url::parse(u).unwrap()),
             webhooks: Arc::new(extras.webhooks),
             secrets: stores,
+            oauth: Arc::new(oauth.clone()),
         };
         Self {
+            oauth,
             router: router(state),
             pool,
             idp,
@@ -713,6 +728,65 @@ pub(crate) struct Seed {
     pub project: uuid::Uuid,
     pub persona: uuid::Uuid,
     pub provider: uuid::Uuid,
+}
+
+/// A Forgejo OAuth credential `name` for the Forgejo instance `issuer`, with client ID `abc` and
+/// no client secret; not connected.
+pub(crate) async fn forgejo_oauth_credential(
+    pool: &PgPool,
+    name: &str,
+    issuer: &str,
+) -> uuid::Uuid {
+    forgejo_oauth_credential_with(pool, name, issuer, "abc", None).await
+}
+
+/// Like [`forgejo_oauth_credential`] with `client_id` and an optional client secret reference.
+pub(crate) async fn forgejo_oauth_credential_with(
+    pool: &PgPool,
+    name: &str,
+    issuer: &str,
+    client_id: &str,
+    client_secret_ref: Option<&str>,
+) -> uuid::Uuid {
+    use df_db::catalog::{Actor, OAuthCredentialInput, save_oauth_credential};
+    let issuer = df_core::ApiUrl::parse(issuer).unwrap();
+    let client = df_core::forge::forgejo_oauth_client(&issuer, client_secret_ref.is_some());
+    let (principal, roles) = actor();
+    save_oauth_credential(
+        pool,
+        Actor {
+            principal: &principal,
+            roles: &roles,
+        },
+        None,
+        &OAuthCredentialInput {
+            name: name.into(),
+            issuer,
+            client_id: client_id.into(),
+            client_secret_ref: client_secret_ref.map(|s| df_core::SecretRef::parse(s).unwrap()),
+            authorization_endpoint: client.authorization_endpoint,
+            token_endpoint: client.token_endpoint,
+            scopes: client.scopes,
+        },
+        |_| true,
+    )
+    .await
+    .unwrap()
+    .id
+    .as_uuid()
+}
+
+/// Marks `credential` "authorization needed" because its refresh token was rejected.
+pub(crate) async fn mark_needs_authorization(pool: &PgPool, credential: uuid::Uuid) {
+    let mut conn = pool.acquire().await.unwrap();
+    df_db::catalog::mark_authorization_needed(
+        &mut conn,
+        credential,
+        df_core::AuthorizationNeededReason::RefreshRejected,
+        jiff::Timestamp::now(),
+    )
+    .await
+    .unwrap();
 }
 
 /// The model provider "Claude subscription" (Anthropic Messages, scheme `claude-subscription`)

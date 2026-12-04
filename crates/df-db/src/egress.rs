@@ -234,7 +234,8 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
                   pe.signing_public_key,
                   c.id AS "credential_id?", c.name AS "credential_name?",
                   c.kind AS "credential_kind?", c.secret_ref AS "secret_ref?",
-                  c.github_app_id, c.github_installation_id, c.github_api_url
+                  c.github_app_id, c.github_installation_id, c.github_api_url,
+                  oc.issuer AS "oauth_issuer?"
            FROM runs r
            JOIN tasks t ON t.id = r.task_id
            JOIN projects p ON p.id = t.project_id
@@ -253,6 +254,7 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
                LEFT JOIN tasks open_base ON open_base.id = last.base_task_id
            ) eb
            LEFT JOIN credential_refs c ON c.id = p.forge_credential_id
+           LEFT JOIN oauth_clients oc ON oc.credential_ref_id = c.id
            WHERE r.pod_ip IS NOT NULL
              AND r.state <> ALL($1)
            ORDER BY r.started_at, r.id"#,
@@ -273,6 +275,7 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
                         row.github_installation_id,
                         row.github_api_url,
                     ),
+                    row.oauth_issuer,
                 )
                 .map(credential_ref)
                 .transpose()?,

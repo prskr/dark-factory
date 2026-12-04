@@ -37,7 +37,7 @@ The callback SHALL accept only the state that the same board member session star
 
 #### Scenario: Forged callback
 - **WHEN** a board member opens a callback link with a `code` and a `state` that their session did not start
-- **THEN** the page says "The authorization state does not match. Start it again." and no grant is stored
+- **THEN** the error page has the title "Authorization failed", says "The authorization state does not match. Start it again." and links "Back to credentials" to the credentials list, and no grant is stored
 
 #### Scenario: Callback used twice
 - **WHEN** the same callback URL is opened a second time after a successful connect
@@ -124,6 +124,10 @@ Every connect and disconnect SHALL write an audit entry with the board member, t
 ### Requirement: Disconnect
 A board member SHALL disconnect an `oauth` credential reference that is connected or needs authorization, after a confirmation. Dark Factory SHALL delete its grant, SHALL clear the "authorization needed" mark, and the credential SHALL show "Not connected".
 
+#### Scenario: Disconnect confirmation
+- **WHEN** a board member activates "Disconnect" on the connected `forgejo-app`
+- **THEN** a dialog titled "Disconnect forgejo-app?" says "Dark Factory forgets the token. Projects that use forgejo-app cannot reach Forgejo until someone connects it again." and "To revoke it, remove the application under Settings → Applications of the account in Forgejo.", with the buttons "Cancel" and "Disconnect"
+
 #### Scenario: Disconnect
 - **WHEN** a board member disconnects `forgejo-app` and confirms
 - **THEN** the grant is gone, the credential shows "Not connected" and no board alert appears
@@ -164,7 +168,7 @@ Every authenticated full page SHALL show board members an alert for credential r
 
 #### Scenario: Several credentials
 - **WHEN** three credentials need authorization
-- **THEN** the alert says "3 credentials need authorization." and links to the credentials list
+- **THEN** the alert says "3 credentials need authorization." with a link "Review" to the credentials list
 
 #### Scenario: Alert gone after connect
 - **WHEN** the only credential that needed authorization is connected again

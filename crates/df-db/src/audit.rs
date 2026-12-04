@@ -43,7 +43,7 @@ impl From<&CredentialRef> for CredentialRefAuditDetails {
                 Some(*installation_id),
                 Some(api_url.to_string()),
             ),
-            CredentialKind::Token { .. } | CredentialKind::OAuth => (None, None, None),
+            CredentialKind::Token { .. } | CredentialKind::OAuth { .. } => (None, None, None),
         };
         Self {
             name: r.name.clone(),

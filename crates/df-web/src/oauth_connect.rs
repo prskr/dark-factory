@@ -1,0 +1,396 @@
+//! Connecting an `oauth` credential reference: `POST /credentials/{id}/connect`,
+//! `GET /oauth/callback` and `POST /credentials/{id}/disconnect` (`specs/oauth-connect`, design D2
+//! to D5, ADR-0069).
+//!
+//! The authorization URL is `df_core::oauth_connect::start`; the exchange, the account step and the
+//! storage are behind [`OAuthConnector`], implemented in the binary over `df-orchestrator`,
+//! `df-plugins` and `df-db`. This module owns what only the web knows: the state in the board
+//! member's session, the checks of the callback and the pages.
+
+use async_trait::async_trait;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Router};
+use df_core::oauth_connect::{ConnectError, PendingConnect};
+use df_core::{CredentialRef, ForgeKind};
+use df_db::DbError;
+use df_db::catalog::Actor;
+use df_db::oauth_clients::Client;
+use df_db::oauth_grants::TokenSet;
+use jiff::{SignedDuration, Timestamp};
+use maud::html;
+use secrecy::SecretString;
+use serde::Deserialize;
+use subtle::ConstantTimeEq;
+use tower_sessions::Session;
+use uuid::Uuid;
+
+use crate::WebState;
+use crate::auth::{CurrentUser, PgSessionStore, error_page_back};
+use crate::responses::{htmx_location, htmx_redirect, internal_error, not_found};
+
+/// The session key of the state of a started connect.
+const SESSION_KEY: &str = "oauth_connect";
+/// The session key of the toast the credential's page shows once after a connect.
+pub(crate) const SESSION_TOAST: &str = "oauth_connect_toast";
+/// How long a started connect stays valid.
+const MAX_AGE: SignedDuration = SignedDuration::from_mins(10);
+const TITLE: &str = "Authorization failed";
+const BACK: (&str, &str) = ("/credentials", "Back to credentials");
+
+/// Why the account of a new token could not be read. Never carries text of the forge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountError {
+    /// The forge answered with this HTTP status.
+    Status(u16),
+    /// No usable answer.
+    NoAnswer,
+    /// The login is not 1 to 255 letters, digits, `.`, `_` or `-`.
+    InvalidLogin,
+}
+
+impl AccountError {
+    fn text(&self) -> String {
+        let reason = match self {
+            Self::Status(status) => format!("HTTP {status}"),
+            Self::NoAnswer => "no answer".to_owned(),
+            Self::InvalidLogin => "the account name is not valid".to_owned(),
+        };
+        format!(
+            "Dark Factory could not read the account with the new token ({reason}). Check that the Forgejo application grants `read:user`, then start again."
+        )
+    }
+}
+
+/// The exchange, the account step and the storage of a connect.
+#[async_trait]
+pub trait OAuthConnector: Send + Sync {
+    /// Exchanges `code`; stores nothing.
+    async fn exchange(
+        &self,
+        client: &Client,
+        code: &str,
+        verifier: &str,
+        redirect_uri: &str,
+    ) -> Result<TokenSet, ConnectError>;
+
+    /// The login of the account `access_token` acts as (design D5).
+    async fn account(
+        &self,
+        client: &Client,
+        credential: &CredentialRef,
+        access_token: SecretString,
+    ) -> Result<String, AccountError>;
+
+    /// Stores the grant with its account and the audit entry of the connect, unless the
+    /// credential changed since `pending`.
+    async fn store(
+        &self,
+        actor: Actor<'_>,
+        pending: &PendingConnect,
+        tokens: &TokenSet,
+        account: &str,
+    ) -> Result<(), DbError>;
+}
+
+pub(crate) fn routes() -> Router<WebState> {
+    Router::new()
+        .route("/credentials/{id}/connect", post(connect))
+        .route("/credentials/{id}/disconnect", post(disconnect))
+        .route("/oauth/callback", get(callback))
+}
+
+/// The redirect URI of every OAuth client: `<publicUrl>/oauth/callback` (ADR-0069).
+pub(crate) fn redirect_uri(state: &WebState) -> Option<String> {
+    state
+        .public_url
+        .as_ref()
+        .map(|base| format!("{}/oauth/callback", base.as_str().trim_end_matches('/')))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct CallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+    iss: Option<String>,
+}
+
+/// The OAuth client of credential reference `id` and the reference itself; a page for a missing
+/// or other credential.
+async fn credential_and_client(
+    state: &WebState,
+    id: Uuid,
+) -> Result<(CredentialRef, Option<Client>), Box<Response>> {
+    let credential = match df_db::catalog::get_credential_ref(&state.pool, id).await {
+        Ok(Some(c)) if c.kind.is_connected_by_flow() => c,
+        Ok(_) => return Err(Box::new(not_found("The credential reference"))),
+        Err(e) => return Err(Box::new(internal_error(&e))),
+    };
+    let client = df_db::oauth_clients::get_by_credential(&state.pool, id)
+        .await
+        .map_err(|e| Box::new(internal_error(&e)))?;
+    Ok((credential, client))
+}
+
+fn forgejo_route_exists(state: &WebState, issuer: &str) -> bool {
+    state
+        .forges
+        .api_urls(&ForgeKind::Forgejo)
+        .iter()
+        .any(|url| url.as_str() == issuer)
+}
+
+/// `POST /credentials/{id}/connect`: starts the authorization. The answer sends the browser to
+/// the authorization endpoint (`HX-Redirect`); a refusal shows in place on the credential's page.
+async fn connect(
+    State(state): State<WebState>,
+    session: Session,
+    Path(id): Path<Uuid>,
+) -> Response {
+    let (_credential, client) = match credential_and_client(&state, id).await {
+        Ok(found) => found,
+        Err(response) => return *response,
+    };
+    let Some(client) = client else {
+        return refused("This credential has no OAuth client.");
+    };
+    if !forgejo_route_exists(&state, client.issuer.as_str()) {
+        return refused("No Forgejo route has this URL any more.");
+    }
+    let Some(redirect) = redirect_uri(&state) else {
+        return refused("Set `publicUrl` in the instance configuration to connect.");
+    };
+    let now = Timestamp::from_second(state.clock.now_unix()).unwrap_or_else(|_| Timestamp::now());
+    let (url, pending) = match df_core::oauth_connect::start(
+        &client.start_request(),
+        &redirect,
+        state.allow_plain_http,
+        now,
+    ) {
+        Ok(started) => started,
+        Err(error) => return refused(&capitalized(&error.to_string())),
+    };
+    if let Err(error) = session.insert(SESSION_KEY, &pending).await {
+        return internal_error(&error);
+    }
+    htmx_redirect(url.as_str())
+}
+
+/// The refusal of a connect: `text`, announced as an alert, replaces the content of the credential
+/// page's refusal line (which has no alert role while it is empty).
+fn refused(text: &str) -> Response {
+    let alert = html! { span role="alert" { (text) } };
+    (StatusCode::CONFLICT, alert).into_response()
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map_or_default(|first| first.to_uppercase().chain(chars).collect::<String>() + ".")
+}
+
+/// `POST /credentials/{id}/disconnect`: forgets the grant.
+async fn disconnect(
+    State(state): State<WebState>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+) -> Response {
+    let principal = user.principal();
+    let actor = Actor {
+        principal: &principal,
+        roles: &user.roles,
+    };
+    match df_db::catalog::disconnect_oauth_credential(&state.pool, actor, id).await {
+        Ok(()) => htmx_location(&format!("/credentials/{id}")),
+        Err(DbError::NotFound(_)) => not_found("The credential reference"),
+        Err(e) => internal_error(&e),
+    }
+}
+
+fn fail(status: StatusCode, text: &str) -> Response {
+    error_page_back(status, TITLE, text, BACK.0, BACK.1)
+}
+
+fn bad_request(text: &str) -> Response {
+    fail(StatusCode::BAD_REQUEST, text)
+}
+
+fn changed() -> Response {
+    fail(
+        StatusCode::CONFLICT,
+        "The credential changed during the authorization. Start it again.",
+    )
+}
+
+/// Takes the pending connect out of the session, once, across concurrent requests and replicas:
+/// under the row lock of the session it reads the value, clears it and commits, then removes it
+/// from the request's session too, so the response does not write it back.
+async fn take_pending(state: &WebState, session: &Session) -> Option<PendingConnect> {
+    let id = session.id()?;
+    let (lock, value) = PgSessionStore::new(state.pool.clone())
+        .lock(&id, SESSION_KEY)
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "locking the session failed"))
+        .ok()??;
+    if value.is_null() {
+        return None;
+    }
+    lock.save(SESSION_KEY, &serde_json::Value::Null)
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "clearing the connect state failed"))
+        .ok()?;
+    if let Err(error) = session.remove_value(SESSION_KEY).await {
+        tracing::warn!(%error, "removing the connect state from the session failed");
+    }
+    serde_json::from_value(value).ok()
+}
+
+/// A comparison whose time does not depend on where the texts differ.
+fn same(a: &str, b: &str) -> bool {
+    bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+}
+
+/// The fixed text of an `error` parameter: nothing of `error_description` or `error_uri`.
+fn error_text(code: &str) -> String {
+    let plain =
+        (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    match code {
+        "access_denied" => "Authorization was refused at the authorization server.".to_owned(),
+        code if plain => format!("The authorization server answered `{code}`."),
+        _ => "The authorization server refused the request.".to_owned(),
+    }
+}
+
+/// `GET /oauth/callback`: the one redirect URI of every OAuth client (design D3).
+async fn callback(
+    State(state): State<WebState>,
+    Extension(user): Extension<CurrentUser>,
+    session: Session,
+    Query(query): Query<CallbackQuery>,
+) -> Response {
+    let Some(pending) = take_pending(&state, &session).await else {
+        return bad_request(
+            "This authorization was not started here or was already used. Start it again from the credential.",
+        );
+    };
+    let now = state.clock.now_unix();
+    if now - pending.started_at.as_second() > MAX_AGE.as_secs() {
+        return bad_request("The authorization took too long. Start it again.");
+    }
+    if !query
+        .state
+        .as_deref()
+        .is_some_and(|sent| same(sent, &pending.state))
+    {
+        tracing::warn!("an authorization callback came with a state this session did not start");
+        return bad_request("The authorization state does not match. Start it again.");
+    }
+    if let Some(error) = &query.error {
+        return bad_request(&error_text(error));
+    }
+    let Ok((credential, client)) = credential_and_client(&state, pending.credential_id).await
+    else {
+        return changed();
+    };
+    if let Some(iss) = &query.iss {
+        if !same(iss, pending.issuer.as_str()) {
+            return bad_request(
+                "The answer came from another authorization server. Start it again.",
+            );
+        }
+    } else if !forgejo_route_exists(&state, pending.issuer.as_str()) {
+        return bad_request("The authorization server did not identify itself. Start it again.");
+    }
+    let Some(code) = query.code.as_deref() else {
+        return bad_request("The authorization server sent no usable code.");
+    };
+    let unchanged = client.as_ref().is_some_and(|client| {
+        client.client_id == pending.client_id
+            && client.issuer == pending.issuer
+            && forgejo_route_exists(&state, client.issuer.as_str())
+    });
+    let (true, Some(client)) = (unchanged, client) else {
+        return changed();
+    };
+    let Some(redirect) = redirect_uri(&state) else {
+        return internal_error(&"publicUrl is not set");
+    };
+    finish(
+        &state,
+        &user,
+        &session,
+        (&credential, &client, &pending),
+        code,
+        &redirect,
+    )
+    .await
+}
+
+/// Steps 8 to 9 of the callback: the exchange, the account step and the store.
+async fn finish(
+    state: &WebState,
+    user: &CurrentUser,
+    session: &Session,
+    (credential, client, pending): (&CredentialRef, &Client, &PendingConnect),
+    code: &str,
+    redirect: &str,
+) -> Response {
+    let tokens = match state
+        .oauth
+        .exchange(client, code, &pending.verifier, redirect)
+        .await
+    {
+        Ok(tokens) => tokens,
+        Err(ConnectError::UnusableCode) => {
+            return bad_request("The authorization server sent no usable code.");
+        }
+        Err(ConnectError::Exchange(text)) => {
+            return bad_request(&format!(
+                "The authorization server refused the code ({text})."
+            ));
+        }
+        Err(error) => {
+            tracing::warn!(%error, credential = %credential.name, "the code exchange failed");
+            return bad_request("The code could not be exchanged. Start it again.");
+        }
+    };
+    let account = match state
+        .oauth
+        .account(client, credential, tokens.access_token.clone())
+        .await
+    {
+        Ok(account) => account,
+        Err(error) => {
+            tracing::warn!(?error, credential = %credential.name, "the account of the new token could not be read");
+            return bad_request(&error.text());
+        }
+    };
+    let principal = user.principal();
+    let actor = Actor {
+        principal: &principal,
+        roles: &user.roles,
+    };
+    match state.oauth.store(actor, pending, &tokens, &account).await {
+        Ok(()) => {}
+        Err(DbError::CredentialChanged) => return changed(),
+        Err(error) => {
+            tracing::warn!(%error, credential = %credential.name, "storing the grant failed");
+            return internal_error(&"the grant could not be stored");
+        }
+    }
+    if let Err(error) = session
+        .insert(SESSION_TOAST, format!("Connected as {account}"))
+        .await
+    {
+        tracing::warn!(%error, "saving the toast failed");
+    }
+    Redirect::to(&format!("/credentials/{}", credential.id)).into_response()
+}
+
+#[cfg(test)]
+mod tests;

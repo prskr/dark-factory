@@ -235,15 +235,30 @@ tests:
       - failedTemplate:
           errorPattern: "extraHosts"
 
-  - it: rejects a plugin host route without an https API URL
+  - it: rejects a plugin host route whose API URL is neither http nor https
     template: configmap.yaml
     set:
       plugins.forgejo.hosts:
         - host: github.com
-          apiUrl: http://api.github.com
+          apiUrl: ftp://api.github.com
     asserts:
       - failedTemplate:
           errorPattern: "hosts"
+
+  # The control plane refuses an `http://` API URL unless `network.allowPlainHttp` is set.
+  - it: accepts a plugin host route with an http API URL
+    template: configmap.yaml
+    documentIndex: 0
+    set:
+      plugins.forgejo.hosts:
+        - host: forgejo.example.org
+          apiUrl: http://forgejo.example.org
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'apiUrl":"http://forgejo.example.org"'
+      - hasDocuments:
+          count: 2
 
   - it: rejects a plugin host route with an unknown key
     template: configmap.yaml

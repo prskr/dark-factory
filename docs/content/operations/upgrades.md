@@ -66,6 +66,18 @@ A credential reference has a **kind**: `token` (a fixed token, what every refere
 - No `oauth` reference exists before the connect flows do, so an older image still starts after a
   rollback.
 
+### Forgejo OAuth applications
+
+- The migration adds `oauth_clients.issuer`, `authorization_endpoint` and `generation`,
+  `credential_refs.authorization_needed_since` and `authorization_needed_reason` (the
+  "Authorization needed" mark) and `oauth_grants.account`. Existing references are unchanged. The
+  kind **Forgejo OAuth application** needs a Forgejo route, `publicUrl` and an application registered
+  in Forgejo ([Connect Forgejo with an OAuth
+  application](../integrations/forges/forgejo-oauth.md)).
+- **Before a rollback**, switch every project that uses an `oauth` credential to a token credential
+  (**Projects → Forge credential**). The previous version has no plugin host support for the kind and
+  its forge calls would fail without a secret reference.
+
 ### Secret stores
 
 - **Credential values are cached for 30 seconds** per control plane replica

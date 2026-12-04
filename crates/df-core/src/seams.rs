@@ -602,8 +602,46 @@ pub enum CredentialKind {
     },
     /// An OAuth grant Dark Factory obtained and refreshes itself. It has no secret reference: the
     /// OAuth client and its grants are in their own tables, the client secret on the client.
+    /// `issuer` is the authorization server of the client (for a forge: the route's API URL);
+    /// `None` while the reference has no client.
     #[serde(rename = "oauth")]
-    OAuth,
+    OAuth {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        issuer: Option<ApiUrl>,
+    },
+}
+
+/// Why an `oauth` credential reference lost its grant without a person asking for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuthorizationNeededReason {
+    /// The authorization server answered `invalid_grant` to a refresh.
+    RefreshRejected,
+    /// The data key of the grant was discarded at start-up.
+    KeyDiscarded,
+}
+
+impl AuthorizationNeededReason {
+    /// The name as stored (`credential_refs.authorization_needed_reason`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RefreshRejected => "refresh-rejected",
+            Self::KeyDiscarded => "key-discarded",
+        }
+    }
+
+    /// The reason as shown after "needs authorization:" or "Authorization needed since …:".
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RefreshRejected => "the refresh token was rejected",
+            Self::KeyDiscarded => "the data key was discarded",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::RefreshRejected, Self::KeyDiscarded]
+            .into_iter()
+            .find(|reason| reason.as_str() == name)
+    }
 }
 
 /// The kind of a credential without its values: how it is stored, submitted and labelled.
@@ -652,7 +690,7 @@ impl CredentialKind {
         match self {
             Self::Token { .. } => CredentialKindName::Token,
             Self::GitHubApp { .. } => CredentialKindName::GitHubApp,
-            Self::OAuth => CredentialKindName::OAuth,
+            Self::OAuth { .. } => CredentialKindName::OAuth,
         }
     }
 
@@ -671,7 +709,7 @@ impl CredentialKind {
     pub fn secret_ref(&self) -> Option<&SecretRef> {
         match self {
             Self::Token { secret_ref } | Self::GitHubApp { secret_ref, .. } => Some(secret_ref),
-            Self::OAuth => None,
+            Self::OAuth { .. } => None,
         }
     }
 }
@@ -775,8 +813,12 @@ pub enum CredentialTokenError {
     #[error("credential `{credential}`: {reason}")]
     Invalid { credential: String, reason: String },
     /// An `oauth` credential without an OAuth client or without a grant: a person connects it.
-    #[error("credential `{credential}` is not connected")]
-    NotConnected { credential: String },
+    /// `reason` is set when the grant was lost without a person asking for it.
+    #[error("credential `{credential}` {}", not_connected_text(*.reason))]
+    NotConnected {
+        credential: String,
+        reason: Option<AuthorizationNeededReason>,
+    },
     /// `retry`: why a later attempt may succeed; `None` for a failure that needs a person.
     #[error("credential `{credential}`: obtaining a token failed: {reason}")]
     Mint {
@@ -784,6 +826,13 @@ pub enum CredentialTokenError {
         reason: String,
         retry: Option<MintRetry>,
     },
+}
+
+fn not_connected_text(reason: Option<AuthorizationNeededReason>) -> String {
+    reason.map_or_else(
+        || "is not connected".to_owned(),
+        |reason| format!("needs authorization: {}", reason.label()),
+    )
 }
 
 /// A mint failure that may pass on its own, and how long to wait before the next attempt.
@@ -929,6 +978,49 @@ mod tests {
     }
 
     #[test]
+    fn oauth_credential_serializes_flat_as_oauth_with_its_issuer() {
+        let id = CredentialRefId::new();
+        let r = CredentialRef {
+            id,
+            name: "forgejo-app".into(),
+            kind: CredentialKind::OAuth {
+                issuer: Some(ApiUrl::parse("https://git.example.org").unwrap()),
+            },
+        };
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": id,
+                "name": "forgejo-app",
+                "kind": "oauth",
+                "issuer": "https://git.example.org"
+            })
+        );
+        assert_eq!(serde_json::from_value::<CredentialRef>(json).unwrap(), r);
+    }
+
+    #[test]
+    fn not_connected_names_the_credential_and_the_reason_for_authorization() {
+        let lost = CredentialTokenError::NotConnected {
+            credential: "forgejo-app".into(),
+            reason: Some(AuthorizationNeededReason::RefreshRejected),
+        };
+        assert_eq!(
+            lost.to_string(),
+            "credential `forgejo-app` needs authorization: the refresh token was rejected"
+        );
+        let fresh = CredentialTokenError::NotConnected {
+            credential: "forgejo-app".into(),
+            reason: None,
+        };
+        assert_eq!(
+            fresh.to_string(),
+            "credential `forgejo-app` is not connected"
+        );
+    }
+
+    #[test]
     fn credential_kind_names_parse_back_and_have_labels() {
         for kind in CredentialKindName::ALL {
             assert_eq!(CredentialKindName::from_name(kind.as_str()), Some(kind));
@@ -956,7 +1048,7 @@ mod tests {
     fn api_url_rejects_what_the_route_parser_rejects() {
         for raw in [
             "not a url",
-            "https://user:pw@api.github.com",
+            "https://user:pw@api.github.com", // kingfisher:ignore
             "https://api.github.com?x=1",
             "https://api.github.com#frag",
             "ftp://api.github.com",

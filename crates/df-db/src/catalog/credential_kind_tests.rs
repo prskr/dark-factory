@@ -117,7 +117,7 @@ async fn audit_entry_of_a_github_app_reference_holds_kind_ids_url_and_secret_ref
 fn oauth(name: &str) -> CredentialRefInput {
     CredentialRefInput {
         name: name.into(),
-        kind: CredentialKind::OAuth,
+        kind: CredentialKind::OAuth { issuer: None },
     }
 }
 
@@ -130,7 +130,7 @@ async fn an_oauth_reference_round_trips_with_no_secret_reference() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(read.kind, CredentialKind::OAuth);
+    assert_eq!(read.kind, CredentialKind::OAuth { issuer: None });
     assert_eq!(read.secret_ref(), None);
     let listed = super::list_credential_refs(&fixture.pool).await.unwrap();
     assert_eq!(listed.len(), 1);
@@ -155,7 +155,26 @@ async fn an_oauth_reference_cannot_change_to_another_kind() {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, DbError::CredentialKind(_)), "{error}");
+    assert!(
+        matches!(&error, DbError::CredentialKind(m) if m == super::KIND_FIXED),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_token_reference_cannot_change_to_oauth() {
+    let fixture = Fixture::new().await;
+    let id = fixture.save(None, &token("forgejo-bot")).await.unwrap();
+
+    let error = fixture
+        .save(Some(id), &oauth("forgejo-bot"))
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, DbError::CredentialKind(m) if m == super::KIND_FIXED),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -169,6 +188,7 @@ async fn a_row_of_kind_oauth_with_a_secret_reference_is_invalid_data_naming_the_
         github_app_id: None,
         github_installation_id: None,
         github_api_url: None,
+        oauth_issuer: None,
     };
     let id = row.id;
     let error = super::credential_ref(row).unwrap_err();

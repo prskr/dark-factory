@@ -31,7 +31,11 @@ async fn credential_form_has_no_value_field() {
             "app_id",
             "installation_id",
             "api_url",
-            "secret_ref_rest"
+            "forgejo_url",
+            "client_id",
+            "secret_ref_rest",
+            // The read-only redirect URI of a Forgejo OAuth application has no name.
+            ""
         ],
         "{html}"
     );

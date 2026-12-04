@@ -36,6 +36,7 @@ use crate::task_pages::StatusFilter;
 use crate::{project_subscriptions, project_webhook};
 
 mod branches;
+mod credential_detail;
 mod credentials;
 mod mcp_servers;
 mod persona_page;
@@ -549,12 +550,17 @@ fn project_values(p: &ProjectRecord, push_policy: &PushPolicy) -> ProjectForm {
     }
 }
 
-fn credential_options(credentials: &[CredentialRef]) -> Vec<(String, String)> {
-    // The picker leaves out the kinds a flow connects (`oauth`) because no project accepts them
-    // yet; that is a rule of its own, which a later change lifts.
+/// The forge credentials a project on `repo_url` may use: every credential the route of the
+/// repository accepts (`credential_fits`; a token fits everywhere, an `oauth` credential only the
+/// Forgejo route of its issuer).
+fn credential_options(
+    credentials: &[CredentialRef],
+    repo_url: &str,
+    forges: &ForgeRoutes,
+) -> Vec<(String, String)> {
     credentials
         .iter()
-        .filter(|c| !c.kind.is_connected_by_flow())
+        .filter(|c| !c.kind.is_connected_by_flow() || forges.fits(repo_url, &c.kind))
         .map(|c| (c.id.to_string(), c.name.clone()))
         .collect()
 }
@@ -696,7 +702,7 @@ fn general_groups(
                 p id="forge-hint" aria-live="polite" class="mt-1 text-xs text-muted" { (feedback.hint) }
             }))
             (text_field("Base branch", "base_branch", &values.base_branch, errors, None))
-            (select_field("Forge credential", "forge_credential_id", &credential_options(credentials),
+            (select_field("Forge credential", "forge_credential_id", &credential_options(credentials, &values.repo_url, &state.forges),
                 &values.forge_credential_id, Some("None"), errors))
             (full_row(url_field("Issue tracker URL", "issue_tracker_url", "issue-forge", &values.issue_tracker_url, errors, &feedback.issue_icon, Some("Optional."))))
         })))
@@ -1054,7 +1060,7 @@ async fn projects_markup(state: &WebState, user: &CurrentUser) -> Result<Markup,
         &projects,
         &counts,
         &state.forges,
-        &Shell::new(user, state),
+        &Shell::new(user, state).await,
     ))
 }
 
@@ -1066,7 +1072,7 @@ async fn projects_list(
         Ok(region) => list_page(
             "Projects",
             Nav::Projects,
-            &Shell::new(&user, &state),
+            &Shell::new(&user, &state).await,
             region,
         ),
         Err(response) => *response,
@@ -1134,6 +1140,37 @@ fn keep_stored_branch_settings(form: &mut ProjectForm, stored: &ProjectRecord) {
     }
 }
 
+/// Saves the project. A credential of another forge never serves this repository
+/// (`credential_fits`); the database checks it under the lock of the credential reference.
+async fn store_project(
+    state: &WebState,
+    user: &CurrentUser,
+    id: Option<Uuid>,
+    input: &ProjectInput,
+    push_policy: Option<&PushPolicy>,
+) -> Result<ProjectRecord, DbError> {
+    let principal = user.principal();
+    let actor = Actor {
+        principal: &principal,
+        roles: &user.roles,
+    };
+    let fits = |kind: &df_core::CredentialKind, url: &str| state.forges.fits(url, kind);
+    match (id, push_policy) {
+        (Some(id), Some(policy)) => {
+            df_db::catalog::update_project_with_push_policy_checked(
+                &state.pool,
+                actor,
+                id,
+                input,
+                policy,
+                &fits,
+            )
+            .await
+        }
+        _ => df_db::catalog::save_project_checked(&state.pool, actor, id, input, &fits).await,
+    }
+}
+
 async fn save_project(
     State(state): State<WebState>,
     Extension(user): Extension<CurrentUser>,
@@ -1192,29 +1229,23 @@ async fn save_project(
         errors.add("key", "The key cannot change after creation.");
     }
     if let Some(input) = input.filter(|_| errors.is_empty()) {
-        let principal = user.principal();
-        let actor = Actor {
-            principal: &principal,
-            roles: &user.roles,
-        };
-        let stored = if let (Some(project), Some(policy)) = (&existing, &push_policy) {
-            df_db::catalog::update_project_with_push_policy(
-                &state.pool,
-                actor,
-                project.id,
-                &input,
-                policy,
-            )
-            .await
-        } else {
-            let id = existing.as_ref().map(|p| p.id);
-            df_db::catalog::save_project(&state.pool, actor, id, &input).await
-        };
+        let stored = store_project(
+            &state,
+            &user,
+            existing.as_ref().map(|p| p.id),
+            &input,
+            push_policy.as_ref(),
+        )
+        .await;
         match stored {
             Ok(record) if existing.is_some() => {
                 return project_page::saved(&state, &user, &record, &credentials, &form.tab).await;
             }
             Ok(record) => return htmx_location(&format!("/projects/{}", record.key)),
+            Err(DbError::CredentialOnAnotherForge) => errors.add(
+                "forge_credential_id",
+                "This credential belongs to another forge.",
+            ),
             Err(e) => {
                 if let Some(response) = conflict(&mut errors, "key", e) {
                     return response;

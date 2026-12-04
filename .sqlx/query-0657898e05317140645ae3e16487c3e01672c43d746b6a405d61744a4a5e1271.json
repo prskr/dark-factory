@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO oauth_clients (id, credential_ref_id, client_id, token_endpoint, resource,\n                                      scopes, token_endpoint_auth, client_secret_ref, client_secret)\n           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n           RETURNING id AS \"id!\", credential_ref_id AS \"credential_ref_id!\", client_id AS \"client_id!\",\n                     token_endpoint AS \"token_endpoint!\", resource, scopes AS \"scopes!\",\n                     token_endpoint_auth AS \"token_endpoint_auth!\", client_secret_ref, client_secret",
+  "query": "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,\n                token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,\n                client_secret\n         FROM oauth_clients WHERE credential_ref_id = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id!",
+        "name": "id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "credential_ref_id!",
+        "name": "credential_ref_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "client_id!",
+        "name": "client_id",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +38,40 @@
       },
       {
         "ordinal": 3,
-        "name": "token_endpoint!",
+        "name": "issuer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "issuer"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "authorization_endpoint",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "authorization_endpoint"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "generation",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "generation"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "token_endpoint",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -48,7 +81,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 7,
         "name": "resource",
         "type_info": "Text",
         "origin": {
@@ -59,8 +92,8 @@
         }
       },
       {
-        "ordinal": 5,
-        "name": "scopes!",
+        "ordinal": 8,
+        "name": "scopes",
         "type_info": "TextArray",
         "origin": {
           "Table": {
@@ -70,8 +103,8 @@
         }
       },
       {
-        "ordinal": 6,
-        "name": "token_endpoint_auth!",
+        "ordinal": 9,
+        "name": "token_endpoint_auth",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -81,7 +114,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 10,
         "name": "client_secret_ref",
         "type_info": "Text",
         "origin": {
@@ -92,7 +125,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 11,
         "name": "client_secret",
         "type_info": "Text",
         "origin": {
@@ -105,18 +138,13 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Text",
-        "Text",
-        "Text",
-        "TextArray",
-        "Text",
-        "Text",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
+      false,
+      false,
+      false,
       false,
       false,
       false,
@@ -128,5 +156,5 @@
       true
     ]
   },
-  "hash": "3cdbb4176b46f319ede9f39373451e2ee22d448f7091c2e851306eb01e79a81b"
+  "hash": "0657898e05317140645ae3e16487c3e01672c43d746b6a405d61744a4a5e1271"
 }

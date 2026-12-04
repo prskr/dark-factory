@@ -345,7 +345,7 @@ Every row is a token of the sets `light` and `dark`. The values of a pair can di
 | `color.selected` | (none) | designed, not built: the selected row uses `accent-soft` |
 | (none) | `fab-shadow` | code only |
 | `color.failed` | `failed` | |
-| (none) | `danger-soft` | code only |
+| `color.danger-soft` | `danger-soft` | notices and the board alert; badges keep `color.status.failed.bg` |
 | `color.me-bg` | `me-bg` | the value differs (`#ECEBE9` / `#292524` in PenPot) |
 | `color.avatar-me` | (none) | designed, not built: the own avatar uses `sunk` |
 | `color.agent-bg` | `agent-bg` | |

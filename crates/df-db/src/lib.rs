@@ -11,6 +11,7 @@ use sqlx::migrate::Migrator;
 pub mod artifacts;
 pub mod audit;
 pub mod blobs;
+pub mod board_alerts;
 pub mod catalog;
 pub mod chat_views;
 pub mod chats;

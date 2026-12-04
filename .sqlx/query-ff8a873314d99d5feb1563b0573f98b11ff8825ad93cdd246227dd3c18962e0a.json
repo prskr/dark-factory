@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO credential_refs (id, name, kind) VALUES ($1, $2, 'oauth')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ff8a873314d99d5feb1563b0573f98b11ff8825ad93cdd246227dd3c18962e0a"
+}

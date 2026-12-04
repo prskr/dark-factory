@@ -60,7 +60,7 @@ pub(super) fn new_client(credential: &CredentialRef) -> NewClient {
         ..NewClient::public(
             credential.id.as_uuid(),
             "docs-client",
-            "https://auth.example.com/token",
+            "https://auth.example.com",
         )
     }
 }
@@ -90,7 +90,7 @@ impl Fixture {
             None,
             &CredentialRefInput {
                 name: "docs-mcp".into(),
-                kind: CredentialKind::OAuth,
+                kind: CredentialKind::OAuth { issuer: None },
             },
         )
         .await

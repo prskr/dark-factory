@@ -148,6 +148,11 @@ pub const EGRESS_PROJECT_NAME: &str = "Egress Rules";
 pub const EGRESS_OTHER_PROJECT_KEY: &str = "EO";
 pub const EGRESS_OTHER_PROJECT_NAME: &str = "Egress Other";
 
+/// Project of the Forgejo OAuth credential test, which gives it the credential it connected;
+/// runs the demo script. Tasks are `OA-<n>`.
+pub const OAUTH_PROJECT_KEY: &str = "OA";
+pub const OAUTH_PROJECT_NAME: &str = "OAuth";
+
 /// Project whose fake agents hand a result over as an artifact (demo step 5 of iteration 3);
 /// tasks are `RS-<n>`.
 pub const RESEARCH_PROJECT_KEY: &str = "RS";
@@ -211,6 +216,11 @@ pub const FORGE_REVIEWER_PASSWORD: &str = "e2e-reviewer-password";
 
 /// Name of the access token `setup forgejo` creates for each user (and replaces on every run).
 pub const FORGE_TOKEN_NAME: &str = "e2e";
+
+/// The OAuth application of the bot that `setup forgejo` creates (and replaces on every run); its
+/// client secret is the Secret [`OAUTH_SECRET_NAME`], key `secret`, in the release namespace.
+pub const OAUTH_APP_NAME: &str = "dark-factory-e2e";
+pub const OAUTH_SECRET_NAME: &str = "forgejo-oauth";
 
 /// The issue of `factory/demo` that the demo tasks link to (number [`FORGE_ISSUE_NUMBER`]).
 pub const FORGE_ISSUE_TITLE: &str = "Add a greeting";

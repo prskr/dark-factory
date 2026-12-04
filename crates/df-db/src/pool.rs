@@ -35,6 +35,16 @@ pub enum DbError {
     /// text the form shows.
     #[error("conflict: {0}")]
     CredentialKind(String),
+    /// The Forgejo instance of an `oauth` credential reference cannot change: project `.0` uses it
+    /// and is not served by a route with the new instance.
+    #[error("conflict: project `{0}` is on another forge")]
+    ProjectOnAnotherForge(String),
+    /// The forge credential of a project does not fit the forge that serves its repository.
+    #[error("conflict: the credential belongs to another forge")]
+    CredentialOnAnotherForge,
+    /// A credential was edited, disconnected or deleted while a connect for it was in flight.
+    #[error("conflict: the credential changed during the connect")]
+    CredentialChanged,
     /// A model or wire API of a model provider is in use, or a persona's model does not fit its
     /// provider or harness.
     #[error("conflict: {0}")]

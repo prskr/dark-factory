@@ -4,8 +4,8 @@
 //! A client secret an operator provides stays in the secret store (`client_secret_ref`); one
 //! obtained by client registration is stored sealed (`client_secret`, design D2).
 
-use df_core::SecretRef;
 use df_core::sealed::{self, DataKey, Place, SealError};
+use df_core::{ApiUrl, SecretRef};
 use secrecy::SecretString;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use thiserror::Error;
@@ -74,6 +74,9 @@ pub enum ClientSecret {
 pub struct NewClient {
     pub credential_ref_id: Uuid,
     pub client_id: String,
+    /// The authorization server the client is registered at (RFC 8414 `issuer`).
+    pub issuer: String,
+    pub authorization_endpoint: String,
     pub token_endpoint: String,
     /// RFC 8707 resource indicator.
     pub resource: Option<String>,
@@ -84,11 +87,13 @@ pub struct NewClient {
 
 impl NewClient {
     /// A public client: no client secret, no resource, no scopes.
-    pub fn public(credential_ref_id: Uuid, client_id: &str, token_endpoint: &str) -> Self {
+    pub fn public(credential_ref_id: Uuid, client_id: &str, issuer: &str) -> Self {
         Self {
             credential_ref_id,
             client_id: client_id.to_owned(),
-            token_endpoint: token_endpoint.to_owned(),
+            issuer: issuer.to_owned(),
+            authorization_endpoint: format!("{issuer}/authorize"),
+            token_endpoint: format!("{issuer}/token"),
             resource: None,
             scopes: Vec::new(),
             auth: TokenEndpointAuth::None,
@@ -112,17 +117,40 @@ pub struct Client {
     pub id: Uuid,
     pub credential_ref_id: Uuid,
     pub client_id: String,
+    pub issuer: ApiUrl,
+    pub authorization_endpoint: String,
     pub token_endpoint: String,
     pub resource: Option<String>,
     pub scopes: Vec<String>,
     pub auth: TokenEndpointAuth,
     pub secret: StoredSecret,
+    /// Bumped by a disconnect and by an issuer or client ID change; a connect stores its grant
+    /// only while it is unchanged since the connect started.
+    pub generation: i64,
+}
+
+impl Client {
+    /// The values the authorization URL of this client is built from.
+    pub fn start_request(&self) -> df_core::oauth_connect::StartRequest<'_> {
+        df_core::oauth_connect::StartRequest {
+            credential_id: self.credential_ref_id,
+            client_id: &self.client_id,
+            issuer: &self.issuer,
+            authorization_endpoint: &self.authorization_endpoint,
+            scopes: &self.scopes,
+            resource: self.resource.as_deref(),
+            generation: self.generation,
+        }
+    }
 }
 
 struct ClientRow {
     id: Uuid,
     credential_ref_id: Uuid,
     client_id: String,
+    issuer: String,
+    authorization_endpoint: String,
+    generation: i64,
     token_endpoint: String,
     resource: Option<String>,
     scopes: Vec<String>,
@@ -153,11 +181,14 @@ impl TryFrom<ClientRow> for Client {
             id,
             credential_ref_id: row.credential_ref_id,
             client_id: row.client_id,
+            issuer: ApiUrl::parse(&row.issuer).map_err(|_invalid| invalid("issuer"))?,
+            authorization_endpoint: row.authorization_endpoint,
             token_endpoint: row.token_endpoint,
             resource: row.resource,
             scopes: row.scopes,
             auth,
             secret,
+            generation: row.generation,
         })
     }
 }
@@ -191,25 +222,55 @@ pub async fn create(
     client: &NewClient,
 ) -> Result<Client, OAuthStoreError> {
     let id = Uuid::now_v7();
-    let (reference, sealed) = match &client.secret {
-        ClientSecret::None => (None, None),
-        ClientSecret::Reference(reference) => (Some(reference.as_str()), None),
+    let sealed = match &client.secret {
         ClientSecret::Registered(secret) => {
             let key = keys.current().await?;
-            (None, Some(seal_secret(&key, id, secret)?))
+            Some(seal_secret(&key, id, secret)?)
         }
+        ClientSecret::None | ClientSecret::Reference(_) => None,
+    };
+    insert(executor, id, client, sealed).await
+}
+
+/// Like [`create`] for a client without a registered client secret, so no data key is needed.
+pub async fn create_unsealed(
+    executor: impl PgExecutor<'_>,
+    client: &NewClient,
+) -> Result<Client, OAuthStoreError> {
+    if matches!(client.secret, ClientSecret::Registered(_)) {
+        return Err(OAuthStoreError::InvalidData(
+            "a registered client secret needs a data key".into(),
+        ));
+    }
+    insert(executor, Uuid::now_v7(), client, None).await
+}
+
+async fn insert(
+    executor: impl PgExecutor<'_>,
+    id: Uuid,
+    client: &NewClient,
+    sealed: Option<String>,
+) -> Result<Client, OAuthStoreError> {
+    let reference = match &client.secret {
+        ClientSecret::Reference(reference) => Some(reference.as_str()),
+        ClientSecret::None | ClientSecret::Registered(_) => None,
     };
     let row = sqlx::query_as!(
         ClientRow,
-        r#"INSERT INTO oauth_clients (id, credential_ref_id, client_id, token_endpoint, resource,
-                                      scopes, token_endpoint_auth, client_secret_ref, client_secret)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        r#"INSERT INTO oauth_clients (id, credential_ref_id, client_id, issuer, authorization_endpoint,
+                                      token_endpoint, resource, scopes, token_endpoint_auth,
+                                      client_secret_ref, client_secret)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
            RETURNING id AS "id!", credential_ref_id AS "credential_ref_id!", client_id AS "client_id!",
+                     issuer AS "issuer!", authorization_endpoint AS "authorization_endpoint!",
+                     generation AS "generation!",
                      token_endpoint AS "token_endpoint!", resource, scopes AS "scopes!",
                      token_endpoint_auth AS "token_endpoint_auth!", client_secret_ref, client_secret"#,
         id,
         client.credential_ref_id,
         client.client_id,
+        client.issuer,
+        client.authorization_endpoint,
         client.token_endpoint,
         client.resource,
         &client.scopes,
@@ -229,8 +290,9 @@ pub async fn get(
 ) -> Result<Option<Client>, OAuthStoreError> {
     sqlx::query_as!(
         ClientRow,
-        "SELECT id, credential_ref_id, client_id, token_endpoint, resource, scopes,
-                token_endpoint_auth, client_secret_ref, client_secret
+        "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,
+                token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,
+                client_secret
          FROM oauth_clients WHERE id = $1",
         id
     )
@@ -248,8 +310,9 @@ pub async fn get_by_credential(
 ) -> Result<Option<Client>, OAuthStoreError> {
     sqlx::query_as!(
         ClientRow,
-        "SELECT id, credential_ref_id, client_id, token_endpoint, resource, scopes,
-                token_endpoint_auth, client_secret_ref, client_secret
+        "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,
+                token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,
+                client_secret
          FROM oauth_clients WHERE credential_ref_id = $1",
         credential_ref_id
     )
@@ -257,6 +320,79 @@ pub async fn get_by_credential(
     .await?
     .map(Client::try_from)
     .transpose()
+}
+
+/// Like [`get_by_credential`], and locks the row until the transaction ends: the connect, the
+/// disconnect and the credential save serialize on it (design D3 step 9).
+pub async fn lock_by_credential(
+    conn: &mut PgConnection,
+    credential_ref_id: Uuid,
+) -> Result<Option<Client>, OAuthStoreError> {
+    sqlx::query_as!(
+        ClientRow,
+        "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,
+                token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,
+                client_secret
+         FROM oauth_clients WHERE credential_ref_id = $1 FOR UPDATE",
+        credential_ref_id
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    .map(Client::try_from)
+    .transpose()
+}
+
+/// Replaces the registration of client `id` (everything but the registered client secret, which
+/// stays) with `client`, whose secret is a reference or none. The caller holds the row lock
+/// ([`lock_by_credential`]).
+pub async fn update_unsealed(
+    conn: &mut PgConnection,
+    id: Uuid,
+    client: &NewClient,
+) -> Result<(), OAuthStoreError> {
+    let reference = match &client.secret {
+        ClientSecret::Reference(reference) => Some(reference.as_str()),
+        ClientSecret::None => None,
+        ClientSecret::Registered(_) => {
+            return Err(OAuthStoreError::InvalidData(
+                "a registered client secret needs a data key".into(),
+            ));
+        }
+    };
+    sqlx::query!(
+        "UPDATE oauth_clients
+         SET client_id = $2, issuer = $3, authorization_endpoint = $4, token_endpoint = $5,
+             resource = $6, scopes = $7, token_endpoint_auth = $8, client_secret_ref = $9,
+             updated_at = now()
+         WHERE id = $1",
+        id,
+        client.client_id,
+        client.issuer,
+        client.authorization_endpoint,
+        client.token_endpoint,
+        client.resource,
+        &client.scopes,
+        client.auth.as_str(),
+        reference
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Deletes the grants of client `id` and bumps its generation, so a connect that started earlier
+/// cannot store its grant. The caller holds the row lock ([`lock_by_credential`]).
+pub async fn forget_grants(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM oauth_grants WHERE oauth_client_id = $1", id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query!(
+        "UPDATE oauth_clients SET generation = generation + 1, updated_at = now() WHERE id = $1",
+        id
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The registered client secret of `client`, decrypted; `None` for a client without one or with a

@@ -25,15 +25,22 @@ pub struct Tokens {
     pub forgejo_token: String,
     #[serde(rename = "reviewer-token")]
     pub reviewer_token: String,
+    /// Client ID and secret of the bot's OAuth application ([`data::OAUTH_APP_NAME`]).
+    #[serde(rename = "oauth-client-id")]
+    pub oauth_client_id: String,
+    #[serde(rename = "oauth-client-secret")]
+    pub oauth_client_secret: String,
 }
 
 /// Prepares the Forgejo at `base_url`, with the admin the chart created (`admin_user`,
-/// `admin_password`); `webhook_url` is where the repositories' webhooks post to.
+/// `admin_password`); `webhook_url` is where the repositories' webhooks post to and `redirect_uri`
+/// the callback of the bot's OAuth application (`<publicUrl>/oauth/callback`).
 pub async fn run(
     base_url: &str,
     admin_user: &str,
     admin_password: &str,
     webhook_url: &str,
+    redirect_uri: &str,
 ) -> Result<Tokens> {
     let admin = Forgejo::with_password(base_url, admin_user, admin_password)?;
     let bot = Login {
@@ -57,9 +64,18 @@ pub async fn run(
     for repository in data::FORGE_REPOSITORIES {
         prepare_repository(&owner, repository, webhook_url).await?;
     }
+    owner
+        .delete_oauth_applications(data::OAUTH_APP_NAME)
+        .await?;
+    let app = owner
+        .create_oauth_application(data::OAUTH_APP_NAME, redirect_uri, true)
+        .await
+        .context("OAuth application of the bot")?;
     Ok(Tokens {
         forgejo_token,
         reviewer_token,
+        oauth_client_id: app.client_id,
+        oauth_client_secret: app.client_secret,
     })
 }
 

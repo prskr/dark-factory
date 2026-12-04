@@ -10,9 +10,11 @@ use crate::assets::{asset_url, get_asset};
 use crate::auth::CurrentUser;
 use crate::components::shell::is_settings;
 use crate::components::{
-    CreateAction, bottom_bar, error_toast, floating_create, rail, settings_sidebar,
+    CreateAction, Icon, ToastTone, bottom_bar, error_toast, floating_create, icon, rail,
+    settings_sidebar, toast,
 };
 use crate::htmx::Region;
+use df_db::board_alerts::CredentialAlert;
 
 /// The scripts in `scripts/` that load on every page before Alpine starts, compiled to
 /// `<name>.js`: the Alpine components (`Alpine.data` on `alpine:init`) and the
@@ -142,14 +144,55 @@ pub struct Shell {
     pub version: String,
     /// URL of the code theme stylesheet; none, no link.
     pub code_theme_url: Option<String>,
+    /// The open board alerts, shown above the main content of every full page.
+    pub alerts: Vec<CredentialAlert>,
+    /// A toast the page shows once on load, in the toast region.
+    pub toast: Option<String>,
 }
 
 impl Shell {
-    pub fn new(user: &CurrentUser, state: &WebState) -> Self {
+    /// The shell of a full page: loads the open board alerts (one query on the partial index).
+    pub async fn new(user: &CurrentUser, state: &WebState) -> Self {
+        let alerts = df_db::board_alerts::list(&state.pool)
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "loading the board alerts failed"))
+            .unwrap_or_default();
         Self {
             display_name: user.display_name.clone(),
             version: state.version.clone(),
             code_theme_url: Some(state.code_theme.url().to_owned()),
+            alerts,
+            toast: None,
+        }
+    }
+}
+
+/// The board alert on a page: one open alert names its credential and links to it, several link
+/// to the credentials list. `role="alert"` makes screen readers announce it.
+fn board_alert(alerts: &[CredentialAlert], workspace: bool) -> Markup {
+    let (message, href, action) = match alerts {
+        [] => return html! {},
+        [one] => (
+            html! { "Credential " span class="font-mono" { (one.name) } " needs authorization." },
+            format!("/credentials/{}", one.credential_id),
+            "Connect again",
+        ),
+        several => (
+            html! { (several.len()) " credentials need authorization." },
+            "/credentials".to_owned(),
+            "Review",
+        ),
+    };
+    let margins = if workspace {
+        "mx-4 mt-3 md:mx-6"
+    } else {
+        "mb-4"
+    };
+    html! {
+        div role="alert" class={"flex min-h-11 items-center gap-2.5 rounded-lg bg-danger-soft py-0 pl-3 pr-1 text-sm text-failed md:pl-4 md:pr-2 " (margins)} {
+            span aria-hidden="true" class="shrink-0" { (icon(Icon::CircleAlert)) }
+            p class="min-w-0 flex-1 py-2" { (message) }
+            a href=(href) class="inline-flex min-h-11 shrink-0 items-center px-2 font-semibold underline" { (action) }
         }
     }
 }
@@ -161,13 +204,13 @@ impl FromRequestParts<WebState> for Shell {
         parts: &mut Parts,
         state: &WebState,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
-        std::future::ready(
-            parts
-                .extensions
-                .get::<CurrentUser>()
-                .map(|user| Self::new(user, state))
-                .ok_or(StatusCode::UNAUTHORIZED),
-        )
+        let user = parts.extensions.get::<CurrentUser>().cloned();
+        async move {
+            match user {
+                Some(user) => Ok(Self::new(&user, state).await),
+                None => Err(StatusCode::UNAUTHORIZED),
+            }
+        }
     }
 }
 
@@ -263,6 +306,7 @@ fn document(
                     @if nav != Nav::None { (rail(nav, if nav == Nav::Chats { "/tasks/compose" } else { compose_href }, shell)) }
                     @if is_settings(nav) { (settings_sidebar(nav)) }
                     main class={"min-w-0 flex-1 " (if workspace.is_some() { "" } else { "w-full px-4 py-4 pb-38 md:px-10 md:py-8 md:pb-8" })} {
+                        (board_alert(&shell.alerts, workspace.is_some()))
                         (body)
                     }
                 }
@@ -278,7 +322,9 @@ fn document(
                 // The toast region is the live region: it announces what a toast puts in. On a
                 // phone it sits above the floating create button (80 px offset, 56 px button, 16 px gap).
                 div id=(Region::Toasts.id()) role="status" aria-live="polite"
-                    class="fixed inset-x-4 bottom-38 z-40 md:inset-x-auto md:right-6 md:bottom-6" {}
+                    class="fixed inset-x-4 bottom-38 z-40 md:inset-x-auto md:right-6 md:bottom-6" {
+                    @if let Some(text) = &shell.toast { (toast(ToastTone::Success, html! { (text) })) }
+                }
                 // What `htmxErrors.ts` shows when a request got no answer.
                 template id=(Region::NetworkErrorToast.id()) {
                     (error_toast("Could not reach the server", "Check your connection and try again."))

@@ -1,6 +1,6 @@
 # ADR-0069: One OAuth callback, state in the board member's session
 
-- **Status:** Proposed (change `forgejo-oauth-app`)
+- **Status:** Accepted (change `forgejo-oauth-app`)
 - **Date:** 2026-12-03
 - **Related:** [ADR-0011](0011-authentication-authorization-personas.md), [ADR-0066](0066-oauth-grants-encrypted-in-the-database.md), [ADR-0068](0068-forge-credentials-can-mint-short-lived-tokens.md)
 

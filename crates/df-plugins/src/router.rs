@@ -7,10 +7,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use df_core::routing::RoutingTable;
 use df_core::webhooks::ParsedEvent;
+use secrecy::SecretString;
+
 use df_core::{
-    AuthorRole, CiJobLog, CiStatus, Comment, CredentialRef, Feedback, ForgeClient, ForgeKind,
-    IntegrationError, Issue, IssueFilter, IssuePage, ListedPullRequest, NewIssue, NewPullRequest,
-    ProjectId, PullRequest, PullRequestFilter, PullRequestUpdate,
+    ApiUrl, AuthorRole, CiJobLog, CiStatus, Comment, CredentialRef, Feedback, ForgeClient,
+    ForgeKind, IntegrationError, Issue, IssueFilter, IssuePage, ListedPullRequest, NewIssue,
+    NewPullRequest, ProjectId, PullRequest, PullRequestFilter, PullRequestUpdate, RepoRef,
 };
 
 use crate::forge::{PluginForgeClient, RepoTarget, WebhookError};
@@ -77,6 +79,42 @@ impl ForgeRouter {
     ) -> Result<Vec<ParsedEvent>, WebhookError> {
         let client = self.clients.get(plugin).ok_or(WebhookError::NotFound)?;
         client.handle_webhook(headers, body).await
+    }
+
+    /// Login of the account `token` acts as on the Forgejo route whose API URL is `issuer`, for a
+    /// token that is not stored yet (the account step of a connect, design D5). The credential
+    /// must fit the route (`credential_fits`), else a `config` error and no request. The token is
+    /// sent as `Bearer`; the repository is none.
+    pub async fn whoami_with(
+        &self,
+        issuer: &ApiUrl,
+        credential: &CredentialRef,
+        token: SecretString,
+    ) -> Result<String, IntegrationError> {
+        let (host, route) = self
+            .routes
+            .hosts()
+            .find(|(_, route)| route.api_url.as_deref() == Some(issuer.as_str()))
+            .ok_or_else(|| {
+                IntegrationError::Config(format!("no forge route has the API URL `{issuer}`"))
+            })?;
+        let client = self.clients.get(&route.plugin).ok_or_else(|| {
+            IntegrationError::Config(format!(
+                "forge plugin `{}` serving host `{host}` did not load",
+                route.plugin
+            ))
+        })?;
+        let target = RepoTarget {
+            forge: ForgeKind::from_plugin(&route.plugin),
+            base_url: issuer.to_string(),
+            auth_scheme: route.auth_scheme,
+            repo: RepoRef {
+                owner: String::new(),
+                name: String::new(),
+            },
+            credential: credential.clone(),
+        };
+        client.whoami_with(&target, token).await
     }
 
     async fn resolve(
