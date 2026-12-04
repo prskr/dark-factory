@@ -31,10 +31,9 @@ params:
   navbar:
     displayTitle: true
     displayLogo: true
-    # The web UI's mark in its two theme colors (static/images); the favicon is the UI's own file.
+    # The web UI's favicon (config/_default/module.yaml): the mark on its dark tile, for both themes.
     logo:
-      path: images/logo.svg
-      dark: images/logo-dark.svg
+      path: favicon.svg
       width: 22
       height: 22
   footer:

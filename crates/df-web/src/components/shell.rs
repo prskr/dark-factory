@@ -108,8 +108,8 @@ pub fn rail(active: Nav, compose_href: &str, shell: &Shell) -> Markup {
     html! {
         aside class="sticky top-0 z-30 hidden h-dvh w-[4.5rem] shrink-0 flex-col items-center gap-1 bg-rail py-3 md:flex" {
             a href="/tasks" aria-label="Dark Factory" title="Dark Factory"
-                class="mb-2 flex size-11 items-center justify-center rounded-xl text-accent hover:bg-rail-active" {
-                (logo("size-7 shrink-0"))
+                class="mb-2 flex size-11 items-center justify-center rounded-xl hover:brightness-95" {
+                (logo())
             }
             (create_button(&CreateAction { label: "New task", href: compose_href }, "mb-3 inline-flex size-11 items-center justify-center rounded-xl bg-accent text-on-accent hover:brightness-95"))
             nav id="desktop-menu" aria-label="Main" class="flex flex-1 flex-col gap-1" {

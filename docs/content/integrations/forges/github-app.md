@@ -28,7 +28,9 @@ source, so both always use the same token of a credential.
 
 1. On GitHub: **Settings → Developer settings → GitHub Apps → New GitHub App** (for an
    organization: the organization's settings). The App needs no webhook: repository webhooks keep
-   working as described in [Forge webhooks](webhooks.md).
+   working as described in [Forge webhooks](webhooks.md). Optional: once the App exists, upload the
+   [Dark Factory avatar](https://github.com/prskr/dark-factory/blob/main/docs/brand/avatar.png)
+   as its logo (**Display information** on the App's page); GitHub shows it for the bot account.
 2. Repository permissions:
 
    | Permission | Access | Needed for |

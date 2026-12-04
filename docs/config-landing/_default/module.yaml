@@ -12,8 +12,6 @@ mounts:
   - source: ../crates/df-web/assets/fonts
     target: static/fonts
     files: ["*.woff2"]
-  # The web UI's mark as favicon (layouts/_partials/favicons.html) and the licence of its icons.
+  # The web UI's favicon, also the navbar logo (layouts/_partials/favicons.html, hugo.yaml).
   - source: ../crates/df-web/assets/logo.svg
     target: static/favicon.svg
-  - source: ../crates/df-web/src/components/LICENSE-Lucide.txt
-    target: static/licenses/lucide.txt
