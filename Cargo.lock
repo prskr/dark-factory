@@ -2754,7 +2754,7 @@ name = "forge-common"
 version = "0.0.0"
 dependencies = [
  "percent-encoding",
- "wasip2 2.0.1+wasi-0.2.12",
+ "wasip2 2.0.2+wasi-0.2.12",
 ]
 
 [[package]]
@@ -9244,11 +9244,11 @@ dependencies = [
 
 [[package]]
 name = "wasip2"
-version = "2.0.1+wasi-0.2.12"
+version = "2.0.2+wasi-0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89aafd4b69fb41a64cfd5d7f214cde92ab422ec4d9bcd55fcc816d3f5f49bbf3"
+checksum = "ad7eb71e168b7ad03817c21e86a33b3a30f776f9d4ec9a5ca8eceb6546026d63"
 dependencies = [
- "wit-bindgen 0.62.0",
+ "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -10129,21 +10129,21 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wit-bindgen"
-version = "0.62.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53cb4b5556c3a791e86838ea287782bdafa704d55b0e68b5b81a3a16b9ea5f4b"
-dependencies = [
- "bitflags 2.13.2",
-]
-
-[[package]]
-name = "wit-bindgen"
 version = "0.63.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b85a987ab61d365382d25c7d47e26edd48941b3bf6e3fbf76eff918bc71dab06"
 dependencies = [
  "bitflags 2.13.2",
  "wit-bindgen-rust-macro",
+]
+
+[[package]]
+name = "wit-bindgen"
+version = "0.64.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d21697886cf446ab875ae73f86177a988995a70b3b64f630564bcfb5a332f8e1"
+dependencies = [
+ "bitflags 2.13.2",
 ]
 
 [[package]]
