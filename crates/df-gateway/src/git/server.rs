@@ -366,14 +366,13 @@ impl ServerTls {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| invalid("server certificate", &e))?;
         let key = PrivateKeyDer::from_pem_slice(&key).map_err(|e| invalid("server key", &e))?;
-        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| invalid("protocol versions", &e))?
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .map_err(|e| invalid("server certificate and key", &e))?;
+        let mut config =
+            rustls::ServerConfig::builder_with_provider(Arc::new(df_tls::ring_provider()))
+                .with_safe_default_protocol_versions()
+                .map_err(|e| invalid("protocol versions", &e))?
+                .with_no_client_auth()
+                .with_single_cert(certs, key)
+                .map_err(|e| invalid("server certificate and key", &e))?;
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(TlsAcceptor::from(Arc::new(config)))
     }

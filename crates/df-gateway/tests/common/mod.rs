@@ -74,12 +74,10 @@ pub(crate) fn certificate() -> Result<(String, String, rustls::ServerConfig, Roo
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()])?;
     let key = PrivatePkcs8KeyDer::from(signing_key.serialize_der());
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(vec![cert.der().clone()], key.into())?;
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(df_tls::ring_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.der().clone()], key.into())?;
     let mut roots = RootCertStore::empty();
     roots.add(cert.der().clone())?;
     Ok((cert.pem(), signing_key.serialize_pem(), config, roots))

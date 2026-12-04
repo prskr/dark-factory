@@ -207,7 +207,7 @@ impl TlsFiles {
             let ca = ca.map_err(|e| invalid("client CA", &e))?;
             roots.add(ca).map_err(|e| invalid("client CA", &e))?;
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crate::ring_provider());
         let verifier =
             WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
                 .build()
@@ -362,17 +362,15 @@ mod tests {
         roots
             .add(CertificateDer::from_pem_slice(pki.ca_pem.as_bytes()).unwrap())
             .unwrap();
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_client_auth_cert(
-            vec![CertificateDer::from(client.cert_der.clone())],
-            PrivateKeyDer::from_pem_slice(client.key_pem.as_bytes()).unwrap(),
-        )
-        .unwrap();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(crate::ring_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_client_auth_cert(
+                vec![CertificateDer::from(client.cert_der.clone())],
+                PrivateKeyDer::from_pem_slice(client.key_pem.as_bytes()).unwrap(),
+            )
+            .unwrap();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

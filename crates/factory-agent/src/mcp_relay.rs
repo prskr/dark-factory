@@ -70,12 +70,15 @@ impl Relay {
             "no certificate in the CA file {}",
             ca_path.display()
         );
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        #[expect(
+            deprecated,
+            reason = "ring has no post-quantum algorithms; ring is kept on purpose"
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         let uri: Uri = url
             .parse()
             .with_context(|| format!("invalid endpoint URL {url}"))?;
