@@ -8,9 +8,12 @@ use uuid::Uuid;
 async fn test_provider_live_cluster_integration() {
     use futures::StreamExt as _;
 
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .ok();
+    #[expect(
+        deprecated,
+        reason = "ring has no post-quantum algorithms; ring is kept on purpose"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider.install_default().ok();
     let client = Client::try_default().await.expect("cluster connection");
     let config = crate::test_support::live_config(&client).await;
 

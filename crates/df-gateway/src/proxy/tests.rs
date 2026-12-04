@@ -214,7 +214,7 @@ pub(crate) fn connect_head(host: &str, port: u16) -> String {
 /// A TLS server echoing what it reads, with a certificate for `name`; returns its address and
 /// a client config that trusts it.
 async fn tls_echo_server(name: &str) -> Result<(SocketAddr, TlsConnector)> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(df_tls::ring_provider());
     let rcgen::CertifiedKey { cert, signing_key } =
         rcgen::generate_simple_self_signed(vec![name.to_string()])?;
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(signing_key.serialize_der());

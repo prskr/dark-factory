@@ -27,9 +27,12 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 #[tokio::test]
 #[ignore = "requires a live cluster (DF_LIVE_* variables, see README)"]
 async fn sandbox_reaches_the_target_cluster_ip_and_not_another_service() {
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .ok();
+    #[expect(
+        deprecated,
+        reason = "ring has no post-quantum algorithms; ring is kept on purpose"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider.install_default().ok();
     let client = Client::try_default().await.expect("cluster connection");
     let config = crate::test_support::live_config(&client).await;
     let id = Uuid::now_v7().simple().to_string();

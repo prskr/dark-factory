@@ -11,3 +11,17 @@ pub mod testing;
 
 pub use identity::{IdentityError, pod_uri_san};
 pub use reload::{MtlsIncoming, TlsError, TlsPaths, TlsReloader, mtls_incoming};
+
+/// The `ring` crypto provider every TLS endpoint of the workspace uses.
+///
+/// rustls deprecated `ring::default_provider()` because the `ring` backend has no post-quantum
+/// key exchange; the workspace deliberately stays on `ring`, so the deprecation is expected here
+/// and only here.
+#[expect(
+    deprecated,
+    reason = "ring has no post-quantum algorithms; the workspace stays on ring on purpose"
+)]
+#[must_use]
+pub fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}

@@ -59,13 +59,11 @@ pub(crate) mod tests {
 
     /// The first flight of a real TLS client (rustls) connecting to `server_name`.
     pub(crate) fn client_hello(server_name: &str) -> Vec<u8> {
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(rustls::RootCertStore::empty())
-        .with_no_client_auth();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(df_tls::ring_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
         let name = rustls::pki_types::ServerName::try_from(server_name.to_string()).unwrap();
         let mut conn = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
         let mut hello = Vec::new();

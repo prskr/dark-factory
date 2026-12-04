@@ -74,9 +74,12 @@ fn main() -> ExitCode {
     reason = "the mcp and git-sign subcommands report errors on stderr"
 )]
 async fn run_command(cli: Cli) -> ExitCode {
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .ok();
+    #[expect(
+        deprecated,
+        reason = "ring has no post-quantum algorithms; ring is kept on purpose"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider.install_default().ok();
     match cli.command {
         Command::Run => run_agent(cli.log_format).await,
         Command::Mcp { socket } => {

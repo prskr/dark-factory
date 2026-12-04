@@ -176,9 +176,7 @@ impl DevOptions {
 #[tokio::main]
 async fn main() -> ExitCode {
     // Ignored on purpose: an already installed provider is fine.
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .ok();
+    df_tls::ring_provider().install_default().ok();
     let cli = Cli::parse();
     // `migrate` is a short-lived job: no telemetry.
     let component = match cli.command {

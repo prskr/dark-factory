@@ -65,9 +65,12 @@ impl ClusterTargetsProvider for DynamicTargetsProvider {
 #[tokio::test]
 #[ignore = "requires a live cluster (DF_LIVE_* variables, see README)"]
 async fn test_reconciliation_live_cluster() {
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .ok();
+    #[expect(
+        deprecated,
+        reason = "ring has no post-quantum algorithms; ring is kept on purpose"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider.install_default().ok();
     let client = Client::try_default().await.expect("cluster connection");
     let config = crate::test_support::live_config(&client).await;
 
@@ -163,9 +166,12 @@ async fn test_reconciliation_live_cluster() {
 #[tokio::test]
 #[ignore = "requires a live cluster (DF_LIVE_* variables, see README)"]
 async fn policy_loop_live_reverts_manual_edit_and_adds_new_target() {
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .ok();
+    #[expect(
+        deprecated,
+        reason = "ring has no post-quantum algorithms; ring is kept on purpose"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider.install_default().ok();
     let client = Client::try_default().await.expect("cluster connection");
     let config = crate::test_support::live_config(&client).await;
     let targets = Arc::new(DynamicTargetsProvider::default());
