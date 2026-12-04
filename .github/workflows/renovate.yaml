@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # renovate: datasource=npm depName=renovate
-      RENOVATE_VERSION: 45.6.2
+      RENOVATE_VERSION: 45.6.4
       # renovate: datasource=npm depName=pnpm
       PNPM_VERSION: 12.25.1
     steps:
