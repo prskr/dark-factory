@@ -881,8 +881,8 @@ mod tests {
     fn fixed_tokens(store: FakeSecretStore) -> Arc<dyn CredentialTokens> {
         crate::credential_tokens::build(
             Arc::new(store),
-            RoutingTable::default(),
-            Arc::new(df_core::testing::FakeCredentialTokens::new()),
+            &RoutingTable::default(),
+            &Arc::new(df_core::testing::FakeCredentialTokens::new()),
         )
         .unwrap()
     }

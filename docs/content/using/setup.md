@@ -36,7 +36,8 @@ error that names the reference. When you edit a reference whose scheme no store 
 plugin was removed), the input is empty and a note names the stored reference; enter a new one.
 
 The list shows each reference as a row with its name, its kind as a chip and, below it, the secret
-reference (`k8s://claude-token/token`). Click the row to edit the reference in a dialog.
+reference (`k8s://claude-token/token`). Click the row to edit the reference in a dialog. The row of a
+Forgejo OAuth application links to its own page instead.
 
 A reference has a **kind**, chosen in the field "Kind":
 
@@ -44,13 +45,15 @@ A reference has a **kind**, chosen in the field "Kind":
 | --- | --- | --- |
 | Token (default) | the token | forge credential of a project, model providers, MCP servers |
 | GitHub App | the App's private key (label "Private key"); the form adds "App ID", "Installation ID" and "API URL" | forge credential of a project only |
+| Forgejo OAuth application | the optional client secret (label "Client secret (optional)"); the form adds "Forgejo" and "Client ID" | forge credential of a project on its own Forgejo only |
 
-A third kind, **OAuth**, appears in the list but not in the form: it has no secret reference
-([OAuth grants](../operations/oauth-grants.md)). No flow in this version creates or connects one, so
-the list shows such a row only for a reference created outside the UI. Its row has the chip
-"OAuth" and, below the name, the full resource URL of its OAuth client, or the host of its token
-endpoint, or "not connected" while it has no client. It cannot be edited here and no picker offers
-it.
+A **Forgejo OAuth application** is offered when the Forgejo plugin has a route with a host. Its
+credential holds an [OAuth grant](../operations/oauth-grants.md), not a token: a board member connects
+it on its page ("Connect"). Its row has the chip "OAuth" and, below the name, the host of its
+Forgejo and its state (`git.example.org · Connected as df-bot`, "Not connected" or a chip
+"Authorization needed"). Click the row to open its page. The kind of such a reference cannot change.
+Setup and use: [Connect Forgejo with an OAuth
+application](../integrations/forges/forgejo-oauth.md).
 
 The row of a GitHub App also shows its IDs (`k8s://gh-app/private-key · App 12345 / 678`). The
 pickers of model providers and MCP servers offer only tokens, and a reference cannot change its

@@ -136,6 +136,8 @@ storage.colourToken = (shape, hex, prop, opacity) => {
   // Inside the dark bubble a light fill is content (rule lines, glyphs): `agent-fg`, not the app background.
   if (hex === "#FAFAF9") return fg ? (inAgent ? "color.agent-fg" : "color.on-ink") : someAncestor(shape, isAgentBubble) ? "color.agent-fg" : "color.app";
   if (hex === "#F5F5F4") return "color.sunk";
+  // Notices and the board alert are `bg-danger-soft`; only badges use the status background.
+  if (hex === "#FEE2E2" && !fg && !inStatus) return "color.danger-soft";
   if (hex === "#E7E5E4") return inAvatar ? "color.avatar-me" : "color.border";
   if (shape.type === "text" && hex === "#292524") return "color.text"; // prose, not the rail
   if (shape.type === "text" && hex === "#A8A29E") return "color.faint"; // placeholders, keys

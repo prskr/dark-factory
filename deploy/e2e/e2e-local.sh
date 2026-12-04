@@ -360,10 +360,15 @@ setup_forgejo() {
   local tokens
   tokens="$(E2E_FORGEJO_URL="http://127.0.0.1:$forgejo_port" E2E_FORGEJO_ADMIN_USER="$forgejo_admin" \
     E2E_FORGEJO_ADMIN_PASSWORD="$forgejo_admin_password" \
-    setup forgejo --webhook-url "http://$release-control-plane.$namespace.svc:8080/webhooks/forgejo")"
+    setup forgejo --webhook-url "http://$release-control-plane.$namespace.svc:8080/webhooks/forgejo" \
+    --public-url "http://$release-control-plane.$namespace.svc:8080")"
   forgejo_token="$(jq -er '."forgejo-token"' <<<"$tokens")"
   forgejo_reviewer_token="$(jq -er '."reviewer-token"' <<<"$tokens")"
+  forgejo_oauth_client_id="$(jq -er '."oauth-client-id"' <<<"$tokens")"
   apply_secret forgejo-token --from-literal=token="$forgejo_token"
+  # The client secret of the bot's OAuth application, for the Forgejo OAuth credentials of the tests.
+  E2E_FORGEJO_OAUTH_CLIENT_SECRET="$(jq -er '."oauth-client-secret"' <<<"$tokens")" \
+    setup secrets --namespace "$namespace" | kc apply -f -
   ((reuse)) || apply_secret e2e-state --from-literal=manifest-hash="$(manifest_hash)"
   check_forgejo_push
 }
@@ -536,6 +541,9 @@ run_suite() {
   export E2E_FORGEJO_URL="http://127.0.0.1:$forgejo_port"
   export E2E_FORGEJO_TOKEN="$forgejo_token"
   export E2E_FORGEJO_REVIEWER_TOKEN="$forgejo_reviewer_token"
+  export E2E_FORGEJO_OAUTH_CLIENT_ID="$forgejo_oauth_client_id"
+  export E2E_KUBE_CONTEXT="$ctx"
+  export E2E_NAMESPACE="$namespace"
   export E2E_RECEIVER_URL="http://127.0.0.1:$receiver_port"
   export E2E_LANDLOCK="$landlock"
   export E2E_USER=admin@example.com

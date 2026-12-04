@@ -311,6 +311,42 @@ fn fake_backends() -> WebBackends {
             Duration::ZERO,
             df_core::GeneratedSecrets::Kubernetes,
         ),
+        oauth: Arc::new(UnusedConnector),
+    }
+}
+
+/// The UI of these tests connects no credential.
+struct UnusedConnector;
+
+#[async_trait::async_trait]
+impl df_web::oauth_connect::OAuthConnector for UnusedConnector {
+    async fn exchange(
+        &self,
+        _: &df_db::oauth_clients::Client,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<df_db::oauth_grants::TokenSet, df_core::oauth_connect::ConnectError> {
+        Err(df_core::oauth_connect::ConnectError::UnusableCode)
+    }
+
+    async fn account(
+        &self,
+        _: &df_db::oauth_clients::Client,
+        _: &df_core::CredentialRef,
+        _: secrecy::SecretString,
+    ) -> Result<String, df_web::oauth_connect::AccountError> {
+        Err(df_web::oauth_connect::AccountError::NoAnswer)
+    }
+
+    async fn store(
+        &self,
+        _: df_db::catalog::Actor<'_>,
+        _: &df_core::oauth_connect::PendingConnect,
+        _: &df_db::oauth_grants::TokenSet,
+        _: &str,
+    ) -> Result<(), df_db::DbError> {
+        Err(df_db::DbError::CredentialChanged)
     }
 }
 
@@ -463,7 +499,7 @@ async fn serve_refuses_to_start_when_the_data_key_of_stored_grants_is_unreadable
         None,
         &df_db::catalog::CredentialRefInput {
             name: "docs-mcp".into(),
-            kind: df_core::CredentialKind::OAuth,
+            kind: df_core::CredentialKind::OAuth { issuer: None },
         },
     )
     .await?;
@@ -481,6 +517,8 @@ async fn serve_refuses_to_start_when_the_data_key_of_stored_grants_is_unreadable
         &df_db::oauth_clients::NewClient {
             credential_ref_id: credential.id.as_uuid(),
             client_id: "c".into(),
+            issuer: "https://auth.example.com".into(),
+            authorization_endpoint: "https://auth.example.com/authorize".into(),
             token_endpoint: "https://auth.example.com/token".into(),
             resource: None,
             scopes: vec![],

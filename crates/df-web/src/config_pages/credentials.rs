@@ -1,15 +1,14 @@
 //! Credential reference pages (`specs/configuration-management/spec.md`): the list and the form
 //! with its kind, its scheme choice and the check against the store of the scheme (ADR-0067).
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use df_core::{ApiUrl, CredentialKind, CredentialKindName, CredentialRef, ForgeKind, SecretRef};
 use df_db::DbError;
-use df_db::catalog::{Actor, CredentialRefInput};
-use df_db::oauth_clients::ClientSummary;
+use df_db::catalog::{Actor, CredentialRefInput, OAuthCredentialInput, OAuthState};
 use maud::{Markup, html};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -21,15 +20,16 @@ use super::{
 use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::forms::{
-    INPUT_CLASS, described_by, field, field_label, invalid as invalid_attr,
+    INPUT_CLASS, READONLY_INPUT_CLASS, described_by, field, field_label, invalid as invalid_attr,
 };
 use crate::components::{
-    Cell, FormErrors, Icon, chip, data_table, empty_panel, entry_button_with_chip, entry_tr,
-    form_error, icon, name_cell, separator, text_field, th,
+    Cell, FormErrors, Icon, Tone, chip, data_table, empty_panel, entry_button_with_chip, entry_tr,
+    form_error, icon, name_cell, separator, text_field, th, tone_badge,
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell};
-use crate::responses::{internal_error, invalid, not_found};
+use crate::project_webhook::copy_button;
+use crate::responses::{htmx_location, internal_error, invalid, not_found};
 
 const WHOLE_NUMBER: &str = "Enter a whole number above 0.";
 const API_URL_CHOICE: &str = "Choose one of the offered API URLs.";
@@ -41,7 +41,10 @@ pub(super) fn routes() -> Router<WebState> {
             get(credentials_list).post(credential_create),
         )
         .route("/credentials/new", get(credential_new))
-        .route("/credentials/{id}", axum::routing::post(credential_update))
+        .route(
+            "/credentials/{id}",
+            get(super::credential_detail::credential_detail).post(credential_update),
+        )
         .route("/credentials/{id}/edit", get(credential_edit))
 }
 
@@ -55,10 +58,16 @@ pub(crate) struct CredentialForm {
     app_id: String,
     installation_id: String,
     api_url: String,
+    /// Forgejo OAuth application only: the API URL of the Forgejo route and the client ID.
+    forgejo_url: String,
+    client_id: String,
+    /// `detail` when the form was opened on the credential's page: a save returns there.
+    return_to: String,
     /// The scheme of the secret reference, without `://`. Empty when the form shows the fixed
     /// `k8s://` segment (only the Kubernetes store is served).
     secret_ref_scheme: String,
-    /// The secret reference after its scheme.
+    /// The secret reference after its scheme (for a Forgejo OAuth application the optional
+    /// client secret).
     secret_ref_rest: String,
     /// The stored reference of an edit whose scheme no secret store serves any more.
     #[serde(skip)]
@@ -69,6 +78,102 @@ impl CredentialForm {
     fn is_github_app(&self) -> bool {
         CredentialKindName::from_name(&self.kind) == Some(CredentialKindName::GitHubApp)
     }
+
+    fn is_oauth(&self) -> bool {
+        CredentialKindName::from_name(&self.kind) == Some(CredentialKindName::OAuth)
+    }
+}
+
+/// The API URLs the form offers: those of the GitHub routes for a GitHub App, those of the
+/// Forgejo routes for a Forgejo OAuth application.
+struct Offered {
+    github: Vec<ApiUrl>,
+    forgejo: Vec<ApiUrl>,
+}
+
+/// What a valid form stores.
+enum Validated {
+    Reference(CredentialRefInput),
+    OAuth(OAuthCredentialInput),
+}
+
+const FORGEJO_CHOICE: &str = "Choose one of the offered Forgejo instances.";
+const CLIENT_ID_MISSING: &str = "Enter the client ID of the Forgejo application.";
+/// The label of kind `oauth` in the kind select and on the credential's page.
+pub(super) const OAUTH_KIND_LABEL: &str = "Forgejo OAuth application";
+/// What shows instead of the redirect URI while `publicUrl` is not set.
+pub(super) const NO_PUBLIC_URL: &str = "Set publicUrl in the instance configuration.";
+
+/// The client ID: 1 to 255 printable characters.
+fn client_id(errors: &mut FormErrors, value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > 255 || value.chars().any(char::is_control) {
+        errors.add("client_id", CLIENT_ID_MISSING);
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// An error was added at the field.
+struct Reported;
+
+/// The optional client secret reference of a Forgejo OAuth application: `Ok(None)` for a public
+/// client.
+fn client_secret_ref(
+    errors: &mut FormErrors,
+    form: &CredentialForm,
+    stores: &df_core::SecretStores,
+) -> Result<Option<SecretRef>, Reported> {
+    let entered = form.secret_ref_rest.trim();
+    if entered.is_empty() {
+        return Ok(None);
+    }
+    let scheme = submitted_scheme(errors, form, stores).ok_or(Reported)?;
+    let secret_ref = SecretRef::parse(&format!("{scheme}://{entered}")).map_err(|error| {
+        errors.add("secret_ref_rest", error.to_string());
+        Reported
+    })?;
+    stores.check(&secret_ref).map_err(|error| {
+        match error {
+            df_core::SecretError::InvalidReference { reason, .. } => {
+                errors.add("secret_ref_rest", reason);
+            }
+            other => errors.add("secret_ref_rest", other.to_string()),
+        }
+        Reported
+    })?;
+    Ok(Some(secret_ref))
+}
+
+/// Checks the form of a Forgejo OAuth application.
+fn validate_oauth(
+    form: &CredentialForm,
+    stores: &df_core::SecretStores,
+    forgejo: &[ApiUrl],
+) -> Result<OAuthCredentialInput, FormErrors> {
+    let mut errors = FormErrors::default();
+    let name = required(&mut errors, "name", &form.name, "Name");
+    let issuer = ApiUrl::parse(&form.forgejo_url)
+        .ok()
+        .filter(|submitted| forgejo.contains(submitted));
+    if issuer.is_none() {
+        errors.add("forgejo_url", FORGEJO_CHOICE);
+    }
+    let client_id = client_id(&mut errors, &form.client_id);
+    let secret = client_secret_ref(&mut errors, form, stores);
+    let (Some(issuer), Some(client_id), Ok(secret)) = (issuer, client_id, secret) else {
+        return Err(errors);
+    };
+    let client = df_core::forge::forgejo_oauth_client(&issuer, secret.is_some());
+    errors.into_result(OAuthCredentialInput {
+        name,
+        issuer,
+        client_id,
+        client_secret_ref: secret,
+        authorization_endpoint: client.authorization_endpoint,
+        token_endpoint: client.token_endpoint,
+        scopes: client.scopes,
+    })
 }
 
 /// The scheme a submitted credential form chose: the submitted one if a store serves it, the only
@@ -141,20 +246,23 @@ fn app_fields(
 fn validate_credential(
     form: &CredentialForm,
     stores: &df_core::SecretStores,
-    api_urls: &[ApiUrl],
-) -> Result<CredentialRefInput, FormErrors> {
+    offered: &Offered,
+) -> Result<Validated, FormErrors> {
+    let api_urls = &offered.github;
     let mut errors = FormErrors::default();
-    let name = required(&mut errors, "name", &form.name, "Name");
     // No kind is a token: the form of a browser without the select.
     let kind = if form.kind.is_empty() {
         Some(CredentialKindName::Token)
     } else {
         CredentialKindName::from_name(&form.kind)
     };
+    if kind == Some(CredentialKindName::OAuth) {
+        return validate_oauth(form, stores, &offered.forgejo).map(Validated::OAuth);
+    }
+    let name = required(&mut errors, "name", &form.name, "Name");
     let app = match kind {
         Some(CredentialKindName::Token) => None,
         Some(CredentialKindName::GitHubApp) => Some(app_fields(&mut errors, form, api_urls)),
-        // A kind a connect flow creates (`oauth`) is not this form's to create.
         Some(CredentialKindName::OAuth) | None => {
             errors.add("kind", "Choose a kind.");
             None
@@ -185,7 +293,7 @@ fn validate_credential(
                     },
                     Some(None) => return Err(errors),
                 };
-                errors.into_result(CredentialRefInput { name, kind })
+                errors.into_result(Validated::Reference(CredentialRefInput { name, kind }))
             }
             Err(df_core::SecretError::InvalidReference { reason, .. }) => {
                 errors.add("secret_ref_rest", reason);
@@ -208,10 +316,11 @@ fn validate_credential(
 
 /// The form of a new reference: the default secret store's scheme preselected, the kind "Token"
 /// and the first offered API URL.
-fn new_credential_values(stores: &df_core::SecretStores, api_urls: &[ApiUrl]) -> CredentialForm {
+fn new_credential_values(stores: &df_core::SecretStores, offered: &Offered) -> CredentialForm {
     CredentialForm {
         kind: CredentialKindName::Token.as_str().to_owned(),
-        api_url: api_urls.first().map_or_default(ToString::to_string),
+        api_url: offered.github.first().map_or_default(ToString::to_string),
+        forgejo_url: offered.forgejo.first().map_or_default(ToString::to_string),
         secret_ref_scheme: stores.default_scheme().to_owned(),
         ..CredentialForm::default()
     }
@@ -223,18 +332,31 @@ fn new_credential_values(stores: &df_core::SecretStores, api_urls: &[ApiUrl]) ->
 fn credential_values(
     c: &CredentialRef,
     stores: &df_core::SecretStores,
-    api_urls: &[ApiUrl],
+    offered: &Offered,
+    oauth: Option<&OAuthState>,
 ) -> CredentialForm {
     let mut values = CredentialForm {
         name: c.name.clone(),
         kind: c.kind.kind_name().as_str().to_owned(),
-        ..new_credential_values(stores, api_urls)
+        ..new_credential_values(stores, offered)
     };
-    // An `oauth` reference has no form (it is not offered), so it has no secret reference to show.
+    if let CredentialKind::OAuth { issuer } = &c.kind {
+        values.forgejo_url = issuer.as_ref().map_or_default(ToString::to_string);
+        values.client_id = oauth
+            .and_then(|state| state.client_id.clone())
+            .unwrap_or_default();
+        // The client secret reference: its scheme and the rest, as a secret reference of a token.
+        let reference = oauth
+            .and_then(|state| state.client_secret_ref.as_deref())
+            .and_then(|text| SecretRef::parse(text).ok());
+        return match reference {
+            Some(reference) => with_reference(values, &reference, stores),
+            None => values,
+        };
+    }
     let Some(secret_ref) = c.secret_ref() else {
         return values;
     };
-    let scheme = secret_ref.scheme();
     if let CredentialKind::GitHubApp {
         app_id,
         installation_id,
@@ -249,6 +371,17 @@ fn credential_values(
             ..values
         };
     }
+    with_reference(values, secret_ref, stores)
+}
+
+/// `values` with the scheme and the rest of `secret_ref`; a scheme no store serves gives an empty
+/// input, the default scheme and a note.
+fn with_reference(
+    values: CredentialForm,
+    secret_ref: &SecretRef,
+    stores: &df_core::SecretStores,
+) -> CredentialForm {
+    let scheme = secret_ref.scheme();
     if !stores.schemes().iter().any(|s| s == scheme) {
         return CredentialForm {
             unserved_reference: Some(secret_ref.clone()),
@@ -289,13 +422,13 @@ fn scheme_part(values: &CredentialForm, stores: &df_core::SecretStores) -> Marku
     }
 }
 
-/// Two texts, the first for a token and the second for a GitHub App; Alpine shows the one of the
-/// chosen kind, `app` is what the server renders before it runs.
-fn by_kind(token: Markup, app_text: Markup, app: bool) -> Markup {
-    let hidden = "display: none";
+/// One text per kind (`token`, `github-app`, `oauth`); Alpine shows the one of the chosen kind,
+/// `current` is the kind the server renders before it runs.
+fn by_kind(current: &str, texts: [(&'static str, Markup); 3]) -> Markup {
     html! {
-        span x-show="kind !== 'github-app'" style=[app.then_some(hidden)] { (token) }
-        span x-show="kind === 'github-app'" style=[(!app).then_some(hidden)] { (app_text) }
+        @for (kind, text) in texts {
+            span x-show={"kind === '" (kind) "'"} style=[(kind != current).then_some("display: none")] { (text) }
+        }
     }
 }
 
@@ -310,6 +443,7 @@ fn secret_reference_field(
         "Secret name and key in the instance namespace, for example claude/token.";
     const HINT_CHOICE: &str = "k8s: Secret name and key in the instance namespace, for example claude/token. Other schemes: as the secret store plugin describes it.";
     const HINT_APP: &str = "Secret reference to the App's private key (PEM).";
+    const HINT_OAUTH: &str = "Leave empty for a public client; PKCE protects it.";
     let border = if errors.get("secret_ref_rest").is_some() {
         "border-failed"
     } else {
@@ -331,13 +465,22 @@ fn secret_reference_field(
             .collect();
         (!ids.is_empty()).then(|| ids.join(" "))
     };
-    let app = values.is_github_app();
+    let current = if values.is_github_app() {
+        "github-app"
+    } else if values.is_oauth() {
+        "oauth"
+    } else {
+        "token"
+    };
     html! {
         div class="space-y-1" {
             (by_kind(
-                field_label("secret_ref_rest", "Secret reference"),
-                field_label("secret_ref_rest", "Private key"),
-                app,
+                current,
+                [
+                    ("token", field_label("secret_ref_rest", "Secret reference")),
+                    ("github-app", field_label("secret_ref_rest", "Private key")),
+                    ("oauth", field_label("secret_ref_rest", "Client secret (optional)")),
+                ],
             ))
             div class={"flex min-h-11 items-stretch overflow-hidden rounded-lg border bg-panel lg:min-h-10 " (border)} {
                 (scheme_part(values, stores))
@@ -353,7 +496,14 @@ fn secret_reference_field(
                 }
             }
             p id="secret_ref_rest-hint" class="text-xs text-faint" {
-                (by_kind(html! { (hint) }, html! { (HINT_APP) }, app))
+                (by_kind(
+                    current,
+                    [
+                        ("token", html! { (hint) }),
+                        ("github-app", html! { (HINT_APP) }),
+                        ("oauth", html! { (HINT_OAUTH) }),
+                    ],
+                ))
             }
             @if let Some(error) = errors.get("secret_ref_rest") {
                 p id="secret_ref_rest-error" class="text-sm text-failed" role="alert" { (error) }
@@ -450,44 +600,184 @@ fn github_app_fields(values: &CredentialForm, errors: &FormErrors, api_urls: &[A
     }
 }
 
+/// The Forgejo fields before the client secret; Alpine shows them for the kind "Forgejo OAuth
+/// application".
+fn oauth_fields(values: &CredentialForm, errors: &FormErrors, forgejo: &[ApiUrl]) -> Markup {
+    let mut options: Vec<(String, String)> = forgejo
+        .iter()
+        .map(|url| (url.to_string(), url.to_string()))
+        .collect();
+    if options.is_empty() {
+        options.push((String::new(), "No Forgejo forge is configured".to_owned()));
+    }
+    html! {
+        div x-show="kind === 'oauth'" style=[(!values.is_oauth()).then_some("display: none")] class="space-y-4" {
+            (chevron_select(
+                "Forgejo",
+                "forgejo_url",
+                &options,
+                &values.forgejo_url,
+                Some("Board members' browsers must reach this Forgejo URL."),
+                errors,
+                None,
+            ))
+            (text_field("Client ID", "client_id", &values.client_id, errors, None))
+        }
+    }
+}
+
+/// The redirect URI `uri` with its copy button (shown where the browser has a secure clipboard);
+/// `inner` is the part that shows the value. The `secretField` component only copies here.
+pub(super) fn redirect_uri_copy(uri: Option<&str>, inner: Markup) -> Markup {
+    let component = format!(
+        "secretField('', {}, '')",
+        serde_json::Value::from(uri.unwrap_or_default().to_owned())
+    );
+    html! {
+        div class="flex items-center gap-1" x-data=(component) {
+            (inner)
+            @if uri.is_some() { (copy_button("Copy redirect URI", "url")) }
+        }
+    }
+}
+
+/// The redirect URI to register in Forgejo and the scopes Dark Factory requests; read-only.
+fn oauth_registration(values: &CredentialForm, redirect_uri: Option<&str>) -> Markup {
+    let scopes = df_core::forge::FORGEJO_OAUTH_SCOPES.join(" ");
+    let uri = redirect_uri.unwrap_or(NO_PUBLIC_URL);
+    html! {
+        div x-show="kind === 'oauth'" style=[(!values.is_oauth()).then_some("display: none")] class="space-y-4" {
+            div class="space-y-1" {
+                (field_label("redirect-uri", "Redirect URI"))
+                (redirect_uri_copy(redirect_uri, html! {
+                    input id="redirect-uri" type="text" readonly value=(uri) class=(READONLY_INPUT_CLASS);
+                }))
+                p class="text-xs text-faint" { "Register this URI in the Forgejo application." }
+            }
+            div class="space-y-1" {
+                (field_label("scopes", "Scopes"))
+                p id="scopes" class="font-mono text-meta text-text" { (scopes) }
+                p class="text-xs text-faint" { "Forgejo limits the token to these scopes." }
+            }
+        }
+    }
+}
+
 fn credential_form(
     action: &str,
     values: &CredentialForm,
     errors: &FormErrors,
     submit: &str,
-    stores: &df_core::SecretStores,
-    api_urls: &[ApiUrl],
+    context: &FormContext<'_>,
 ) -> Markup {
-    // No `oauth`: those references are created by the connect flows, not by this form.
+    let FormContext {
+        stores,
+        offered,
+        redirect_uri,
+        stored,
+    } = context;
+    // An `oauth` reference keeps its kind and others never turn into it: only a new reference
+    // chooses the Forgejo OAuth application, and only where a Forgejo route exists.
+    let editing = stored.is_some();
+    let fixed_oauth = *stored == Some(CredentialKindName::OAuth);
     let kinds: Vec<(String, String)> = CredentialKindName::ALL
         .into_iter()
-        .filter(|kind| !kind.is_connected_by_flow())
-        .map(|kind| (kind.as_str().to_owned(), kind.label().to_owned()))
+        .filter(|kind| match kind {
+            CredentialKindName::OAuth => !editing && !offered.forgejo.is_empty(),
+
+            _ => true,
+        })
+        .map(|kind| {
+            let label = match kind {
+                CredentialKindName::OAuth => OAUTH_KIND_LABEL,
+                other => other.label(),
+            };
+            (kind.as_str().to_owned(), label.to_owned())
+        })
         .collect();
     let state = serde_json::json!({ "kind": values.kind }).to_string();
     html! {
         form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" x-data=(state) {
             (form_error(errors))
+            @if !values.return_to.is_empty() {
+                input type="hidden" name="return_to" value=(values.return_to);
+            }
             (text_field("Name", "name", &values.name, errors, None))
-            (chevron_select("Kind", "kind", &kinds, &values.kind, None, errors, Some("kind")))
-            (github_app_fields(values, errors, api_urls))
+            @if fixed_oauth {
+                input type="hidden" name="kind" value="oauth";
+                div class="space-y-1" {
+                    (field_label("kind-text", "Kind"))
+                    p id="kind-text" class="text-base text-text" { (OAUTH_KIND_LABEL) }
+                    p class="text-xs text-faint" { "The kind of a reference cannot change." }
+                    @if let Some(error) = errors.get("kind") {
+                        p id="kind-error" class="text-sm text-failed" role="alert" { (error) }
+                    }
+                }
+            } @else {
+                (chevron_select("Kind", "kind", &kinds, &values.kind, None, errors, Some("kind")))
+            }
+            (github_app_fields(values, errors, &offered.github))
+            (oauth_fields(values, errors, &offered.forgejo))
             (secret_reference_field(values, errors, stores))
+            (oauth_registration(values, redirect_uri.as_deref()))
+            @if fixed_oauth {
+                p class="text-xs text-faint" {
+                    "Saving a new Forgejo instance or client ID deletes the token; connect again afterwards."
+                }
+            }
             (form_footer(submit))
         }
     }
 }
 
+/// What the credential form needs besides its values.
+struct FormContext<'a> {
+    stores: &'a df_core::SecretStores,
+    offered: &'a Offered,
+    /// `<publicUrl>/oauth/callback`; `None` without `publicUrl`.
+    redirect_uri: Option<String>,
+    /// The kind of the stored reference the form edits; `None` for a new one.
+    stored: Option<CredentialKindName>,
+}
+
+/// The host of an issuer URL, or the URL itself when it has none.
+fn issuer_host(issuer: &ApiUrl) -> String {
+    url::Url::parse(issuer.as_str())
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| issuer.to_string())
+}
+
+/// The connection state of an `oauth` reference in a list row: plain text, or a chip in the
+/// failed tone when authorization is needed.
+fn oauth_state_text(state: Option<&OAuthState>) -> Markup {
+    match state {
+        Some(s) if s.needs_authorization.is_some() => {
+            tone_badge(Tone::Failed, "Authorization needed")
+        }
+        Some(OAuthState {
+            connected: true,
+            account: Some(account),
+            ..
+        }) => html! { "Connected as " (account) },
+        Some(OAuthState {
+            connected: true, ..
+        }) => html! { "Connected" },
+        _ => html! { "Not connected" },
+    }
+}
+
 /// The second line of a list row: the secret reference, and for a GitHub App its IDs. For an
-/// `oauth` reference the OAuth client's resource URL, or the host of its token endpoint, or "not
-/// connected".
-fn details(c: &CredentialRef, oauth: &[ClientSummary]) -> Markup {
+/// `oauth` reference the host of its Forgejo and its connection state.
+fn details(c: &CredentialRef, oauth: &[OAuthState]) -> Markup {
     if c.kind.is_connected_by_flow() {
-        let client = oauth.iter().find(|s| s.credential_ref_id == c.id.as_uuid());
+        let state = oauth.iter().find(|s| s.credential_id == c.id.as_uuid());
         return html! {
-            @match client {
-                Some(client) => span class="font-mono" { (oauth_target(client)) },
-                None => span class="italic text-faint" { "not connected" },
+            @if let Some(issuer) = state.and_then(|s| s.issuer.as_ref()) {
+                span class="font-mono" { (issuer_host(issuer)) }
+                (separator("·"))
             }
+            (oauth_state_text(state))
         };
     }
     html! {
@@ -501,28 +791,19 @@ fn details(c: &CredentialRef, oauth: &[ClientSummary]) -> Markup {
     }
 }
 
-/// What an OAuth client stands for in the list: its full resource URL, else the host of its token
-/// endpoint.
-fn oauth_target(client: &ClientSummary) -> String {
-    client.resource.clone().unwrap_or_else(|| {
-        url::Url::parse(&client.token_endpoint)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or_else(|| client.token_endpoint.clone())
-    })
-}
-
-/// The name line of an `oauth` row: no form edits these references, so it is no button.
+/// The name line of an `oauth` row: a link to the credential's page, which connects it.
 fn oauth_name(c: &CredentialRef) -> Markup {
     html! {
-        div class="flex w-full items-center gap-2 font-medium" {
-            span class="truncate" { (c.name) }
+        a href=(format!("/credentials/{}", c.id))
+            class="flex w-full items-center gap-2 text-left font-medium outline-none group-hover:underline after:absolute after:inset-0 row-focus" {
+            // The name never truncates (design boards): it wraps, the chip keeps its size.
+            span class="min-w-0 break-words" { (c.name) }
             span class="shrink-0" { (chip(c.kind.kind_name().label())) }
         }
     }
 }
 
-fn credentials_region(refs: &[CredentialRef], oauth: &[ClientSummary]) -> Markup {
+fn credentials_region(refs: &[CredentialRef], oauth: &[OAuthState]) -> Markup {
     html! {
         div id=(Region::ConfigList.id()) {
             (list_header_with_subtitle(
@@ -566,7 +847,7 @@ async fn credentials_markup(state: &WebState) -> Result<Markup, Box<Response>> {
     let refs = df_db::catalog::list_credential_refs(&state.pool)
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
-    let oauth = df_db::oauth_clients::summaries(&state.pool)
+    let oauth = df_db::catalog::oauth_states(&state.pool)
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
     Ok(credentials_region(&refs, &oauth))
@@ -579,54 +860,80 @@ async fn credentials_list(State(state): State<WebState>, shell: Shell) -> Respon
     }
 }
 
-/// The API URLs of the GitHub forges of this instance, which the form offers.
-fn offered_api_urls(state: &WebState) -> Vec<ApiUrl> {
-    state.forges.api_urls(&ForgeKind::GitHub)
+/// The API URLs of the GitHub and Forgejo forges of this instance, which the form offers.
+fn offered(state: &WebState) -> Offered {
+    Offered {
+        github: state.forges.api_urls(&ForgeKind::GitHub),
+        forgejo: state.forges.api_urls(&ForgeKind::Forgejo),
+    }
 }
 
 async fn credential_new(State(state): State<WebState>, headers: HeaderMap) -> Response {
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to("/credentials").into_response();
     }
-    let api_urls = offered_api_urls(&state);
+    let offered = offered(&state);
     modal(
         "New credential reference",
         credential_form(
             "/credentials",
-            &new_credential_values(&state.secrets, &api_urls),
+            &new_credential_values(&state.secrets, &offered),
             &FormErrors::default(),
             "Create credential reference",
-            &state.secrets,
-            &api_urls,
+            &FormContext {
+                stores: &state.secrets,
+                offered: &offered,
+                redirect_uri: crate::oauth_connect::redirect_uri(&state),
+                stored: None,
+            },
         ),
     )
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct EditQuery {
+    /// `detail`: opened on the credential's page.
+    from: String,
 }
 
 async fn credential_edit(
     State(state): State<WebState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    Query(query): Query<EditQuery>,
 ) -> Response {
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to("/credentials").into_response();
     }
-    let api_urls = offered_api_urls(&state);
-    match df_db::catalog::get_credential_ref(&state.pool, id).await {
-        // Connected by its flow, not edited here.
-        Ok(Some(c)) if c.kind.is_connected_by_flow() => not_found("The credential reference"),
-        Ok(Some(c)) => modal(
-            "Edit credential reference",
-            credential_form(
-                &format!("/credentials/{id}"),
-                &credential_values(&c, &state.secrets, &api_urls),
-                &FormErrors::default(),
-                "Save",
-                &state.secrets,
-                &api_urls,
-            ),
-        ),
-        Ok(None) => not_found("The credential reference"),
-        Err(e) => internal_error(&e),
+    let offered = offered(&state);
+    let found = df_db::catalog::get_credential_ref(&state.pool, id).await;
+    let oauth = df_db::catalog::oauth_states(&state.pool).await;
+    match (found, oauth) {
+        (Ok(Some(c)), Ok(states)) => {
+            let oauth = states.iter().find(|s| s.credential_id == id);
+            let values = CredentialForm {
+                return_to: query.from,
+                ..credential_values(&c, &state.secrets, &offered, oauth)
+            };
+            modal(
+                "Edit credential reference",
+                credential_form(
+                    &format!("/credentials/{id}"),
+                    &values,
+                    &FormErrors::default(),
+                    "Save",
+                    &FormContext {
+                        stores: &state.secrets,
+                        offered: &offered,
+                        redirect_uri: crate::oauth_connect::redirect_uri(&state),
+                        stored: Some(c.kind.kind_name()),
+                    },
+                ),
+            )
+        }
+        (Ok(None), Ok(_)) => not_found("The credential reference"),
+        (Err(e), _) | (_, Err(e)) => internal_error(&e),
     }
 }
 
@@ -662,44 +969,99 @@ async fn save_credential(
     } else {
         "Create credential reference"
     };
-    let api_urls = offered_api_urls(&state);
-    let errors = match validate_credential(&form, &state.secrets, &api_urls) {
-        Ok(input) => {
-            let principal = user.principal();
-            let actor = Actor {
-                principal: &principal,
-                roles: &user.roles,
-            };
-            match df_db::catalog::save_credential_ref(&state.pool, actor, id, &input).await {
-                Ok(_) => {
-                    return match credentials_markup(&state).await {
-                        Ok(region) => saved(region),
-                        Err(response) => *response,
-                    };
+    let offered = offered(&state);
+    let errors = match validate_credential(&form, &state.secrets, &offered) {
+        Ok(input) => match store_credential(&state, &user, id, input).await {
+            Ok(saved_id) => {
+                // A Forgejo OAuth application is connected on its page; a form opened there
+                // returns there.
+                if form.is_oauth() || form.return_to == "detail" {
+                    return htmx_location(&format!("/credentials/{saved_id}"));
                 }
-                Err(DbError::NotFound(_)) => return not_found("The credential reference"),
-                Err(DbError::CredentialKind(message)) => {
-                    let mut errors = FormErrors::default();
-                    errors.add("kind", message);
-                    errors
-                }
-                Err(e) => {
-                    let mut errors = FormErrors::default();
-                    if let Some(response) = conflict(&mut errors, "name", e) {
-                        return response;
-                    }
-                    errors
-                }
+                return match credentials_markup(&state).await {
+                    Ok(region) => saved(region),
+                    Err(response) => *response,
+                };
             }
-        }
+            Err(Failed::Response(response)) => return *response,
+            Err(Failed::Errors(errors)) => errors,
+        },
         Err(errors) => errors,
+    };
+    let stored = match id {
+        Some(id) => df_db::catalog::get_credential_ref(&state.pool, id)
+            .await
+            .ok()
+            .flatten()
+            .map(|c| c.kind.kind_name()),
+        None => None,
     };
     invalid(credential_form(
         &action,
         &form,
         &errors,
         submit,
-        &state.secrets,
-        &api_urls,
+        &FormContext {
+            stores: &state.secrets,
+            offered: &offered,
+            redirect_uri: crate::oauth_connect::redirect_uri(&state),
+            stored,
+        },
     ))
+}
+
+/// Why a valid form was not stored.
+enum Failed {
+    Response(Box<Response>),
+    Errors(FormErrors),
+}
+
+/// Stores the validated form; returns the ID of the reference.
+async fn store_credential(
+    state: &WebState,
+    user: &CurrentUser,
+    id: Option<Uuid>,
+    input: Validated,
+) -> Result<Uuid, Failed> {
+    let principal = user.principal();
+    let actor = Actor {
+        principal: &principal,
+        roles: &user.roles,
+    };
+    let saved = match input {
+        Validated::Reference(input) => {
+            df_db::catalog::save_credential_ref(&state.pool, actor, id, &input).await
+        }
+        Validated::OAuth(input) => {
+            let kind = CredentialKind::OAuth {
+                issuer: Some(input.issuer.clone()),
+            };
+            let fits = |repo_url: &str| state.forges.fits(repo_url, &kind);
+            df_db::catalog::save_oauth_credential(&state.pool, actor, id, &input, fits).await
+        }
+    };
+    match saved {
+        Ok(saved) => Ok(saved.id.as_uuid()),
+        Err(DbError::NotFound(_)) => Err(Failed::Response(Box::new(not_found(
+            "The credential reference",
+        )))),
+        Err(DbError::CredentialKind(message)) => Err(Failed::Errors(single("kind", message))),
+        Err(DbError::ProjectOnAnotherForge(key)) => Err(Failed::Errors(single(
+            "forgejo_url",
+            format!("Project `{key}` is on another forge."),
+        ))),
+        Err(e) => {
+            let mut errors = FormErrors::default();
+            match conflict(&mut errors, "name", e) {
+                Some(response) => Err(Failed::Response(Box::new(response))),
+                None => Err(Failed::Errors(errors)),
+            }
+        }
+    }
+}
+
+fn single(field: &'static str, message: String) -> FormErrors {
+    let mut errors = FormErrors::default();
+    errors.add(field, message);
+    errors
 }

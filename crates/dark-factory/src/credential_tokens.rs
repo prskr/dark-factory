@@ -17,12 +17,15 @@ use secrecy::SecretString;
 /// tells which API URLs a GitHub App may use; `oauth` serves the credentials of kind `oauth`.
 pub(crate) fn build(
     secrets: Arc<dyn SecretStore>,
-    routes: RoutingTable,
-    oauth: Arc<dyn CredentialTokens>,
+    routes: &RoutingTable,
+    oauth: &Arc<impl CredentialTokens + 'static>,
 ) -> anyhow::Result<Arc<dyn CredentialTokens>> {
-    let host = HostCredentialTokens::new(secrets, routes)
+    let host = HostCredentialTokens::new(secrets, routes.clone())
         .context("cannot build the HTTP client of the GitHub App token mint")?;
-    Ok(Arc::new(CredentialTokensByKind::new(Arc::new(host), oauth)))
+    Ok(Arc::new(CredentialTokensByKind::new(
+        Arc::new(host),
+        oauth.clone(),
+    )))
 }
 
 /// Hands a credential to the implementation of its kind. `host` serves `token` and `github-app`,
@@ -40,7 +43,7 @@ impl CredentialTokensByKind {
     fn of(&self, credential: &CredentialRef) -> &dyn CredentialTokens {
         match &credential.kind {
             CredentialKind::Token { .. } | CredentialKind::GitHubApp { .. } => &*self.host,
-            CredentialKind::OAuth => &*self.oauth,
+            CredentialKind::OAuth { .. } => &*self.oauth,
         }
     }
 }
@@ -82,7 +85,7 @@ mod tests {
         let token = credential(CredentialKind::Token {
             secret_ref: SecretRef::parse("k8s://t/token").unwrap(),
         });
-        let connected = credential(CredentialKind::OAuth);
+        let connected = credential(CredentialKind::OAuth { issuer: None });
         host.push_fixed(token.id, "from-host");
         oauth.push_fixed(connected.id, "from-oauth");
 

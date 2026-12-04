@@ -599,6 +599,50 @@ async fn a_discarded_registered_client_takes_its_grants_and_leaves_the_credentia
     assert_eq!(kept, 1);
 }
 
+/// Scenario "Data key discarded": the credential references of the discarded grants and of the
+/// deleted clients need authorization, also the one whose client row is gone.
+#[tokio::test]
+async fn a_discard_marks_the_credentials_of_its_grants_and_of_its_deleted_clients() {
+    let f = Fixture::new().await;
+    f.store(&f.keys(1, Algorithm::XChaCha20Poly1305), "instance")
+        .await;
+    let registered = oauth_credential(&f.pool, "registered").await;
+    let new = NewClient {
+        auth: TokenEndpointAuth::Basic,
+        secret: ClientSecret::Registered(secret("registered-secret")),
+        ..public_client(registered)
+    };
+    let client = oauth_clients::create(&f.pool, &f.keys(1, Algorithm::XChaCha20Poly1305), &new)
+        .await
+        .unwrap();
+    let untouched = oauth_credential(&f.pool, "untouched").await;
+    f.fake.remove(&reference(1));
+
+    f.check(discard(2, &[1])).await.unwrap();
+
+    assert!(
+        oauth_clients::get(&f.pool, client.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let marks: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT name, authorization_needed_reason FROM credential_refs ORDER BY name",
+    )
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        marks,
+        [
+            ("docs".to_owned(), Some("key-discarded".to_owned())),
+            ("registered".to_owned(), Some("key-discarded".to_owned())),
+            ("untouched".to_owned(), None),
+        ],
+        "{untouched}"
+    );
+}
+
 #[tokio::test]
 async fn a_new_key_is_created_after_a_discard() {
     let f = Fixture::new().await;

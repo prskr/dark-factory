@@ -36,6 +36,13 @@ impl ReviewEvent {
     }
 }
 
+/// An OAuth application of the bot as Forgejo created it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuthApplication {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
 /// Forgejo API client for one repository (`factory/demo` unless [`Forgejo::for_repository`] says
 /// otherwise), authenticated with the token or the user it is built with.
 #[derive(Debug, Clone)]
@@ -51,6 +58,20 @@ impl Forgejo {
     /// A client that authenticates with access token `token` (the bot's or the reviewer's).
     pub fn new(base_url: &str, token: &str) -> Result<Self> {
         Self::build(base_url, Auth::Token(token.to_owned()))
+    }
+
+    /// A client that sends `token` as `Authorization: Bearer` (an OAuth access token).
+    pub fn with_bearer(base_url: &str, token: &str) -> Result<Self> {
+        Self::build(base_url, Auth::Bearer(token.to_owned()))
+    }
+
+    /// The HTTP status of `GET /api/v1/<path>` (not below the repository).
+    pub async fn status_of(&self, path: &str) -> Result<u16> {
+        Ok(self
+            .send(reqwest::Method::GET, path, None)
+            .await?
+            .status()
+            .as_u16())
     }
 
     /// A client that authenticates as `user` with `password` (basic auth).
@@ -407,6 +428,76 @@ impl Forgejo {
             .with_context(|| format!("POST {path}: the response has no token"))
     }
 
+    /// Creates the OAuth application `name` of the authenticated user with `redirect_uri` and
+    /// returns its client ID and, for a confidential client, its secret.
+    pub async fn create_oauth_application(
+        &self,
+        name: &str,
+        redirect_uri: &str,
+        confidential: bool,
+    ) -> Result<OAuthApplication> {
+        let body = serde_json::json!({
+            "name": name,
+            "redirect_uris": [redirect_uri],
+            "confidential_client": confidential,
+        });
+        let created: Value = self
+            .call(
+                reqwest::Method::POST,
+                "user/applications/oauth2",
+                Some(&body),
+                &[],
+            )
+            .await?
+            .json()
+            .await
+            .context("decode POST user/applications/oauth2")?;
+        let text = |field: &str| {
+            created
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .with_context(|| format!("the OAuth application has no {field}"))
+        };
+        Ok(OAuthApplication {
+            client_id: text("client_id")?,
+            client_secret: text("client_secret")?,
+        })
+    }
+
+    /// Deletes the OAuth applications `name` of the authenticated user; none is fine.
+    pub async fn delete_oauth_applications(&self, name: &str) -> Result<()> {
+        let listed: Value = self
+            .call(reqwest::Method::GET, "user/applications/oauth2", None, &[])
+            .await?
+            .json()
+            .await
+            .context("decode GET user/applications/oauth2")?;
+        for app in listed.as_array().into_iter().flatten() {
+            if app.get("name").and_then(Value::as_str) == Some(name)
+                && let Some(id) = app.get("id").and_then(Value::as_i64)
+            {
+                let path = format!("user/applications/oauth2/{id}");
+                self.call(reqwest::Method::DELETE, &path, None, &[404])
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The HTTP status of `GET /api/v1/{path}` with `access_token` as Bearer token.
+    pub async fn status_with_bearer(&self, path: &str, access_token: &str) -> Result<u16> {
+        let url = format!("{}/api/v1/{path}", self.base_url);
+        let response = self
+            .http
+            .get(url)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .with_context(|| format!("GET {path}"))?;
+        Ok(response.status().as_u16())
+    }
+
     /// Creates repository `name` of the authenticated user, with an initial commit on `main`.
     pub async fn create_repository(&self, name: &str) -> Result<()> {
         let body = serde_json::json!({
@@ -512,6 +603,7 @@ impl Forgejo {
         let request = self.http.request(method.clone(), url);
         let mut request = match &self.auth {
             Auth::Token(token) => request.header("Authorization", format!("token {token}")),
+            Auth::Bearer(token) => request.bearer_auth(token),
             Auth::Basic { user, password } => request.basic_auth(user, Some(password)),
         };
         if let Some(body) = body {
@@ -546,6 +638,7 @@ impl Forgejo {
 #[derive(Debug, Clone)]
 enum Auth {
     Token(String),
+    Bearer(String),
     Basic { user: String, password: String },
 }
 

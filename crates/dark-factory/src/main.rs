@@ -45,6 +45,7 @@ mod credential_tokens;
 mod demo_flows;
 mod forge;
 mod lifecycle_events;
+mod oauth_connect;
 mod outbox;
 mod policy_watch;
 mod sandbox;
@@ -366,7 +367,7 @@ where
     let secrets = secret_store::build(&cfg, &plugin_engine, kubernetes_secrets)?;
     // Before anything is served: a data key that cannot read the stored OAuth grants stops the
     // start, naming the way out (`specs/oauth-grants`, "Start-up check of data keys").
-    let (oauth_grants, refresh_sweep) = oauth_grants(&cfg, &pool, &secrets).await?;
+    let (oauth_grants, data_keys, refresh_sweep) = oauth_grants(&cfg, &pool, &secrets).await?;
 
     // Webhook secrets are generated and read at startup: never from the cache.
     forge_plugins
@@ -376,9 +377,9 @@ where
     // One token source for the plugin host and the policy snapshot: both use the same token for a
     // credential.
     let routes = forge_plugins.routes().clone();
-    let tokens =
-        credential_tokens::build(secrets.credentials.clone(), routes.clone(), oauth_grants)?;
+    let tokens = credential_tokens::build(secrets.credentials.clone(), &routes, &oauth_grants)?;
     let forge = forge::forge_client(forge_plugins, pool.clone(), tokens.clone());
+    let oauth = oauth_connect::Connector::shared(oauth_grants, pool.clone(), data_keys, &forge);
     let flows = dev
         .demo_flows()
         .or_else(|| egress_log_relay(&cfg, tls_config));
@@ -394,6 +395,7 @@ where
             provider: provider.clone(),
             webhooks: forge::webhooks(&forge, &pool),
             secrets: secrets.clone(),
+            oauth,
         },
         EgressDeps { flows, services },
         approval_types.clone(),
@@ -515,20 +517,22 @@ async fn oauth_grants(
     secrets: &df_core::SecretStores,
 ) -> anyhow::Result<(
     Arc<df_orchestrator::oauth::OAuthGrants>,
+    Arc<df_db::data_keys::DataKeys>,
     df_orchestrator::oauth::RefreshSweep,
 )> {
-    let data_keys =
+    let data_keys = Arc::new(
         df_db::data_keys::DataKeys::check(pool, &secrets.default_store, cfg.data_key.clone())
-            .await?;
+            .await?,
+    );
     let grants = Arc::new(df_orchestrator::oauth::OAuthGrants::new(
         pool.clone(),
-        Arc::new(data_keys),
+        data_keys.clone(),
         secrets.credentials.clone(),
         Arc::new(df_orchestrator::oauth::HttpTokenEndpoint::new()?),
         cfg.network.allow_plain_http,
     ));
     let sweep = df_orchestrator::oauth::RefreshSweep::new(pool.clone(), grants.clone());
-    Ok((grants, sweep))
+    Ok((grants, data_keys, sweep))
 }
 
 /// Background work only the leader replica does: retention, the outbox dispatcher and the OAuth
@@ -820,6 +824,7 @@ fn web_router(
         public_url: Some(public_url),
         webhooks: webhook_receiver,
         secrets: backends.secrets,
+        oauth: backends.oauth,
     })
     .merge(webhooks))
 }
@@ -838,6 +843,8 @@ struct WebBackends {
     provider: Arc<dyn df_core::SandboxProvider>,
     webhooks: df_web::webhooks::Webhooks,
     secrets: df_core::SecretStores,
+    /// Connects `oauth` credential references.
+    oauth: Arc<dyn df_web::oauth_connect::OAuthConnector>,
 }
 
 /// What the egress pages need from the outside.

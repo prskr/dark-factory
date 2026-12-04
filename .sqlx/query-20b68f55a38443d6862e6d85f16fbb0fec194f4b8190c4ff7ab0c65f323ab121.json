@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_refs\n         SET authorization_needed_since = NULL, authorization_needed_reason = NULL\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "20b68f55a38443d6862e6d85f16fbb0fec194f4b8190c4ff7ab0c65f323ab121"
+}

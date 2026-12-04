@@ -38,7 +38,9 @@ failures: [Forge webhooks](webhooks.md).
 
 On GitHub, a **GitHub App** can replace the bot account's token: the control plane mints a
 short-lived token from the App's private key on demand. See
-[Connect GitHub with a GitHub App](github-app.md).
+[Connect GitHub with a GitHub App](github-app.md). On Forgejo, an **OAuth application** can replace
+it: a board member connects the bot account once and Dark Factory refreshes the token itself. See
+[Connect Forgejo with an OAuth application](forgejo-oauth.md).
 
 ## Review feedback
 

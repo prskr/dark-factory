@@ -12,6 +12,8 @@
     )
 )]
 
+#[cfg(test)]
+mod alert_tests;
 mod artifacts;
 pub mod assets;
 pub mod auth;
@@ -28,6 +30,7 @@ pub mod layout;
 mod lifecycle_events;
 pub mod markdown;
 mod markdown_preview;
+pub mod oauth_connect;
 mod project_subscriptions;
 mod project_webhook;
 mod requests;
@@ -111,6 +114,9 @@ pub struct WebState {
     /// (`generated`), rotating replaces it; the credential form checks references and offers the
     /// served schemes.
     pub secrets: df_core::SecretStores,
+    /// The protocol of connecting `oauth` credential references (authorization URL, code
+    /// exchange, account step, storage); [`oauth_connect::NoOAuthConnector`] connects nothing.
+    pub oauth: Arc<dyn oauth_connect::OAuthConnector>,
 }
 
 /// `/healthz`, `/readyz`, `/assets/*` and `/lifecycle-events/public-key`; no login required.
@@ -145,6 +151,7 @@ pub fn router(state: WebState) -> Router {
         .merge(chat_pages::routes())
         .merge(requests::routes())
         .merge(config_pages::routes())
+        .merge(oauth_connect::routes())
         .merge(markdown_preview::routes())
         .merge(project_subscriptions::routes())
         .merge(project_webhook::routes())

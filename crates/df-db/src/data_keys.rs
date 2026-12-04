@@ -270,6 +270,22 @@ impl DataKeys {
                 .await
                 .map_err(|source| store_error(u.id, &reference, source))?;
             let part = key_part(u.id);
+            // The credential references go first: their grants and clients are the way to find
+            // them, and the references stay when the clients go.
+            sqlx::query!(
+                "UPDATE credential_refs
+                 SET authorization_needed_since = now(), authorization_needed_reason = 'key-discarded'
+                 WHERE kind = 'oauth' AND authorization_needed_since IS NULL AND id IN (
+                     SELECT credential_ref_id FROM oauth_clients
+                     WHERE split_part(client_secret, '$', 3) = $1
+                     UNION
+                     SELECT c.credential_ref_id FROM oauth_grants g
+                     JOIN oauth_clients c ON c.id = g.oauth_client_id
+                     WHERE split_part(g.access_token, '$', 3) = $1)",
+                part
+            )
+            .execute(&mut *conn)
+            .await?;
             let clients = sqlx::query!(
                 "DELETE FROM oauth_clients WHERE split_part(client_secret, '$', 3) = $1",
                 part

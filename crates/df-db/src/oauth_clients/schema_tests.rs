@@ -6,6 +6,9 @@ use uuid::Uuid;
 
 use crate::oauth_testing::{SEALED_SHAPE, oauth_credential};
 
+const AUTH_COLUMNS: &str = "issuer, authorization_endpoint, token_endpoint";
+const AUTH_VALUES: &str = "'https://auth.example.com', 'https://auth.example.com/authorize', 'https://auth.example.com/token'";
+
 /// The name of the constraint a statement violated.
 async fn violated(pool: &PgPool, sql: &'static str) -> String {
     let error = sqlx::query(sql)
@@ -22,8 +25,8 @@ async fn violated(pool: &PgPool, sql: &'static str) -> String {
 async fn client(pool: &PgPool, credential: Uuid, columns: &str, values: &str) -> Uuid {
     let id = Uuid::now_v7();
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO oauth_clients (id, credential_ref_id, client_id, token_endpoint, {columns})
-         VALUES ($1, $2, 'c', 'https://auth.example.com/token', {values})"
+        "INSERT INTO oauth_clients (id, credential_ref_id, client_id, {AUTH_COLUMNS}, {columns})
+         VALUES ($1, $2, 'c', {AUTH_VALUES}, {values})"
     )))
     .bind(id)
     .bind(credential)
@@ -78,8 +81,11 @@ async fn a_client_on_a_token_credential_is_refused() {
     .execute(&pool)
     .await
     .unwrap();
-    let sql = "INSERT INTO oauth_clients (id, credential_ref_id, client_id, token_endpoint, token_endpoint_auth)
-               VALUES (gen_random_uuid(), $1, 'c', 'https://auth.example.com/token', 'none')";
+    let sql = format!(
+        "INSERT INTO oauth_clients (id, credential_ref_id, client_id, {AUTH_COLUMNS}, token_endpoint_auth)
+         VALUES (gen_random_uuid(), $1, 'c', {AUTH_VALUES}, 'none')"
+    );
+    let sql = sqlx::AssertSqlSafe(sql);
     let error = sqlx::query(sql)
         .bind(token)
         .execute(&pool)
@@ -95,14 +101,16 @@ async fn a_client_on_a_token_credential_is_refused() {
 async fn a_resource_with_a_fragment_or_without_an_http_scheme_is_refused() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let credential = oauth_credential(&pool, "docs").await;
-    let sql = "INSERT INTO oauth_clients (id, credential_ref_id, client_id, token_endpoint,
-                                          token_endpoint_auth, resource)
-               VALUES (gen_random_uuid(), $1, 'c', 'https://auth.example.com/token', 'none', $2)";
+    let sql = format!(
+        "INSERT INTO oauth_clients (id, credential_ref_id, client_id, {AUTH_COLUMNS},
+                                    token_endpoint_auth, resource)
+         VALUES (gen_random_uuid(), $1, 'c', {AUTH_VALUES}, 'none', $2)"
+    );
     for resource in [
         "https://mcp.example.com/mcp#section",
         "ftp://mcp.example.com/mcp",
     ] {
-        let error = sqlx::query(sql)
+        let error = sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
             .bind(credential)
             .bind(resource)
             .execute(&pool)
@@ -121,9 +129,12 @@ async fn a_resource_with_a_fragment_or_without_an_http_scheme_is_refused() {
 async fn a_secret_reference_without_authentication_is_refused() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let credential = oauth_credential(&pool, "docs").await;
-    let sql = "INSERT INTO oauth_clients (id, credential_ref_id, client_id, token_endpoint,
-                                          token_endpoint_auth, client_secret_ref)
-               VALUES (gen_random_uuid(), $1, 'c', 'https://auth.example.com/token', 'none', 'k8s://s/secret')";
+    let sql = format!(
+        "INSERT INTO oauth_clients (id, credential_ref_id, client_id, {AUTH_COLUMNS},
+                                    token_endpoint_auth, client_secret_ref)
+         VALUES (gen_random_uuid(), $1, 'c', {AUTH_VALUES}, 'none', 'k8s://s/secret')"
+    );
+    let sql = sqlx::AssertSqlSafe(sql);
     let error = sqlx::query(sql)
         .bind(credential)
         .execute(&pool)
@@ -140,9 +151,9 @@ async fn a_secret_reference_and_a_registered_secret_together_are_refused() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let credential = oauth_credential(&pool, "docs").await;
     let sql = format!(
-        "INSERT INTO oauth_clients (id, credential_ref_id, client_id, token_endpoint,
+        "INSERT INTO oauth_clients (id, credential_ref_id, client_id, {AUTH_COLUMNS},
                                     token_endpoint_auth, client_secret_ref, client_secret)
-         VALUES (gen_random_uuid(), $1, 'c', 'https://auth.example.com/token',
+         VALUES (gen_random_uuid(), $1, 'c', {AUTH_VALUES},
                  'client_secret_basic', 'k8s://s/secret', '{SEALED_SHAPE}')"
     );
     let error = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -238,4 +249,109 @@ async fn deleting_the_credential_reference_deletes_its_client_and_grants() {
     .await
     .unwrap();
     assert_eq!(remaining, 0);
+}
+
+#[tokio::test]
+async fn the_authorization_needed_mark_needs_a_reason_and_a_time_together_and_an_oauth_reference() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let oauth = oauth_credential(&pool, "docs").await;
+    let token = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO credential_refs (id, name, secret_ref) VALUES ($1, 'tok', 'k8s://t/token')",
+    )
+    .bind(token)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let cases = [
+        // a reason without a time
+        (oauth, "authorization_needed_reason = 'refresh-rejected'"),
+        // a time without a reason
+        (oauth, "authorization_needed_since = now()"),
+        // a mark on a token reference
+        (
+            token,
+            "authorization_needed_since = now(), authorization_needed_reason = 'key-discarded'",
+        ),
+    ];
+    for (id, set) in cases {
+        let sql = format!("UPDATE credential_refs SET {set} WHERE id = $1");
+        let error = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.as_database_error().and_then(|e| e.constraint()),
+            Some("credential_refs_authorization_needed"),
+            "{set}"
+        );
+    }
+    sqlx::query(
+        "UPDATE credential_refs SET authorization_needed_since = now(),
+                authorization_needed_reason = 'refresh-rejected' WHERE id = $1",
+    )
+    .bind(oauth)
+    .execute(&pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_unknown_authorization_needed_reason_is_refused() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let oauth = oauth_credential(&pool, "docs").await;
+    let error = sqlx::query(
+        "UPDATE credential_refs SET authorization_needed_since = now(),
+                authorization_needed_reason = 'because' WHERE id = $1",
+    )
+    .bind(oauth)
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.as_database_error().and_then(|e| e.constraint()),
+        Some("credential_refs_authorization_needed_reason_check")
+    );
+}
+
+#[tokio::test]
+async fn the_account_of_a_grant_is_a_login() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let credential = oauth_credential(&pool, "docs").await;
+    let client = client(&pool, credential, "token_endpoint_auth", "'none'").await;
+    let insert = |account: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO oauth_grants (id, oauth_client_id, subject, access_token, account,
+                                           obtained_at, expires_at)
+                 VALUES (gen_random_uuid(), $1, $2, $3, $2, now(), now() + interval '1 hour')",
+            )
+            .bind(client)
+            .bind(account)
+            .bind(SEALED_SHAPE)
+            .execute(&pool)
+            .await
+        }
+    };
+    let error = insert("bad login").await.unwrap_err();
+    assert_eq!(
+        error.as_database_error().and_then(|e| e.constraint()),
+        Some("oauth_grants_account_check")
+    );
+    insert("df-bot").await.unwrap();
+}
+
+#[tokio::test]
+async fn the_generation_of_a_client_starts_at_zero() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let credential = oauth_credential(&pool, "docs").await;
+    let client = client(&pool, credential, "token_endpoint_auth", "'none'").await;
+    let generation: i64 = sqlx::query_scalar("SELECT generation FROM oauth_clients WHERE id = $1")
+        .bind(client)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(generation, 0);
 }

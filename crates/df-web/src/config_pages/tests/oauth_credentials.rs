@@ -1,23 +1,215 @@
-//! `oauth` credential references in the credentials list, the form and the pickers
-//! (`specs/configuration-management`, "OAuth credential references in the list").
+//! Forgejo OAuth applications in the credential form, the credentials list, the credential's page
+//! and the pickers (`specs/configuration-management`, `specs/forgejo-integration`).
 
-use std::sync::Arc;
-
-use df_core::config::DataKeyConfig;
-use df_core::testing::FakeSecretStore;
-use df_core::{CredentialKind, DefaultSecretStore, GeneratedSecrets, SecretRef};
+use axum::http::StatusCode;
+use df_core::config::HostRoute;
+use df_core::routing::{ForgeRoutes, RoutingTable};
+use df_core::{CredentialKind, PluginConfig, SecretRef};
 use df_db::catalog::{Actor, CredentialRefInput, save_credential_ref};
-use df_db::data_keys::DataKeys;
-use df_db::oauth_clients::{ClientSecret, NewClient, TokenEndpointAuth, create};
-use df_db::oauth_grants::{TokenSet, store};
-use jiff::{SignedDuration, Timestamp};
-use secrecy::SecretString;
+use uuid::Uuid;
 
-use crate::testkit::{TestApp, actor, text};
+use super::{assert_saved, audit};
+use crate::testkit::{
+    TestApp, actor, forge_with_api, forgejo_oauth_credential, forgejo_oauth_credential_with, form,
+    header_str, mark_needs_authorization, text,
+};
 
-const CHIP: &str = "<span class=\"inline-flex items-center rounded-full bg-sunk px-2.5 py-0.5 text-xs text-muted\">OAuth</span>";
+const GIT: &str = "https://git.example.org";
 
-async fn oauth_credential(app: &TestApp, name: &str) -> uuid::Uuid {
+async fn app() -> (TestApp, String) {
+    let app = TestApp::with_forges(forge_with_api("forgejo", "git.example.org", GIT)).await;
+    let cookie = app.login().await;
+    (app, cookie)
+}
+
+/// The routes of two Forgejo instances.
+fn two_forgejos() -> ForgeRoutes {
+    let mut config = PluginConfig::new("/plugins/forgejo.wasm");
+    config.hosts = ["git.example.org", "codeberg.org"]
+        .into_iter()
+        .map(|host| HostRoute::Host(host.to_owned()))
+        .collect();
+    let table = RoutingTable::from_plugins(&std::collections::BTreeMap::from([(
+        "forgejo".into(),
+        config,
+    )]))
+    .unwrap();
+    ForgeRoutes::new(table, ["forgejo".to_string()])
+}
+
+/// The form of a Forgejo OAuth application, `extra` overriding fields.
+fn oauth_form(extra: &[(&str, &str)]) -> String {
+    let mut pairs = vec![
+        ("name", "forgejo-app"),
+        ("kind", "oauth"),
+        ("forgejo_url", GIT),
+        ("client_id", "abc"),
+        ("secret_ref_rest", "forgejo-oauth/secret"),
+    ];
+    for (name, value) in extra {
+        pairs.retain(|(existing, _)| existing != name);
+        pairs.push((name, value));
+    }
+    form(&pairs)
+}
+
+async fn stored_kind(app: &TestApp, id: Uuid) -> String {
+    sqlx::query_scalar("SELECT kind FROM credential_refs WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+async fn has_grant(app: &TestApp, id: Uuid) -> bool {
+    sqlx::query_scalar(
+        "SELECT count(*) > 0 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.oauth_client_id
+         WHERE c.credential_ref_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap()
+}
+
+// -- the form ------------------------------------------------------------------------------------
+
+/// Scenario "Fields".
+#[tokio::test]
+async fn the_form_of_a_forgejo_oauth_application_has_its_fields_in_order_with_their_hints() {
+    let (app, cookie) = app().await;
+
+    let html = text(app.get_htmx("/credentials/new", &cookie).await).await;
+
+    let at = |needle: &str| {
+        html.find(needle)
+            .unwrap_or_else(|| panic!("{needle} in {html}"))
+    };
+    let order = [
+        "value=\"oauth\"",
+        ">Forgejo<",
+        "Board members' browsers must reach this Forgejo URL.",
+        ">Client ID<",
+        "Client secret (optional)",
+        "Leave empty for a public client; PKCE protects it.",
+        ">Redirect URI<",
+        "readonly value=\"https://factory.test/oauth/callback\"",
+        "Register this URI in the Forgejo application.",
+        ">Scopes<",
+        "read:user write:repository write:issue",
+        "Forgejo limits the token to these scopes.",
+    ];
+    let positions: Vec<usize> = order.iter().map(|needle| at(needle)).collect();
+    assert!(positions.windows(2).all(|w| w[0] < w[1]), "{positions:?}");
+    assert!(html.contains("Forgejo OAuth application"), "{html}");
+    assert!(!html.contains("ENABLE_ADDITIONAL_GRANT_SCOPES"), "{html}");
+}
+
+/// Scenario "No Forgejo route".
+#[tokio::test]
+async fn without_a_forgejo_route_the_form_does_not_offer_the_kind() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+
+    let html = text(app.get_htmx("/credentials/new", &cookie).await).await;
+
+    assert!(
+        html.contains("value=\"token\"") && !html.contains("value=\"oauth\""),
+        "{html}"
+    );
+}
+
+/// Scenario "Create".
+#[tokio::test]
+async fn a_new_forgejo_oauth_application_is_stored_without_a_grant_and_audited_without_a_value() {
+    let (app, cookie) = app().await;
+
+    let response = app.post("/credentials", &oauth_form(&[]), &cookie).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let location = header_str(&response, "hx-location").to_owned();
+    let id: Uuid = location
+        .strip_prefix("/credentials/")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(stored_kind(&app, id).await, "oauth");
+    assert!(!has_grant(&app, id).await);
+    let page = text(app.get(&location, &cookie).await).await;
+    assert!(
+        page.contains("Not connected") && page.contains(">Connect<"),
+        "{page}"
+    );
+    let entry = &audit(&app, "credential_ref.create").await[0]["after"];
+    assert_eq!(entry["client_id"], "abc");
+    assert_eq!(entry["client_secret_ref"], "k8s://forgejo-oauth/secret");
+    assert_eq!(entry["issuer"], GIT);
+}
+
+/// Scenario "Forgejo URL of no route".
+#[tokio::test]
+async fn a_forgejo_url_of_no_route_is_refused_at_the_field() {
+    let (app, cookie) = app().await;
+
+    let response = app
+        .post(
+            "/credentials",
+            &oauth_form(&[("forgejo_url", "https://evil.example.com")]),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(response)
+            .await
+            .contains("Choose one of the offered Forgejo instances.")
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM credential_refs")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+/// Scenario "Missing client ID".
+#[tokio::test]
+async fn a_missing_client_id_is_refused_at_the_field() {
+    let (app, cookie) = app().await;
+
+    let response = app
+        .post("/credentials", &oauth_form(&[("client_id", "")]), &cookie)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(response)
+            .await
+            .contains("Enter the client ID of the Forgejo application.")
+    );
+}
+
+#[tokio::test]
+async fn without_a_client_secret_the_client_is_public() {
+    let (app, cookie) = app().await;
+
+    app.post(
+        "/credentials",
+        &oauth_form(&[("secret_ref_rest", "")]),
+        &cookie,
+    )
+    .await;
+
+    let auth: String = sqlx::query_scalar("SELECT token_endpoint_auth FROM oauth_clients")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(auth, "none");
+}
+
+// -- editing -------------------------------------------------------------------------------------
+
+async fn token_credential(app: &TestApp, name: &str) -> Uuid {
     let (principal, roles) = actor();
     save_credential_ref(
         &app.pool,
@@ -28,7 +220,9 @@ async fn oauth_credential(app: &TestApp, name: &str) -> uuid::Uuid {
         None,
         &CredentialRefInput {
             name: name.into(),
-            kind: CredentialKind::OAuth,
+            kind: CredentialKind::Token {
+                secret_ref: SecretRef::parse("k8s://forgejo/token").unwrap(),
+            },
         },
     )
     .await
@@ -37,227 +231,417 @@ async fn oauth_credential(app: &TestApp, name: &str) -> uuid::Uuid {
     .as_uuid()
 }
 
-/// A client of `credential` with its endpoint and resource, and a stored grant.
-async fn connect(app: &TestApp, credential: uuid::Uuid, endpoint: &str, resource: Option<&str>) {
-    let keys = DataKeys::new(
-        app.pool.clone(),
-        DefaultSecretStore::for_tests(
-            Arc::new(FakeSecretStore::new()),
-            GeneratedSecrets::Kubernetes,
-        ),
-        DataKeyConfig::default(),
-    );
-    let client = create(
-        &app.pool,
-        &keys,
-        &NewClient {
-            credential_ref_id: credential,
-            client_id: "c".into(),
-            token_endpoint: endpoint.into(),
-            resource: resource.map(str::to_owned),
-            scopes: vec![],
-            auth: TokenEndpointAuth::None,
-            secret: ClientSecret::None,
-        },
-    )
-    .await
-    .unwrap();
-    let now = Timestamp::now();
-    let tokens = TokenSet {
-        access_token: SecretString::from("gho_visible_token"),
-        refresh_token: None,
-        obtained_at: now,
-        expires_at: now + SignedDuration::from_hours(1),
-        scopes: vec![],
-    };
-    let mut conn = app.pool.acquire().await.unwrap();
-    store(&mut conn, &keys, client.id, "instance", &tokens)
-        .await
-        .unwrap();
-}
-
+/// Scenario "Token to OAuth".
 #[tokio::test]
-async fn a_connected_oauth_credential_shows_its_resource_and_no_token() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    let id = oauth_credential(&app, "docs-mcp").await;
-    connect(
-        &app,
-        id,
-        "https://auth.example.com/token",
-        Some("https://mcp.example.com/mcp"),
-    )
-    .await;
-
-    let html = text(app.get("/credentials", &cookie).await).await;
-
-    assert!(
-        html.contains(&format!(
-            "<span class=\"truncate\">docs-mcp</span><span class=\"shrink-0\">{CHIP}</span>"
-        )),
-        "{html}"
-    );
-    assert!(
-        html.contains("<span class=\"font-mono\">https://mcp.example.com/mcp</span>"),
-        "{html}"
-    );
-    assert!(!html.contains("gho_visible_token") && !html.contains("$xchacha20poly1305$"));
-    assert!(!html.contains("auth.example.com"), "{html}");
-    assert!(
-        !html.contains(&format!("/credentials/{id}/edit")),
-        "no form for it: {html}"
-    );
-}
-
-#[tokio::test]
-async fn an_oauth_credential_without_resource_shows_the_host_of_its_token_endpoint() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    let id = oauth_credential(&app, "forgejo-app").await;
-    connect(
-        &app,
-        id,
-        "https://git.example.com/login/oauth/access_token",
-        None,
-    )
-    .await;
-
-    let html = text(app.get("/credentials", &cookie).await).await;
-
-    assert!(html.contains(CHIP), "{html}");
-    assert!(
-        html.contains("<span class=\"font-mono\">git.example.com</span>"),
-        "{html}"
-    );
-    assert!(!html.contains("login/oauth"), "{html}");
-}
-
-#[tokio::test]
-async fn an_oauth_credential_without_client_is_not_connected_in_italic_not_monospace() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    oauth_credential(&app, "forgejo-app").await;
-
-    let html = text(app.get("/credentials", &cookie).await).await;
-
-    assert!(html.contains(CHIP), "{html}");
-    assert!(
-        html.contains("<span class=\"italic text-faint\">not connected</span>"),
-        "{html}"
-    );
-}
-
-#[tokio::test]
-async fn the_credential_form_offers_no_oauth_kind() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-
-    let html = text(app.get_htmx("/credentials/new", &cookie).await).await;
-
-    assert!(
-        html.contains("value=\"token\"") && html.contains("value=\"github-app\""),
-        "{html}"
-    );
-    assert!(!html.contains("value=\"oauth\""), "{html}");
-}
-
-#[tokio::test]
-async fn the_forged_oauth_kind_is_refused_by_the_form() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    let body =
-        crate::testkit::form(&[("name", "x"), ("kind", "oauth"), ("secret_ref_rest", "a/b")]);
-
-    let response = app.post("/credentials", &body, &cookie).await;
-
-    assert_eq!(
-        response.status(),
-        axum::http::StatusCode::UNPROCESSABLE_ENTITY
-    );
-}
-
-#[tokio::test]
-async fn the_forge_credential_picker_does_not_offer_an_oauth_reference() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    oauth_credential(&app, "forgejo-app").await;
-    let (principal, roles) = actor();
-    save_credential_ref(
-        &app.pool,
-        Actor {
-            principal: &principal,
-            roles: &roles,
-        },
-        None,
-        &CredentialRefInput {
-            name: "forgejo-bot".into(),
-            kind: CredentialKind::Token {
-                secret_ref: SecretRef::parse("k8s://forgejo/token").unwrap(),
-            },
-        },
-    )
-    .await
-    .unwrap();
-
-    let html = text(app.get_htmx("/projects/new", &cookie).await).await;
-
-    assert!(html.contains(">forgejo-bot</option>"), "{html}");
-    assert!(!html.contains("forgejo-app"), "{html}");
-}
-
-#[tokio::test]
-async fn model_provider_and_mcp_server_pickers_do_not_offer_an_oauth_reference() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    oauth_credential(&app, "docs-mcp").await;
-
-    for uri in ["/model-providers/new", "/mcp-servers/new"] {
-        let html = text(app.get_htmx(uri, &cookie).await).await;
-        assert!(!html.contains("docs-mcp"), "{uri}: {html}");
-    }
-}
-
-#[tokio::test]
-async fn an_oauth_reference_cannot_be_saved_as_another_kind_through_the_form() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    let id = oauth_credential(&app, "docs-mcp").await;
-    let body = crate::testkit::form(&[
-        ("name", "docs-mcp"),
-        ("kind", "token"),
-        ("secret_ref_rest", "docs/token"),
-    ]);
+async fn a_token_reference_cannot_become_an_oauth_application() {
+    let (app, cookie) = app().await;
+    let id = token_credential(&app, "forgejo-bot").await;
 
     let response = app
-        .post(&format!("/credentials/{id}"), &body, &cookie)
+        .post(
+            &format!("/credentials/{id}"),
+            &oauth_form(&[("name", "forgejo-bot")]),
+            &cookie,
+        )
         .await;
 
-    assert_eq!(
-        response.status(),
-        axum::http::StatusCode::UNPROCESSABLE_ENTITY
-    );
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
         text(response)
             .await
-            .contains("connected through OAuth; its kind cannot change"),
+            .contains("Create a new credential reference for another kind.")
     );
-    let kind: String = sqlx::query_scalar("SELECT kind FROM credential_refs WHERE id = $1")
-        .bind(id)
-        .fetch_one(&app.pool)
-        .await
-        .unwrap();
-    assert_eq!(kind, "oauth");
+    assert_eq!(stored_kind(&app, id).await, "token");
 }
 
 #[tokio::test]
-async fn editing_an_oauth_reference_is_not_found() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    let id = oauth_credential(&app, "docs-mcp").await;
+async fn an_oauth_reference_cannot_be_saved_as_another_kind() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
 
     let response = app
-        .get_htmx(&format!("/credentials/{id}/edit"), &cookie)
+        .post(
+            &format!("/credentials/{id}"),
+            &form(&[
+                ("name", "forgejo-app"),
+                ("kind", "token"),
+                ("secret_ref_rest", "docs/token"),
+            ]),
+            &cookie,
+        )
         .await;
 
-    assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(response)
+            .await
+            .contains("Create a new credential reference for another kind.")
+    );
+    assert_eq!(stored_kind(&app, id).await, "oauth");
+}
+
+#[tokio::test]
+async fn the_edit_form_of_an_oauth_application_shows_its_values_and_the_kind_as_text() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential_with(
+        &app.pool,
+        "forgejo-app",
+        GIT,
+        "abc",
+        Some("k8s://forgejo-oauth/secret"),
+    )
+    .await;
+
+    let html = text(
+        app.get_htmx(&format!("/credentials/{id}/edit"), &cookie)
+            .await,
+    )
+    .await;
+
+    assert!(
+        html.contains("value=\"abc\"") && html.contains("forgejo-oauth/secret"),
+        "{html}"
+    );
+    assert!(
+        html.contains("type=\"hidden\" name=\"kind\" value=\"oauth\""),
+        "{html}"
+    );
+    assert!(!html.contains("<select id=\"kind\""), "{html}");
+}
+
+/// Scenario "New client ID".
+#[tokio::test]
+async fn a_new_client_id_deletes_the_grant_and_shows_not_connected_without_an_alert() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
+    app.oauth.connect(id, "df-bot").await;
+    mark_needs_authorization(&app.pool, id).await;
+    assert!(has_grant(&app, id).await);
+
+    let response = app
+        .post(
+            &format!("/credentials/{id}"),
+            &oauth_form(&[("client_id", "other"), ("secret_ref_rest", "")]),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!has_grant(&app, id).await);
+    let page = text(app.get(&format!("/credentials/{id}"), &cookie).await).await;
+    assert!(page.contains("Not connected"), "{page}");
+    assert!(!page.contains("needs authorization"), "{page}");
+}
+
+/// Scenario "New client secret reference".
+#[tokio::test]
+async fn a_new_client_secret_reference_keeps_the_grant_and_the_account() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential_with(
+        &app.pool,
+        "forgejo-app",
+        GIT,
+        "abc",
+        Some("k8s://forgejo-oauth/secret"),
+    )
+    .await;
+    app.oauth.connect(id, "df-bot").await;
+
+    app.post(
+        &format!("/credentials/{id}"),
+        &oauth_form(&[("secret_ref_rest", "forgejo-oauth/new")]),
+        &cookie,
+    )
+    .await;
+
+    assert!(has_grant(&app, id).await);
+    let page = text(app.get(&format!("/credentials/{id}"), &cookie).await).await;
+    assert!(
+        page.contains("Connected as") && page.contains("df-bot"),
+        "{page}"
+    );
+}
+
+/// Scenario "Forgejo instance change while a project uses it".
+#[tokio::test]
+async fn changing_the_forgejo_instance_is_refused_while_a_project_is_on_another_forge() {
+    let app = TestApp::with_forges(two_forgejos()).await;
+    let cookie = app.login().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", "https://git.example.org").await;
+    sqlx::query(
+        "INSERT INTO projects (id, key, name, repo_url, image, forge_credential_id)
+         VALUES (gen_random_uuid(), 'WEB', 'web', 'https://git.example.org/o/r.git', 'img:latest', $1)",
+    )
+    .bind(id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let response = app
+        .post(
+            &format!("/credentials/{id}"),
+            &oauth_form(&[("forgejo_url", "https://codeberg.org")]),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(response)
+            .await
+            .contains("Project `WEB` is on another forge.")
+    );
+    let issuer: String = sqlx::query_scalar("SELECT issuer FROM oauth_clients")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(issuer, "https://git.example.org");
+}
+
+// -- the list and the credential's page ----------------------------------------------------------
+
+/// Scenario "Connected row".
+#[tokio::test]
+async fn the_row_of_a_connected_credential_shows_the_chip_the_host_and_the_account() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
+    app.oauth.connect(id, "df-bot").await;
+
+    let html = text(app.get("/credentials", &cookie).await).await;
+
+    assert!(
+        html.contains("<span class=\"min-w-0 break-words\">forgejo-app</span>"),
+        "{html}"
+    );
+    assert!(html.contains(">OAuth</span>"), "{html}");
+    assert!(html.contains("git.example.org"), "{html}");
+    assert!(html.contains("Connected as df-bot"), "{html}");
+    assert!(
+        html.contains(&format!("href=\"/credentials/{id}\"")),
+        "{html}"
+    );
+    assert!(!html.contains(&format!("/credentials/{id}/edit")), "{html}");
+}
+
+/// Scenario "Authorization needed row".
+#[tokio::test]
+async fn the_row_of_a_lost_grant_has_a_chip_in_the_failed_tone_and_its_page_the_reason() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
+    mark_needs_authorization(&app.pool, id).await;
+
+    let list = text(app.get("/credentials", &cookie).await).await;
+    let page = text(app.get(&format!("/credentials/{id}"), &cookie).await).await;
+
+    assert!(
+        list.contains("bg-status-failed-bg text-status-failed-fg\">Authorization needed</span>"),
+        "{list}"
+    );
+    assert!(page.contains("Authorization needed since"), "{page}");
+    assert!(page.contains("the refresh token was rejected."), "{page}");
+    assert!(page.contains("text-failed"), "{page}");
+    assert!(
+        page.contains(">Connect again</button>") && page.contains(">Disconnect</button>"),
+        "{page}"
+    );
+}
+
+/// Scenario "Not connected row".
+#[tokio::test]
+async fn the_row_and_page_of_a_credential_without_grant_say_not_connected() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-new", GIT).await;
+
+    let list = text(app.get("/credentials", &cookie).await).await;
+    let page = text(app.get(&format!("/credentials/{id}"), &cookie).await).await;
+
+    assert!(list.contains("Not connected"), "{list}");
+    assert!(
+        page.contains("Not connected") && page.contains(">Connect</button>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("hx-target=\"#connect-refusal\"") && page.contains("id=\"connect-refusal\""),
+        "a refused connect shows its text in place: {page}"
+    );
+    assert!(
+        !page.contains("role=\"alert\""),
+        "no empty alert region: {page}"
+    );
+    assert!(!page.contains("Disconnect</button>"), "{page}");
+}
+
+/// Scenario "Connected page" and "Disconnect confirmation".
+#[tokio::test]
+async fn the_page_of_a_connected_credential_has_the_connection_and_its_settings() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential_with(
+        &app.pool,
+        "forgejo-app",
+        GIT,
+        "abc",
+        Some("k8s://forgejo-oauth/secret"),
+    )
+    .await;
+    app.oauth.connect(id, "df-bot").await;
+
+    let html = text(app.get(&format!("/credentials/{id}"), &cookie).await).await;
+
+    for expected in [
+        "Forgejo OAuth application",
+        ">Edit<",
+        "Connection",
+        "Connected as ",
+        "df-bot",
+        " · token valid until ",
+        ">Connect again</button>",
+        ">Disconnect</button>",
+        "Settings",
+        ">Forgejo<",
+        ">Client ID<",
+        "k8s://forgejo-oauth/secret",
+        "https://factory.test/oauth/callback",
+        "read:user write:repository write:issue",
+        "Disconnect forgejo-app?",
+        "Dark Factory forgets the token. Projects that use forgejo-app cannot reach Forgejo until someone connects it again.",
+        "To revoke it, remove the application under Settings → Applications of the account in Forgejo.",
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    assert!(
+        !html.contains("gto_connected") && !html.contains("$xchacha20poly1305$"),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn the_page_of_a_token_reference_shows_its_values_and_the_edit_button() {
+    let (app, cookie) = app().await;
+    let id = token_credential(&app, "forgejo-bot").await;
+
+    let html = text(app.get(&format!("/credentials/{id}"), &cookie).await).await;
+
+    assert!(
+        html.contains("forgejo-bot") && html.contains("k8s://forgejo/token"),
+        "{html}"
+    );
+    assert!(html.contains(">Edit<"), "{html}");
+    assert!(!html.contains("Connection"), "{html}");
+}
+
+#[tokio::test]
+async fn the_page_of_a_missing_credential_is_not_found() {
+    let (app, cookie) = app().await;
+
+    let response = app
+        .get(&format!("/credentials/{}", Uuid::now_v7()), &cookie)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+/// A save from the list closes the modal with the list; kept for token references.
+#[tokio::test]
+async fn saving_a_token_reference_from_the_list_still_answers_with_the_list() {
+    let (app, cookie) = app().await;
+    let id = token_credential(&app, "forgejo-bot").await;
+
+    let response = app
+        .post(
+            &format!("/credentials/{id}"),
+            &form(&[
+                ("name", "forgejo-bot"),
+                ("kind", "token"),
+                ("secret_ref_rest", "forgejo/token"),
+            ]),
+            &cookie,
+        )
+        .await;
+
+    assert_saved(&response);
+}
+
+// -- the pickers ---------------------------------------------------------------------------------
+
+/// A new-project form for `repo` with forge credential `credential`.
+fn project_with_credential(repo: &str, credential: Uuid) -> String {
+    form(&[
+        ("key", "WEB"),
+        ("name", "web"),
+        ("repo_url", repo),
+        ("issue_tracker_url", ""),
+        ("image", "ghcr.io/example/sandbox:1"),
+        ("base_branch", "main"),
+        ("adapter_command", ""),
+        ("forge_credential_id", &credential.to_string()),
+        ("webhook_wake", "members"),
+    ])
+}
+
+/// Scenario "Picker on the matching forge".
+#[tokio::test]
+async fn the_forge_credential_picker_offers_an_oauth_reference_on_the_matching_forge_only() {
+    let app = TestApp::with_forges(two_forgejos()).await;
+    let cookie = app.login().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", "https://git.example.org").await;
+    let created = app
+        .post(
+            "/projects",
+            &project_with_credential("https://git.example.org/o/r.git", id),
+            &cookie,
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::OK);
+
+    let own = text(app.get("/projects/WEB", &cookie).await).await;
+    sqlx::query(
+        "UPDATE projects SET repo_url = 'https://codeberg.org/o/r.git', forge_credential_id = NULL",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let other = text(app.get("/projects/WEB", &cookie).await).await;
+
+    assert!(own.contains(">forgejo-app</option>"), "{own}");
+    assert!(!other.contains(">forgejo-app</option>"), "{other}");
+}
+
+/// Scenario "Forged submission for another forge".
+#[tokio::test]
+async fn a_project_on_another_forge_cannot_use_an_oauth_reference() {
+    let app = TestApp::with_forges(two_forgejos()).await;
+    let cookie = app.login().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", "https://git.example.org").await;
+
+    let response = app
+        .post(
+            "/projects",
+            &project_with_credential("https://codeberg.org/o/r.git", id),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(response)
+            .await
+            .contains("This credential belongs to another forge.")
+    );
+    let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(projects, 0);
+}
+
+/// Scenario "Not for model providers" and MCP servers.
+#[tokio::test]
+async fn model_provider_and_mcp_server_pickers_do_not_offer_an_oauth_reference() {
+    let (app, cookie) = app().await;
+    forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
+
+    for uri in ["/model-providers/new", "/mcp-servers/new"] {
+        let html = text(app.get_htmx(uri, &cookie).await).await;
+        assert!(!html.contains("forgejo-app"), "{uri}: {html}");
+    }
 }

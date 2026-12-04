@@ -94,7 +94,7 @@ impl GitHubAppMinter {
         credential: &CredentialRef,
         api_url: &ApiUrl,
     ) -> Result<(), CredentialTokenError> {
-        if self.routes.serves_github_app(api_url) {
+        if self.routes.serves(&credential.kind) {
             return Ok(());
         }
         Err(CredentialTokenError::Invalid {
@@ -270,7 +270,7 @@ fn installation_id(credential: &CredentialRef) -> u64 {
         CredentialKind::GitHubApp {
             installation_id, ..
         } => *installation_id,
-        CredentialKind::Token { .. } | CredentialKind::OAuth => 0,
+        CredentialKind::Token { .. } | CredentialKind::OAuth { .. } => 0,
     }
 }
 

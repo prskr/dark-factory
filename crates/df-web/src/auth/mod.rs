@@ -180,14 +180,39 @@ fn lacks_role(role: &str) -> Response {
 /// answers with a toast of the same title and message instead (the response carries them as an
 /// [`ErrorAnswer`]), so every error answer goes through this function.
 pub fn error_page(status: StatusCode, title: &str, message: &str) -> Response {
+    error_page_with(
+        status,
+        title,
+        message,
+        html! {
+            (link_button(ButtonKind::Secondary, "/", "Home"))
+            button type="button" class=(action_class(ButtonKind::Secondary)) hx-post="/logout" { "Log out" }
+        },
+    )
+}
+
+/// Like [`error_page`] with the one button `label` to `href` instead of "Home" and "Log out".
+pub fn error_page_back(
+    status: StatusCode,
+    title: &str,
+    message: &str,
+    href: &str,
+    label: &str,
+) -> Response {
+    error_page_with(
+        status,
+        title,
+        message,
+        html! { (link_button(ButtonKind::Primary, href, label)) },
+    )
+}
+
+fn error_page_with(status: StatusCode, title: &str, message: &str, actions: Markup) -> Response {
     let body: Markup = html! {
         section class="mx-auto max-w-md py-10 text-center" {
             h1 class="text-2xl font-semibold" { (status.as_u16()) " " (title) }
             p class="mt-3 text-muted" { (message) }
-            div class="mt-6 flex justify-center gap-3" {
-                (link_button(ButtonKind::Secondary, "/", "Home"))
-                button type="button" class=(action_class(ButtonKind::Secondary)) hx-post="/logout" { "Log out" }
-            }
+            div class="mt-6 flex justify-center gap-3" { (actions) }
         }
     };
     let mut response = (status, layout(title, Nav::None, &Shell::default(), body)).into_response();

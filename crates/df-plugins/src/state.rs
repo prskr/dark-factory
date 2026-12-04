@@ -160,10 +160,17 @@ impl WasiHttpHooks for PolicyHooks {
             return Box::new(async { Err(HttpError::HttpRequestDenied) });
         }
         let unauthorized_flag = policy.unauthorized_flag_for(&uri);
+        let status_sink = policy.status_sink_for(&uri);
         Box::new(async move {
             use http_body_util::BodyExt;
 
             let (response, io) = wasmtime_wasi_http::default_send_request(request, options).await?;
+            if let Some(sink) = status_sink {
+                sink.store(
+                    response.status().as_u16(),
+                    std::sync::atomic::Ordering::SeqCst,
+                );
+            }
             if let Some(flag) = unauthorized_flag
                 && response.status() == http::StatusCode::UNAUTHORIZED
             {

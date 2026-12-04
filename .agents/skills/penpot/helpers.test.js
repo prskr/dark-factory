@@ -22,6 +22,7 @@ const LIGHT = {
   "color.status.completed.bg": "#DCFCE7",
   "color.status.completed.fg": "#166534",
   "color.status.failed.bg": "#FEE2E2",
+  "color.danger-soft": "#FEE2E2",
   "color.status.waiting.bg": "#FEF3C7",
   "color.border": "#E7E5E4",
   "color.muted": "#57534E",
@@ -192,6 +193,15 @@ test("a shared value resolves by role: avatar, status badge, else accent-soft", 
   assert.equal(storage.colourToken(avatar.children[0], "#DCFCE7", "fill"), "color.avatar.1.bg");
   assert.equal(storage.colourToken(badge.children[0], "#DCFCE7", "fill"), "color.status.completed.bg");
   assert.equal(storage.colourToken(shape({ name: "chip" }), "#DCFCE7", "fill"), "color.accent-soft");
+});
+
+test("the failed background is danger-soft outside a status badge, like notices and the board alert", () => {
+  const { storage } = load();
+  const badge = shape({ name: "Status badge" }, [shape({ name: "bg" })]);
+  const alert = shape({ name: "Board alert" });
+  shape({ name: "Root" }, [badge, alert]);
+  assert.equal(storage.colourToken(badge.children[0], "#FEE2E2", "fill"), "color.status.failed.bg");
+  assert.equal(storage.colourToken(alert, "#FEE2E2", "fill"), "color.danger-soft");
 });
 
 test("text on a status background token outside a badge has no rule, a status foreground has", () => {

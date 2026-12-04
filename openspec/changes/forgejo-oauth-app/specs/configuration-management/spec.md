@@ -7,7 +7,7 @@ When a route is served by the Forgejo plugin, the credential form SHALL offer th
 
 #### Scenario: Fields
 - **WHEN** a board member chooses "Forgejo OAuth application" in the field "Kind"
-- **THEN** the form shows, in this order: "Name", "Kind", "Forgejo", "Client ID", "Client secret" with the hint "Leave empty for a public client; PKCE protects it.", the redirect URI `https://df.example.org/oauth/callback` with a copy button, the requested scopes as text, and the hint "Board members' browsers must reach this Forgejo URL."
+- **THEN** the form shows, in this order: "Name", "Kind", "Forgejo" with the hint "Board members' browsers must reach this Forgejo URL.", "Client ID", "Client secret (optional)" with the hint "Leave empty for a public client; PKCE protects it.", the read-only "Redirect URI" `https://df.example.org/oauth/callback` with a copy button and the hint "Register this URI in the Forgejo application.", and "Scopes" `read:user write:repository write:issue` as text with the hint "Forgejo limits the token to these scopes."
 
 #### Scenario: Create
 - **WHEN** a board member saves `forgejo-app` with Forgejo `https://git.example.org`, client ID `abc` and client secret `k8s://forgejo-oauth/secret`
@@ -53,7 +53,15 @@ The credentials list and the credential's page SHALL show the connection state o
 
 #### Scenario: Authorization needed row
 - **WHEN** `forgejo-app` needs authorization since 3 December, 09:12, because the refresh token was rejected
-- **THEN** its list row shows "Authorization needed" in the failed tone, and its page shows "Authorization needed since 3 Dec, 09:12: the refresh token was rejected." and the button "Connect again"
+- **THEN** its list row shows `git.example.org ·` and a chip "Authorization needed" in the failed tone on its second line, and its page shows "Authorization needed since 3 Dec, 09:12: the refresh token was rejected." in the failed tone, the primary button "Connect again" and the button "Disconnect"
+
+#### Scenario: Not connected row
+- **WHEN** `forgejo-new` on `https://git.example.org` has no grant and no mark
+- **THEN** its list row shows `git.example.org · Not connected` on its second line, and its page shows "Not connected" and the primary button "Connect"
+
+#### Scenario: Connected page
+- **WHEN** `forgejo-app` is connected as `df-bot` and its access token expires at 14:32
+- **THEN** its page shows the name with the chip "OAuth", "Forgejo OAuth application", the button "Edit", a "Connection" section with "Connected as `df-bot`" and "· token valid until 14:32" and the buttons "Connect again" and "Disconnect", and a "Settings" section with Forgejo, Client ID, Client secret, Redirect URI (with a copy button) and Scopes
 
 ### Requirement: Forgejo OAuth credential as a project's forge credential
 The project's forge credential picker SHALL offer an `oauth` reference only when its issuer is the API URL of the Forgejo route that serves the project's repository; the save handler SHALL check the same.

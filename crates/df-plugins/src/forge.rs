@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
-use df_core::routing::github_app_fits;
+use df_core::routing::credential_fits;
 use df_core::webhooks::ParsedEvent;
 use df_core::{
     AuthScheme, AuthorRole, CiJobLog, CiStatus, Comment, CredentialKind, CredentialRef,
@@ -166,6 +166,38 @@ impl PluginForgeClient {
             })
         })
         .await
+    }
+
+    /// Login of the account `token` acts as, for a token that is not stored yet (the account step
+    /// of a connect). One attempt, no retry; the token is used as given.
+    pub(crate) async fn whoami_with(
+        &self,
+        target: &RepoTarget,
+        token: SecretString,
+    ) -> Result<String, IntegrationError> {
+        check_route(target)?;
+        let token = CredentialToken {
+            value: token,
+            expires_at: None,
+            git_username: None,
+            bot_login: None,
+        };
+        let status = Arc::new(AtomicU16::new(0));
+        let mut spec = self.instance_spec(target, &token, &Arc::new(AtomicBool::new(false)))?;
+        spec.policy = spec
+            .policy
+            .map(|policy| policy.recording_status(status.clone()));
+        self.host
+            .run(spec, |plugin: &Forge, store| {
+                Box::pin(async move {
+                    plugin
+                        .darkfactory_integrations_webhooks()
+                        .call_whoami(store)
+                        .await
+                })
+            })
+            .await
+            .map_err(|error| refusal_without_text(&status, convert::from_error(error)))
     }
 
     /// `login`'s relationship to the target repository.
@@ -561,7 +593,7 @@ impl PluginForgeClient {
         unauthorized: &Arc<AtomicBool>,
     ) -> Result<InstanceSpec, IntegrationError> {
         let mut policy =
-            HttpPolicy::for_base_url(&target.base_url, token.value.clone(), target.auth_scheme)
+            HttpPolicy::for_base_url(&target.base_url, token.value.clone(), auth_scheme(target))
                 .map_err(IntegrationError::Config)?
                 .with_extra_hosts(&self.extra_hosts)
                 .flagging_unauthorized(unauthorized.clone());
@@ -602,18 +634,47 @@ const BOT_LOGIN: &str = "bot-login";
 /// A GitHub App credential needs a route served by the GitHub plugin with the credential's own
 /// API URL (design D4); otherwise the App's token or JWT could go to another forge.
 fn check_route(target: &RepoTarget) -> Result<(), IntegrationError> {
-    let CredentialKind::GitHubApp { api_url, .. } = &target.credential.kind else {
-        return Ok(());
-    };
-    if github_app_fits(&target.forge, &target.base_url, api_url) {
+    if credential_fits(&target.forge, &target.base_url, &target.credential.kind) {
         return Ok(());
     }
+    let is = match &target.credential.kind {
+        CredentialKind::GitHubApp { api_url, .. } => {
+            format!("is a GitHub App for the API `{api_url}`")
+        }
+        CredentialKind::OAuth {
+            issuer: Some(issuer),
+        } => format!("is a Forgejo OAuth application for `{issuer}`"),
+        CredentialKind::OAuth { issuer: None } => "has no OAuth client".to_owned(),
+        CredentialKind::Token { .. } => "does not fit the route".to_owned(),
+    };
     Err(IntegrationError::Config(format!(
-        "credential `{}` is a GitHub App for the API `{api_url}`, but the project's forge API is `{}` of the {} plugin",
+        "credential `{}` {is}, but the project's forge API is `{}` of the {} plugin",
         target.credential.name,
         target.base_url,
         target.forge.label(),
     )))
+}
+
+/// `error` of a call whose answers the forge controls, as a fixed text with the HTTP status of the
+/// last answer and nothing of the forge's own message. Errors of the host itself stay.
+fn refusal_without_text(status: &AtomicU16, error: IntegrationError) -> IntegrationError {
+    match (error, status.load(Ordering::SeqCst)) {
+        (error @ (IntegrationError::Config(_) | IntegrationError::Internal(_)), _) => error,
+        (_, 0) => IntegrationError::Transport("the forge could not be reached".into()),
+        (_, status) => IntegrationError::Upstream(df_core::UpstreamError {
+            status,
+            message: "the forge refused the request".into(),
+        }),
+    }
+}
+
+/// How the credential's token is sent: an OAuth access token is always a `Bearer` token (RFC
+/// 6750), whatever the route's `authScheme`.
+fn auth_scheme(target: &RepoTarget) -> AuthScheme {
+    match target.credential.kind {
+        CredentialKind::OAuth { .. } => AuthScheme::Bearer,
+        CredentialKind::Token { .. } | CredentialKind::GitHubApp { .. } => target.auth_scheme,
+    }
 }
 
 /// Maps a token failure to what the retry policy and the callers act on: a failure that may pass

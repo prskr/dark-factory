@@ -311,7 +311,7 @@ impl CredentialTokens for HostCredentialTokens {
         match &credential.kind {
             CredentialKind::Token { .. } => self.fixed(credential).await,
             CredentialKind::GitHubApp { .. } => self.github_app(credential).await,
-            CredentialKind::OAuth => Err(not_handled(credential)),
+            CredentialKind::OAuth { .. } => Err(not_handled(credential)),
         }
     }
 

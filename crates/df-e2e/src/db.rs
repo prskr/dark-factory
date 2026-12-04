@@ -57,6 +57,83 @@ pub struct RunRow {
     pub harness_session_id: String,
 }
 
+/// Inserts the `oauth` credential reference `name`, marked "authorization needed" (its refresh
+/// token was rejected), and returns its ID. Delete it with [`delete_credential`]: its board alert
+/// shows on every page until then.
+pub async fn oauth_credential_needing_authorization(pool: &PgPool, name: &str) -> Result<Uuid> {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO credential_refs (id, name, kind, authorization_needed_since,
+                                      authorization_needed_reason)
+         VALUES ($1, $2, 'oauth', now(), 'refresh-rejected')",
+    )
+    .bind(id)
+    .bind(name)
+    .execute(pool)
+    .await
+    .context("insert the marked credential reference")?;
+    Ok(id)
+}
+
+/// Makes credential reference `name` the forge credential of project `key`.
+pub async fn use_credential_for_project(pool: &PgPool, key: &str, name: &str) -> Result<()> {
+    let updated = sqlx::query(
+        "UPDATE projects SET forge_credential_id = (SELECT id FROM credential_refs WHERE name = $2)
+         WHERE key = $1",
+    )
+    .bind(key)
+    .bind(name)
+    .execute(pool)
+    .await
+    .context("set the forge credential of the project")?;
+    anyhow::ensure!(updated.rows_affected() == 1, "no project `{key}`");
+    Ok(())
+}
+
+/// The access token of the grant of the `oauth` credential reference `name`, opened with the data
+/// key the Secret of the release namespace holds.
+pub async fn oauth_access_token(env: &crate::E2eEnv, pool: &PgPool, name: &str) -> Result<String> {
+    use secrecy::ExposeSecret as _;
+    let grant: Uuid = sqlx::query_scalar(
+        "SELECT g.id FROM oauth_grants g
+         JOIN oauth_clients c ON c.id = g.oauth_client_id
+         JOIN credential_refs r ON r.id = c.credential_ref_id
+         WHERE r.name = $1",
+    )
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .context("find the grant of the credential reference")?;
+    let secrets = df_core::SecretStores::new(
+        df_core::SecretStoreRouter::new(std::sync::Arc::new(crate::kube_secrets::KubectlSecrets {
+            context: env.kube_context.clone(),
+            namespace: env.namespace.clone(),
+        })),
+        std::time::Duration::ZERO,
+        df_core::GeneratedSecrets::Kubernetes,
+    );
+    let keys = df_db::data_keys::DataKeys::new(
+        pool.clone(),
+        secrets.default_store,
+        df_core::config::DataKeyConfig::default(),
+    );
+    let grant = df_db::oauth_grants::get(pool, &keys, grant)
+        .await
+        .context("open the grant")?
+        .context("the grant is gone")?;
+    Ok(grant.tokens.access_token.expose_secret().to_owned())
+}
+
+/// Deletes credential reference `id`.
+pub async fn delete_credential(pool: &PgPool, id: Uuid) -> Result<()> {
+    sqlx::query("DELETE FROM credential_refs WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .context("delete the credential reference")?;
+    Ok(())
+}
+
 /// Status of task `key`.
 pub async fn task_status(pool: &PgPool, key: &str) -> Result<TaskStatus> {
     let status = sqlx::query_scalar!("SELECT status FROM tasks WHERE key = $1", key)

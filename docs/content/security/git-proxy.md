@@ -28,6 +28,14 @@ any `Authorization` header from the client, and never returns the credential to 
 writes it to a log. The runtime's Git configuration has no credential helper, so nothing in the
 sandbox could hold a credential either.
 
+For a forge credential of the kind **Forgejo OAuth application** the password is the current OAuth
+access token with the instance's Git user name (`agent.gitUsername`; Forgejo accepts any user name
+with an access token). It is sent only to the Forgejo route whose API URL is the credential's
+Forgejo; for any other route, and while the credential [needs
+authorization](../integrations/forges/forgejo-oauth.md#authorization-needed), the policy snapshot has no
+credential for the route and the control plane logs a warning that names the credential. See
+[Connect Forgejo with an OAuth application](../integrations/forges/forgejo-oauth.md).
+
 For a forge credential of the kind **GitHub App** the credential is a minted installation token
 with the user name `x-access-token` instead of `agent.gitUsername`. Each policy snapshot carries a
 token that is valid for at least 9 more minutes, or no credential when none can be obtained

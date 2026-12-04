@@ -7,7 +7,9 @@ use async_trait::async_trait;
 use df_core::testing::Gate;
 use secrecy::{ExposeSecret, SecretString};
 
-use super::{ClientAuth, RefreshRequest, TokenEndpoint, TokenEndpointError, TokenResponse};
+use super::{
+    ClientAuth, ExchangeRequest, RefreshRequest, TokenEndpoint, TokenEndpointError, TokenResponse,
+};
 
 /// A request the fake received.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,8 +18,13 @@ pub struct Call {
     pub client_id: String,
     /// `none`, `basic:<secret>` or `post:<secret>`.
     pub auth: String,
+    /// Empty for a code exchange.
     pub refresh_token: String,
     pub resource: Option<String>,
+    /// The code, verifier and redirect URI of a code exchange.
+    pub code: Option<String>,
+    pub code_verifier: Option<String>,
+    pub redirect_uri: Option<String>,
 }
 
 #[derive(Default)]
@@ -73,25 +80,57 @@ impl FakeTokenEndpoint {
     }
 }
 
+fn auth_text(auth: &ClientAuth<'_>) -> String {
+    match auth {
+        ClientAuth::None => "none".to_owned(),
+        ClientAuth::Basic(secret) => format!("basic:{}", secret.expose_secret()),
+        ClientAuth::Post(secret) => format!("post:{}", secret.expose_secret()),
+    }
+}
+
 #[async_trait]
 impl TokenEndpoint for FakeTokenEndpoint {
+    async fn exchange(
+        &self,
+        request: &ExchangeRequest<'_>,
+    ) -> Result<TokenResponse, TokenEndpointError> {
+        self.answer(Call {
+            endpoint: request.endpoint.to_owned(),
+            client_id: request.client_id.to_owned(),
+            auth: auth_text(&request.auth),
+            refresh_token: String::new(),
+            resource: request.resource.map(str::to_owned),
+            code: Some(request.code.to_owned()),
+            code_verifier: Some(request.code_verifier.expose_secret().to_owned()),
+            redirect_uri: Some(request.redirect_uri.to_owned()),
+        })
+        .await
+    }
+
     async fn refresh(
         &self,
         request: &RefreshRequest<'_>,
     ) -> Result<TokenResponse, TokenEndpointError> {
+        self.answer(Call {
+            endpoint: request.endpoint.to_owned(),
+            client_id: request.client_id.to_owned(),
+            auth: auth_text(&request.auth),
+            refresh_token: request.refresh_token.expose_secret().to_owned(),
+            resource: request.resource.map(str::to_owned),
+            code: None,
+            code_verifier: None,
+            redirect_uri: None,
+        })
+        .await
+    }
+}
+
+impl FakeTokenEndpoint {
+    /// Records `call`, waits at the gate and gives the next queued answer.
+    async fn answer(&self, call: Call) -> Result<TokenResponse, TokenEndpointError> {
         let gate = {
             let mut state = self.state.lock().expect("lock");
-            state.calls.push(Call {
-                endpoint: request.endpoint.to_owned(),
-                client_id: request.client_id.to_owned(),
-                auth: match &request.auth {
-                    ClientAuth::None => "none".to_owned(),
-                    ClientAuth::Basic(secret) => format!("basic:{}", secret.expose_secret()),
-                    ClientAuth::Post(secret) => format!("post:{}", secret.expose_secret()),
-                },
-                refresh_token: request.refresh_token.expose_secret().to_owned(),
-                resource: request.resource.map(str::to_owned),
-            });
+            state.calls.push(call);
             state.gate.clone()
         };
         if let Some(gate) = gate {

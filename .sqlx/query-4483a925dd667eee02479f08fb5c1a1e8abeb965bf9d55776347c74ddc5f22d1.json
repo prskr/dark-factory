@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE credential_refs\n         SET authorization_needed_since = $3, authorization_needed_reason = $2\n         WHERE id = $1 AND kind = 'oauth' AND authorization_needed_since IS NULL\n         RETURNING name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4483a925dd667eee02479f08fb5c1a1e8abeb965bf9d55776347c74ddc5f22d1"
+}

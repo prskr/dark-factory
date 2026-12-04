@@ -169,7 +169,7 @@ fn ready(state: &WebState, project: &ProjectRecord, plugin: &str) -> Markup {
 
 /// A copy button that shows only where the browser has a secure clipboard; `what` is `url` or
 /// `secret`, the value it copies. A check icon replaces the copy icon while it says "Copied".
-fn copy_button(label: &str, what: &str) -> Markup {
+pub(crate) fn copy_button(label: &str, what: &str) -> Markup {
     html! {
         button type="button" aria-label=(label) title=(label) x-show="canCopy" x-cloak
             "x-on:click"={"copy('" (what) "')"} class=(ICON_BUTTON_CLASS) {

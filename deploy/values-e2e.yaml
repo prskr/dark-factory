@@ -32,6 +32,11 @@ plugins:
       repository: ghcr.io/prskr/dark-factory/plugin-forgejo
       tag: 'e2e'
       digest: ''
+    # A route with the API URL of the cluster's Forgejo (its `ROOT_URL`), which the browser of the
+    # suite reaches too: the Forgejo OAuth credentials of the tests are bound to it.
+    hosts:
+      - host: forgejo-http.forgejo.svc:3000
+        apiUrl: http://forgejo-http.forgejo.svc:3000
     # Secret created by deploy/e2e/e2e-local.sh; the same value signs the repository webhook.
     webhookSecret:
       existingSecret: forge-webhooks

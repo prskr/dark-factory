@@ -149,7 +149,7 @@ async fn page(
         meta.name,
         type_label(&meta.mime_type)
     );
-    detail_layout(&title, nav, &Shell::new(&user, &state), body).into_response()
+    detail_layout(&title, nav, &Shell::new(&user, &state).await, body).into_response()
 }
 
 /// `GET /tasks/{key}/artifacts/{name}/raw`: the bytes of an image artifact.

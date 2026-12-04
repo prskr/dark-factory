@@ -10,8 +10,10 @@ use std::time::Duration;
 
 use df_core::renewal::{is_due_for_sweep, is_fresh};
 use df_core::{
-    CredentialKind, CredentialRef, CredentialTokenError, MintRetry, SecretError, SecretStore,
+    AuthorizationNeededReason, CredentialKind, CredentialRef, CredentialTokenError, MintRetry,
+    SecretError, SecretStore,
 };
+use df_db::catalog::{self, INSTANCE_SUBJECT};
 use df_db::data_keys::{DataKeyError, DataKeys};
 use df_db::oauth_clients::{self, Client, OAuthStoreError, StoredSecret, TokenEndpointAuth};
 use df_db::oauth_grants::{self, Grant, NO_EXPIRY, TokenSet};
@@ -22,6 +24,7 @@ use subtle::ConstantTimeEq;
 use thiserror::Error;
 use uuid::Uuid;
 
+mod connect;
 mod credential;
 mod endpoint;
 mod sweep;
@@ -32,13 +35,10 @@ use credential::token_error;
 pub mod fake;
 
 pub use endpoint::{
-    ClientAuth, HttpTokenEndpoint, REQUEST_TIMEOUT, RefreshRequest, TokenEndpoint,
+    ClientAuth, ExchangeRequest, HttpTokenEndpoint, REQUEST_TIMEOUT, RefreshRequest, TokenEndpoint,
     TokenEndpointError, TokenResponse,
 };
 pub use sweep::{RefreshSweep, SWEEP_INTERVAL};
-
-/// The subject of the one grant behind an `oauth` credential.
-pub const INSTANCE_SUBJECT: &str = "instance";
 
 /// How long a refresh waits for the row lock of a grant: the HTTP timeout of the refresh plus a
 /// margin, so a waiter does not hold a pooled connection longer.
@@ -69,9 +69,14 @@ pub enum OAuthError {
     /// The access token expired and there is no refresh token.
     #[error("the access token expired and there is no refresh token; connect again")]
     Expired,
-    /// The grant is dead (`invalid_grant`), or rejected and without refresh token.
+    /// The grant is rejected and has no refresh token to replace it. It stays: a `401` alone is no
+    /// proof that it is dead.
     #[error("the grant is no longer valid; connect again")]
     ReauthorizationNeeded,
+    /// The grant was lost without a person asking for it; it is deleted and its credential
+    /// reference is marked (design D6).
+    #[error("needs authorization: {}", .0.label())]
+    AuthorizationNeeded(AuthorizationNeededReason),
     /// The refresh failed; `retry` says whether a later attempt may succeed.
     #[error("refreshing the token failed: {reason}")]
     Refresh {
@@ -92,6 +97,10 @@ pub enum OAuthError {
     #[error("{0}")]
     Store(OAuthStoreError),
 }
+
+/// The error of a call whose refresh found the refresh token rejected.
+const REFRESH_REJECTED: OAuthError =
+    OAuthError::AuthorizationNeeded(AuthorizationNeededReason::RefreshRejected);
 
 fn unavailable(reason: impl Into<String>) -> OAuthError {
     OAuthError::Refresh {
@@ -208,7 +217,7 @@ impl OAuthGrants {
         }
         match self.refresh(tx, &locked).await {
             Ok(Refreshed::Token(token)) => Ok(token),
-            Ok(Refreshed::Revoked) => Err(OAuthError::ReauthorizationNeeded),
+            Ok(Refreshed::Revoked) => Err(REFRESH_REJECTED),
             Err(error) if locked.tokens.expires_at > Timestamp::now() => {
                 tracing::warn!(grant = %grant, error = %error, "using the stored access token after a failed refresh");
                 Ok((&locked).into())
@@ -244,7 +253,7 @@ impl OAuthGrants {
         }
         match self.refresh(tx, &locked).await? {
             Refreshed::Token(token) => Ok(token),
-            Refreshed::Revoked => Err(OAuthError::ReauthorizationNeeded),
+            Refreshed::Revoked => Err(REFRESH_REJECTED),
         }
     }
 
@@ -265,26 +274,45 @@ impl OAuthGrants {
         self.refresh(tx, &locked).await.map(|_refreshed| ())
     }
 
-    /// The grant behind `credential`; `NotConnected` while it has no client or no grant.
+    /// The grant behind `credential`; `NotConnected` while it has no client or no grant, with the
+    /// reason when the credential needs authorization.
     async fn grant_of(&self, credential: &CredentialRef) -> Result<Uuid, CredentialTokenError> {
-        if credential.kind != CredentialKind::OAuth {
+        if !matches!(credential.kind, CredentialKind::OAuth { .. }) {
             return Err(CredentialTokenError::Invalid {
                 credential: credential.name.clone(),
                 reason: "not an oauth credential".into(),
             });
         }
-        let not_connected = || CredentialTokenError::NotConnected {
-            credential: credential.name.clone(),
-        };
         let lookup = |error: OAuthError| token_error(credential, error);
         let client = oauth_clients::get_by_credential(&self.pool, credential.id.as_uuid())
             .await
-            .map_err(|error| lookup(error.into()))?
-            .ok_or_else(not_connected)?;
-        oauth_grants::find(&self.pool, client.id, INSTANCE_SUBJECT)
-            .await
-            .map_err(|error| lookup(error.into()))?
-            .ok_or_else(not_connected)
+            .map_err(|error| lookup(error.into()))?;
+        let grant = match client {
+            Some(client) => oauth_grants::find(&self.pool, client.id, INSTANCE_SUBJECT)
+                .await
+                .map_err(|error| lookup(error.into()))?,
+            None => None,
+        };
+        match grant {
+            Some(grant) => Ok(grant),
+            None => Err(self.not_connected(credential).await),
+        }
+    }
+
+    /// `NotConnected` for `credential`, with the reason of its "authorization needed" mark.
+    async fn not_connected(&self, credential: &CredentialRef) -> CredentialTokenError {
+        let reason = match catalog::authorization_needed(&self.pool, credential.id.as_uuid()).await
+        {
+            Ok(mark) => mark.map(|(reason, _since)| reason),
+            Err(error) => {
+                tracing::warn!(credential = %credential.name, %error, "the authorization mark could not be read");
+                None
+            }
+        };
+        CredentialTokenError::NotConnected {
+            credential: credential.name.clone(),
+            reason,
+        }
     }
 
     async fn read(&self, grant: Uuid) -> Result<Grant, OAuthError> {
@@ -369,7 +397,21 @@ impl OAuthGrants {
             }
             Err(error) if error.is_invalid_grant() => {
                 oauth_grants::delete(&mut *tx, grant.id).await?;
+                let marked = catalog::mark_authorization_needed(
+                    &mut tx,
+                    client.credential_ref_id,
+                    AuthorizationNeededReason::RefreshRejected,
+                    Timestamp::now(),
+                )
+                .await?;
                 tx.commit().await?;
+                if let Some(credential) = marked {
+                    tracing::warn!(
+                        credential,
+                        reason = AuthorizationNeededReason::RefreshRejected.as_str(),
+                        "credential needs authorization"
+                    );
+                }
                 Ok(Refreshed::Revoked)
             }
             Err(error) => Err(OAuthError::from_endpoint(&error)),

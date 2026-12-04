@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT authorization_needed_reason, authorization_needed_since\n         FROM credential_refs WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "authorization_needed_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "authorization_needed_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "authorization_needed_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "authorization_needed_since"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "1aba17e042fdb7924426551fec2173030c287a1549d1aab96031024a01df2612"
+}

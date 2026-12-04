@@ -265,6 +265,23 @@ pub async fn refresh_due(
         .collect())
 }
 
+/// Sets the account the grant acts as (the login the forge reports); not a secret. `None` clears
+/// it.
+pub async fn set_account(
+    conn: &mut PgConnection,
+    id: Uuid,
+    account: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE oauth_grants SET account = $2 WHERE id = $1",
+        id,
+        account
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Deletes grant `id`.
 pub async fn delete(executor: impl PgExecutor<'_>, id: Uuid) -> Result<bool, sqlx::Error> {
     let result = sqlx::query!("DELETE FROM oauth_grants WHERE id = $1", id)

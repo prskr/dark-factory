@@ -81,38 +81,120 @@ async fn an_unavailable_token_endpoint_is_retryable_and_a_rate_limit_says_so() {
     );
 }
 
+/// Scenario "Refresh token revoked in Forgejo": the grant is gone, the credential is marked
+/// `refresh-rejected`, and the first failing call and a later one both say "needs authorization".
 #[tokio::test]
-async fn a_rejected_refresh_token_needs_a_person_and_the_next_request_is_not_connected() {
+async fn a_rejected_refresh_token_marks_the_credential_and_every_call_names_it() {
     let f = Fixture::new().await;
-    f.store_expiring("t1", Some("r1"), minutes(5), HOUR).await;
+    let grant = f.store_expiring("t1", Some("r1"), minutes(5), HOUR).await;
     f.endpoint.push_status(400, Some("invalid_grant"));
 
     let first = token_of(&f).await.unwrap_err();
     let second = token_of(&f).await.unwrap_err();
 
+    for error in [&first, &second] {
+        assert!(
+            matches!(
+                error,
+                CredentialTokenError::NotConnected {
+                    credential,
+                    reason: Some(AuthorizationNeededReason::RefreshRejected)
+                } if credential == "docs-mcp"
+            ),
+            "{error}"
+        );
+        assert!(error.to_string().contains("needs authorization"), "{error}");
+    }
+    assert!(f.read(grant).await.is_none(), "the grant is deleted");
+    let (reason, _since) = catalog::authorization_needed(&f.pool, f.credential.id.as_uuid())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reason, AuthorizationNeededReason::RefreshRejected);
+}
+
+/// oauth-grants "Refresh token already used": Forgejo answers a rotated refresh token with
+/// `unauthorized_client`; the grant is deleted and the credential marked `refresh-rejected`.
+#[tokio::test]
+async fn an_already_used_refresh_token_deletes_the_grant_and_marks_the_credential() {
+    let f = Fixture::new().await;
+    let grant = f.store_expiring("t1", Some("r1"), minutes(5), HOUR).await;
+    f.endpoint.push_status(400, Some("unauthorized_client"));
+
+    let error = token_of(&f).await.unwrap_err();
+
     assert!(
-        matches!(first, CredentialTokenError::Mint { retry: None, .. }),
-        "{first}"
+        matches!(
+            error,
+            CredentialTokenError::NotConnected {
+                reason: Some(AuthorizationNeededReason::RefreshRejected),
+                ..
+            }
+        ),
+        "{error}"
     );
+    assert!(f.read(grant).await.is_none());
     assert!(
-        matches!(second, CredentialTokenError::NotConnected { .. }),
-        "{second}"
+        catalog::authorization_needed(&f.pool, f.credential.id.as_uuid())
+            .await
+            .unwrap()
+            .is_some()
     );
+}
+
+/// Scenario "Refresh token revoked in Forgejo", second replica: its sweep finds no grant and
+/// leaves the mark as it is.
+#[tokio::test]
+async fn a_second_sweep_after_the_rejection_does_not_mark_again() {
+    let f = Fixture::new().await;
+    let grant = f.store_expiring("t1", Some("r1"), minutes(5), HOUR).await;
+    f.endpoint.push_status(400, Some("invalid_grant"));
+    token_of(&f).await.unwrap_err();
+    let first = catalog::authorization_needed(&f.pool, f.credential.id.as_uuid())
+        .await
+        .unwrap();
+
+    f.grants
+        .refresh_if_due(grant, Timestamp::now() + HOUR)
+        .await
+        .unwrap();
+
+    let second = catalog::authorization_needed(&f.pool, f.credential.id.as_uuid())
+        .await
+        .unwrap();
+    assert_eq!(first, second);
+    assert_eq!(f.endpoint.calls().len(), 1, "no second request");
+}
+
+#[tokio::test]
+async fn a_credential_whose_grant_is_gone_without_a_mark_is_plainly_not_connected() {
+    let f = Fixture::new().await;
+
+    let error = token_of(&f).await.unwrap_err();
+
+    assert!(
+        matches!(
+            &error,
+            CredentialTokenError::NotConnected { reason: None, .. }
+        ),
+        "{error}"
+    );
+    assert!(error.to_string().contains("is not connected"), "{error}");
 }
 
 #[tokio::test]
 async fn a_credential_without_client_is_not_connected() {
     let f = Fixture::new().await;
-    let other = df_db::catalog::save_credential_ref(
+    let other = catalog::save_credential_ref(
         &f.pool,
-        df_db::catalog::Actor {
+        catalog::Actor {
             principal: &df_core::Principal::system("test"),
             roles: &[],
         },
         None,
-        &df_db::catalog::CredentialRefInput {
+        &catalog::CredentialRefInput {
             name: "linear-mcp".into(),
-            kind: CredentialKind::OAuth,
+            kind: CredentialKind::OAuth { issuer: None },
         },
     )
     .await

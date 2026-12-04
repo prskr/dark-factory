@@ -177,7 +177,10 @@ async fn a_rejected_refresh_token_deletes_the_grant() {
     let error = f.grants.access_token(grant).await.unwrap_err();
 
     assert!(
-        matches!(error, OAuthError::ReauthorizationNeeded),
+        matches!(
+            error,
+            OAuthError::AuthorizationNeeded(AuthorizationNeededReason::RefreshRejected)
+        ),
         "{error}"
     );
     assert!(f.read(grant).await.is_none());

@@ -25,15 +25,14 @@ a flow are encrypted into the database.
 A [credential reference](../using/setup.md#credential-references) of kind **OAuth** has no secret
 reference. It owns at most one OAuth client (the registration at an authorization server: client ID,
 token endpoint, optional resource indicator, scopes and how the client authenticates) and the
-client's grants. The web UI cannot create or edit it, and no flow in this version creates or
-connects one: the storage, encryption and refresh described here are what later connect flows build
-on. **A grant that is lost or deleted cannot be replaced in this version:** the connect flows come
-with later releases, so where this page says a grant is gone, nothing in the product connects it
-again. A reference without an
-OAuth client is **not connected**: its token cannot be obtained, and the credentials list says "not
-connected". Deleting the reference deletes its client and grants. Projects, model providers and MCP
-servers do not accept `oauth` references yet. The token of an `oauth` credential is the access token of
-its grant for subject `instance`.
+client's grants. The kind **Forgejo OAuth application** creates one and a board member connects it on
+the credential's page ([Connect Forgejo with an OAuth
+application](../integrations/forges/forgejo-oauth.md)); no other flow exists yet. Where this page
+says a grant is gone, connect the credential again. A reference without a grant is **not connected**:
+its token cannot be obtained, and the credentials list says "Not connected". Deleting the reference
+deletes its client and grants. Projects accept `oauth` references of their Forgejo; model providers and
+MCP servers do not accept `oauth` references yet. The token of an `oauth` credential is the access
+token of its grant for subject `instance`.
 
 ## The encrypted format
 
@@ -115,7 +114,9 @@ redirects and reads at most 64 KiB; the `resource` of the OAuth client is sent w
 response needs `token_type` `bearer`; an `expires_in` below 60 counts as 60; a response without
 `expires_in` marks the token as having no known expiry (never refreshed before use).
 
-- `invalid_grant` from the token endpoint deletes the grant; the credential is then not connected.
+- `invalid_grant` or `unauthorized_client` (HTTP 400; Forgejo answers an already used refresh token
+  so) from the token endpoint deletes the grant and marks the credential **Authorization needed**
+  ([Connect Forgejo](../integrations/forges/forgejo-oauth.md#authorization-needed)).
 - Any other failure keeps the grant for a later attempt.
 - A token endpoint with `http://` is refused unless `network.allowPlainHttp` is set; no request is
   sent. Like any failed refresh it still returns a stored access token that has not expired (the
@@ -146,13 +147,14 @@ unusable.
 ## A lost data key
 
 Grants of a key ID whose data key is gone cannot be decrypted. Restore the key from your backup, or
-discard the values (they cannot be replaced in this version):
+discard the values (a board member connects each credential again):
 
 1. Set `dataKey.id` to a new number and `dataKey.discardUnreadable` to the lost key ID, for example
    `dataKey: {id: 2, discardUnreadable: [1]}`.
 2. At start the control plane deletes the data key from the default secret store, then deletes the
    grants, and the OAuth clients with a registered client secret, sealed with it; their `oauth`
-   credential references stay, not connected. It logs the numbers. The next write creates data key 2.
+   credential references stay and are marked **Authorization needed** (reason: the data key was
+   discarded). It logs the numbers. The next write creates data key 2.
 3. **Remove `dataKey.discardUnreadable` right after.** While it is set, every start logs a warning,
    and a listed key ID that becomes unreadable later (also after a change of
    `secretStore.generatedPrefix` without copying the data keys) is discarded without asking. A listed
