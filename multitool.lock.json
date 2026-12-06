@@ -200,24 +200,24 @@
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "1529ee0f88812ade2f8b3dbea82f5947e39af2e95e1d68b2c184deb066180150",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.0/hugo_0.171.0_linux-amd64.tar.gz"
+        "sha256": "fafdf1a78bb49fcf477407e11cb5a4e746cb819aeb870e80253b9e3a6be3537f",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.1/hugo_0.171.1_linux-amd64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "73721007354eb6f56ea8945d48b7b9020c29f2a61436d24913dfd93cdd896741",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.0/hugo_0.171.0_linux-arm64.tar.gz"
+        "sha256": "332a02cf1fb8c15717befab8d80b03d47041820c208f614c6c40e3c424067f6f",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.1/hugo_0.171.1_linux-arm64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "Payload/hugo",
         "kind": "pkg",
         "os": "macos",
-        "sha256": "432d5077cbc728e003b0b129aa4b36dc5ed6d1dff5649701ffaac2ba474e869a",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.0/hugo_0.171.0_darwin-universal.pkg"
+        "sha256": "b73248d5343272af5ba9b7b31910afcb5cee34352ef05a6e3b0a89217abdb6b6",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.1/hugo_0.171.1_darwin-universal.pkg"
       }
     ]
   },
