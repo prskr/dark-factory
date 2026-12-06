@@ -65,4 +65,4 @@
 
 ## Workflow follow-up
 
-- At archive: propose Kaneo tasks for the follow-ups marked "backlog (proposed at archive)" (skill `backlog`) and move DF-55 to `done`.
+- At archive: propose Kaneo tasks for the follow-ups marked "backlog (proposed at archive)" (skill `backlog`) and move DF-184 to `done`.
