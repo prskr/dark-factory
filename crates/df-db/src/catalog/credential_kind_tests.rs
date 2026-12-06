@@ -117,7 +117,10 @@ async fn audit_entry_of_a_github_app_reference_holds_kind_ids_url_and_secret_ref
 fn oauth(name: &str) -> CredentialRefInput {
     CredentialRefInput {
         name: name.into(),
-        kind: CredentialKind::OAuth { issuer: None },
+        kind: CredentialKind::OAuth {
+            issuer: None,
+            resource: None,
+        },
     }
 }
 
@@ -130,7 +133,13 @@ async fn an_oauth_reference_round_trips_with_no_secret_reference() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(read.kind, CredentialKind::OAuth { issuer: None });
+    assert_eq!(
+        read.kind,
+        CredentialKind::OAuth {
+            issuer: None,
+            resource: None
+        }
+    );
     assert_eq!(read.secret_ref(), None);
     let listed = super::list_credential_refs(&fixture.pool).await.unwrap();
     assert_eq!(listed.len(), 1);
@@ -189,6 +198,7 @@ async fn a_row_of_kind_oauth_with_a_secret_reference_is_invalid_data_naming_the_
         github_installation_id: None,
         github_api_url: None,
         oauth_issuer: None,
+        oauth_resource: None,
     };
     let id = row.id;
     let error = super::credential_ref(row).unwrap_err();

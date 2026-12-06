@@ -97,12 +97,23 @@ pub(super) fn server(id: &str, name: &str, url: &str, version: u64) -> pb::McpSe
         )),
         private_network: true,
         config_version: version,
+        oauth: false,
+        needs_authorization: false,
     }
 }
 
 /// A snapshot with one run at [`POD`] that has `enabled` servers, all of `servers` registered.
 /// A server whose id starts with `nocred` has no credential in the snapshot.
 pub(super) fn policy(servers: &[pb::McpServer], enabled: &[&str]) -> Policy {
+    policy_with(servers, enabled, |server| format!("tok-{}", server.id))
+}
+
+/// Like [`policy`] with the credential `token_of(server)` for each server.
+pub(super) fn policy_with(
+    servers: &[pb::McpServer],
+    enabled: &[&str],
+    token_of: impl Fn(&pb::McpServer) -> String,
+) -> Policy {
     Policy::from_update(pb::PolicyUpdate {
         version: 1,
         snapshot: Some(pb::Snapshot {
@@ -121,9 +132,7 @@ pub(super) fn policy(servers: &[pb::McpServer], enabled: &[&str]) -> Policy {
                 .map(|s| {
                     (
                         s.credential_ref.clone(),
-                        pb::ProviderCredential {
-                            value: format!("tok-{}", s.id),
-                        },
+                        pb::ProviderCredential { value: token_of(s) },
                     )
                 })
                 .collect(),
@@ -151,16 +160,28 @@ impl Env {
         hosts: HashMap<String, Vec<IpAddr>>,
         blocked: BlockedRanges,
     ) -> Self {
+        Self::start_reporting(policy, hosts, blocked, None).await
+    }
+
+    /// Like [`Self::start_with`] where `rejector` gets the tokens OAuth upstreams refuse.
+    pub(super) async fn start_reporting(
+        policy: Option<Policy>,
+        hosts: HashMap<String, Vec<IpAddr>>,
+        blocked: BlockedRanges,
+        rejector: Option<Arc<dyn report::CredentialRejector>>,
+    ) -> Self {
         let records = Arc::new(Records::default());
-        let mcp = Arc::new(
-            Mcp::new(
-                UpstreamConnector::new().unwrap().allowing_plain_http(true),
-                Arc::new(StaticResolver(hosts)),
-                blocked,
-                records.clone(),
-            )
-            .with_list_timeout(Duration::from_millis(500)),
-        );
+        let mut mcp = Mcp::new(
+            UpstreamConnector::new().unwrap().allowing_plain_http(true),
+            Arc::new(StaticResolver(hosts)),
+            blocked,
+            records.clone(),
+        )
+        .with_list_timeout(Duration::from_millis(500));
+        if let Some(rejector) = rejector {
+            mcp = mcp.with_rejector(rejector);
+        }
+        let mcp = Arc::new(mcp);
         let policy = Arc::new(Mutex::new(policy.map(Arc::new)));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

@@ -16,16 +16,20 @@ pub struct CredentialAlert {
     pub name: String,
     pub reason: AuthorizationNeededReason,
     pub since: Timestamp,
+    /// The credential's client signs in without a person: the next step is to open and save it,
+    /// not "Connect again".
+    pub client_credentials: bool,
 }
 
 /// The open alerts, the oldest first.
 pub async fn list(pool: &PgPool) -> Result<Vec<CredentialAlert>, DbError> {
     let rows = sqlx::query!(
-        r#"SELECT id, name, authorization_needed_reason AS "reason!",
-                  authorization_needed_since AS "since!"
-           FROM credential_refs
-           WHERE authorization_needed_since IS NOT NULL
-           ORDER BY authorization_needed_since, name"#
+        r#"SELECT c.id, c.name, c.authorization_needed_reason AS "reason!",
+                  c.authorization_needed_since AS "since!",
+                  COALESCE(o.grant_type = 'client_credentials', false) AS "client_credentials!"
+           FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
+           WHERE c.authorization_needed_since IS NOT NULL
+           ORDER BY c.authorization_needed_since, c.name"#
     )
     .fetch_all(pool)
     .await?;
@@ -36,6 +40,7 @@ pub async fn list(pool: &PgPool) -> Result<Vec<CredentialAlert>, DbError> {
                 reason: crate::catalog::parse_reason(&row.reason, row.id)?,
                 name: row.name,
                 since: row.since.to_jiff(),
+                client_credentials: row.client_credentials,
             })
         })
         .collect()

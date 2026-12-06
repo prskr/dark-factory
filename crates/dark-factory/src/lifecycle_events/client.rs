@@ -1,20 +1,16 @@
 //! The HTTP clients of lifecycle event delivery (`lifecycle-events` design D4).
 //!
-//! Project subscriptions are untrusted: their client resolves through [`PublicOnly`], which
-//! refuses a host with any internal address, so the address checked is the address connected
-//! to. A literal IP URL
-//! skips the resolver and is checked in [`Clients::post`]. Instance subscriptions come from the
-//! operator and may reach anything. Neither client follows redirects: a `3xx` is a failed attempt.
+//! Project subscriptions are untrusted: their client resolves through
+//! [`df_orchestrator::outbound::PublicOnly`], which refuses a host with any internal address, so
+//! the address checked is the address connected to. A literal IP URL skips the resolver and is
+//! checked in [`Clients::post`]. Instance subscriptions come from the operator and may reach
+//! anything. Neither client follows redirects: a `3xx` is a failed attempt.
 
-use std::error::Error;
-use std::io;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
-use df_core::public_address::{ProjectTargets, is_public, literal_host_is_public};
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use df_core::public_address::{BlockedRanges, ProjectTargets};
+use df_orchestrator::outbound::{Lookup, PublicOnly, SystemLookup, refused_host};
 use reqwest::header::{CONTENT_TYPE, HeaderMap};
 use reqwest::{StatusCode, Url, redirect};
 
@@ -46,17 +42,25 @@ pub(crate) struct Clients {
     project: reqwest::Client,
     instance: reqwest::Client,
     project_targets: ProjectTargets,
+    /// The built-in ranges (not `gateway.blockedCidrs`), for IP literals and the resolver alike.
+    blocked: Arc<BlockedRanges>,
 }
 
 impl Clients {
     pub(crate) fn new(project_targets: ProjectTargets) -> Result<Self, reqwest::Error> {
+        Self::with_lookup(project_targets, Arc::new(SystemLookup))
+    }
+
+    fn with_lookup(
+        project_targets: ProjectTargets,
+        lookup: Arc<dyn Lookup>,
+    ) -> Result<Self, reqwest::Error> {
+        let blocked = Arc::new(BlockedRanges::default());
         let project = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .redirect(redirect::Policy::none())
             .no_proxy()
-            .dns_resolver(Arc::new(PublicOnly {
-                lookup: Arc::new(SystemLookup),
-            }))
+            .dns_resolver(Arc::new(PublicOnly::new(lookup, blocked.clone())))
             .build()?;
         let instance = reqwest::Client::builder()
             .timeout(TIMEOUT)
@@ -66,6 +70,7 @@ impl Clients {
             project,
             instance,
             project_targets,
+            blocked,
         })
     }
 
@@ -82,7 +87,7 @@ impl Clients {
             ProjectTargets::Unrestricted => Trust::Instance,
         };
         let client = match trust {
-            Trust::Project if !literal_host_is_public(url) => {
+            Trust::Project if !self.blocked.allows_literal(url) => {
                 return Err(PostError::Refused(
                     url.host_str().unwrap_or_default().into(),
                 ));
@@ -102,63 +107,18 @@ impl Clients {
     }
 }
 
-/// Resolves a host name to its addresses; [`SystemLookup`] in production.
-#[async_trait]
-trait Lookup: Send + Sync {
-    async fn lookup(&self, host: &str) -> io::Result<Vec<SocketAddr>>;
-}
-
-/// The system resolver.
-#[derive(Debug)]
-struct SystemLookup;
-
-#[async_trait]
-impl Lookup for SystemLookup {
-    async fn lookup(&self, host: &str) -> io::Result<Vec<SocketAddr>> {
-        Ok(tokio::net::lookup_host((host, 0)).await?.collect())
-    }
-}
-
-/// Resolves a name on every connect and refuses it with [`AddressRefused`] unless every address
-/// is public; the client connects only to the addresses checked.
-struct PublicOnly {
-    lookup: Arc<dyn Lookup>,
-}
-
-impl Resolve for PublicOnly {
-    fn resolve(&self, name: Name) -> Resolving {
-        let host = name.as_str().to_owned();
-        let lookup = self.lookup.clone();
-        Box::pin(async move {
-            let addrs = lookup.lookup(&host).await?;
-            if addrs.is_empty() || !addrs.iter().all(|addr| is_public(addr.ip())) {
-                return Err(Box::new(AddressRefused(host)) as Box<dyn Error + Send + Sync>);
-            }
-            Ok(Box::new(addrs.into_iter()) as Addrs)
-        })
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("{0} resolves to an address that is not public")]
-struct AddressRefused(String);
-
 /// [`PostError::Refused`] when the resolver refused the host, otherwise the transport error.
 fn classify(err: reqwest::Error) -> PostError {
-    let mut source = err.source();
-    while let Some(cause) = source {
-        if let Some(AddressRefused(host)) = cause.downcast_ref::<AddressRefused>() {
-            return PostError::Refused(host.clone());
-        }
-        source = cause.source();
+    match refused_host(&err) {
+        Some(host) => PostError::Refused(host.to_owned()),
+        None => PostError::Transport(err),
     }
-    PostError::Transport(err)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::sync::Mutex;
+    use std::io;
+    use std::net::SocketAddr;
 
     use axum::Router;
     use axum::response::Redirect;
@@ -166,51 +126,6 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-
-    /// Answers each lookup with the next address list.
-    struct Rebinding(Mutex<VecDeque<Vec<SocketAddr>>>);
-
-    #[async_trait]
-    impl Lookup for Rebinding {
-        async fn lookup(&self, _host: &str) -> io::Result<Vec<SocketAddr>> {
-            Ok(self.0.lock().unwrap().pop_front().unwrap_or_default())
-        }
-    }
-
-    async fn resolve(resolver: &PublicOnly, host: &str) -> Result<Vec<SocketAddr>, String> {
-        let name: Name = host.parse().unwrap();
-        resolver
-            .resolve(name)
-            .await
-            .map(Iterator::collect)
-            .map_err(|e| e.to_string())
-    }
-
-    #[tokio::test]
-    async fn a_name_rebound_to_an_internal_address_is_refused_on_the_next_connect() {
-        let public: SocketAddr = "93.184.215.14:0".parse().unwrap();
-        let internal: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        let resolver = PublicOnly {
-            lookup: Arc::new(Rebinding(Mutex::new(VecDeque::from([
-                vec![public],
-                vec![internal],
-                vec![public, internal],
-            ])))),
-        };
-
-        assert_eq!(
-            resolve(&resolver, "hooks.example.org").await,
-            Ok(vec![public])
-        );
-        for answer in ["only internal", "one internal of two"] {
-            let refused = resolve(&resolver, "hooks.example.org").await;
-            assert_eq!(
-                refused,
-                Err("hooks.example.org resolves to an address that is not public".into()),
-                "{answer}"
-            );
-        }
-    }
 
     /// A receiver on loopback: `/hook` answers 204, `/moved` redirects to `/hook`.
     async fn receiver() -> SocketAddr {
@@ -274,6 +189,52 @@ mod tests {
         let addr = receiver().await;
         let status = post_to(Trust::Instance, &format!("http://{addr}/hook")).await;
         assert_eq!(status.unwrap(), StatusCode::NO_CONTENT);
+    }
+
+    #[test]
+    fn the_project_literal_check_allows_public_addresses_and_refuses_the_built_in_ranges() {
+        let clients = Clients::new(ProjectTargets::PublicHttps).unwrap();
+        let allowed = |url: &str| clients.blocked.allows_literal(&Url::parse(url).unwrap());
+        assert!(allowed("https://93.184.216.34/hook"));
+        assert!(allowed("https://[2606:4700:4700::1111]/hook"));
+        assert!(allowed("https://hooks.example.org/hook"));
+        for refused in [
+            "https://[64:ff9b::a00:1]/hook",
+            "https://224.0.0.1/hook",
+            "https://0.1.2.3/hook",
+            "https://10.0.0.1/hook",
+        ] {
+            assert!(!allowed(refused), "{refused}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_project_client_refuses_a_nat64_literal_and_a_name_that_resolves_to_one() {
+        let nat64: SocketAddr = "[64:ff9b::a00:1]:443".parse().unwrap();
+        let clients =
+            Clients::with_lookup(ProjectTargets::PublicHttps, Arc::new(FixedLookup(nat64)))
+                .unwrap();
+        for url in [
+            "https://[64:ff9b::a00:1]/hook",
+            "https://hooks.example.org/hook",
+        ] {
+            let url = Url::parse(url).unwrap();
+            let err = clients
+                .post(Trust::Project, &url, HeaderMap::new(), b"{}".to_vec())
+                .await
+                .unwrap_err();
+            assert!(matches!(err, PostError::Refused(_)), "{url}: {err:?}");
+        }
+    }
+
+    /// Every name resolves to one address.
+    struct FixedLookup(SocketAddr);
+
+    #[async_trait::async_trait]
+    impl Lookup for FixedLookup {
+        async fn lookup(&self, _host: &str) -> io::Result<Vec<SocketAddr>> {
+            Ok(vec![self.0])
+        }
     }
 
     #[tokio::test]

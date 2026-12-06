@@ -171,7 +171,7 @@ pub async fn lock_for_refresh(
         .map_err(
             |error| match error.as_database_error().and_then(DatabaseError::code) {
                 Some(code) if code == LOCK_NOT_AVAILABLE => OAuthStoreError::LockTimeout(id),
-                _ => OAuthStoreError::Db(error),
+                _ => error.into(),
             },
         )?;
     match locked {

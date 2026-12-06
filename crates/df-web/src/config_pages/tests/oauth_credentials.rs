@@ -634,6 +634,41 @@ async fn a_project_on_another_forge_cannot_use_an_oauth_reference() {
     assert_eq!(projects, 0);
 }
 
+/// Scenario "MCP credential as forge credential": an MCP server OAuth credential whose
+/// authorization server is the API URL of the project's Forgejo route is not a forge credential.
+#[tokio::test]
+async fn a_project_cannot_use_an_mcp_server_oauth_credential_as_its_forge_credential() {
+    let app = TestApp::with_forges(two_forgejos()).await;
+    let cookie = app.login().await;
+    let id = crate::testkit::mcp_oauth_credential(
+        &app.pool,
+        "forgejo-mcp-oauth",
+        "https://git.example.org",
+        "https://mcp.example.com/mcp",
+    )
+    .await;
+
+    let response = app
+        .post(
+            "/projects",
+            &project_with_credential("https://git.example.org/o/r.git", id),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(response)
+            .await
+            .contains("This credential belongs to another forge.")
+    );
+    let projects: i64 = sqlx::query_scalar("SELECT count(*) FROM projects")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(projects, 0);
+}
+
 /// Scenario "Not for model providers" and MCP servers.
 #[tokio::test]
 async fn model_provider_and_mcp_server_pickers_do_not_offer_an_oauth_reference() {

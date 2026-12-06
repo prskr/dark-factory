@@ -976,3 +976,34 @@ fn a_rejected_tools_list_name_without_a_server_shows_without_a_server_prefix() {
     assert!(section.contains("tools/list"), "{section}");
     assert!(!section.contains(" · tools/list"), "{section}");
 }
+
+/// Scenario "Server not connected during a run": `not-authorized` in the failed tone, like
+/// `rejected`.
+#[test]
+fn a_server_that_needed_authorization_shows_the_not_authorized_badge_in_the_failed_tone() {
+    let mut with_calls = run(8);
+    with_calls.mcp_calls = vec![
+        call(
+            "linear",
+            "tools/list",
+            McpCallOutcome::NotAuthorized,
+            1,
+            0,
+            (0, 0),
+        ),
+        call("wiki", "search", McpCallOutcome::Rejected, 2, 0, (10, 0)),
+    ];
+
+    let html = runs_region("DF-1", &[with_calls], None).into_string();
+
+    let section = &html[html.find("Tool calls (MCP)").unwrap()..];
+    assert!(section.contains("linear · tools/list"), "{section}");
+    for badge in ["not-authorized", "rejected"] {
+        assert!(
+            section.contains(&format!(
+                "status-failed-bg text-status-failed-fg\">{badge}</span>"
+            )),
+            "{badge}: {section}"
+        );
+    }
+}

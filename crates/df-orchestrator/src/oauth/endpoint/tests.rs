@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::State;
@@ -7,7 +8,10 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 
+use df_core::public_address::BlockedRanges;
+
 use super::*;
+use crate::outbound::SystemLookup;
 
 /// What the test server answers.
 #[derive(Clone)]
@@ -111,16 +115,28 @@ async fn send(
 ) -> Result<TokenResponse, TokenEndpointError> {
     let url = server.token_url();
     let refresh = secret("old-refresh");
-    HttpTokenEndpoint::new()
-        .unwrap()
+    endpoint()
         .refresh(&RefreshRequest {
             endpoint: &url,
             client_id,
             auth,
             refresh_token: &refresh,
             resource,
+            block_private_addresses: false,
         })
         .await
+}
+
+/// An endpoint whose clients reach the loopback test servers.
+fn endpoint() -> HttpTokenEndpoint {
+    HttpTokenEndpoint::new(OutboundClients::new(BlockedRanges::none()).unwrap())
+}
+
+fn endpoint_with_timeout(timeout: Duration) -> HttpTokenEndpoint {
+    HttpTokenEndpoint::new(
+        OutboundClients::with_lookup(BlockedRanges::none(), Arc::new(SystemLookup), timeout)
+            .unwrap(),
+    )
 }
 
 fn fields(body: &str) -> Vec<(String, String)> {
@@ -190,8 +206,7 @@ async fn a_code_exchange_sends_the_authorization_code_grant_with_the_client_secr
     let client_secret = secret("plainsecret");
     let verifier = secret("the-verifier");
 
-    HttpTokenEndpoint::new()
-        .unwrap()
+    endpoint()
         .exchange(&ExchangeRequest {
             endpoint: &url,
             client_id: "docs-client",
@@ -200,6 +215,7 @@ async fn a_code_exchange_sends_the_authorization_code_grant_with_the_client_secr
             redirect_uri: "https://df.example.org/oauth/callback",
             code_verifier: &verifier,
             resource: None,
+            block_private_addresses: false,
         })
         .await
         .unwrap();
@@ -399,19 +415,145 @@ async fn a_slow_endpoint_times_out() {
     let url = server.token_url();
     let refresh = secret("r");
 
-    let error = HttpTokenEndpoint::with_timeout(Duration::from_millis(100))
-        .unwrap()
+    let error = endpoint_with_timeout(Duration::from_millis(100))
         .refresh(&RefreshRequest {
             endpoint: &url,
             client_id: "c",
             auth: ClientAuth::None,
             refresh_token: &refresh,
             resource: None,
+            block_private_addresses: false,
         })
         .await
         .unwrap_err();
 
     assert_eq!(error, TokenEndpointError::Timeout);
+}
+
+#[tokio::test]
+async fn a_token_endpoint_on_a_private_address_is_refused_before_connecting_when_blocked() {
+    let server = Server::start(vec![json(200, OK)]).await;
+    let url = server.token_url(); // http://127.0.0.1:<port>/token
+    let refresh = secret("r");
+    let blocking = HttpTokenEndpoint::new(OutboundClients::new(BlockedRanges::default()).unwrap());
+
+    let error = blocking
+        .refresh(&RefreshRequest {
+            endpoint: &url,
+            client_id: "c",
+            auth: ClientAuth::None,
+            refresh_token: &refresh,
+            resource: None,
+            block_private_addresses: true,
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, TokenEndpointError::Blocked);
+    assert!(server.shared.lock().unwrap().requests.is_empty());
+}
+
+#[tokio::test]
+async fn a_name_resolving_to_a_private_address_is_refused_when_blocked() {
+    struct Loopback;
+    #[async_trait]
+    impl crate::outbound::Lookup for Loopback {
+        async fn lookup(&self, _host: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+            Ok(vec![
+                "93.184.216.34:0".parse().unwrap(),
+                "127.0.0.1:0".parse().unwrap(),
+            ])
+        }
+    }
+    let blocking = HttpTokenEndpoint::new(
+        OutboundClients::with_lookup(
+            BlockedRanges::default(),
+            Arc::new(Loopback),
+            Duration::from_secs(5),
+        )
+        .unwrap(),
+    );
+    let refresh = secret("r");
+
+    let error = blocking
+        .refresh(&RefreshRequest {
+            endpoint: "http://auth.example.org/token",
+            client_id: "c",
+            auth: ClientAuth::None,
+            refresh_token: &refresh,
+            resource: None,
+            block_private_addresses: true,
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, TokenEndpointError::Blocked);
+}
+
+#[tokio::test]
+async fn an_oversized_answer_is_refused() {
+    let big = format!(r#"{{"access_token":"{}"}}"#, "a".repeat(70 * 1024));
+    let server = Server::start(vec![json(200, &big)]).await;
+
+    let error = send(&server, ClientAuth::None, "c", None)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, TokenEndpointError::Response("the body is too large"));
+}
+
+#[tokio::test]
+async fn a_client_credentials_request_sends_the_grant_resource_scope_and_basic_authentication() {
+    let server = Server::start(vec![json(200, OK)]).await;
+    let url = server.token_url();
+    let client_secret = secret("s3cret");
+
+    let token = endpoint()
+        .client_credentials(&ClientCredentialsRequest {
+            endpoint: &url,
+            client_id: "machine",
+            auth: ClientAuth::Basic(&client_secret),
+            resource: Some("https://mcp.example.com/mcp/"),
+            scope: Some("read write"),
+            block_private_addresses: false,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(token.access_token.expose_secret(), "new-access");
+    let (headers, body) = server.request();
+    assert!(
+        headers[header::AUTHORIZATION]
+            .to_str()
+            .unwrap()
+            .starts_with("Basic ")
+    );
+    let form = fields(&body);
+    assert!(form.contains(&("grant_type".into(), "client_credentials".into())));
+    assert!(form.contains(&("resource".into(), "https://mcp.example.com/mcp/".into())));
+    assert!(form.contains(&("scope".into(), "read write".into())));
+}
+
+#[test]
+fn the_codes_that_refuse_the_client_are_recognized() {
+    for code in [
+        "invalid_client",
+        "unauthorized_client",
+        "invalid_scope",
+        "invalid_target",
+        "unsupported_grant_type",
+    ] {
+        let error = TokenEndpointError::Status {
+            status: 400,
+            error: Some(code.to_owned()),
+        };
+        assert!(error.is_client_rejected(), "{code}");
+    }
+    let other = TokenEndpointError::Status {
+        status: 503,
+        error: None,
+    };
+    assert!(!other.is_client_rejected());
 }
 
 #[tokio::test]
@@ -421,14 +563,14 @@ async fn an_unreachable_endpoint_is_a_connection_error() {
     drop(listener);
     let refresh = secret("r");
 
-    let error = HttpTokenEndpoint::new()
-        .unwrap()
+    let error = endpoint()
         .refresh(&RefreshRequest {
             endpoint: &url,
             client_id: "c",
             auth: ClientAuth::None,
             refresh_token: &refresh,
             resource: None,
+            block_private_addresses: false,
         })
         .await
         .unwrap_err();

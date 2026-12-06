@@ -123,6 +123,10 @@ impl Mcp {
         run_id: &str,
         server: &McpServer,
     ) -> Result<Vec<Value>, McpCallOutcome> {
+        if server.needs_authorization {
+            self.client.end_server_sessions(&server.id);
+            return Err(McpCallOutcome::NotAuthorized);
+        }
         let credential = policy.provider_credential(&server.credential_ref);
         let target = Target::from_proto(server, credential, self.client.allows_plain_http())
             .map_err(|_error| McpCallOutcome::UpstreamError)?;
@@ -138,6 +142,10 @@ impl Mcp {
                 Err(ClientError::TimedOut) => return Err(McpCallOutcome::Timeout),
                 Err(ClientError::TooLarge) => return Err(McpCallOutcome::TooLarge),
                 Err(ClientError::Blocked | ClientError::Target(_)) => {
+                    return Err(McpCallOutcome::UpstreamError);
+                }
+                Err(ClientError::Status(401)) if server.oauth => {
+                    self.report_rejected(&server.id, &target);
                     return Err(McpCallOutcome::UpstreamError);
                 }
                 Err(_) if attempt == 1 => {}

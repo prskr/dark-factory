@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id, c.authorization_needed_reason, c.authorization_needed_since,\n                  o.client_id AS \"client_id?\", o.issuer AS \"issuer?\", o.client_secret_ref,\n                  o.scopes AS \"scopes?\", g.account, g.expires_at AS \"expires_at?\"\n           FROM credential_refs c\n           LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id\n           LEFT JOIN oauth_grants g ON g.oauth_client_id = o.id AND g.subject = 'instance'\n           WHERE c.kind = 'oauth'",
+  "query": "SELECT c.id, c.authorization_needed_reason, c.authorization_needed_since,\n                  o.client_id AS \"client_id?\", o.issuer AS \"issuer?\", o.client_secret_ref,\n                  o.scopes AS \"scopes?\", g.account, g.expires_at AS \"expires_at?\",\n                  o.resource, o.grant_type AS \"grant_type?\",\n                  o.token_endpoint_auth AS \"token_endpoint_auth?\",\n                  (o.client_secret IS NOT NULL) AS \"secret_registered!\",\n                  COALESCE(o.registered_automatically, false) AS \"registered_automatically!\",\n                  o.block_private_addresses AS \"block_private_addresses?\"\n           FROM credential_refs c\n           LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id\n           LEFT JOIN oauth_grants g ON g.oauth_client_id = o.id AND g.subject = 'instance'\n           WHERE c.kind = 'oauth'",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,62 @@
             "name": "expires_at"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "resource",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "resource"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "grant_type?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "grant_type"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "token_endpoint_auth?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "token_endpoint_auth"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "secret_registered!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "registered_automatically!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "block_private_addresses?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "block_private_addresses"
+          }
+        }
       }
     ],
     "parameters": {
@@ -115,8 +171,14 @@
       true,
       true,
       true,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null,
       true
     ]
   },
-  "hash": "ecbe225f625918462e2f409f457d58e0c91ed978265b4097a564e47bbe55d24e"
+  "hash": "f822aeef52488f8419dab56894a00a4a66851084057b6c184ca688946cc46fb6"
 }

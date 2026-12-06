@@ -458,7 +458,8 @@ pub(crate) fn oauth_credential(issuer: &str) -> CredentialRef {
         id: CredentialRefId::new(),
         name: "forgejo-app".into(),
         kind: CredentialKind::OAuth {
-            issuer: Some(df_core::ApiUrl::parse(issuer).expect("a valid API URL")),
+            issuer: Some(issuer.to_owned()),
+            resource: None,
         },
     }
 }

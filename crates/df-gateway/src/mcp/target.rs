@@ -98,6 +98,11 @@ impl Target {
         Ok(target)
     }
 
+    /// The credential value, for the report of a rejected OAuth token; never logged.
+    pub(crate) fn secret_value(&self) -> &str {
+        &self.secret.0
+    }
+
     /// The URL requests go to: the registered URL, with the credential as last parameter for the
     /// `query` scheme.
     pub(crate) fn request_url(&self) -> McpUrl {
@@ -269,6 +274,8 @@ mod tests {
             credential_scheme: Some(scheme),
             private_network: false,
             config_version: 3,
+            oauth: false,
+            needs_authorization: false,
         }
     }
 

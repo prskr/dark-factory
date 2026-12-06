@@ -11,8 +11,6 @@ use thiserror::Error;
 use url::Url;
 use uuid::Uuid;
 
-use crate::seams::ApiUrl;
-
 /// Why a connect could not start, or ended without a grant. The texts never carry a token, the
 /// code, the state, the verifier or text from the authorization server.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -41,7 +39,9 @@ pub struct PendingConnect {
     pub credential_id: Uuid,
     /// The client ID and the issuer as read at the start.
     pub client_id: String,
-    pub issuer: ApiUrl,
+    /// As stored, with a trailing slash if the authorization server wrote one: the callback
+    /// compares the `iss` parameter exactly.
+    pub issuer: String,
     /// `oauth_clients.generation` as read at the start.
     pub generation: i64,
     pub started_at: Timestamp,
@@ -59,12 +59,115 @@ impl std::fmt::Debug for PendingConnect {
     }
 }
 
+/// The form field a discovery or registration failure belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoveryField {
+    /// The MCP server URL.
+    Url,
+    /// The authorization server URL.
+    AuthorizationServer,
+    /// The client choice.
+    Client,
+}
+
+/// Why discovery or registration failed: a fixed text for the person, at `field`. It names the
+/// URL that failed, never a response body.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{message}")]
+pub struct DiscoveryFailure {
+    pub field: DiscoveryField,
+    pub message: String,
+}
+
+/// How a client with a secret authenticates at the token endpoint (RFC 6749 §2.3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretAuth {
+    /// `client_secret_basic`: HTTP Basic.
+    Basic,
+    /// `client_secret_post`: in the body.
+    Post,
+}
+
+impl SecretAuth {
+    /// The name in the authorization server metadata (`token_endpoint_auth_methods_supported`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Basic => "client_secret_basic",
+            Self::Post => "client_secret_post",
+        }
+    }
+}
+
+/// What the credential form enters before discovery (design D4 steps 1 to 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoverRequest {
+    /// The MCP server URL.
+    pub url: Url,
+    /// The credential's "Private network" switch.
+    pub private_network: bool,
+    /// The authorization server the person entered (a registered client with a secret, client
+    /// credentials); `None` takes the first one the server names.
+    pub authorization_server: Option<String>,
+    /// The scopes entered; empty takes the server's.
+    pub scopes: Vec<String>,
+    /// The authentication of a client credentials client, which needs no sign-in endpoints;
+    /// `None` for a sign-in client.
+    pub client_credentials_auth: Option<SecretAuth>,
+}
+
+/// What discovery found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discovered {
+    /// The protected resource's `resource`, as the server wrote it.
+    pub resource: String,
+    /// The authorization server's issuer, as written.
+    pub issuer: String,
+    /// `None` for client credentials.
+    pub authorization_endpoint: Option<String>,
+    pub token_endpoint: String,
+    pub registration_endpoint: Option<String>,
+    /// The scopes to request.
+    pub scopes: Vec<String>,
+}
+
+/// A client registration (RFC 7591) to make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterRequest {
+    pub endpoint: String,
+    pub redirect_uri: String,
+    pub scopes: Vec<String>,
+    pub private_network: bool,
+}
+
+/// The client the authorization server registered.
+#[derive(Debug, Clone)]
+pub struct Registered {
+    pub client_id: String,
+    /// A secret the server issued and the authentication method that goes with it.
+    pub secret: Option<(secrecy::SecretString, SecretAuth)>,
+}
+
+/// The first token request of a client credentials save (design D12): the client is not stored
+/// yet, so its secret comes from the reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstTokenRequest {
+    pub token_endpoint: String,
+    pub client_id: String,
+    pub auth: SecretAuth,
+    pub secret_ref: crate::SecretRef,
+    /// The resource, as the server wrote it.
+    pub resource: String,
+    pub scopes: Vec<String>,
+    pub private_network: bool,
+}
+
 /// The stored values of an OAuth client that the authorization URL is built from.
 pub struct StartRequest<'a> {
     pub credential_id: Uuid,
     pub client_id: &'a str,
-    pub issuer: &'a ApiUrl,
-    pub authorization_endpoint: &'a str,
+    pub issuer: &'a str,
+    /// `None` for a client credentials client: there is no browser flow to start.
+    pub authorization_endpoint: Option<&'a str>,
     pub scopes: &'a [String],
     /// RFC 8707 resource indicator, when the client has one.
     pub resource: Option<&'a str>,
@@ -85,10 +188,15 @@ pub fn start(
     allow_plain_http: bool,
     now: Timestamp,
 ) -> Result<(Url, PendingConnect), ConnectError> {
-    if client.authorization_endpoint.starts_with("http://") && !allow_plain_http {
+    let Some(endpoint) = client.authorization_endpoint else {
+        return Err(ConnectError::Failed(
+            "this client signs in without a browser and has no authorization endpoint".into(),
+        ));
+    };
+    if endpoint.starts_with("http://") && !allow_plain_http {
         return Err(ConnectError::PlainHttpRefused);
     }
-    let mut url = Url::parse(client.authorization_endpoint).map_err(|_invalid| {
+    let mut url = Url::parse(endpoint).map_err(|_invalid| {
         ConnectError::Failed(format!(
             "invalid authorization endpoint of credential `{}`",
             client.credential_id
@@ -114,7 +222,7 @@ pub fn start(
         verifier,
         credential_id: client.credential_id,
         client_id: client.client_id.to_owned(),
-        issuer: client.issuer.clone(),
+        issuer: client.issuer.to_owned(),
         generation: client.generation,
         started_at: now,
     };
@@ -133,16 +241,12 @@ fn random_token() -> Result<String, ConnectError> {
 mod tests {
     use super::*;
 
-    fn request<'a>(
-        issuer: &'a ApiUrl,
-        endpoint: &'a str,
-        scopes: &'a [String],
-    ) -> StartRequest<'a> {
+    fn request<'a>(issuer: &'a str, endpoint: &'a str, scopes: &'a [String]) -> StartRequest<'a> {
         StartRequest {
             credential_id: Uuid::now_v7(),
             client_id: "docs-client",
             issuer,
-            authorization_endpoint: endpoint,
+            authorization_endpoint: Some(endpoint),
             scopes,
             resource: Some("https://mcp.example.com/mcp"),
             generation: 3,
@@ -157,11 +261,11 @@ mod tests {
 
     #[test]
     fn start_sends_the_browser_to_the_stored_endpoint_with_state_and_an_s256_challenge() {
-        let issuer = ApiUrl::parse("https://auth.example.com").unwrap();
+        let issuer = "https://auth.example.com";
         let scopes = vec!["read".to_owned()];
 
         let (url, pending) = start(
-            &request(&issuer, "https://auth.example.com/authorize", &scopes),
+            &request(issuer, "https://auth.example.com/authorize", &scopes),
             "https://df.example.org/oauth/callback",
             false,
             Timestamp::now(),
@@ -196,8 +300,8 @@ mod tests {
 
     #[test]
     fn two_starts_carry_different_state_and_challenges() {
-        let issuer = ApiUrl::parse("https://auth.example.com").unwrap();
-        let req = request(&issuer, "https://auth.example.com/authorize", &[]);
+        let issuer = "https://auth.example.com";
+        let req = request(issuer, "https://auth.example.com/authorize", &[]);
 
         let (first, a) = start(&req, "https://x/cb", false, Timestamp::now()).unwrap();
         let (second, b) = start(&req, "https://x/cb", false, Timestamp::now()).unwrap();
@@ -210,8 +314,8 @@ mod tests {
 
     #[test]
     fn a_plain_http_authorization_endpoint_is_refused_without_allow_plain_http() {
-        let issuer = ApiUrl::parse("http://auth.example.com").unwrap();
-        let req = request(&issuer, "http://auth.example.com/authorize", &[]);
+        let issuer = "http://auth.example.com";
+        let req = request(issuer, "http://auth.example.com/authorize", &[]);
 
         let refused = start(&req, "https://x/cb", false, Timestamp::now()).unwrap_err();
 
@@ -223,10 +327,40 @@ mod tests {
     }
 
     #[test]
-    fn a_pending_connect_debug_hides_state_and_verifier() {
-        let issuer = ApiUrl::parse("https://auth.example.com").unwrap();
+    fn a_client_without_authorization_endpoint_cannot_start_a_connect() {
+        let mut req = request("https://auth.example.com", "unused", &[]);
+        req.authorization_endpoint = None;
+
+        let refused = start(&req, "https://x/cb", true, Timestamp::now()).unwrap_err();
+
+        assert!(
+            refused.to_string().contains("without a browser"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn the_issuer_is_kept_as_written() {
         let (_url, pending) = start(
-            &request(&issuer, "https://auth.example.com/authorize", &[]),
+            &request(
+                "https://tenant.idp.example/",
+                "https://tenant.idp.example/authorize",
+                &[],
+            ),
+            "https://x/cb",
+            false,
+            Timestamp::now(),
+        )
+        .unwrap();
+
+        assert_eq!(pending.issuer, "https://tenant.idp.example/");
+    }
+
+    #[test]
+    fn a_pending_connect_debug_hides_state_and_verifier() {
+        let issuer = "https://auth.example.com";
+        let (_url, pending) = start(
+            &request(issuer, "https://auth.example.com/authorize", &[]),
             "https://x/cb",
             false,
             Timestamp::now(),

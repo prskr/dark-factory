@@ -3,6 +3,7 @@
 //! Every create or update writes an audit entry with the before/after values in the same
 //! transaction. Credential references hold a secret reference, never a value.
 
+use df_core::mcp::McpCredentialScheme;
 use df_core::webhooks::WebhookWake;
 use df_core::{
     ApiUrl, CredentialKind, CredentialKindName, CredentialRef, CredentialRefId, Principal,
@@ -15,12 +16,18 @@ use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::audit::{NewAuditEntry, write_audit_entry};
+use crate::mcp_servers::{McpServerConflict, McpServerInput};
 use crate::persona_keys::PublicSigningKey;
 use crate::pool::DbError;
 use crate::push_checks::{PushPolicy, save_push_policy};
 
+mod mcp_oauth;
 mod oauth;
 
+pub use mcp_oauth::{
+    ADMIN_ROLE, McpClientSecret, McpOAuthInput, McpOAuthRefusal, save_mcp_oauth_credential,
+    store_client_credentials_grant,
+};
 pub(crate) use oauth::parse_reason;
 pub use oauth::{
     INSTANCE_SUBJECT, OAuthCredentialInput, OAuthState, authorization_needed,
@@ -192,9 +199,18 @@ pub(crate) struct CredentialRow {
     /// The issuer of the OAuth client of an `oauth` reference (`LEFT JOIN oauth_clients`); `None`
     /// for another kind and for an `oauth` reference without client.
     pub(crate) oauth_issuer: Option<String>,
+    /// The RFC 8707 resource of that client: set for an MCP server OAuth credential.
+    pub(crate) oauth_resource: Option<String>,
 }
 
 impl CredentialRow {
+    /// Takes the OAuth issuer and resource from `before`: the client is not touched by a save of
+    /// the reference.
+    fn keep_oauth_of(&mut self, before: Option<&Self>) {
+        self.oauth_issuer = before.and_then(|b| b.oauth_issuer.clone());
+        self.oauth_resource = before.and_then(|b| b.oauth_resource.clone());
+    }
+
     /// The row of a `LEFT JOIN credential_refs`: `None` unless the join found a row.
     pub(crate) fn joined(
         id: Option<Uuid>,
@@ -202,7 +218,7 @@ impl CredentialRow {
         kind: Option<String>,
         secret_ref: Option<String>,
         github: (Option<i64>, Option<i64>, Option<String>),
-        oauth_issuer: Option<String>,
+        (oauth_issuer, oauth_resource): (Option<String>, Option<String>),
     ) -> Option<Self> {
         let (github_app_id, github_installation_id, github_api_url) = github;
         Some(Self {
@@ -214,6 +230,7 @@ impl CredentialRow {
             github_installation_id,
             github_api_url,
             oauth_issuer,
+            oauth_resource,
         })
     }
 }
@@ -246,16 +263,8 @@ pub(crate) fn credential_ref(r: CredentialRow) -> Result<CredentialRef, DbError>
                 )));
             }
             CredentialKind::OAuth {
-                issuer: r
-                    .oauth_issuer
-                    .as_deref()
-                    .map(ApiUrl::parse)
-                    .transpose()
-                    .map_err(|_invalid_url| {
-                        DbError::InvalidData(format!(
-                            "issuer of credential reference `{id}` is invalid"
-                        ))
-                    })?,
+                issuer: r.oauth_issuer,
+                resource: r.oauth_resource,
             }
         }
         None => {
@@ -376,7 +385,7 @@ pub async fn list_credential_refs(pool: &PgPool) -> Result<Vec<CredentialRef>, D
     let rows = sqlx::query_as!(
         CredentialRow,
         r#"SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id, c.github_installation_id,
-                  c.github_api_url, o.issuer AS "oauth_issuer?"
+                  c.github_api_url, o.issuer AS "oauth_issuer?", o.resource AS "oauth_resource?"
            FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
            ORDER BY c.name"#,
     )
@@ -385,8 +394,11 @@ pub async fn list_credential_refs(pool: &PgPool) -> Result<Vec<CredentialRef>, D
     rows.into_iter().map(TryInto::try_into).collect()
 }
 
-pub async fn get_credential_ref(pool: &PgPool, id: Uuid) -> Result<Option<CredentialRef>, DbError> {
-    let row = get_credential_row(pool, id).await?;
+pub async fn get_credential_ref(
+    executor: impl PgExecutor<'_>,
+    id: Uuid,
+) -> Result<Option<CredentialRef>, DbError> {
+    let row = get_credential_row(executor, id).await?;
     row.map(TryInto::try_into).transpose()
 }
 
@@ -397,7 +409,7 @@ async fn get_credential_row(
     sqlx::query_as!(
         CredentialRow,
         r#"SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id, c.github_installation_id,
-                  c.github_api_url, o.issuer AS "oauth_issuer?"
+                  c.github_api_url, o.issuer AS "oauth_issuer?", o.resource AS "oauth_resource?"
            FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
            WHERE c.id = $1"#,
         id
@@ -522,7 +534,8 @@ pub async fn save_credential_ref(
             sqlx::query_as!(
                 CredentialRow,
                 r#"SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id,
-                          c.github_installation_id, c.github_api_url, o.issuer AS "oauth_issuer?"
+                          c.github_installation_id, c.github_api_url, o.issuer AS "oauth_issuer?",
+                          o.resource AS "oauth_resource?"
                    FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
                    WHERE c.id = $1 FOR UPDATE OF c"#,
                 id
@@ -552,7 +565,8 @@ pub async fn save_credential_ref(
                 WHERE id = $1
                 RETURNING id AS "id!", name AS "name!", kind AS "kind!",
                           secret_ref AS "secret_ref?", github_app_id, github_installation_id,
-                          github_api_url, NULL::text AS "oauth_issuer?"
+                          github_api_url, NULL::text AS "oauth_issuer?",
+                          NULL::text AS "oauth_resource?"
                 "#,
                 b.id,
                 input.name,
@@ -574,7 +588,8 @@ pub async fn save_credential_ref(
                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                 RETURNING id AS "id!", name AS "name!", kind AS "kind!",
                           secret_ref AS "secret_ref?", github_app_id, github_installation_id,
-                          github_api_url, NULL::text AS "oauth_issuer?"
+                          github_api_url, NULL::text AS "oauth_issuer?",
+                          NULL::text AS "oauth_resource?"
                 "#,
                 Uuid::now_v7(),
                 input.name,
@@ -590,7 +605,7 @@ pub async fn save_credential_ref(
     }
     .map_err(|e| conflict_or(e, "a credential reference with this name already exists"))?;
     // The issuer is the client's, which this statement does not touch.
-    row.oauth_issuer = before.as_ref().and_then(|b| b.oauth_issuer.clone());
+    row.keep_oauth_of(before.as_ref());
 
     let before_input = before
         .map(|b| {
@@ -667,6 +682,77 @@ pub(crate) async fn lock_token_credential(
         Some(_) => Err(DbError::CredentialKind(NOT_A_TOKEN.into())),
     }
 }
+/// Locks the credential reference of MCP server `input` against a change until the transaction
+/// ends and checks it (design D2): a token, or an MCP server OAuth credential (an `oauth`
+/// reference whose client has a resource) issued for the server's canonical URL, with scheme
+/// `bearer`. A missing reference passes; the foreign key refuses it.
+pub(crate) async fn lock_mcp_credential(
+    conn: &mut sqlx::PgConnection,
+    server: Option<Uuid>,
+    input: &McpServerInput,
+) -> Result<(), DbError> {
+    let id = input.credential_ref_id;
+    let row = sqlx::query!(
+        "SELECT kind, name FROM credential_refs WHERE id = $1 FOR SHARE",
+        id
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    match CredentialKindName::from_name(&row.kind) {
+        Some(CredentialKindName::Token) => Ok(()),
+        Some(CredentialKindName::OAuth) => {
+            // A separate statement after the lock: a concurrent edit of the URL (which holds the
+            // lock until it commits) is visible to it.
+            let resource = sqlx::query_scalar!(
+                "SELECT resource FROM oauth_clients WHERE credential_ref_id = $1",
+                id
+            )
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
+            let Some(resource) = resource else {
+                return Err(DbError::CredentialKind(NOT_A_TOKEN.into()));
+            };
+            if df_core::mcp::canonical_of(&resource) != df_core::mcp::canonical_of(&input.url) {
+                // The server keeps its credential and its URL changed: the URL is at fault.
+                // Another credential for this server is a forged or stale submission.
+                let own = match server {
+                    Some(server) => {
+                        sqlx::query_scalar!(
+                            "SELECT credential_ref_id FROM mcp_servers WHERE id = $1",
+                            server
+                        )
+                        .fetch_optional(&mut *conn)
+                        .await?
+                    }
+                    None => None,
+                };
+                return Err(DbError::McpServer(if own == Some(id) {
+                    McpServerConflict::Url(format!(
+                        "The credential {} was issued for {}.",
+                        row.name,
+                        df_core::mcp::url_without_query(&resource)
+                    ))
+                } else {
+                    McpServerConflict::Credential(
+                        "This OAuth credential belongs to another MCP server URL.".into(),
+                    )
+                }));
+            }
+            if input.scheme != McpCredentialScheme::Bearer {
+                return Err(DbError::McpServer(McpServerConflict::Credential(
+                    "An MCP server OAuth credential reference is always sent as Bearer.".into(),
+                )));
+            }
+            Ok(())
+        }
+        _ => Err(DbError::CredentialKind(NOT_A_TOKEN.into())),
+    }
+}
+
 /// What uses a credential reference, as the guards of the MCP servers need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CredentialUsers {

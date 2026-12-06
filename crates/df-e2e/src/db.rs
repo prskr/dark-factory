@@ -124,6 +124,82 @@ pub async fn oauth_access_token(env: &crate::E2eEnv, pool: &PgPool, name: &str) 
     Ok(grant.tokens.access_token.expose_secret().to_owned())
 }
 
+/// The id of credential reference `name`.
+pub async fn credential_id(pool: &PgPool, name: &str) -> Result<Uuid> {
+    sqlx::query_scalar("SELECT id FROM credential_refs WHERE name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("find credential reference {name}"))
+}
+
+/// Registers MCP server `name` for the OAuth credential reference `credential` (bearer, "Private
+/// network" because the fake runs on a cluster address) at the URL of the fake MCP server's OAuth
+/// path for `name`, and enables it for project `key`. `name` must start with `oauth-`, the path
+/// prefix of the fake's OAuth mode. Returns the id of the server.
+pub async fn register_oauth_mcp_server(
+    pool: &PgPool,
+    name: &str,
+    credential: &str,
+    key: &str,
+) -> Result<Uuid> {
+    anyhow::ensure!(
+        name.starts_with("oauth-"),
+        "the fake serves OAuth only under /mcp/oauth-*"
+    );
+    remove_mcp_servers(pool, &[name]).await?;
+    let credential = credential_id(pool, credential).await?;
+    let saved = df_db::mcp_servers::save_mcp_server(
+        pool,
+        admin(),
+        None,
+        &df_db::mcp_servers::McpServerInput {
+            name: name.to_owned(),
+            url: crate::data::fake_mcp_url(name),
+            credential_ref_id: credential,
+            scheme: df_core::mcp::McpCredentialScheme::Bearer,
+            private_network: true,
+        },
+    )
+    .await
+    .with_context(|| format!("register MCP server {name}"))?;
+    // Next to the servers that are already enabled (another test of the binary may hold some).
+    let _one_writer = MCP_ENABLED.lock().await;
+    let project = df_db::catalog::get_project_by_key(pool, key)
+        .await?
+        .with_context(|| format!("project {key}"))?;
+    let mut enabled = df_db::mcp_servers::project_mcp_server_ids(pool, project.id).await?;
+    enabled.push(saved.id);
+    enable_mcp_servers(pool, key, &enabled).await?;
+    Ok(saved.id)
+}
+
+/// Serializes the changes of the enabled servers of one project by the tests of a binary: each
+/// reads the set and writes it back.
+static MCP_ENABLED: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// [`remove_mcp_servers`] for the tests that use [`register_oauth_mcp_server`] in parallel.
+pub async fn remove_oauth_mcp_server(pool: &PgPool, name: &str) -> Result<()> {
+    let _one_writer = MCP_ENABLED.lock().await;
+    remove_mcp_servers(pool, &[name]).await
+}
+
+/// Makes the token of the grant of credential reference `name` two minutes old, so that a
+/// rejection of it is refreshed (a token rejected less than a minute after it was obtained is
+/// not, `oauth-grants`).
+pub async fn age_oauth_grant(pool: &PgPool, name: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE oauth_grants SET obtained_at = obtained_at - interval '2 minutes'
+         WHERE oauth_client_id IN (SELECT c.id FROM oauth_clients c
+             JOIN credential_refs r ON r.id = c.credential_ref_id WHERE r.name = $1)",
+    )
+    .bind(name)
+    .execute(pool)
+    .await
+    .context("age the grant")?;
+    Ok(())
+}
+
 /// Deletes credential reference `id`.
 pub async fn delete_credential(pool: &PgPool, id: Uuid) -> Result<()> {
     sqlx::query("DELETE FROM credential_refs WHERE id = $1")

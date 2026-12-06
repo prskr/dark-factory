@@ -24,7 +24,7 @@ the Git proxy's push checks and the factory's approvals.
 | --- | --- |
 | Name | 1 to 20 lowercase letters, digits and single hyphens, starting with a letter and ending with a letter or digit; unique. Agents see the tools as `<name>__<tool>`, so the name cannot change after creation. |
 | URL | The server's MCP Streamable HTTP endpoint, `https` (`http` only with `network.allowPlainHttp`), without user information or fragment. Path and query parameters are kept. **The URL is not secret**: it is stored and shown. A token belongs into the credential reference. |
-| Credential reference | The [credential reference](setup.md#credential-references) that names the secret with the server's token; the page and the picker show `<name> (<secret reference>)`, for example `context7-key (k8s://context7/key)`, never the value. It must not be a project's forge credential or a model provider's credential, and a project or provider cannot take one an MCP server uses. A credential reference that a server uses cannot be deleted. Deleting credential references is not offered yet; the database refuses to delete one that a server references. |
+| Credential reference | The [credential reference](setup.md#credential-references) that names the secret with the server's token, or an [MCP server OAuth credential reference](#servers-with-oauth) issued for the server's URL; the picker shows `<name> (<secret reference>)`, for example `context7-key (k8s://context7/key)`, or `<name> (MCP server OAuth)`, never a value. It must not be a project's forge credential or a model provider's credential, and a project or provider cannot take one an MCP server uses. A credential reference that a server uses cannot be deleted. Deleting credential references is not offered yet; the database refuses to delete one that a server references. |
 | Credential scheme | `Bearer` (`Authorization: Bearer <value>`), `Header` (a header name and an optional prefix, `<name>: <prefix><value>`) or `Query parameter` (`?<name>=<value>` after the URL's own parameters, URL-encoded). The form previews what is sent. Hop-by-hop headers, `Host`, `Content-Length`, `Content-Type`, `Accept`, `Mcp-Session-Id` and `Mcp-Protocol-Version` are refused as header names, and so is a query parameter name the URL already contains (compared after percent-decoding). |
 | Private network | Off by default. On for servers on an internal address you chose on purpose: it skips the check that refuses private, link-local and loopback addresses. Use it only for names in DNS you control; it also allows `localhost` and the gateway's own ports. See [the destination check](../security/mcp-endpoint.md#private-network-and-the-destination-check). |
 
@@ -58,6 +58,95 @@ Register `wiki` with URL `https://mcp.wiki.corp.internal/mcp`, a credential refe
 the server expects, and switch **Private network** on. Without the switch the gateway refuses a
 name that resolves to a private address.
 
+## Servers with OAuth
+
+Many hosted MCP servers (Linear, Sentry, Notion) take no fixed token but an OAuth access token.
+Dark Factory supports the flow of the MCP authorization specification (2025-11-25): it finds the
+server's authorization server, registers itself there where the server allows it, and a board
+member signs in once. The control plane keeps the tokens encrypted and refreshes them; agents and
+sandboxes never see them, and the gateway adds the current token to each call like a fixed token.
+
+There are two steps, as for a fixed token: a board member creates the **credential reference**, an
+admin registers the **server** with it.
+
+### Create the credential reference
+
+**Settings → Credentials → New credential reference**, kind **MCP server OAuth**. Saving contacts
+the MCP server and its authorization server, so both must be reachable from the control plane.
+
+| Field | Meaning |
+| --- | --- |
+| MCP server URL | The server's MCP endpoint. Saving sends it an unauthenticated `initialize`, reads the `401` challenge and the protected resource metadata (RFC 9728), then the authorization server's metadata (RFC 8414 or OpenID Connect discovery). The metadata's `resource` must match the URL (compared without query and fragment, with lowercase scheme and host, default port and one trailing `/` removed); it is stored and sent as the server wrote it. |
+| Private network | Off by default. On only for servers and authorization servers in networks you control: it allows private addresses for every request the control plane makes for this credential (probe, metadata, registration, token requests). **Only admins turn it on or off, and only admins change the URL of a credential whose switch is on.** A board member sees the checkbox read-only. The switch is separate from the MCP server's own **Private network**, which governs the gateway's requests. |
+| Client | **Register Dark Factory automatically** (default): Dark Factory registers a public client (RFC 7591, name "Dark Factory", the redirect URI below) at the authorization server's registration endpoint; a client secret in the answer is stored encrypted and never shown. **Use a registered client**: the client ID, its authentication (`none`, HTTP Basic or form post) and, for a secret, the secret reference. **Client credentials (no sign-in)**: see below. |
+| Authorization server | Required whenever a client secret goes with the credential. Dark Factory discovers the metadata from the URL you type, requires its `issuer` to equal it exactly, and requires the URL to appear exactly as written in the MCP server's `authorization_servers`. This keeps the secret away from an authorization server that only the MCP server named. |
+| Scopes (optional) | Space-separated. Empty: the `scope` of the server's `401` challenge, else the protected resource's `scopes_supported`, else none. |
+| Redirect URI | `<publicUrl>/oauth/callback`, read-only, with a copy button. Register it when you register a client yourself. |
+
+Requirements of the authorization server for a sign-in client: authorization and token endpoints,
+`S256` in `code_challenge_methods_supported`, and `authorization_response_iss_parameter_supported:
+true` (RFC 9207). Without RFC 9207 a malicious MCP server could relay the sign-in to another
+authorization server and obtain its code; Dark Factory therefore refuses such servers and the
+callback requires the `iss` parameter. Linear and Sentry support it.
+
+The new credential shows **Not connected**. Its page has **Connect**, which sends you to the
+authorization server and back to `/oauth/callback`. The grant belongs to the factory, not to a
+person or a project: every run of every project that enables a server using the credential acts
+as the account that connected. The upstream cannot show it afterwards, so **connect as a dedicated
+service account** where the server allows it. **Disconnect** deletes the token; revoke it at the
+authorization server too (Dark Factory does not call RFC 7009).
+
+Changing the URL, the client choice or the scopes of a credential runs discovery again, replaces
+the OAuth client and deletes the token; changing only the secret reference or **Private network**
+keeps it. The URL of a credential that an MCP server uses cannot change (the form names the
+server); create another credential for another URL.
+
+### Register the server
+
+An admin creates the server as above, with URL and the credential reference. The picker offers
+tokens and the MCP server OAuth credentials issued for the server's URL, shown as
+`<name> (MCP server OAuth)`. The scheme is always **Bearer** and cannot be changed. A URL whose
+canonical form differs from the credential's resource is refused; query parameters may change.
+
+The server list and the server form show the credential's state after its name:
+
+| State | Meaning | Link |
+| --- | --- | --- |
+| Connected | A token exists | none in the list; "Open credential" in the form |
+| Not connected | Nobody has connected the credential yet | **Connect** |
+| Authorization needed | The token was lost (refresh token rejected, token expired without refresh token, data key discarded, or the client credentials were refused). The board alert names the credential too. | **Connect again**, or **Open credential** for client credentials |
+
+While a credential needs authorization, calls to the server fail with `not-authorized`: agents are
+told that a board member must connect the credential again, and the gateway does not contact the
+upstream.
+
+### Client credentials for machine clients
+
+Choose **Client credentials (no sign-in)** where the authorization server issues tokens to a
+machine client (RFC 6749 §4.4, MCP extension "OAuth Client Credentials"). The typical case is an MCP
+gateway in front of internal servers that validates tokens from your identity provider (for
+example Keycloak): no person signs in. Fields: authorization server, client ID, client
+authentication (HTTP Basic or form post, both with a secret reference) and optional scopes.
+
+- Saving requests a token (`grant_type=client_credentials`, `resource`, the scopes) and stores
+  nothing if the request fails; the form shows the OAuth error code. A successful save shows
+  **Connected** at once. There is no **Connect** and no **Disconnect**.
+- The metadata's `grant_types_supported`, when present, must list `client_credentials`;
+  `token_endpoint_auth_methods_supported`, when present, must list your method.
+- Tokens are requested again when they near their expiry, once across replicas. The authorization
+  server refusing the client (`invalid_client`, `unauthorized_client`, `invalid_scope`,
+  `invalid_target` or `unsupported_grant_type`) marks the credential **Authorization needed**
+  and stops further requests until a board member opens it and **saves it again**, which
+  requests a new token (for example after a rotated secret).
+
+### What the control plane requests
+
+Requests for an MCP server OAuth credential use `https` (`http` only with `network.allowPlainHttp`),
+ignore proxy settings, follow no redirects, give up after 10 seconds and read at most 64 KiB. Unless
+**Private network** is on, they refuse a host that is, or resolves to any, address that is not
+public or lies in `gateway.blockedCidrs`. See
+[the security page](../security/mcp-endpoint.md#oauth-tokens-and-the-control-planes-requests).
+
 ## Enable a server for a project
 
 On the project's settings page, the tab **MCP servers** (after **Integrations**, admins only) lists
@@ -87,6 +176,9 @@ Arguments and results are not stored; the transcript has the harness's view of t
 | `timeout` | The upstream did not answer in time |
 | `too-large` | The result exceeded 4 MiB (or a tool list exceeded its limits) |
 | `cancelled` | The client gave up the call |
+| `not-authorized` | The server's OAuth credential has no usable grant and a board member must connect it; the gateway did not contact the upstream |
 
 A server missing from a run's tool list shows as a record `<server> · tools/list` with the reason as
-outcome (`upstream-error`, `timeout`, `too-large`), so you can see why an agent lacks tools.
+outcome (`upstream-error`, `timeout`, `too-large`, `not-authorized`), so you can see why an agent lacks
+tools. An agent whose call hits a server in that state is told: "MCP server `<name>` needs a board
+member to connect its credential again".

@@ -1044,9 +1044,10 @@ fn mcp_tool_label(call: &McpCallRecord) -> String {
 const fn mcp_tone(outcome: McpCallOutcome) -> Tone {
     match outcome {
         McpCallOutcome::Ok => Tone::Completed,
-        McpCallOutcome::Rejected | McpCallOutcome::UpstreamError | McpCallOutcome::TooLarge => {
-            Tone::Failed
-        }
+        McpCallOutcome::Rejected
+        | McpCallOutcome::UpstreamError
+        | McpCallOutcome::TooLarge
+        | McpCallOutcome::NotAuthorized => Tone::Failed,
         McpCallOutcome::Timeout | McpCallOutcome::ToolError => Tone::Limited,
         McpCallOutcome::Cancelled => Tone::Queued,
     }

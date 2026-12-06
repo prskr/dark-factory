@@ -515,6 +515,53 @@ async fn a_listed_unreadable_key_is_deleted_with_its_grants_and_the_others_stay(
     assert_eq!(f.stored_header("new").await, "xchacha20poly1305$k=2");
 }
 
+/// Task 3.5 / design D5: discarding the data key of a grant raises `config_version` of the MCP
+/// servers that use its credential and publishes a policy notification.
+#[tokio::test]
+async fn discarding_a_data_key_raises_the_config_version_of_the_servers_of_the_lost_grant_and_publishes()
+ {
+    let f = Fixture::new().await;
+    key_1_lost_with_grants_of_both_keys(&f).await;
+    let principal = df_core::Principal::human(df_core::UserId::new(), "Peter");
+    let roles = vec!["board-member".to_owned()];
+    let server = crate::mcp_servers::save_mcp_server(
+        &f.pool,
+        crate::catalog::Actor {
+            principal: &principal,
+            roles: &roles,
+        },
+        None,
+        &crate::mcp_servers::McpServerInput {
+            name: "docs".into(),
+            url: "https://mcp.example.com/mcp".into(),
+            credential_ref_id: f.client.credential_ref_id,
+            scheme: df_core::mcp::McpCredentialScheme::Bearer,
+            private_network: false,
+        },
+    )
+    .await
+    .unwrap();
+    let notifier = crate::Notifier::start(&f.pool).await.unwrap();
+    let mut updates = notifier.subscribe();
+
+    f.check(discard(2, &[1])).await.unwrap();
+
+    let after = crate::mcp_servers::get_mcp_server(&f.pool, server.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.config_version, server.config_version + 1);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if updates.recv().await.unwrap() == crate::Notification::EgressPolicy {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("a policy notification");
+}
+
 #[tokio::test]
 async fn the_discarded_key_id_cannot_be_the_current_key_and_nothing_is_deleted() {
     let f = Fixture::new().await;

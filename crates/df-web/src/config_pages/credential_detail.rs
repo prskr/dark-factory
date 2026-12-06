@@ -6,12 +6,15 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use df_core::{CredentialKind, CredentialRef};
 use df_db::catalog::OAuthState;
+use df_db::oauth_clients::{GrantType, TokenEndpointAuth};
 use jiff::Timestamp;
 use maud::{Markup, html};
 use tower_sessions::Session;
 use uuid::Uuid;
 
-use super::credentials::{NO_PUBLIC_URL, OAUTH_KIND_LABEL, redirect_uri_copy};
+use super::credentials::{
+    MCP_OAUTH_KIND_LABEL, NO_PUBLIC_URL, OAUTH_KIND_LABEL, redirect_uri_copy,
+};
 use super::open_modal;
 use crate::WebState;
 use crate::components::{
@@ -47,12 +50,20 @@ pub(super) async fn credential_detail(
     layout(&credential.name, Nav::Credentials, &shell, body).into_response()
 }
 
-fn subtitle(credential: &CredentialRef) -> &'static str {
+fn subtitle(credential: &CredentialRef, oauth: Option<&OAuthState>) -> &'static str {
     match credential.kind {
         CredentialKind::Token { .. } => "Token",
         CredentialKind::GitHubApp { .. } => "GitHub App",
+        CredentialKind::OAuth { .. } if oauth.is_some_and(OAuthState::is_mcp_server_oauth) => {
+            MCP_OAUTH_KIND_LABEL
+        }
         CredentialKind::OAuth { .. } => OAUTH_KIND_LABEL,
     }
+}
+
+/// The client signs in without a person: the page has no "Connect" and no "Disconnect".
+fn is_client_credentials(oauth: Option<&OAuthState>) -> bool {
+    oauth.is_some_and(|s| s.grant_type == Some(GrantType::ClientCredentials))
 }
 
 fn page(state: &WebState, credential: &CredentialRef, oauth: Option<&OAuthState>) -> Markup {
@@ -67,7 +78,7 @@ fn page(state: &WebState, credential: &CredentialRef, oauth: Option<&OAuthState>
             (page_header_with_subtitle(
                 &credential.name,
                 None,
-                Some(subtitle(credential)),
+                Some(subtitle(credential, oauth)),
                 html! { div class="flex items-center gap-3" { (chip(credential.kind.kind_name().label())) (edit) } },
             ))
             @if credential.kind.is_connected_by_flow() {
@@ -90,7 +101,16 @@ fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Ma
     };
     let needs = oauth.and_then(|s| s.needs_authorization);
     let connected = oauth.is_some_and(|s| s.connected);
-    let can_connect = oauth.is_some_and(|s| s.client_id.is_some());
+    let machine = is_client_credentials(oauth);
+    let can_connect = !machine && oauth.is_some_and(|s| s.client_id.is_some());
+    let mcp = oauth.is_some_and(OAuthState::is_mcp_server_oauth);
+    // A client credentials credential is repaired by saving it again (design D12).
+    let edit_next = open_modal(
+        &format!("/credentials/{id}/edit?from=detail"),
+        "Edit credential reference",
+        action_class(ButtonKind::Primary),
+        html! { "Edit" },
+    );
     html! {
         section aria-labelledby="connection-heading" class=(CARD) x-data {
             h2 id="connection-heading" class="text-lead font-semibold" { "Connection" }
@@ -103,8 +123,12 @@ fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Ma
                 } @else if connected {
                     (status_dot(Tone::Completed))
                     span {
-                        "Connected as "
-                        span class="font-mono" { (oauth.and_then(|s| s.account.as_deref()).unwrap_or("an unknown account")) }
+                        @if mcp {
+                            "Connected"
+                        } @else {
+                            "Connected as "
+                            span class="font-mono" { (oauth.and_then(|s| s.account.as_deref()).unwrap_or("an unknown account")) }
+                        }
                         @if let Some(until) = oauth.and_then(|s| s.token_expires_at) {
                             span class="text-muted" { " · token valid until " (until.strftime("%H:%M")) }
                         }
@@ -113,6 +137,10 @@ fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Ma
                     span class="inline-block size-2 shrink-0 rounded-full bg-text-faint" aria-hidden="true" {}
                     span { "Not connected" }
                 }
+            }
+            @if machine && needs.is_some() {
+                p class="mt-2 text-sm" { "Edit and save to request a new token" }
+                div class="mt-3" { (edit_next) }
             }
             div class="mt-4 flex flex-wrap items-center gap-2" {
                 @if can_connect {
@@ -124,21 +152,32 @@ fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Ma
                         (connect("Connect", ButtonKind::Primary))
                     }
                 }
-                @if connected || needs.is_some() {
+                @if !machine && (connected || needs.is_some()) {
                     button type="button" "x-on:click"="$refs.disconnectDialog.showModal()"
                         class=(action_class(ButtonKind::Secondary)) { "Disconnect" }
                 }
             }
             // Why a connect was refused, in place (a 409 answer swaps its text in).
             p id=(Region::ConnectRefusal.id()) class="mt-3 text-sm text-failed" {}
-            @if connected || needs.is_some() { (disconnect_dialog(credential)) }
+            @if !machine && (connected || needs.is_some()) { (disconnect_dialog(credential, mcp)) }
         }
     }
 }
 
 /// The confirmation of "Disconnect" (design D4): what it does and where to revoke.
-fn disconnect_dialog(credential: &CredentialRef) -> Markup {
+fn disconnect_dialog(credential: &CredentialRef, mcp: bool) -> Markup {
     let name = &credential.name;
+    let (consequence, revoke) = if mcp {
+        (
+            " the MCP servers that use it cannot be reached until someone connects it again.",
+            "To revoke it, remove Dark Factory's access at the authorization server.",
+        )
+    } else {
+        (
+            " cannot reach Forgejo until someone connects it again.",
+            "To revoke it, remove the application under Settings → Applications of the account in Forgejo.",
+        )
+    };
     confirm_dialog(&Confirm {
         frame: DialogFrame {
             x_ref: "disconnectDialog",
@@ -148,12 +187,13 @@ fn disconnect_dialog(credential: &CredentialRef) -> Markup {
         },
         body: html! {
             p class=(DIALOG_TEXT_CLASS) {
-                "Dark Factory forgets the token. Projects that use " (name)
-                " cannot reach Forgejo until someone connects it again."
+                @if mcp {
+                    "Dark Factory forgets the token of " (name) ";" (consequence)
+                } @else {
+                    "Dark Factory forgets the token. Projects that use " (name) (consequence)
+                }
             }
-            p class={(DIALOG_TEXT_CLASS) " text-muted"} {
-                "To revoke it, remove the application under Settings → Applications of the account in Forgejo."
-            }
+            p class={(DIALOG_TEXT_CLASS) " text-muted"} { (revoke) }
         },
         keep_label: "Cancel",
         confirm: html! {
@@ -197,8 +237,11 @@ fn settings_card(
                         (row("Installation ID", html! { (installation_id) }))
                         (row("API URL", html! { (api_url.as_str()) }))
                     }
-                    CredentialKind::OAuth { issuer } => {
-                        (row("Forgejo", html! { (issuer.as_ref().map_or("none", |url| url.as_str())) }))
+                    CredentialKind::OAuth { .. } if oauth.is_some_and(OAuthState::is_mcp_server_oauth) => {
+                        (mcp_rows(state, oauth))
+                    }
+                    CredentialKind::OAuth { issuer, .. } => {
+                        (row("Forgejo", html! { (issuer.as_deref().unwrap_or("none")) }))
                         (row("Client ID", html! { (oauth.and_then(|s| s.client_id.as_deref()).unwrap_or("none")) }))
                         (row("Client secret", html! {
                             @if let Some(reference) = oauth.and_then(|s| s.client_secret_ref.as_deref()) {
@@ -211,6 +254,41 @@ fn settings_card(
                 }
             }
         }
+    }
+}
+
+/// The settings of an MCP server OAuth credential reference.
+fn mcp_rows(state: &WebState, oauth: Option<&OAuthState>) -> Markup {
+    let Some(s) = oauth else {
+        return html! {};
+    };
+    let machine = is_client_credentials(oauth);
+    let client = if machine {
+        "Client credentials (no sign-in)"
+    } else if s.registered_automatically {
+        "Registered automatically"
+    } else {
+        "Registered client"
+    };
+    let auth = s
+        .token_endpoint_auth
+        .and_then(TokenEndpointAuth::with_secret)
+        .map_or("none", |auth| auth.as_str());
+    html! {
+        (row("MCP server URL", html! { (s.resource.as_deref().unwrap_or_default()) }))
+        (row("Private network", html! { span class="font-sans" { (if s.private_network { "On" } else { "Off" }) } }))
+        (row("Authorization server", html! { (s.issuer.as_deref().unwrap_or("none")) }))
+        (row("Client", html! { span class="font-sans" { (client) } }))
+        (row("Client ID", html! { (s.client_id.as_deref().unwrap_or("none")) }))
+        (row("Client secret", html! {
+            @if let Some(reference) = s.client_secret_ref.as_deref() {
+                (reference) " (" (auth) ")"
+            } @else if s.secret_registered {
+                span class="font-sans" { "stored encrypted" } " (" (auth) ")"
+            } @else { span class="font-sans text-faint" { "none (public client)" } }
+        }))
+        @if !machine { (row("Redirect URI", redirect_value(state))) }
+        (row("Scopes", html! { (s.scopes.join(" ")) }))
     }
 }
 

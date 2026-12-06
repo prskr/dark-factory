@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                INSERT INTO credential_refs (id, name, secret_ref, kind, github_app_id,\n                                             github_installation_id, github_api_url)\n                VALUES ($1, $2, $3, $4, $5, $6, $7)\n                RETURNING id AS \"id!\", name AS \"name!\", kind AS \"kind!\",\n                          secret_ref AS \"secret_ref?\", github_app_id, github_installation_id,\n                          github_api_url, NULL::text AS \"oauth_issuer?\"\n                ",
+  "query": "SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id,\n                          c.github_installation_id, c.github_api_url, o.issuer AS \"oauth_issuer?\",\n                          o.resource AS \"oauth_resource?\"\n                   FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id\n                   WHERE c.id = $1 FOR UPDATE OF c",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id!",
+        "name": "id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "name!",
+        "name": "name",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "kind!",
+        "name": "kind",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "secret_ref?",
+        "name": "secret_ref",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -84,18 +84,28 @@
         "ordinal": 7,
         "name": "oauth_issuer?",
         "type_info": "Text",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "issuer"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "oauth_resource?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "resource"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text",
-        "Text",
-        "Text",
-        "Int8",
-        "Int8",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -106,8 +116,9 @@
       true,
       true,
       true,
-      null
+      false,
+      true
     ]
   },
-  "hash": "45bbbfcdd3f95d692f27fc6bca20dba707aaf5f67120f33793aa26f7df890128"
+  "hash": "378929335f3aa1de79563d2d84edc1625b35e368c944d5927d620be5c79f4995"
 }

@@ -136,8 +136,8 @@ async fn a_new_oauth_credential_stores_its_endpoints_scopes_and_client_authentic
     let client = f.client(id).await;
     assert_eq!(client.issuer.as_str(), GIT);
     assert_eq!(
-        client.authorization_endpoint,
-        "https://git.example.org/login/oauth/authorize"
+        client.authorization_endpoint.as_deref(),
+        Some("https://git.example.org/login/oauth/authorize")
     );
     assert_eq!(
         client.token_endpoint,
@@ -507,7 +507,7 @@ async fn store(
         actor(f),
         pending,
         &tokens,
-        "df-bot",
+        Some("df-bot"),
     )
     .await
 }
@@ -663,4 +663,17 @@ async fn the_credential_of_a_client_is_found_by_the_client_id_of_the_row() {
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn a_database_error_of_the_oauth_store_survives_the_conversion_as_the_same_error() {
+    let invalid = DbError::from(oauth_clients::OAuthStoreError::Db(
+        DbError::InvalidIdentifier("grants".into()),
+    ));
+    let missing = DbError::from(oauth_clients::OAuthStoreError::from(
+        sqlx::Error::RowNotFound,
+    ));
+
+    assert!(matches!(invalid, DbError::InvalidIdentifier(name) if name == "grants"));
+    assert!(matches!(missing, DbError::Sqlx(sqlx::Error::RowNotFound)));
 }

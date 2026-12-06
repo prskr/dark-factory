@@ -26,9 +26,10 @@ use crate::responses::htmx_redirect;
 
 /// Role every page and action requires.
 pub const REQUIRED_ROLE: &str = "board-member";
-/// Role that manages the lifecycle event subscriptions of projects (design D8 of
-/// `lifecycle-events`).
-pub const ADMIN_ROLE: &str = "admin";
+/// Role of the admin pages, of the lifecycle event subscriptions of projects (design D8 of
+/// `lifecycle-events`) and of the "Private network" of an MCP server OAuth credential reference;
+/// `df-db` owns the name because it enforces the last rule.
+pub use df_db::catalog::ADMIN_ROLE;
 /// Seconds before expiry at which a token counts as expired.
 const REFRESH_SKEW: i64 = 30;
 

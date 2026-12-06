@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,\n                token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,\n                client_secret\n         FROM oauth_clients WHERE credential_ref_id = $1",
+  "query": "INSERT INTO oauth_clients (id, credential_ref_id, client_id, issuer, authorization_endpoint,\n                                      token_endpoint, resource, scopes, token_endpoint_auth,\n                                      client_secret_ref, client_secret, grant_type,\n                                      block_private_addresses)\n           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)\n           RETURNING id AS \"id!\", credential_ref_id AS \"credential_ref_id!\", client_id AS \"client_id!\",\n                     issuer AS \"issuer!\", authorization_endpoint,\n                     generation AS \"generation!\",\n                     token_endpoint AS \"token_endpoint!\", resource, scopes AS \"scopes!\",\n                     token_endpoint_auth AS \"token_endpoint_auth!\", client_secret_ref, client_secret,\n                     grant_type AS \"grant_type!\",\n                     block_private_addresses AS \"block_private_addresses!\"",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "credential_ref_id",
+        "name": "credential_ref_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "client_id",
+        "name": "client_id!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "issuer",
+        "name": "issuer!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +60,7 @@
       },
       {
         "ordinal": 5,
-        "name": "generation",
+        "name": "generation!",
         "type_info": "Int8",
         "origin": {
           "Table": {
@@ -71,7 +71,7 @@
       },
       {
         "ordinal": 6,
-        "name": "token_endpoint",
+        "name": "token_endpoint!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +93,7 @@
       },
       {
         "ordinal": 8,
-        "name": "scopes",
+        "name": "scopes!",
         "type_info": "TextArray",
         "origin": {
           "Table": {
@@ -104,7 +104,7 @@
       },
       {
         "ordinal": 9,
-        "name": "token_endpoint_auth",
+        "name": "token_endpoint_auth!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -134,11 +134,45 @@
             "name": "client_secret"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "grant_type!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "grant_type"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "block_private_addresses!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "block_private_addresses"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bool"
       ]
     },
     "nullable": [
@@ -146,15 +180,17 @@
       false,
       false,
       false,
-      false,
-      false,
-      false,
       true,
       false,
       false,
       true,
-      true
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
     ]
   },
-  "hash": "8a88486dd57161058d2e222151cf339ddd3eefff50017c173acf32b5237f685f"
+  "hash": "0d07991bcd23786005a1f3049daf1f0590c56e947a3185b7f25fff1beeb18099"
 }

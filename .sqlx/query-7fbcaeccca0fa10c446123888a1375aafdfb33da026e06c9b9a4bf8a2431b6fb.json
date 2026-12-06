@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,\n                token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,\n                client_secret\n         FROM oauth_clients WHERE id = $1",
+  "query": "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,\n                token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,\n                client_secret, grant_type, block_private_addresses\n         FROM oauth_clients WHERE credential_ref_id = $1",
   "describe": {
     "columns": [
       {
@@ -134,6 +134,28 @@
             "name": "client_secret"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "grant_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "grant_type"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "block_private_addresses",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "block_private_addresses"
+          }
+        }
       }
     ],
     "parameters": {
@@ -146,15 +168,17 @@
       false,
       false,
       false,
-      false,
-      false,
-      false,
       true,
       false,
       false,
       true,
-      true
+      false,
+      false,
+      true,
+      true,
+      false,
+      false
     ]
   },
-  "hash": "13619b489716a90f5ead55137b92ef74357a25392acf9ddf0c59f7b9544bfce0"
+  "hash": "7fbcaeccca0fa10c446123888a1375aafdfb33da026e06c9b9a4bf8a2431b6fb"
 }

@@ -144,7 +144,7 @@ async fn ui_port_requires_login_when_auth_is_configured() -> anyhow::Result<()> 
         &cfg,
         &pool,
         &notifier,
-        fake_backends(),
+        fake_backends(&pool),
         EgressDeps::default(),
         df_db::requests::ApprovalTypes::default(),
         &lifecycle_events::Delivery::default(),
@@ -170,7 +170,7 @@ async fn ui_is_disabled_without_auth_but_health_stays_up() -> anyhow::Result<()>
         &cfg,
         &pool,
         &notifier,
-        fake_backends(),
+        fake_backends(&pool),
         EgressDeps::default(),
         df_db::requests::ApprovalTypes::default(),
         &lifecycle_events::Delivery::default(),
@@ -297,7 +297,7 @@ pub(crate) fn test_secret_store_component() -> PathBuf {
     path
 }
 
-fn fake_backends() -> WebBackends {
+fn fake_backends(pool: &PgPool) -> WebBackends {
     WebBackends {
         forges: df_core::routing::ForgeRoutes::default(),
         forge: Arc::new(df_core::testing::FakeForgeClient::new()),
@@ -312,6 +312,14 @@ fn fake_backends() -> WebBackends {
             df_core::GeneratedSecrets::Kubernetes,
         ),
         oauth: Arc::new(UnusedConnector),
+        data_keys: Arc::new(df_db::data_keys::DataKeys::new(
+            pool.clone(),
+            df_core::DefaultSecretStore::for_tests(
+                Arc::new(df_core::testing::FakeSecretStore::new()),
+                df_core::GeneratedSecrets::Kubernetes,
+            ),
+            df_core::config::DataKeyConfig::default(),
+        )),
     }
 }
 
@@ -339,14 +347,31 @@ impl df_web::oauth_connect::OAuthConnector for UnusedConnector {
         Err(df_web::oauth_connect::AccountError::NoAnswer)
     }
 
-    async fn store(
+    async fn discover(
         &self,
-        _: df_db::catalog::Actor<'_>,
-        _: &df_core::oauth_connect::PendingConnect,
-        _: &df_db::oauth_grants::TokenSet,
-        _: &str,
-    ) -> Result<(), df_db::DbError> {
-        Err(df_db::DbError::CredentialChanged)
+        _: &df_core::oauth_connect::DiscoverRequest,
+    ) -> Result<df_core::oauth_connect::Discovered, df_core::oauth_connect::DiscoveryFailure> {
+        Err(df_core::oauth_connect::DiscoveryFailure {
+            field: df_core::oauth_connect::DiscoveryField::Url,
+            message: "these tests discover nothing".into(),
+        })
+    }
+
+    async fn register(
+        &self,
+        _: &df_core::oauth_connect::RegisterRequest,
+    ) -> Result<df_core::oauth_connect::Registered, df_core::oauth_connect::DiscoveryFailure> {
+        Err(df_core::oauth_connect::DiscoveryFailure {
+            field: df_core::oauth_connect::DiscoveryField::Client,
+            message: "these tests register nothing".into(),
+        })
+    }
+
+    async fn client_credentials_token(
+        &self,
+        _: &df_core::oauth_connect::FirstTokenRequest,
+    ) -> Result<df_db::oauth_grants::TokenSet, df_core::oauth_connect::ConnectError> {
+        Err(df_core::oauth_connect::ConnectError::UnusableCode)
     }
 }
 
@@ -499,7 +524,10 @@ async fn serve_refuses_to_start_when_the_data_key_of_stored_grants_is_unreadable
         None,
         &df_db::catalog::CredentialRefInput {
             name: "docs-mcp".into(),
-            kind: df_core::CredentialKind::OAuth { issuer: None },
+            kind: df_core::CredentialKind::OAuth {
+                issuer: None,
+                resource: None,
+            },
         },
     )
     .await?;
@@ -518,12 +546,14 @@ async fn serve_refuses_to_start_when_the_data_key_of_stored_grants_is_unreadable
             credential_ref_id: credential.id.as_uuid(),
             client_id: "c".into(),
             issuer: "https://auth.example.com".into(),
-            authorization_endpoint: "https://auth.example.com/authorize".into(),
+            authorization_endpoint: Some("https://auth.example.com/authorize".into()),
             token_endpoint: "https://auth.example.com/token".into(),
             resource: None,
             scopes: vec![],
             auth: df_db::oauth_clients::TokenEndpointAuth::None,
             secret: df_db::oauth_clients::ClientSecret::None,
+            grant_type: df_db::oauth_clients::GrantType::AuthorizationCode,
+            block_private_addresses: false,
         },
     )
     .await?;

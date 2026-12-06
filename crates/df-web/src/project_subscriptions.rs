@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router, middleware};
 use df_core::EventType;
-use df_core::public_address::{ProjectTargets, literal_host_is_public};
+use df_core::public_address::{BlockedRanges, ProjectTargets};
 use df_db::DbError;
 use df_db::catalog::{Actor, ProjectRecord};
 use df_db::event_subscriptions::{self, Subscription, SubscriptionInput};
@@ -118,9 +118,9 @@ fn validate(
         Ok(parsed) if restricted && parsed.scheme() != "https" => {
             errors.add("url", "Project subscriptions need https.");
         }
-        Ok(parsed) if restricted && !literal_host_is_public(&parsed) => errors.add(
+        Ok(parsed) if restricted && !BlockedRanges::default().allows_literal(&parsed) => errors.add(
             "url",
-            "The address is not public: loopback, private and link-local addresses are refused.",
+            "The address is not public: loopback, private, link-local, multicast, NAT64 and other internal addresses are refused.",
         ),
         Ok(_) => {}
         Err(_) => errors.add("url", INVALID_URL),

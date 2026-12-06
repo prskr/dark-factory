@@ -28,6 +28,7 @@ uuid.workspace = true
 anyhow.workspace = true
 df-core = { workspace = true, features = ["test-util"] }
 df-gateway = { workspace = true, features = ["test-util"] }
+df-orchestrator = { workspace = true, features = ["test-util"] }
 df-plugins = { workspace = true, features = ["test-util"] }
 df-telemetry = { workspace = true, features = ["test-util"] }
 df-test-postgres.workspace = true

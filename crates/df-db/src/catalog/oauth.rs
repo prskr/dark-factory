@@ -13,7 +13,10 @@ use uuid::Uuid;
 use super::{Actor, KIND_FIXED, audit, conflict_or, credential_ref};
 use crate::audit::{NewAuditEntry, write_audit_entry};
 use crate::data_keys::DataKeys;
-use crate::oauth_clients::{self, ClientSecret, NewClient, OAuthStoreError, TokenEndpointAuth};
+use crate::oauth_clients::{
+    self, ClientSecret, GrantType, NewClient, OAuthStoreError, TokenEndpointAuth,
+};
+
 use crate::oauth_grants::{self, TokenSet};
 use crate::pool::DbError;
 
@@ -44,8 +47,10 @@ impl OAuthCredentialInput {
             credential_ref_id,
             client_id: self.client_id.clone(),
             issuer: self.issuer.to_string(),
-            authorization_endpoint: self.authorization_endpoint.clone(),
+            authorization_endpoint: Some(self.authorization_endpoint.clone()),
             token_endpoint: self.token_endpoint.clone(),
+            grant_type: GrantType::AuthorizationCode,
+            block_private_addresses: false,
             resource: None,
             scopes: self.scopes.clone(),
             auth: if self.client_secret_ref.is_some() {
@@ -66,9 +71,20 @@ impl OAuthCredentialInput {
 pub struct OAuthState {
     pub credential_id: Uuid,
     pub client_id: Option<String>,
-    pub issuer: Option<ApiUrl>,
+    /// As the authorization server wrote it, a trailing `/` included.
+    pub issuer: Option<String>,
     pub client_secret_ref: Option<String>,
     pub scopes: Vec<String>,
+    /// The RFC 8707 resource: set for an MCP server OAuth credential.
+    pub resource: Option<String>,
+    pub grant_type: Option<GrantType>,
+    pub token_endpoint_auth: Option<TokenEndpointAuth>,
+    /// The client secret came from client registration and is stored sealed.
+    pub secret_registered: bool,
+    /// Dark Factory registered the client itself.
+    pub registered_automatically: bool,
+    /// The control plane may reach private addresses for this credential ("Private network").
+    pub private_network: bool,
     /// The login of the grant's account.
     pub account: Option<String>,
     /// Whether a grant exists.
@@ -78,10 +94,17 @@ pub struct OAuthState {
     pub needs_authorization: Option<(AuthorizationNeededReason, Timestamp)>,
 }
 
+impl OAuthState {
+    /// The reference is an MCP server OAuth credential reference: its client has a resource.
+    pub fn is_mcp_server_oauth(&self) -> bool {
+        self.resource.is_some()
+    }
+}
+
 impl From<OAuthStoreError> for DbError {
     fn from(error: OAuthStoreError) -> Self {
         match error {
-            OAuthStoreError::Db(error) => Self::Sqlx(error),
+            OAuthStoreError::Db(error) => error,
             other => Self::InvalidData(other.to_string()),
         }
     }
@@ -89,7 +112,7 @@ impl From<OAuthStoreError> for DbError {
 
 /// What the audit entry holds: no secret value, the reference of the client secret only.
 #[derive(Debug, Serialize)]
-struct OAuthCredentialAudit {
+pub(super) struct OAuthCredentialAudit {
     name: String,
     kind: &'static str,
     issuer: Option<String>,
@@ -98,11 +121,11 @@ struct OAuthCredentialAudit {
 }
 
 impl OAuthCredentialAudit {
-    fn of(name: &str, client: Option<&oauth_clients::Client>) -> Self {
+    pub(super) fn of(name: &str, client: Option<&oauth_clients::Client>) -> Self {
         Self {
             name: name.to_owned(),
             kind: "oauth",
-            issuer: client.map(|c| c.issuer.to_string()),
+            issuer: client.map(|c| c.issuer.clone()),
             client_id: client.map(|c| c.client_id.clone()),
             client_secret_ref: client.and_then(|c| match &c.secret {
                 oauth_clients::StoredSecret::Reference(reference) => Some(reference.to_string()),
@@ -143,6 +166,13 @@ pub async fn save_oauth_credential(
                 return Err(DbError::CredentialKind(KIND_FIXED.into()));
             }
             let before = oauth_clients::lock_by_credential(&mut tx, id).await?;
+            // A reference of "MCP server OAuth" stays one.
+            if before
+                .as_ref()
+                .is_some_and(oauth_clients::Client::is_mcp_server_oauth)
+            {
+                return Err(DbError::CredentialKind(KIND_FIXED.into()));
+            }
             (id, before)
         }
         None => (Uuid::now_v7(), None),
@@ -200,7 +230,7 @@ pub async fn store_connected(
     actor: Actor<'_>,
     pending: &PendingConnect,
     tokens: &TokenSet,
-    account: &str,
+    account: Option<&str>,
 ) -> Result<Uuid, DbError> {
     let mut tx = pool.begin().await?;
     let client = oauth_clients::lock_by_credential(&mut tx, pending.credential_id)
@@ -219,7 +249,7 @@ pub async fn store_connected(
     .await?
     .ok_or(DbError::CredentialChanged)?;
     let grant = oauth_grants::store(&mut tx, keys, client.id, INSTANCE_SUBJECT, tokens).await?;
-    oauth_grants::set_account(&mut tx, grant, Some(account)).await?;
+    oauth_grants::set_account(&mut tx, grant, account).await?;
     clear_authorization_needed(&mut tx, pending.credential_id).await?;
     audit_event(
         &mut *tx,
@@ -227,9 +257,10 @@ pub async fn store_connected(
         "connect",
         pending.credential_id,
         &name,
-        Some(account),
+        account,
     )
     .await?;
+    crate::mcp_servers::touch_servers_of_credential(&mut tx, pending.credential_id).await?;
     tx.commit().await?;
     Ok(grant)
 }
@@ -272,6 +303,7 @@ pub async fn disconnect_oauth_credential(
         account.as_deref(),
     )
     .await?;
+    crate::mcp_servers::touch_servers_of_credential(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -281,7 +313,12 @@ pub async fn oauth_states(pool: &PgPool) -> Result<Vec<OAuthState>, DbError> {
     let rows = sqlx::query!(
         r#"SELECT c.id, c.authorization_needed_reason, c.authorization_needed_since,
                   o.client_id AS "client_id?", o.issuer AS "issuer?", o.client_secret_ref,
-                  o.scopes AS "scopes?", g.account, g.expires_at AS "expires_at?"
+                  o.scopes AS "scopes?", g.account, g.expires_at AS "expires_at?",
+                  o.resource, o.grant_type AS "grant_type?",
+                  o.token_endpoint_auth AS "token_endpoint_auth?",
+                  (o.client_secret IS NOT NULL) AS "secret_registered!",
+                  COALESCE(o.registered_automatically, false) AS "registered_automatically!",
+                  o.block_private_addresses AS "block_private_addresses?"
            FROM credential_refs c
            LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
            LEFT JOIN oauth_grants g ON g.oauth_client_id = o.id AND g.subject = 'instance'
@@ -298,18 +335,31 @@ pub async fn oauth_states(pool: &PgPool) -> Result<Vec<OAuthState>, DbError> {
                     }
                     _ => None,
                 };
-            let issuer = r
-                .issuer
-                .map(|issuer| {
-                    ApiUrl::parse(&issuer).map_err(|_invalid| {
-                        DbError::InvalidData(format!("issuer of credential reference `{}`", r.id))
-                    })
+            let invalid = |what: &str| {
+                DbError::InvalidData(format!("{what} of credential reference `{}`", r.id))
+            };
+            let grant_type = r
+                .grant_type
+                .as_deref()
+                .map(|name| GrantType::from_name(name).ok_or_else(|| invalid("grant type")))
+                .transpose()?;
+            let token_endpoint_auth = r
+                .token_endpoint_auth
+                .as_deref()
+                .map(|name| {
+                    TokenEndpointAuth::from_name(name).ok_or_else(|| invalid("authentication"))
                 })
                 .transpose()?;
             Ok(OAuthState {
                 credential_id: r.id,
                 client_id: r.client_id,
-                issuer,
+                issuer: r.issuer,
+                resource: r.resource,
+                grant_type,
+                token_endpoint_auth,
+                secret_registered: r.secret_registered,
+                registered_automatically: r.registered_automatically,
+                private_network: r.block_private_addresses == Some(false),
                 client_secret_ref: r.client_secret_ref,
                 scopes: r.scopes.unwrap_or_default(),
                 connected: r.expires_at.is_some(),
@@ -329,8 +379,8 @@ pub async fn mark_authorization_needed(
     credential: Uuid,
     reason: AuthorizationNeededReason,
     now: Timestamp,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar!(
+) -> Result<Option<String>, DbError> {
+    let marked = sqlx::query_scalar!(
         "UPDATE credential_refs
          SET authorization_needed_since = $3, authorization_needed_reason = $2
          WHERE id = $1 AND kind = 'oauth' AND authorization_needed_since IS NULL
@@ -340,7 +390,10 @@ pub async fn mark_authorization_needed(
         now.to_sqlx()
     )
     .fetch_optional(&mut *conn)
-    .await
+    .await?;
+    // The snapshot marks the servers of the credential within a second (design D5).
+    crate::mcp_servers::touch_servers_of_credential(conn, credential).await?;
+    Ok(marked)
 }
 
 /// Clears the "authorization needed" mark of `credential`.
@@ -415,7 +468,7 @@ async fn replace_client(
     input: &OAuthCredentialInput,
     project_fits: &impl Fn(&str) -> bool,
 ) -> Result<(), DbError> {
-    let issuer_changed = before.issuer != input.issuer;
+    let issuer_changed = before.issuer != input.issuer.as_str();
     if issuer_changed {
         for (key, repo_url) in projects_using(tx, credential_id).await? {
             if !project_fits(&repo_url) {

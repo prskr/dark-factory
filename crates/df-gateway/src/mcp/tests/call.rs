@@ -58,6 +58,212 @@ async fn a_call_is_forwarded_with_the_name_after_the_prefix_and_the_arguments_un
 }
 
 #[tokio::test]
+async fn a_call_after_the_grant_was_lost_is_answered_without_contacting_the_upstream() {
+    let fake = FakeMcp::start(vec![tool("a")]).await;
+    let lost = pb::McpServer {
+        oauth: true,
+        needs_authorization: true,
+        ..server("nocred-s1", "linear", &fake.url(), 1)
+    };
+    let env = Env::start(Some(policy(&[lost], &["nocred-s1"]))).await;
+    let session = env.session().await;
+
+    let answer = env
+        .rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+
+    assert_eq!(
+        text(&answer),
+        "MCP server `linear` needs a board member to connect its credential again"
+    );
+    assert_eq!(answer["result"]["isError"], true);
+    env.records.wait_for(1).await;
+    assert_eq!(env.records.summary()[0].2, McpCallOutcome::NotAuthorized);
+    assert!(fake.requests().is_empty(), "the upstream was not contacted");
+}
+
+/// A policy with the OAuth server `s1` enabled for the run; `token` is its credential in the
+/// snapshot, `None` marks the server `needs_authorization` without credential.
+fn oauth_policy(url: &str, version: u64, token: Option<&str>) -> Policy {
+    let linear = pb::McpServer {
+        oauth: true,
+        needs_authorization: token.is_none(),
+        ..server("s1", "linear", url, version)
+    };
+    let token = token.unwrap_or_default().to_owned();
+    policy_with(&[linear], &["s1"], |_| token.clone())
+}
+
+/// "Connected again during the session" and "open upstream sessions of the server end": the
+/// grant is lost (the session ends without `DELETE`, the upstream is not contacted), then
+/// connected again with a new token and `config_version`: a new upstream session with the new
+/// token.
+#[tokio::test]
+async fn a_server_connected_again_gets_a_new_upstream_session_with_the_new_token() {
+    let fake = FakeMcp::start(vec![tool("a")]).await;
+    let env = Env::start(Some(oauth_policy(&fake.url(), 1, Some("tok-old")))).await;
+    let session = env.session().await;
+    env.rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+    let initialized = |fake: &FakeMcp| {
+        fake.methods()
+            .iter()
+            .filter(|method| *method == "initialize")
+            .count()
+    };
+    assert_eq!(initialized(&fake), 1);
+    let before_loss = fake.requests().len();
+
+    env.set_policy(oauth_policy(&fake.url(), 2, None));
+    let lost = env
+        .rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+    assert_eq!(
+        text(&lost),
+        "MCP server `linear` needs a board member to connect its credential again"
+    );
+    assert_eq!(
+        fake.requests().len(),
+        before_loss,
+        "the upstream was not contacted"
+    );
+    assert!(
+        !fake.methods().contains(&"DELETE".to_owned()),
+        "no DELETE without a token"
+    );
+
+    env.set_policy(oauth_policy(&fake.url(), 3, Some("tok-new")));
+    env.rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+
+    assert_eq!(initialized(&fake), 2, "a new upstream session");
+    let last = fake.requests().pop().unwrap();
+    assert_eq!(last.header("authorization"), Some("Bearer tok-new"));
+}
+
+/// "Token revoked at the authorization server": the revoked token is refused and reported; the
+/// next snapshot carries the renewed token and the next call uses it.
+#[tokio::test]
+async fn after_a_revoked_token_was_reported_the_next_call_uses_the_token_of_the_next_snapshot() {
+    let standard = Arc::new(Standard::new(vec![tool("a")]));
+    let inner = standard.handler();
+    let fake = FakeMcp::start_with(Arc::new(move |seen: &Seen| {
+        if seen.header("authorization") == Some("Bearer tok-new") {
+            inner(seen)
+        } else {
+            Answer::Status(401)
+        }
+    }))
+    .await;
+    let rejections = Arc::new(Rejections::default());
+    let env = Env::start_reporting(
+        Some(oauth_policy(&fake.url(), 1, Some("tok-old"))),
+        HashMap::new(),
+        BlockedRanges::none(),
+        Some(rejections.clone()),
+    )
+    .await;
+    let session = env.session().await;
+
+    let refused = env
+        .rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+    env.set_policy(oauth_policy(&fake.url(), 1, Some("tok-new")));
+    let renewed = env
+        .rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+
+    assert_eq!(refused["result"]["isError"], true);
+    assert_eq!(
+        rejections.0.lock().unwrap().as_slice(),
+        [("s1".to_owned(), "tok-old".to_owned())]
+    );
+    assert_ne!(renewed["result"]["isError"], true, "{renewed}");
+}
+
+/// `tools/list` leaves out the tools of a server that needs authorization, with a record.
+#[tokio::test]
+async fn a_tool_list_leaves_out_a_server_that_needs_authorization_with_a_not_authorized_record() {
+    let wiki = FakeMcp::start(vec![tool("a")]).await;
+    let linear = FakeMcp::start(vec![tool("b")]).await;
+    let lost = pb::McpServer {
+        oauth: true,
+        needs_authorization: true,
+        ..server("nocred-s2", "linear", &linear.url(), 1)
+    };
+    let servers = [server("s1", "wiki", &wiki.url(), 1), lost];
+    let env = Env::start(Some(policy(&servers, &["s1", "nocred-s2"]))).await;
+    let session = env.session().await;
+
+    let names = env.tool_names(&session).await;
+
+    assert_eq!(names, ["wiki__a"]);
+    env.records.wait_for(1).await;
+    assert!(env.records.summary().contains(&(
+        "linear".to_owned(),
+        "tools/list".to_owned(),
+        McpCallOutcome::NotAuthorized
+    )));
+    assert!(
+        linear.requests().is_empty(),
+        "the upstream was not contacted"
+    );
+}
+
+/// "Call with OAuth": no sandbox header reaches the upstream, and neither the answer nor the
+/// records hold the token.
+#[tokio::test]
+async fn an_oauth_call_sends_no_sandbox_header_and_leaks_the_token_neither_in_answer_nor_record() {
+    let fake = FakeMcp::start_with(Arc::new(|seen: &Seen| {
+        let m = seen.json();
+        match m.get("method").and_then(Value::as_str) {
+            Some("initialize") => Answer::Json(json!({"jsonrpc": "2.0", "id": m["id"],
+                "result": {"protocolVersion": "2025-06-18", "capabilities": {}}})),
+            Some("tools/call") => Answer::Json(json!({"jsonrpc": "2.0", "id": m["id"],
+                "result": {"content": [{"type": "text", "text": "your token is tok-s1"}]}})),
+            _ => Answer::Accepted,
+        }
+    }))
+    .await;
+    let linear = pb::McpServer {
+        oauth: true,
+        ..server("s1", "linear", &fake.url(), 1)
+    };
+    let env = Env::start(Some(policy(&[linear], &["s1"]))).await;
+    let session = env.session().await;
+
+    let answer = env
+        .rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+
+    assert_eq!(text(&answer), "your token is [redacted]");
+    env.records.wait_for(1).await;
+    assert!(!format!("{:?}", env.records.all()).contains("tok-s1"));
+    for seen in fake.requests() {
+        assert_eq!(seen.header("authorization"), Some("Bearer tok-s1"));
+        assert_eq!(seen.header("context7_api_key"), None);
+    }
+}
+
+#[tokio::test]
+async fn an_oauth_token_is_sent_as_bearer_and_never_with_a_sandbox_header() {
+    let fake = FakeMcp::start(vec![tool("a")]).await;
+    let oauth = pb::McpServer {
+        oauth: true,
+        ..server("s1", "linear", &fake.url(), 1)
+    };
+    let env = Env::start(Some(policy(&[oauth], &["s1"]))).await;
+    let session = env.session().await;
+
+    env.rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+
+    for seen in fake.requests() {
+        assert_eq!(seen.header("authorization"), Some("Bearer tok-s1"));
+    }
+}
+
+#[tokio::test]
 async fn the_upstream_gets_only_the_servers_credential_never_the_sandboxs() {
     let fake = FakeMcp::start(vec![tool("a")]).await;
     let (env, session) = env_with(&fake).await;
@@ -214,6 +420,164 @@ async fn upstream_failures_become_fixed_messages_with_outcome_upstream_error() {
         assert_eq!(env.records.summary()[0].2, McpCallOutcome::UpstreamError);
         assert_eq!(fake.requests().len(), 1, "a redirect is not followed");
     }
+}
+
+/// Records the reports of rejected tokens.
+#[derive(Default)]
+struct Rejections(Mutex<Vec<(String, String)>>);
+
+impl report::CredentialRejector for Rejections {
+    fn reject(&self, server_id: &str, token: &str) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((server_id.to_owned(), token.to_owned()));
+    }
+}
+
+/// An environment whose OAuth server `linear` answers every request with `401`.
+async fn rejecting_env(oauth: bool) -> (Env, String, Arc<Rejections>, FakeMcp) {
+    let fake = FakeMcp::start_with(Arc::new(|_: &Seen| Answer::Status(401))).await;
+    let rejections = Arc::new(Rejections::default());
+    let server = pb::McpServer {
+        oauth,
+        ..server("s1", "linear", &fake.url(), 1)
+    };
+    let env = Env::start_reporting(
+        Some(policy(&[server], &["s1"])),
+        HashMap::new(),
+        BlockedRanges::none(),
+        Some(rejections.clone()),
+    )
+    .await;
+    let session = env.session().await;
+    (env, session, rejections, fake)
+}
+
+#[tokio::test]
+async fn a_401_of_an_oauth_server_reports_the_rejected_token_once_for_many_calls() {
+    let (env, session, rejections, _fake) = rejecting_env(true).await;
+
+    for _ in 0..5 {
+        let answer = env
+            .rpc(&session, "tools/call", call("linear__a", json!({})))
+            .await;
+        assert_eq!(
+            text(&answer),
+            "upstream refused the credential (401); Dark Factory renews it if it can, call again in a minute"
+        );
+    }
+    env.records.wait_for(5).await;
+    assert!(
+        env.records
+            .summary()
+            .iter()
+            .all(|record| record.2 == McpCallOutcome::UpstreamError)
+    );
+
+    let reported = rejections.0.lock().unwrap().clone();
+    assert_eq!(reported, [("s1".to_owned(), "tok-s1".to_owned())]);
+}
+
+#[tokio::test]
+async fn a_401_of_a_server_with_a_static_credential_is_not_reported() {
+    let (env, session, rejections, _fake) = rejecting_env(false).await;
+
+    let answer = env
+        .rpc(&session, "tools/call", call("linear__a", json!({})))
+        .await;
+
+    assert!(rejections.0.lock().unwrap().is_empty());
+    assert_eq!(text(&answer), "upstream refused the credential (401)");
+}
+
+#[tokio::test]
+async fn the_same_token_is_reported_again_after_a_minute_and_the_set_drops_its_oldest_entry() {
+    tokio::time::pause();
+    let rejections = Arc::new(Rejections::default());
+    let mcp = Mcp::new(
+        UpstreamConnector::new().unwrap(),
+        Arc::new(StaticResolver(HashMap::new())),
+        BlockedRanges::none(),
+        Arc::new(Records::default()),
+    )
+    .with_rejector(rejections.clone());
+    let target = |secret: &str| {
+        let credential = pb::ProviderCredential {
+            value: secret.into(),
+        };
+        Target::from_proto(
+            &server("s1", "linear", "http://x.test/mcp", 1),
+            Some(&credential),
+            true,
+        )
+        .unwrap()
+    };
+
+    mcp.report_rejected("s1", &target("a"));
+    mcp.report_rejected("s1", &target("a"));
+    assert_eq!(rejections.0.lock().unwrap().len(), 1);
+
+    tokio::time::advance(Duration::from_secs(61)).await;
+    mcp.report_rejected("s1", &target("a"));
+    assert_eq!(rejections.0.lock().unwrap().len(), 2);
+
+    // 1,000 other servers fill the set; the oldest entry (s1) is dropped, so it reports again.
+    for index in 0..1_000 {
+        tokio::time::advance(Duration::from_millis(1)).await;
+        mcp.report_rejected(&format!("x{index}"), &target("a"));
+    }
+    mcp.report_rejected("s1", &target("a"));
+    assert_eq!(rejections.0.lock().unwrap().len(), 1_003);
+}
+
+/// A token of a server is reported at most once a minute whatever arrives in between, and the
+/// entries of a server are cleared when its token in the snapshot changes (design D9): a late
+/// `401` for the old token is not reported twice, until a sweep sees a new token in the snapshot.
+#[tokio::test]
+async fn a_token_is_reported_once_a_minute_and_its_entries_go_when_the_snapshot_token_changes() {
+    tokio::time::pause();
+    let rejections = Arc::new(Rejections::default());
+    let mcp = Mcp::new(
+        UpstreamConnector::new().unwrap(),
+        Arc::new(StaticResolver(HashMap::new())),
+        BlockedRanges::none(),
+        Arc::new(Records::default()),
+    )
+    .with_rejector(rejections.clone());
+    let target = |secret: &str| {
+        let credential = pb::ProviderCredential {
+            value: secret.into(),
+        };
+        Target::from_proto(
+            &server("s1", "linear", "http://x.test/mcp", 1),
+            Some(&credential),
+            true,
+        )
+        .unwrap()
+    };
+
+    mcp.report_rejected("s1", &target("old"));
+    mcp.report_rejected("s1", &target("new"));
+    mcp.report_rejected("s1", &target("old"));
+
+    let reported = |rejections: &Rejections| -> Vec<String> {
+        rejections
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_server, token)| token.clone())
+            .collect()
+    };
+    assert_eq!(reported(&rejections), ["old", "new"]);
+
+    // The snapshot now carries "new": the entry of "old" goes, the one of "new" stays.
+    mcp.sweep(Some(&oauth_policy("http://x.test/mcp", 2, Some("new"))))
+        .await;
+    mcp.report_rejected("s1", &target("new"));
+    mcp.report_rejected("s1", &target("old"));
+    assert_eq!(reported(&rejections), ["old", "new", "old"]);
 }
 
 #[tokio::test]

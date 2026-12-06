@@ -140,10 +140,12 @@ pub enum McpCallOutcome {
     Timeout,
     TooLarge,
     Cancelled,
+    /// The server's OAuth credential has no usable grant: a board member must connect it.
+    NotAuthorized,
 }
 
 impl McpCallOutcome {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Ok,
         Self::ToolError,
         Self::Rejected,
@@ -151,6 +153,7 @@ impl McpCallOutcome {
         Self::Timeout,
         Self::TooLarge,
         Self::Cancelled,
+        Self::NotAuthorized,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -162,6 +165,7 @@ impl McpCallOutcome {
             Self::Timeout => "timeout",
             Self::TooLarge => "too-large",
             Self::Cancelled => "cancelled",
+            Self::NotAuthorized => "not-authorized",
         }
     }
 }
@@ -190,6 +194,23 @@ impl FromStr for McpCallOutcome {
 /// token or an identifier.
 pub fn url_without_query(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or_default()
+}
+
+/// The canonical URL of an MCP server: without query and fragment, scheme and host in lowercase,
+/// default port removed, one trailing `/` removed. Used only to compare (the protected resource
+/// metadata's `resource` with the server URL, a credential's resource with each server's URL);
+/// what is sent as `resource` is the metadata's value as written.
+pub fn canonical_url(url: &Url) -> String {
+    let mut canonical = url.clone();
+    canonical.set_query(None);
+    canonical.set_fragment(None);
+    let text = canonical.as_str();
+    text.strip_suffix('/').unwrap_or(text).to_string()
+}
+
+/// [`canonical_url`] of `text`; `None` when it is no URL.
+pub fn canonical_of(text: &str) -> Option<String> {
+    Url::parse(text).ok().map(|url| canonical_url(&url))
 }
 
 /// Checks a server name: `^[a-z](-?[a-z0-9])*$`, at most [`MAX_NAME_CHARS`] characters.
@@ -287,6 +308,44 @@ pub fn split_tool_name(name: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn canonical(url: &str) -> String {
+        canonical_url(&Url::parse(url).unwrap())
+    }
+
+    #[test]
+    fn a_text_that_is_no_url_has_no_canonical_form() {
+        assert_eq!(canonical_of("not a url"), None);
+        assert_eq!(
+            canonical_of("https://MCP.example.com:443/mcp/?x=1").as_deref(),
+            Some("https://mcp.example.com/mcp")
+        );
+    }
+
+    #[test]
+    fn the_canonical_url_drops_query_case_default_port_and_one_trailing_slash() {
+        assert_eq!(
+            canonical("HTTPS://Design.Example.com:443/mcp/stream/?file=abc"),
+            "https://design.example.com/mcp/stream"
+        );
+        assert_eq!(
+            canonical("http://mcp.example.com:8080/mcp#frag"),
+            "http://mcp.example.com:8080/mcp"
+        );
+        assert_eq!(
+            canonical("https://mcp.example.com/"),
+            "https://mcp.example.com"
+        );
+    }
+
+    #[test]
+    fn a_resource_with_a_trailing_slash_matches_the_server_url() {
+        // "Resource sent as written": the stored resource keeps its slash, the comparison ignores it.
+        assert_eq!(
+            canonical("https://mcp.example.com/mcp"),
+            canonical("https://mcp.example.com/mcp/")
+        );
+    }
 
     #[test]
     fn server_names_follow_the_lowercase_hyphen_rule() {

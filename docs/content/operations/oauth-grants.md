@@ -25,14 +25,24 @@ a flow are encrypted into the database.
 A [credential reference](../using/setup.md#credential-references) of kind **OAuth** has no secret
 reference. It owns at most one OAuth client (the registration at an authorization server: client ID,
 token endpoint, optional resource indicator, scopes and how the client authenticates) and the
-client's grants. The kind **Forgejo OAuth application** creates one and a board member connects it on
-the credential's page ([Connect Forgejo with an OAuth
-application](../integrations/forges/forgejo-oauth.md)); no other flow exists yet. Where this page
-says a grant is gone, connect the credential again. A reference without a grant is **not connected**:
-its token cannot be obtained, and the credentials list says "Not connected". Deleting the reference
-deletes its client and grants. Projects accept `oauth` references of their Forgejo; model providers and
-MCP servers do not accept `oauth` references yet. The token of an `oauth` credential is the access
-token of its grant for subject `instance`.
+client's grants. Two kinds create one: **Forgejo OAuth application** (a board member connects it on
+the credential's page, [Connect Forgejo with an OAuth
+application](../integrations/forges/forgejo-oauth.md)) and **MCP server OAuth** (the client has a
+resource, the URL of an MCP server; [Servers with OAuth](../using/mcp-servers.md#servers-with-oauth)).
+Where this page says a grant is gone, connect the credential again, or for a client credentials
+client open it and save it. A reference without a grant is **not connected**: its token cannot be
+obtained, and the credentials list says "Not connected". Deleting the reference deletes its client
+and grants. Projects accept `oauth` references of their Forgejo; MCP servers accept those of kind
+MCP server OAuth issued for their URL; model providers accept neither. The token of an `oauth`
+credential is the access token of its grant for subject `instance`.
+
+**MCP clients next to Forgejo.** The connect flow is the same, with these differences for a client
+with a resource: no forge route is needed; no account is read (the credential shows **Connected**);
+the callback requires the `iss` parameter (RFC 9207) and compares it exactly with the issuer stored
+as the authorization server wrote it (a trailing `/` included), because the metadata of an MCP
+server's authorization server comes from a remote server; the token request carries
+`resource=<the resource as the server wrote it>`. A callback without `iss` is accepted only for a
+Forgejo client whose issuer is the API URL of a configured Forgejo route.
 
 ## The encrypted format
 
@@ -117,6 +127,22 @@ response needs `token_type` `bearer`; an `expires_in` below 60 counts as 60; a r
 - `invalid_grant` or `unauthorized_client` (HTTP 400; Forgejo answers an already used refresh token
   so) from the token endpoint deletes the grant and marks the credential **Authorization needed**
   ([Connect Forgejo](../integrations/forges/forgejo-oauth.md#authorization-needed)).
+- An access token that expired without a refresh token (more than 60 seconds ago; the margin
+  absorbs clock differences between replicas) deletes the grant and marks the credential
+  **Authorization needed** with the reason "the token expired", for every kind of OAuth credential.
+- A token that an upstream rejected less than 60 seconds after it was obtained is not refreshed
+  again; the stored token is kept and a warning is logged.
+- A grant of a client credentials client has no refresh token: a token that is due, or that an
+  upstream rejected, is replaced with a new `client_credentials` request (the `resource` and the
+  scopes of the client are sent). When the authorization server refuses the client itself
+  (`invalid_client`, `unauthorized_client`, `invalid_scope`, `invalid_target` or
+  `unsupported_grant_type`), the grant is deleted and the credential is marked **Authorization
+  needed** with the reason "the authorization server refused the client credentials"; while it is
+  marked, no further request is made. A passing failure (`5xx`, timeout, `429`) keeps the stored
+  token that has not expired and marks nothing.
+- Every loss of a grant (rejected refresh token, expiry, refused client, discarded data key) and every
+  connect or disconnect increases the configuration version of the MCP servers that use the
+  credential and publishes a policy update, so gateways learn of it within about a second.
 - Any other failure keeps the grant for a later attempt.
 - A token endpoint with `http://` is refused unless `network.allowPlainHttp` is set; no request is
   sent. Like any failed refresh it still returns a stored access token that has not expired (the

@@ -147,7 +147,11 @@ async fn plain_http_internal_addresses_and_unknown_events_are_rejected_on_save()
     let seeded = seed(&app.pool).await;
     let cookie = app.login_admin().await;
 
-    let cases: [(&[(&str, &str)], &str); 8] = [
+    let cases: [(&[(&str, &str)], &str); 9] = [
+        (
+            &[("url", "https://[64:ff9b::a00:1]/hook")],
+            "multicast, NAT64 and other internal addresses are refused",
+        ),
         (&[("url", "http://example.com/hook")], "https"),
         (
             &[("url", "https://user:secret@hooks.example.org/df")],

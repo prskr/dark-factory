@@ -63,6 +63,18 @@ pub const MCP_CREDENTIAL_SECRET: &str = "fake-mcp-key";
 pub const MCP_CREDENTIAL_KEY: &str = "key";
 pub const MCP_TOKEN: &str = "e2e-mcp-token";
 pub const FAKE_MCP_PORT: u16 = 8081;
+/// The client of the fake MCP server's `client_credentials` grant (`mcp_upstream/oauth.rs` of
+/// `fake-acp-agent` has the same values) and the Secret of the release namespace that holds its
+/// secret (key `secret`).
+pub const MCP_OAUTH_CLIENT_ID: &str = "dark-factory-e2e";
+pub const MCP_OAUTH_CLIENT_SECRET: &str = "e2e-oauth-client-secret";
+pub const MCP_OAUTH_SECRET_NAME: &str = "fake-mcp-oauth";
+
+/// The authorization server of the fake MCP server as the control plane and the in-cluster browser
+/// address it.
+pub fn fake_mcp_origin() -> String {
+    format!("http://fake-mcp.{FAKE_UPSTREAM_NAMESPACE}.svc:{FAKE_MCP_PORT}")
+}
 
 /// URL of the fake MCP server for the registered server `name`, as the gateway addresses it (the
 /// path names the server, the fake answers with it).

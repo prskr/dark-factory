@@ -357,7 +357,9 @@ pub struct GatewayConfig {
     #[serde(default = "default_flow_buffer_max_age_seconds")]
     pub buffer_max_age_seconds: u64,
     /// Pod and Service CIDRs of the cluster, refused as proxy destinations on top of the
-    /// built-in private, loopback, link-local, CGNAT and unique-local ranges.
+    /// built-in private, loopback, link-local, CGNAT and unique-local ranges. The control plane
+    /// applies them too to its OAuth requests for MCP servers (unless the credential allows a
+    /// private network); an invalid CIDR fails its start-up.
     #[serde(default)]
     pub blocked_cidrs: Vec<String>,
 }

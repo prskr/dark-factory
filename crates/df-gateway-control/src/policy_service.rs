@@ -59,6 +59,11 @@ impl PolicyService {
         }
     }
 
+    /// The tokens of the credentials the policy refers to, for `RejectCredential`.
+    pub(super) fn credential_tokens(&self) -> Arc<dyn df_core::CredentialTokens> {
+        self.sources.tokens.clone()
+    }
+
     #[must_use]
     pub fn debounce(mut self, debounce: Duration) -> Self {
         self.debounce = debounce;

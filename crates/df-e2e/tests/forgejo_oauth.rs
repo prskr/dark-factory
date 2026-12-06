@@ -46,8 +46,9 @@ async fn connect_new_credential(world: &World) -> Result<String> {
         .await?;
     let name = world.unique("forgejo-oauth");
     dialog.get_by_label("Name", true).fill(&name, None).await?;
+    // By id: the form of "MCP server OAuth" has a hidden field with the same label.
     dialog
-        .get_by_label("Client ID", true)
+        .locator("#client_id")
         .fill(&world.env.forgejo_oauth_client_id, None)
         .await?;
     dialog

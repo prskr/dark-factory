@@ -3,13 +3,16 @@
 //!
 //! Nothing here is specific to Forgejo.
 
-use df_core::oauth_connect::ConnectError;
+use df_core::oauth_connect::{ConnectError, FirstTokenRequest, SecretAuth};
 use df_db::oauth_clients::{Client, TokenEndpointAuth};
-use df_db::oauth_grants::{NO_EXPIRY, TokenSet};
-use jiff::{SignedDuration, Timestamp};
+use df_db::oauth_grants::TokenSet;
+use jiff::Timestamp;
 use secrecy::SecretString;
 
-use super::{ClientAuth, ExchangeRequest, OAuthError, OAuthGrants, TokenResponse};
+use super::{
+    ClientAuth, ClientCredentialsRequest, ExchangeRequest, OAuthError, OAuthGrants,
+    TokenEndpointError, TokenResponse,
+};
 
 /// The longest authorization code accepted, in bytes.
 const MAX_CODE_BYTES: usize = 4096;
@@ -22,11 +25,7 @@ fn failed(error: impl std::fmt::Display) -> ConnectError {
 
 /// The tokens of a code exchange; a response without lifetime gives [`NO_EXPIRY`].
 fn token_set(client: &Client, response: TokenResponse, now: Timestamp) -> TokenSet {
-    let expires_at = response
-        .expires_in
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| now.checked_add(SignedDuration::from_secs(seconds)).ok())
-        .unwrap_or(NO_EXPIRY);
+    let expires_at = response.expires_at(now);
     TokenSet {
         access_token: response.access_token,
         refresh_token: response.refresh_token,
@@ -79,6 +78,7 @@ impl OAuthGrants {
             redirect_uri,
             code_verifier: &verifier,
             resource: client.resource.as_deref(),
+            block_private_addresses: client.block_private_addresses,
         };
         let response = self
             .endpoint
@@ -86,6 +86,57 @@ impl OAuthGrants {
             .await
             .map_err(|error| ConnectError::Exchange(error.to_string()))?;
         Ok(token_set(client, response, Timestamp::now()))
+    }
+
+    /// Requests the first token of a client credentials client that is not stored yet (design
+    /// D12). Stores nothing; a refresh token in the answer is ignored.
+    pub async fn request_client_credentials(
+        &self,
+        request: &FirstTokenRequest,
+    ) -> Result<TokenSet, ConnectError> {
+        if request.token_endpoint.starts_with("http://") && !self.allow_plain_http {
+            return Err(failed(OAuthError::PlainHttpRefused {
+                client_id: request.client_id.clone(),
+            }));
+        }
+        let secret = self
+            .secrets
+            .get(&request.secret_ref)
+            .await
+            .map_err(|_error| ConnectError::Failed("the client secret could not be read".into()))?;
+        let auth = match request.auth {
+            SecretAuth::Post => ClientAuth::Post(&secret),
+            SecretAuth::Basic => ClientAuth::Basic(&secret),
+        };
+        let scope = request.scopes.join(" ");
+        let response = self
+            .endpoint
+            .client_credentials(&ClientCredentialsRequest {
+                endpoint: &request.token_endpoint,
+                client_id: &request.client_id,
+                auth,
+                resource: Some(&request.resource),
+                scope: (!scope.is_empty()).then_some(scope.as_str()),
+                block_private_addresses: !request.private_network,
+            })
+            .await
+            .map_err(|error| match &error {
+                TokenEndpointError::Status {
+                    error: Some(code), ..
+                } if error.is_client_rejected() => ConnectError::Exchange(format!(
+                    "The authorization server refused the client credentials ({code})."
+                )),
+                _ => ConnectError::Exchange(format!("The token request failed: {error}.")),
+            })?;
+        let now = Timestamp::now();
+        let expires_at = response.expires_at(now);
+        Ok(TokenSet {
+            access_token: response.access_token,
+            refresh_token: None,
+            obtained_at: now,
+            expires_at,
+            scopes: response.scopes.unwrap_or_else(|| request.scopes.clone()),
+        })
     }
 }
 

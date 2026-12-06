@@ -117,6 +117,8 @@ pub struct WebState {
     /// The protocol of connecting `oauth` credential references (authorization URL, code
     /// exchange, account step, storage); [`oauth_connect::NoOAuthConnector`] connects nothing.
     pub oauth: Arc<dyn oauth_connect::OAuthConnector>,
+    /// The data keys that seal the grants a connect stores.
+    pub data_keys: Arc<df_db::data_keys::DataKeys>,
 }
 
 /// `/healthz`, `/readyz`, `/assets/*` and `/lifecycle-events/public-key`; no login required.

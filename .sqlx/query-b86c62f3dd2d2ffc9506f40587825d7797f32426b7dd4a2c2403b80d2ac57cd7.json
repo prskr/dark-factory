@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE oauth_clients\n         SET client_id = $2, issuer = $3, authorization_endpoint = $4, token_endpoint = $5,\n             resource = $6, scopes = $7, token_endpoint_auth = $8, client_secret_ref = $9,\n             client_secret = $10, grant_type = $11, block_private_addresses = $12,\n             updated_at = now()\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b86c62f3dd2d2ffc9506f40587825d7797f32426b7dd4a2c2403b80d2ac57cd7"
+}

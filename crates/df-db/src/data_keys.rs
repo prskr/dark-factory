@@ -33,8 +33,8 @@ pub(crate) const CLIENT_SECRET: &str = "client_secret";
 /// Why a data key is not usable.
 #[derive(Debug, Error)]
 pub enum DataKeyError {
-    #[error("database error: {0}")]
-    Db(#[from] sqlx::Error),
+    #[error(transparent)]
+    Db(#[from] crate::pool::DbError),
     /// The default secret store failed (not "not found"): never leads to a discard.
     #[error("data key {id} at `{reference}`: {source}")]
     Store {
@@ -56,6 +56,12 @@ pub enum DataKeyError {
     Refused(String),
     #[error("{0}")]
     Seal(#[from] SealError),
+}
+
+impl From<sqlx::Error> for DataKeyError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Db(error.into())
+    }
 }
 
 /// The data keys of this process: the configuration, the default secret store and the keys read
@@ -272,7 +278,7 @@ impl DataKeys {
             let part = key_part(u.id);
             // The credential references go first: their grants and clients are the way to find
             // them, and the references stay when the clients go.
-            sqlx::query!(
+            let marked = sqlx::query_scalar!(
                 "UPDATE credential_refs
                  SET authorization_needed_since = now(), authorization_needed_reason = 'key-discarded'
                  WHERE kind = 'oauth' AND authorization_needed_since IS NULL AND id IN (
@@ -281,11 +287,15 @@ impl DataKeys {
                      UNION
                      SELECT c.credential_ref_id FROM oauth_grants g
                      JOIN oauth_clients c ON c.id = g.oauth_client_id
-                     WHERE split_part(g.access_token, '$', 3) = $1)",
+                     WHERE split_part(g.access_token, '$', 3) = $1)
+                 RETURNING id",
                 part
             )
-            .execute(&mut *conn)
+            .fetch_all(&mut *conn)
             .await?;
+            for credential in marked {
+                crate::mcp_servers::touch_servers_of_credential(&mut *conn, credential).await?;
+            }
             let clients = sqlx::query!(
                 "DELETE FROM oauth_clients WHERE split_part(client_secret, '$', 3) = $1",
                 part

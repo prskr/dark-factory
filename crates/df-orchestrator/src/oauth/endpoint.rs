@@ -4,18 +4,18 @@
 //! Errors carry the HTTP status and, from an error response, the `error` code only when it is
 //! `[a-z_]{1,64}`. They never carry a token, a client secret or a response body.
 
-use std::time::Duration;
-
 use async_trait::async_trait;
 use df_core::MintRetry;
+use df_db::oauth_grants::NO_EXPIRY;
+use jiff::{SignedDuration, Timestamp};
 use reqwest::header::ACCEPT;
-use reqwest::{Client, redirect};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use thiserror::Error;
 
-/// How long one token request may take.
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+use crate::outbound::{OutboundClients, refused_host};
+
+pub use crate::outbound::REQUEST_TIMEOUT;
 
 /// The largest response body read.
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -44,6 +44,18 @@ pub struct RefreshRequest<'a> {
     pub refresh_token: &'a SecretString,
     /// RFC 8707 resource indicator, sent when the client has one.
     pub resource: Option<&'a str>,
+    /// Refuse a token endpoint on a private address (`oauth_clients.block_private_addresses`).
+    pub block_private_addresses: bool,
+}
+
+/// One `grant_type=client_credentials` request (RFC 6749 §4.4).
+pub struct ClientCredentialsRequest<'a> {
+    pub endpoint: &'a str,
+    pub client_id: &'a str,
+    pub auth: ClientAuth<'a>,
+    pub resource: Option<&'a str>,
+    pub scope: Option<&'a str>,
+    pub block_private_addresses: bool,
 }
 
 /// One `grant_type=authorization_code` request (RFC 6749 §4.1.3, PKCE RFC 7636).
@@ -56,6 +68,7 @@ pub struct ExchangeRequest<'a> {
     pub code_verifier: &'a SecretString,
     /// RFC 8707 resource indicator, sent when the client has one.
     pub resource: Option<&'a str>,
+    pub block_private_addresses: bool,
 }
 
 /// A checked token response.
@@ -70,6 +83,16 @@ pub struct TokenResponse {
     pub scopes: Option<Vec<String>>,
 }
 
+impl TokenResponse {
+    /// When the token stops working, counted from `now`; [`NO_EXPIRY`] without a known lifetime.
+    pub fn expires_at(&self, now: Timestamp) -> Timestamp {
+        self.expires_in
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| now.checked_add(SignedDuration::from_secs(seconds)).ok())
+            .unwrap_or(NO_EXPIRY)
+    }
+}
+
 /// Why a refresh request failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TokenEndpointError {
@@ -80,6 +103,9 @@ pub enum TokenEndpointError {
     Timeout,
     #[error("the token endpoint could not be reached")]
     Connect,
+    /// The token endpoint is on a private address and the credential does not allow those.
+    #[error("the token endpoint is on a private address, which this credential does not allow")]
+    Blocked,
     /// The answer is not a usable token response; the text is fixed.
     #[error("the token endpoint answer is not usable: {0}")]
     Response(&'static str),
@@ -109,8 +135,16 @@ impl TokenEndpointError {
             Self::Status { status, .. } if *status >= 500 => Some(MintRetry::Unavailable {
                 retry_after_seconds: None,
             }),
-            Self::Status { .. } | Self::Response(_) => None,
+            Self::Status { .. } | Self::Response(_) | Self::Blocked => None,
         }
+    }
+
+    /// The authorization server refused the client itself: its credentials, scope, resource or
+    /// grant type (`client_credentials`), so a retry with the same values cannot succeed.
+    pub fn is_client_rejected(&self) -> bool {
+        matches!(self, Self::Status { error: Some(code), .. }
+            if matches!(code.as_str(), "invalid_client" | "unauthorized_client"
+                | "invalid_scope" | "invalid_target" | "unsupported_grant_type"))
     }
 }
 
@@ -127,26 +161,23 @@ pub trait TokenEndpoint: Send + Sync {
         &self,
         request: &ExchangeRequest<'_>,
     ) -> Result<TokenResponse, TokenEndpointError>;
+
+    /// Requests a token for the client itself (RFC 6749 §4.4).
+    async fn client_credentials(
+        &self,
+        request: &ClientCredentialsRequest<'_>,
+    ) -> Result<TokenResponse, TokenEndpointError>;
 }
 
-/// The `reqwest` implementation: rustls, no redirects, 10 second timeout.
+/// The `reqwest` implementation over the clients of [`OutboundClients`]: no proxy, no redirects,
+/// 10 second timeout, and for a client that blocks private addresses a resolver that refuses them.
 pub struct HttpTokenEndpoint {
-    http: Client,
+    clients: OutboundClients,
 }
 
 impl HttpTokenEndpoint {
-    pub fn new() -> Result<Self, reqwest::Error> {
-        Self::with_timeout(REQUEST_TIMEOUT)
-    }
-
-    /// Like [`Self::new`] with `timeout` per request.
-    pub fn with_timeout(timeout: Duration) -> Result<Self, reqwest::Error> {
-        let http = Client::builder()
-            .timeout(timeout)
-            .redirect(redirect::Policy::none())
-            .user_agent("dark-factory")
-            .build()?;
-        Ok(Self { http })
+    pub fn new(clients: OutboundClients) -> Self {
+        Self { clients }
     }
 }
 
@@ -184,10 +215,20 @@ impl HttpTokenEndpoint {
         endpoint: &str,
         client_id: &str,
         auth: &ClientAuth<'_>,
+        block_private_addresses: bool,
         fields: &[(&'static str, String)],
     ) -> Result<TokenResponse, TokenEndpointError> {
+        if block_private_addresses {
+            // `reqwest` calls no resolver for an IP literal.
+            let url =
+                reqwest::Url::parse(endpoint).map_err(|_invalid| TokenEndpointError::Connect)?;
+            self.clients
+                .check_literal(&url)
+                .map_err(|_refused| TokenEndpointError::Blocked)?;
+        }
         let mut http = self
-            .http
+            .clients
+            .client(block_private_addresses)
             .post(endpoint)
             .header(ACCEPT, "application/json")
             .form(fields);
@@ -199,6 +240,7 @@ impl HttpTokenEndpoint {
         }
         let response = http.send().await.map_err(transport_error)?;
         let status = response.status();
+        // A redirect is never followed: `Location` could name an internal address.
         let body = read_body(response).await?;
         if !status.is_success() {
             return Err(TokenEndpointError::Status {
@@ -229,8 +271,38 @@ impl TokenEndpoint for HttpTokenEndpoint {
             request.client_id,
             &request.auth,
         );
-        self.post(request.endpoint, request.client_id, &request.auth, &fields)
-            .await
+        self.post(
+            request.endpoint,
+            request.client_id,
+            &request.auth,
+            request.block_private_addresses,
+            &fields,
+        )
+        .await
+    }
+
+    async fn client_credentials(
+        &self,
+        request: &ClientCredentialsRequest<'_>,
+    ) -> Result<TokenResponse, TokenEndpointError> {
+        let mut fields = vec![("grant_type", "client_credentials".to_owned())];
+        if let Some(scope) = request.scope {
+            fields.push(("scope", scope.to_owned()));
+        }
+        client_fields(
+            &mut fields,
+            request.resource,
+            request.client_id,
+            &request.auth,
+        );
+        self.post(
+            request.endpoint,
+            request.client_id,
+            &request.auth,
+            request.block_private_addresses,
+            &fields,
+        )
+        .await
     }
 
     async fn exchange(
@@ -252,13 +324,21 @@ impl TokenEndpoint for HttpTokenEndpoint {
             request.client_id,
             &request.auth,
         );
-        self.post(request.endpoint, request.client_id, &request.auth, &fields)
-            .await
+        self.post(
+            request.endpoint,
+            request.client_id,
+            &request.auth,
+            request.block_private_addresses,
+            &fields,
+        )
+        .await
     }
 }
 
 fn transport_error(error: reqwest::Error) -> TokenEndpointError {
-    if error.is_timeout() {
+    if refused_host(&error).is_some() {
+        TokenEndpointError::Blocked
+    } else if error.is_timeout() {
         TokenEndpointError::Timeout
     } else {
         TokenEndpointError::Connect

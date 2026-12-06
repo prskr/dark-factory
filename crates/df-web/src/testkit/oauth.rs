@@ -6,10 +6,12 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use df_core::config::DataKeyConfig;
-use df_core::oauth_connect::{ConnectError, PendingConnect};
+use df_core::oauth_connect::{
+    ConnectError, DiscoverRequest, Discovered, DiscoveryFailure, FirstTokenRequest,
+    RegisterRequest, Registered,
+};
 use df_core::testing::FakeSecretStore;
 use df_core::{CredentialRef, DefaultSecretStore, GeneratedSecrets};
-use df_db::DbError;
 use df_db::catalog::Actor;
 use df_db::data_keys::DataKeys;
 use df_db::oauth_clients::{self, Client};
@@ -27,15 +29,23 @@ pub(crate) struct ExchangeCall {
     pub code: String,
     pub verifier: String,
     pub redirect_uri: String,
+    /// The RFC 8707 resource of the client the exchange was for.
+    pub resource: Option<String>,
 }
 
 struct Script {
+    first_token: Result<TokenSet, ConnectError>,
+    first_token_calls: Vec<FirstTokenRequest>,
     exchange: Result<TokenSet, ConnectError>,
     account: Result<String, AccountError>,
     /// A disconnect happens while the exchange runs.
     disconnect_during_exchange: bool,
     exchange_calls: Vec<ExchangeCall>,
     account_calls: Vec<String>,
+    discover: Result<Discovered, DiscoveryFailure>,
+    register: Result<Registered, DiscoveryFailure>,
+    discover_calls: Vec<DiscoverRequest>,
+    register_calls: Vec<RegisterRequest>,
 }
 
 /// See the module text. Cloning shares the script.
@@ -71,11 +81,30 @@ impl FakeOAuthConnector {
             pool,
             keys: Arc::new(keys),
             script: Arc::new(Mutex::new(Script {
+                first_token: Ok(TokenSet {
+                    refresh_token: None,
+                    ..tokens("cc_access")
+                }),
+                first_token_calls: Vec::new(),
                 exchange: Ok(tokens("gto_access")),
                 account: Ok("df-bot".into()),
                 disconnect_during_exchange: false,
                 exchange_calls: Vec::new(),
                 account_calls: Vec::new(),
+                discover: Ok(Discovered {
+                    resource: "https://mcp.example.com/mcp".into(),
+                    issuer: "https://auth.example.com".into(),
+                    authorization_endpoint: Some("https://auth.example.com/authorize".into()),
+                    token_endpoint: "https://auth.example.com/token".into(),
+                    registration_endpoint: Some("https://auth.example.com/register".into()),
+                    scopes: vec![],
+                }),
+                register: Ok(Registered {
+                    client_id: "registered-client".into(),
+                    secret: None,
+                }),
+                discover_calls: Vec::new(),
+                register_calls: Vec::new(),
             })),
         }
     }
@@ -92,6 +121,30 @@ impl FakeOAuthConnector {
         self.script().account = answer;
     }
 
+    pub(crate) fn discover_answers(&self, answer: Result<Discovered, DiscoveryFailure>) {
+        self.script().discover = answer;
+    }
+
+    pub(crate) fn register_answers(&self, answer: Result<Registered, DiscoveryFailure>) {
+        self.script().register = answer;
+    }
+
+    pub(crate) fn first_token_answers(&self, answer: Result<TokenSet, ConnectError>) {
+        self.script().first_token = answer;
+    }
+
+    pub(crate) fn discover_calls(&self) -> Vec<DiscoverRequest> {
+        self.script().discover_calls.clone()
+    }
+
+    pub(crate) fn register_calls(&self) -> Vec<RegisterRequest> {
+        self.script().register_calls.clone()
+    }
+
+    pub(crate) fn first_token_calls(&self) -> Vec<FirstTokenRequest> {
+        self.script().first_token_calls.clone()
+    }
+
     /// The next exchange disconnects the credential before it answers.
     pub(crate) fn disconnect_during_exchange(&self) {
         self.script().disconnect_during_exchange = true;
@@ -99,6 +152,15 @@ impl FakeOAuthConnector {
 
     /// Connects `credential` as `account` without a request: starts and stores.
     pub(crate) async fn connect(&self, credential: Uuid, account: &str) {
+        self.connect_as(credential, Some(account)).await;
+    }
+
+    /// Connects an MCP credential, which has no account.
+    pub(crate) async fn connect_without_account(&self, credential: Uuid) {
+        self.connect_as(credential, None).await;
+    }
+
+    async fn connect_as(&self, credential: Uuid, account: Option<&str>) {
         let client = oauth_clients::get_by_credential(&self.pool, credential)
             .await
             .unwrap()
@@ -115,9 +177,21 @@ impl FakeOAuthConnector {
             principal: &principal,
             roles: &roles,
         };
-        self.store(actor, &pending, &tokens("gto_connected"), account)
-            .await
-            .expect("store");
+        df_db::catalog::store_connected(
+            &self.pool,
+            &self.keys,
+            actor,
+            &pending,
+            &tokens("gto_connected"),
+            account,
+        )
+        .await
+        .expect("store");
+    }
+
+    /// The data keys the fake connects with, for `WebState`.
+    pub(crate) fn keys(&self) -> Arc<DataKeys> {
+        self.keys.clone()
     }
 
     pub(crate) fn exchange_calls(&self) -> Vec<ExchangeCall> {
@@ -144,6 +218,7 @@ impl OAuthConnector for FakeOAuthConnector {
                 code: code.into(),
                 verifier: verifier.into(),
                 redirect_uri: redirect_uri.into(),
+                resource: client.resource.clone(),
             });
             std::mem::take(&mut script.disconnect_during_exchange)
         };
@@ -170,15 +245,30 @@ impl OAuthConnector for FakeOAuthConnector {
         script.account.clone()
     }
 
-    async fn store(
+    async fn discover(&self, request: &DiscoverRequest) -> Result<Discovered, DiscoveryFailure> {
+        let mut script = self.script();
+        script.discover_calls.push(request.clone());
+        // "Scopes entered" win over the server's.
+        script.discover.clone().map(|mut discovered| {
+            if !request.scopes.is_empty() {
+                discovered.scopes.clone_from(&request.scopes);
+            }
+            discovered
+        })
+    }
+
+    async fn register(&self, request: &RegisterRequest) -> Result<Registered, DiscoveryFailure> {
+        let mut script = self.script();
+        script.register_calls.push(request.clone());
+        script.register.clone()
+    }
+
+    async fn client_credentials_token(
         &self,
-        actor: Actor<'_>,
-        pending: &PendingConnect,
-        tokens: &TokenSet,
-        account: &str,
-    ) -> Result<(), DbError> {
-        df_db::catalog::store_connected(&self.pool, &self.keys, actor, pending, tokens, account)
-            .await
-            .map(drop)
+        request: &FirstTokenRequest,
+    ) -> Result<TokenSet, ConnectError> {
+        let mut script = self.script();
+        script.first_token_calls.push(request.clone());
+        script.first_token.clone()
     }
 }

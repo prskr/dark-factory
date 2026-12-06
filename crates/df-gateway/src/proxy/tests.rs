@@ -15,7 +15,7 @@ use crate::denials::DenialReports;
 use crate::policy::HostRule;
 use crate::sni::tests::client_hello;
 
-const PUBLIC_IP: &str = "203.0.113.10";
+const PUBLIC_IP: &str = "93.184.216.34";
 
 pub(crate) struct StubResolver(HashMap<String, Vec<IpAddr>>);
 

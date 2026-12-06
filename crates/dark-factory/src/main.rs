@@ -350,9 +350,7 @@ where
         forge::load_forge_plugins(&plugin_engine, &cfg.plugins, cfg.network.allow_plain_http)?;
     let pool = df_db::connect_pool(&cfg.database).await?;
     let notifier = Arc::new(df_db::Notifier::start(&pool).await?);
-
     let (stop_tx, stop_rx) = watch::channel(false);
-
     let SandboxWiring {
         provider,
         kubernetes_secrets,
@@ -363,10 +361,7 @@ where
         .start(&cfg, &pool, &notifier, stop_rx.clone())
         .await?;
     let secrets = secret_store::build(&cfg, &plugin_engine, kubernetes_secrets)?;
-    // Before anything is served: a data key that cannot read the stored OAuth grants stops the
-    // start, naming the way out (`specs/oauth-grants`, "Start-up check of data keys").
-    let (oauth_grants, data_keys, refresh_sweep) = oauth_grants(&cfg, &pool, &secrets).await?;
-
+    let oauth = oauth_grants(&cfg, &pool, &secrets).await?;
     // Webhook secrets are generated and read at startup: never from the cache.
     forge_plugins
         .resolve_webhook_secrets(secrets.direct.as_ref())
@@ -375,9 +370,8 @@ where
     // One token source for the plugin host and the policy snapshot: both use the same token for a
     // credential.
     let routes = forge_plugins.routes().clone();
-    let tokens = credential_tokens::build(secrets.credentials.clone(), &routes, &oauth_grants)?;
+    let tokens = credential_tokens::build(secrets.credentials.clone(), &routes, &oauth.grants)?;
     let forge = forge::forge_client(forge_plugins, pool.clone(), tokens.clone());
-    let oauth = oauth_connect::Connector::shared(oauth_grants, pool.clone(), data_keys, &forge);
     let flows = dev
         .demo_flows()
         .or_else(|| egress_log_relay(&cfg, tls_config));
@@ -393,7 +387,8 @@ where
             provider: provider.clone(),
             webhooks: forge::webhooks(&forge, &pool),
             secrets: secrets.clone(),
-            oauth,
+            oauth: oauth_connect::Connector::shared(oauth.grants, &forge, &cfg, &oauth.outbound),
+            data_keys: oauth.data_keys,
         },
         EgressDeps { flows, services },
         approval_types.clone(),
@@ -434,7 +429,7 @@ where
             is_leader,
             &stop_rx,
             delivery,
-            refresh_sweep,
+            oauth.refresh_sweep,
         )?;
     }
     spawn_scheduler(&mut listeners, orch, stop_rx.clone());
@@ -479,6 +474,18 @@ fn spawn_scheduler(
     });
 }
 
+/// The clients of what users or remote metadata name, refusing the built-in ranges and
+/// `gateway.blockedCidrs`; an invalid CIDR stops the start.
+fn outbound_clients(
+    cfg: &InstanceConfig,
+) -> anyhow::Result<df_orchestrator::outbound::OutboundClients> {
+    let blocked = df_core::public_address::BlockedRanges::new(
+        cfg.gateway.blocked_cidrs.iter().map(String::as_str),
+    )
+    .context("invalid `gateway.blockedCidrs`")?;
+    Ok(df_orchestrator::outbound::OutboundClients::new(blocked)?)
+}
+
 /// The signing key and receiver URL rules of the lifecycle event deliveries.
 fn lifecycle_delivery(
     cfg: &InstanceConfig,
@@ -507,17 +514,27 @@ fn log_listeners(cfg: &InstanceConfig, listeners: [&TcpListener; 3]) -> anyhow::
     Ok(())
 }
 
+/// What [`oauth_grants`] builds for the OAuth of MCP servers and Forgejo.
+struct OAuthWiring {
+    grants: Arc<df_orchestrator::oauth::OAuthGrants>,
+    data_keys: Arc<df_db::data_keys::DataKeys>,
+    /// The leader's sweep that keeps the access tokens refreshed.
+    refresh_sweep: df_orchestrator::oauth::RefreshSweep,
+    /// The clients of every OAuth request of MCP servers.
+    outbound: df_orchestrator::outbound::OutboundClients,
+}
+
 /// Checks the data keys of the stored OAuth grants, then builds the access tokens of the grants
-/// and the sweep that keeps them refreshed.
+/// and the sweep that keeps them refreshed. Call it before anything is served: a data key that
+/// cannot read the stored grants stops the start (`specs/oauth-grants`, "Start-up check of data
+/// keys"). The outbound clients it builds (from `gateway.blockedCidrs`) are the ones of every
+/// OAuth request of MCP servers; the lifecycle event deliveries do not use them.
 async fn oauth_grants(
     cfg: &InstanceConfig,
     pool: &PgPool,
     secrets: &df_core::SecretStores,
-) -> anyhow::Result<(
-    Arc<df_orchestrator::oauth::OAuthGrants>,
-    Arc<df_db::data_keys::DataKeys>,
-    df_orchestrator::oauth::RefreshSweep,
-)> {
+) -> anyhow::Result<OAuthWiring> {
+    let outbound = outbound_clients(cfg)?;
     let data_keys = Arc::new(
         df_db::data_keys::DataKeys::check(pool, &secrets.default_store, cfg.data_key.clone())
             .await?,
@@ -526,11 +543,18 @@ async fn oauth_grants(
         pool.clone(),
         data_keys.clone(),
         secrets.credentials.clone(),
-        Arc::new(df_orchestrator::oauth::HttpTokenEndpoint::new()?),
+        Arc::new(df_orchestrator::oauth::HttpTokenEndpoint::new(
+            outbound.clone(),
+        )),
         cfg.network.allow_plain_http,
     ));
-    let sweep = df_orchestrator::oauth::RefreshSweep::new(pool.clone(), grants.clone());
-    Ok((grants, data_keys, sweep))
+    let refresh_sweep = df_orchestrator::oauth::RefreshSweep::new(pool.clone(), grants.clone());
+    Ok(OAuthWiring {
+        grants,
+        data_keys,
+        refresh_sweep,
+        outbound,
+    })
 }
 
 /// Background work only the leader replica does: retention, the outbox dispatcher and the OAuth
@@ -649,7 +673,7 @@ async fn run_gateway_command(
     let git = Arc::new(
         df_gateway::git::server::GitEndpoint::new(policy_rx, Arc::new(upstream), Arc::new(push))
             .with_inference(inference)
-            .with_mcp(mcp),
+            .with_mcp(mcp.clone()),
     );
     let git_task = tokio::spawn(git.serve(
         git_listener,
@@ -674,6 +698,7 @@ async fn run_gateway_command(
     recorder.shutdown(RECORD_DRAIN_GRACE).await;
     usage.shutdown(RECORD_DRAIN_GRACE).await;
     calls.shutdown(RECORD_DRAIN_GRACE).await;
+    mcp.shutdown(RECORD_DRAIN_GRACE).await;
     janitor.abort();
     signals.abort();
     Ok(result?)
@@ -823,6 +848,7 @@ fn web_router(
         webhooks: webhook_receiver,
         secrets: backends.secrets,
         oauth: backends.oauth,
+        data_keys: backends.data_keys,
     })
     .merge(webhooks))
 }
@@ -843,6 +869,8 @@ struct WebBackends {
     secrets: df_core::SecretStores,
     /// Connects `oauth` credential references.
     oauth: Arc<dyn df_web::oauth_connect::OAuthConnector>,
+    /// Seals the grants a connect stores.
+    data_keys: Arc<df_db::data_keys::DataKeys>,
 }
 
 /// What the egress pages need from the outside.

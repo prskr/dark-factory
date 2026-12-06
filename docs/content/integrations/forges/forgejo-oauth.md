@@ -90,8 +90,10 @@ sequenceDiagram
 ## Authorization needed
 
 When Forgejo rejects the refresh token (for example the bot revoked the application, or the grant was
-already used), or when the data key of the grant was discarded at start-up, Dark Factory deletes the
-grant and marks the credential **Authorization needed**. Until a person acts:
+already used), when the data key of the grant was discarded at start-up, or when the access token
+expired without a refresh token (more than a minute ago), Dark Factory deletes the grant and marks
+the credential **Authorization needed** with the reason ("the refresh token was rejected", "the data
+key was discarded", "the token expired"). Until a person acts:
 
 - forge calls of its projects fail with a configuration error that names the credential and says it
   needs authorization (not retried);

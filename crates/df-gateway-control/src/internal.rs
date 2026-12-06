@@ -48,7 +48,7 @@ where
     let records = GitRecords::new(service.pool.clone());
     let denials = DenialEvents::new(service.pool.clone());
     let usage = UsageRecords::new(service.pool.clone(), tokens);
-    let calls = McpCalls::new(service.pool.clone());
+    let calls = McpCalls::new(service.pool.clone(), service.credential_tokens());
     let scan = tokio::spawn(scan_stale_pushes(service.pool.clone(), shutdown.clone()));
     let served = Server::builder()
         .add_service(GatewayPolicyServer::with_interceptor(

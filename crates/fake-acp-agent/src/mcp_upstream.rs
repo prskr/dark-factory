@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 
+mod oauth;
+
 /// How long a client may take to send a request head.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -36,15 +38,18 @@ pub async fn serve(address: &str, token: String) -> Result<()> {
 /// Serves on `listener`. The connection tasks belong to the server: they end with it.
 async fn serve_on(listener: TcpListener, token: String) -> Result<()> {
     let token: Arc<str> = token.into();
+    let oauth = Arc::new(oauth::OAuth::default());
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let (stream, _peer) = accepted.context("accept")?;
                 let token = token.clone();
+                let oauth = oauth.clone();
                 let service = service_fn(move |request| {
                     let token = token.clone();
-                    async move { Ok::<_, Infallible>(answer(request, &token).await) }
+                    let oauth = oauth.clone();
+                    async move { Ok::<_, Infallible>(answer(request, &token, &oauth).await) }
                 });
                 connections.spawn(async move {
                     let served = http1::Builder::new()
@@ -68,7 +73,43 @@ fn log(error: &hyper::Error) {
     eprintln!("fake MCP server: {error}");
 }
 
-async fn answer(request: Request<Incoming>, token: &str) -> Response<Full<Bytes>> {
+/// Answers a request of the OAuth mode (`oauth.rs`).
+async fn answer_oauth(request: Request<Incoming>, oauth: &oauth::OAuth) -> Response<Full<Bytes>> {
+    let (parts, body) = request.into_parts();
+    let Ok(body) = body.collect().await else {
+        return respond(StatusCode::BAD_REQUEST, String::new());
+    };
+    let header = |name: hyper::header::HeaderName| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+    };
+    let reply = oauth.handle(&oauth::Req {
+        method: &parts.method,
+        path: parts.uri.path(),
+        query: parts.uri.query().unwrap_or_default(),
+        host: header(hyper::header::HOST).unwrap_or("localhost"),
+        authorization: header(AUTHORIZATION),
+        body: &body.to_bytes(),
+    });
+    let mut response = respond(reply.status, reply.body);
+    for (name, value) in reply.headers {
+        if let Ok(value) = hyper::header::HeaderValue::from_str(&value) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    response
+}
+
+async fn answer(
+    request: Request<Incoming>,
+    token: &str,
+    oauth: &oauth::OAuth,
+) -> Response<Full<Bytes>> {
+    if oauth::handles(request.uri().path()) {
+        return answer_oauth(request, oauth).await;
+    }
     if request.method() != Method::POST {
         return respond(StatusCode::METHOD_NOT_ALLOWED, String::new());
     }
