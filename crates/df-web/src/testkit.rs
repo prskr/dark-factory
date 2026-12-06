@@ -598,6 +598,7 @@ impl TestApp {
             webhooks: Arc::new(extras.webhooks),
             secrets: stores,
             oauth: Arc::new(oauth.clone()),
+            data_keys: oauth.keys(),
         };
         Self {
             oauth,
@@ -774,6 +775,49 @@ pub(crate) async fn forgejo_oauth_credential_with(
     .unwrap()
     .id
     .as_uuid()
+}
+
+/// An MCP server OAuth credential `name` for `resource`, whose client has client ID `abc` at
+/// authorization server `issuer` (kept as written); not connected.
+pub(crate) async fn mcp_oauth_credential(
+    pool: &PgPool,
+    name: &str,
+    issuer: &str,
+    resource: &str,
+) -> uuid::Uuid {
+    use df_db::catalog::{Actor, CredentialRefInput, save_credential_ref};
+    let (principal, roles) = actor();
+    let credential = save_credential_ref(
+        pool,
+        Actor {
+            principal: &principal,
+            roles: &roles,
+        },
+        None,
+        &CredentialRefInput {
+            name: name.into(),
+            kind: df_core::CredentialKind::OAuth {
+                issuer: None,
+                resource: None,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    df_db::oauth_clients::create_unsealed(
+        pool,
+        &df_db::oauth_clients::NewClient {
+            client_id: "abc".into(),
+            resource: Some(resource.into()),
+            block_private_addresses: true,
+            authorization_endpoint: Some(format!("{}/authorize", issuer.trim_end_matches('/'))),
+            token_endpoint: format!("{}/token", issuer.trim_end_matches('/')),
+            ..df_db::oauth_clients::NewClient::public(credential.id.as_uuid(), "abc", issuer)
+        },
+    )
+    .await
+    .unwrap();
+    credential.id.as_uuid()
 }
 
 /// Marks `credential` "authorization needed" because its refresh token was rejected.

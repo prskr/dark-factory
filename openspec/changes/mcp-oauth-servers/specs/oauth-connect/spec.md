@@ -49,7 +49,7 @@ Dark Factory SHALL use the first entry of `authorization_servers`, or the one en
 
 #### Scenario: Wrong issuer
 - **WHEN** the metadata found for `https://auth.example.com` says `issuer: https://evil.example`
-- **THEN** the form names both values and nothing is stored
+- **THEN** the form shows "The authorization server's metadata names another issuer: expected https://auth.example.com, got https://evil.example." and nothing is stored
 
 #### Scenario: No PKCE support
 - **WHEN** the authorization server metadata has no `code_challenge_methods_supported`
@@ -79,7 +79,7 @@ When the board member chooses "Register Dark Factory automatically", Dark Factor
 
 #### Scenario: No registration endpoint
 - **WHEN** the authorization server has no `registration_endpoint` and the board member chose "Register Dark Factory automatically"
-- **THEN** the form says the server offers no registration and asks for a registered client ID, showing the redirect URI to register
+- **THEN** the form shows "The authorization server offers no client registration. Choose “Use a registered client” and register the redirect URI https://df.example.org/oauth/callback there." at the field "Client" and nothing is stored
 
 ### Requirement: Control plane requests to MCP OAuth endpoints
 The control plane's requests for an MCP server OAuth credential reference (MCP server probe, metadata, registration, token) SHALL use `https` (`http` only with `network.allowPlainHttp`), no proxy, no redirect, a 10-second timeout and at most 64 KiB. Unless its "Private network" switch is on, they SHALL refuse a host that is, or resolves to any, address that is not public or is in `gateway.blockedCidrs`.
@@ -105,16 +105,16 @@ The control plane's requests for an MCP server OAuth credential reference (MCP s
 - **THEN** the next refresh is refused and logged, and no request reaches `10.0.0.5`
 
 #### Scenario: Redirect from the metadata URL
-- **WHEN** the protected resource metadata URL answers `302`
-- **THEN** Dark Factory does not follow it and the form says the server answered with a redirect
+- **WHEN** the protected resource metadata URL `https://mcp.example.com/.well-known/oauth-protected-resource/mcp` of `https://mcp.example.com/mcp` answers `302`
+- **THEN** Dark Factory does not follow it and the form shows "https://mcp.example.com/.well-known/oauth-protected-resource/mcp answered with a redirect; Dark Factory does not follow redirects." at the URL field
 
 #### Scenario: Oversized answer
-- **WHEN** the protected resource metadata URL answers with a body of 100 KiB
-- **THEN** Dark Factory stops reading after 64 KiB and the form says the answer was too large
+- **WHEN** the protected resource metadata URL `https://mcp.example.com/.well-known/oauth-protected-resource/mcp` answers with a body of 100 KiB
+- **THEN** Dark Factory stops reading after 64 KiB and the form shows "The answer of https://mcp.example.com/.well-known/oauth-protected-resource/mcp is larger than 64 KiB." at the URL field
 
 #### Scenario: Slow server
-- **WHEN** the MCP server does not answer the probe within 10 seconds
-- **THEN** Dark Factory gives up and the form says the server did not answer in time
+- **WHEN** the MCP server `https://mcp.example.com/mcp` does not answer the probe within 10 seconds
+- **THEN** Dark Factory gives up and the form shows "https://mcp.example.com/mcp did not answer within 10 seconds." at the URL field
 
 ### Requirement: Connecting an MCP server OAuth credential reference
 Connect SHALL start for an MCP server OAuth credential reference without a forge route. After the exchange it SHALL read no account and store the grant without one; the credential SHALL show "Connected". In the transaction that stores the grant, and in a disconnect, every MCP server using the credential SHALL get a new configuration version and a policy notification SHALL be published.
@@ -132,7 +132,7 @@ When a client secret that a person provides goes with the credential ("Use a reg
 
 #### Scenario: Malicious server names its own authorization server
 - **WHEN** a board member saves `evil-oauth` for an MCP server whose metadata lists only `https://evil.example`, with a registered client of `https://auth.example.com` and its client secret
-- **THEN** the form shows "The MCP server does not name this authorization server; it names: https://evil.example" at the field, and no request reaches either authorization server
+- **THEN** the form shows "The MCP server does not name this authorization server; it names: https://evil.example" at the field "Authorization server", and no request reaches either authorization server
 
 #### Scenario: Trailing slash differs
 - **WHEN** the board member enters `https://idp.example.com/realms/df` and the metadata lists `https://idp.example.com/realms/df/`
@@ -147,7 +147,7 @@ An MCP server OAuth credential reference SHALL offer the client choice "Client c
 
 #### Scenario: Grant type not offered
 - **WHEN** the authorization server metadata lists `grant_types_supported` without `client_credentials`
-- **THEN** the form says the authorization server does not offer client credentials and no token request is made
+- **THEN** the form shows "The authorization server does not offer client credentials (grant_types_supported)." at the field "Authorization server" and no token request is made
 
 #### Scenario: No sign-in requirements
 - **WHEN** the authorization server metadata has no `authorization_endpoint`, no `code_challenge_methods_supported` and no `authorization_response_iss_parameter_supported`
@@ -155,7 +155,7 @@ An MCP server OAuth credential reference SHALL offer the client choice "Client c
 
 #### Scenario: First token refused
 - **WHEN** the token endpoint answers the first request with `401` and `error=invalid_client`
-- **THEN** the form shows "The authorization server refused the client credentials (invalid_client)." at the client fields and nothing is stored
+- **THEN** the form shows "The authorization server refused the client credentials (invalid_client)." below the client fields, with the error border on "Client ID" and "Client secret", and nothing is stored
 
 #### Scenario: Save again after a refusal
 - **WHEN** a board member saves `agw-oauth`, which needs authorization, after the secret behind its reference was replaced, with or without changing a field
@@ -196,7 +196,7 @@ A client credentials credential that needs authorization SHALL show its reason a
 
 #### Scenario: Page after a refusal
 - **WHEN** a board member opens `agw-oauth`, which needs authorization since 4 Dec, 10:12, because the client credentials were refused
-- **THEN** the page shows "Authorization needed since 4 Dec, 10:12: the authorization server refused the client credentials.", "Edit and save to request a new token" and the button "Edit", and no "Connect" or "Disconnect"
+- **THEN** the "Connection" section shows "Authorization needed since 4 Dec, 10:12: the authorization server refused the client credentials." in the failed tone, below it "Edit and save to request a new token" and the primary button "Edit", and no "Connect" or "Disconnect"; the "Settings" section shows "Client credentials (no sign-in)" and no "Redirect URI"
 
 #### Scenario: Alert link
 - **WHEN** `agw-oauth` is the only credential that needs authorization

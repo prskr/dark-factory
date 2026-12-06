@@ -23,6 +23,7 @@ const FAST: Timing = Timing {
 /// A `GatewayMcp` server that refuses the first calls and then stores the records.
 struct FakeControlPlane {
     records: Arc<Mutex<Vec<pb::McpCallRecord>>>,
+    rejections: Arc<Mutex<Vec<pb::RejectMcpCredentialRequest>>>,
     failures: Arc<Mutex<usize>>,
     stored: Arc<Notify>,
 }
@@ -47,11 +48,28 @@ impl GatewayMcp for FakeControlPlane {
         self.stored.notify_waiters();
         Ok(Response::new(pb::ReportMcpCallsResponse {}))
     }
+
+    async fn reject_credential(
+        &self,
+        request: Request<pb::RejectMcpCredentialRequest>,
+    ) -> Result<Response<pb::RejectMcpCredentialResponse>, Status> {
+        {
+            let mut failures = self.failures.lock().unwrap();
+            if *failures > 0 {
+                *failures -= 1;
+                return Err(Status::unavailable("restarting"));
+            }
+        }
+        self.rejections.lock().unwrap().push(request.into_inner());
+        self.stored.notify_waiters();
+        Ok(Response::new(pb::RejectMcpCredentialResponse {}))
+    }
 }
 
 struct Server {
     address: String,
     records: Arc<Mutex<Vec<pb::McpCallRecord>>>,
+    rejections: Arc<Mutex<Vec<pb::RejectMcpCredentialRequest>>>,
     stored: Arc<Notify>,
     task: JoinHandle<()>,
 }
@@ -81,7 +99,9 @@ async fn serve(failures: usize) -> Server {
     let address = listener.local_addr().unwrap().to_string();
     let records = Arc::new(Mutex::new(Vec::new()));
     let stored = Arc::new(Notify::new());
+    let rejections = Arc::new(Mutex::new(Vec::new()));
     let service = FakeControlPlane {
+        rejections: rejections.clone(),
         records: records.clone(),
         failures: Arc::new(Mutex::new(failures)),
         stored: stored.clone(),
@@ -96,6 +116,7 @@ async fn serve(failures: usize) -> Server {
     Server {
         address,
         records,
+        rejections,
         stored,
         task,
     }
@@ -134,6 +155,67 @@ async fn records_are_delivered_in_order_once_after_the_control_plane_failed_firs
         .collect();
     assert_eq!(ids, ["call-0", "call-1", "call-2", "call-3", "call-4"]);
     server.task.abort();
+}
+
+/// The `RejectCredential` RPC path: the server id and the refused token reach the control plane,
+/// and one failed attempt is retried.
+#[tokio::test]
+async fn a_rejected_token_is_reported_over_grpc_with_one_retry() {
+    let server = serve(1).await;
+    let rejector = GrpcRejector::new(Arc::new(PlainConnector), server.address.clone());
+
+    rejector.reject("server-1", "the-refused-token");
+
+    let wait = async {
+        loop {
+            if !server.rejections.lock().unwrap().is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .expect("the rejection was not reported");
+    let rejections = server.rejections.lock().unwrap().clone();
+    assert_eq!(rejections.len(), 1);
+    assert_eq!(rejections[0].server_id, "server-1");
+    assert_eq!(rejections[0].rejected, "the-refused-token");
+    server.task.abort();
+}
+
+/// A control plane that accepts the connection and never answers: the report gives up after the
+/// timeout of its attempts (twice) and logs a warning, and the owner can drain it.
+#[tokio::test]
+async fn a_report_to_a_control_plane_that_never_answers_gives_up_within_the_timeout() {
+    let (lines, _guard) = df_telemetry::testing::capture("warn");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let hold = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _peer)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    let rejector = GrpcRejector::new(Arc::new(PlainConnector), address)
+        .with_attempt_timeout(Duration::from_millis(100));
+
+    rejector.reject("server-1", "the-refused-token");
+    let started = std::time::Instant::now();
+    rejector.shutdown(Duration::from_secs(5)).await;
+
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "gave up after {:?}",
+        started.elapsed()
+    );
+    let logged = lines.text();
+    assert!(
+        logged.contains("could not be reported") && logged.contains("server-1"),
+        "{logged}"
+    );
+    assert!(!logged.contains("the-refused-token"), "{logged}");
+    hold.abort();
 }
 
 #[tokio::test]

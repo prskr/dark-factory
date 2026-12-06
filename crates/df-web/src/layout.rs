@@ -19,7 +19,7 @@ use df_db::board_alerts::CredentialAlert;
 /// The scripts in `scripts/` that load on every page before Alpine starts, compiled to
 /// `<name>.js`: the Alpine components (`Alpine.data` on `alpine:init`) and the
 /// plain scripts (`PLAIN_SCRIPTS` below), which listen on `document` instead.
-pub(crate) const COMPONENT_SCRIPTS: [&str; 19] = [
+pub(crate) const COMPONENT_SCRIPTS: [&str; 20] = [
     "archiveModal.js",
     "artifactSplit.js",
     "chatLayout.js",
@@ -31,6 +31,7 @@ pub(crate) const COMPONENT_SCRIPTS: [&str; 19] = [
     "htmxErrors.js",
     "markdown.js",
     "markdownField.js",
+    "mcp-sub-fields.js",
     "pageView.js",
     "persona-avatar.js",
     "questionOther.js",
@@ -175,7 +176,11 @@ fn board_alert(alerts: &[CredentialAlert], workspace: bool) -> Markup {
         [one] => (
             html! { "Credential " span class="font-mono" { (one.name) } " needs authorization." },
             format!("/credentials/{}", one.credential_id),
-            "Connect again",
+            if one.client_credentials {
+                "Open credential"
+            } else {
+                "Connect again"
+            },
         ),
         several => (
             html! { (several.len()) " credentials need authorization." },

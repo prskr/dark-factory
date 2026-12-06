@@ -90,7 +90,10 @@ impl Fixture {
             None,
             &CredentialRefInput {
                 name: "docs-mcp".into(),
-                kind: CredentialKind::OAuth { issuer: None },
+                kind: CredentialKind::OAuth {
+                    issuer: None,
+                    resource: None,
+                },
             },
         )
         .await

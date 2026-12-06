@@ -61,7 +61,18 @@ service GatewayMcp {
   // Stores the call records of a batch. Idempotent by `McpCallRecord.call_id`: a record that is
   // already stored is ignored; records of unknown runs are dropped.
   rpc Report(McpCallBatch) returns (ReportMcpCallsResponse);
+  // The upstream of an OAuth server answered 401 to `rejected`. The control plane refreshes the
+  // grant once if it still holds `rejected`, then publishes a policy notification.
+  rpc RejectCredential(RejectMcpCredentialRequest) returns (RejectMcpCredentialResponse);
 }
+
+message RejectMcpCredentialRequest {
+  string server_id = 1;
+  // The access token the upstream refused; never logged.
+  string rejected = 2;
+}
+
+message RejectMcpCredentialResponse {}
 
 // ---------------------------------------------------------------------------
 // Policy
@@ -509,6 +520,11 @@ message McpServer {
   bool private_network = 8;
   // Increases on every edit; upstream sessions end when it changes.
   uint64 config_version = 9;
+  // The credential is an OAuth access token: the gateway reports a 401 with `RejectCredential`.
+  bool oauth = 10;
+  // OAuth credential without a usable grant: a board member must connect it. The credential is
+  // absent from `Snapshot.provider_credentials`.
+  bool needs_authorization = 11;
 }
 
 message McpBearerScheme {}
@@ -551,6 +567,8 @@ enum McpCallOutcome {
   MCP_CALL_OUTCOME_TIMEOUT = 5;
   MCP_CALL_OUTCOME_TOO_LARGE = 6;
   MCP_CALL_OUTCOME_CANCELLED = 7;
+  // The server's OAuth credential has no usable grant.
+  MCP_CALL_OUTCOME_NOT_AUTHORIZED = 8;
 }
 
 message ReportMcpCallsResponse {}

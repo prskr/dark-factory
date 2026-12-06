@@ -1,22 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.repo_url, c.id AS credential_id, c.name AS credential_name,\n                c.kind AS credential_kind, c.secret_ref, c.github_app_id,\n                c.github_installation_id, c.github_api_url, o.issuer AS \"oauth_issuer?\"\n         FROM projects p LEFT JOIN credential_refs c ON c.id = p.forge_credential_id\n              LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id\n         WHERE p.id = $1",
+  "query": "\n                INSERT INTO credential_refs (id, name, secret_ref, kind, github_app_id,\n                                             github_installation_id, github_api_url)\n                VALUES ($1, $2, $3, $4, $5, $6, $7)\n                RETURNING id AS \"id!\", name AS \"name!\", kind AS \"kind!\",\n                          secret_ref AS \"secret_ref?\", github_app_id, github_installation_id,\n                          github_api_url, NULL::text AS \"oauth_issuer?\",\n                          NULL::text AS \"oauth_resource?\"\n                ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "repo_url",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "projects",
-            "name": "repo_url"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
-        "name": "credential_id",
+        "name": "id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -26,8 +15,8 @@
         }
       },
       {
-        "ordinal": 2,
-        "name": "credential_name",
+        "ordinal": 1,
+        "name": "name!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -37,8 +26,8 @@
         }
       },
       {
-        "ordinal": 3,
-        "name": "credential_kind",
+        "ordinal": 2,
+        "name": "kind!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -48,8 +37,8 @@
         }
       },
       {
-        "ordinal": 4,
-        "name": "secret_ref",
+        "ordinal": 3,
+        "name": "secret_ref?",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "github_app_id",
         "type_info": "Int8",
         "origin": {
@@ -70,7 +59,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "github_installation_id",
         "type_info": "Int8",
         "origin": {
@@ -81,7 +70,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "github_api_url",
         "type_info": "Text",
         "origin": {
@@ -92,33 +81,40 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "oauth_issuer?",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "oauth_clients",
-            "name": "issuer"
-          }
-        }
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "oauth_resource?",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
+      false,
+      false,
       false,
       true,
       true,
       true,
       true,
-      true,
-      true,
-      true,
-      true
+      null,
+      null
     ]
   },
-  "hash": "84f67a8bf60eab353cf7169b98b339314c2c8d24aaee83d853ac74d07debc556"
+  "hash": "70143093e588fe094f8bf71f5bdce64818421c014919af3371a2958f58923708"
 }

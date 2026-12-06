@@ -63,6 +63,7 @@ pub const fn mcp_outcome_to_proto(outcome: McpCallOutcome) -> pb::McpCallOutcome
         McpCallOutcome::Timeout => pb::McpCallOutcome::Timeout,
         McpCallOutcome::TooLarge => pb::McpCallOutcome::TooLarge,
         McpCallOutcome::Cancelled => pb::McpCallOutcome::Cancelled,
+        McpCallOutcome::NotAuthorized => pb::McpCallOutcome::NotAuthorized,
     }
 }
 
@@ -78,6 +79,7 @@ pub fn mcp_outcome_from_proto(outcome: i32) -> Option<McpCallOutcome> {
         pb::McpCallOutcome::Timeout => Some(McpCallOutcome::Timeout),
         pb::McpCallOutcome::TooLarge => Some(McpCallOutcome::TooLarge),
         pb::McpCallOutcome::Cancelled => Some(McpCallOutcome::Cancelled),
+        pb::McpCallOutcome::NotAuthorized => Some(McpCallOutcome::NotAuthorized),
         pb::McpCallOutcome::Unspecified => None,
     }
 }

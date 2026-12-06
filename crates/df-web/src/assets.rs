@@ -693,6 +693,19 @@ mod tests {
     }
 
     #[test]
+    fn mcp_sub_fields_move_into_the_slot_of_the_chosen_client() {
+        let js = script_source("mcp-sub-fields.ts");
+        assert!(js.contains("Alpine.data('mcpSubFields'"), "{js}");
+        // The slots are found by the data attribute of the markup; the script writes no ID.
+        assert!(js.contains("[data-client-slot=\"${client}\"]"), "{js}");
+        assert!(
+            !js.contains("getElementById") && !js.contains("slot-"),
+            "{js}"
+        );
+        assert!(js.contains("this.$watch('client'"), "{js}");
+    }
+
+    #[test]
     fn request_cards_insert_replace_move_the_old_form_and_delete() {
         let js = script_source("requestCards.ts");
         assert!(js.contains("Alpine.data('requestCards'"), "{js}");

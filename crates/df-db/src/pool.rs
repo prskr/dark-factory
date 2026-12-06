@@ -31,6 +31,9 @@ pub enum DbError {
     /// An MCP server cannot be saved; says which field is the problem.
     #[error("conflict: {}", .0.message())]
     McpServer(crate::mcp_servers::McpServerConflict),
+    /// An MCP server OAuth credential cannot be saved; says which field is the problem.
+    #[error("conflict: {}", .0.message())]
+    McpOAuth(crate::catalog::McpOAuthRefusal),
     /// The kind of a credential reference does not fit one of its consumers; the message is the
     /// text the form shows.
     #[error("conflict: {0}")]

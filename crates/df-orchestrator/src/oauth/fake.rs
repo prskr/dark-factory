@@ -8,7 +8,8 @@ use df_core::testing::Gate;
 use secrecy::{ExposeSecret, SecretString};
 
 use super::{
-    ClientAuth, ExchangeRequest, RefreshRequest, TokenEndpoint, TokenEndpointError, TokenResponse,
+    ClientAuth, ClientCredentialsRequest, ExchangeRequest, RefreshRequest, TokenEndpoint,
+    TokenEndpointError, TokenResponse,
 };
 
 /// A request the fake received.
@@ -25,6 +26,8 @@ pub struct Call {
     pub code: Option<String>,
     pub code_verifier: Option<String>,
     pub redirect_uri: Option<String>,
+    /// `Some` for a `client_credentials` request, with its `scope` (empty when none).
+    pub client_credentials_scope: Option<String>,
 }
 
 #[derive(Default)]
@@ -103,6 +106,25 @@ impl TokenEndpoint for FakeTokenEndpoint {
             code: Some(request.code.to_owned()),
             code_verifier: Some(request.code_verifier.expose_secret().to_owned()),
             redirect_uri: Some(request.redirect_uri.to_owned()),
+            client_credentials_scope: None,
+        })
+        .await
+    }
+
+    async fn client_credentials(
+        &self,
+        request: &ClientCredentialsRequest<'_>,
+    ) -> Result<TokenResponse, TokenEndpointError> {
+        self.answer(Call {
+            endpoint: request.endpoint.to_owned(),
+            client_id: request.client_id.to_owned(),
+            auth: auth_text(&request.auth),
+            refresh_token: String::new(),
+            resource: request.resource.map(str::to_owned),
+            code: None,
+            code_verifier: None,
+            redirect_uri: None,
+            client_credentials_scope: Some(request.scope.unwrap_or_default().to_owned()),
         })
         .await
     }
@@ -120,6 +142,7 @@ impl TokenEndpoint for FakeTokenEndpoint {
             code: None,
             code_verifier: None,
             redirect_uri: None,
+            client_credentials_scope: None,
         })
         .await
     }

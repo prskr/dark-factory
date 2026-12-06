@@ -42,6 +42,8 @@ fn target_at(url: &str, scheme: pb::mcp_server::CredentialScheme, secret: &str) 
         credential_scheme: Some(scheme),
         private_network: true,
         config_version: 1,
+        oauth: false,
+        needs_authorization: false,
     };
     let credential = pb::ProviderCredential {
         value: secret.into(),
@@ -451,6 +453,8 @@ async fn a_new_config_version_ends_the_old_session_and_the_next_request_opens_a_
         credential_scheme: Some(scheme_bearer()),
         private_network: true,
         config_version: 2,
+        oauth: false,
+        needs_authorization: false,
     };
     server.config_version = 2;
     let second = Target::from_proto(
@@ -709,6 +713,8 @@ fn public_target(host: &str, port: u16) -> Target {
         credential_scheme: Some(scheme_bearer()),
         private_network: false,
         config_version: 1,
+        oauth: false,
+        needs_authorization: false,
     };
     Target::from_proto(
         &server,
@@ -725,8 +731,26 @@ async fn a_public_server_is_refused_if_any_resolved_address_is_blocked() {
     let fake = FakeMcp::start(vec![tool("search")]).await;
     let resolver = HashMap::from([(
         "docs.test".to_owned(),
-        vec!["203.0.113.9".parse().unwrap(), "10.0.0.5".parse().unwrap()],
+        vec![
+            "93.184.216.34".parse().unwrap(),
+            "10.0.0.5".parse().unwrap(),
+        ],
     )]);
+    let client = client_with(resolver, BlockedRanges::new([]).unwrap());
+
+    let error = client
+        .list_tools(&key("r1"), &public_target("docs.test", fake.addr.port()))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, ClientError::Blocked);
+    assert!(fake.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_public_server_resolving_to_a_cgnat_address_is_refused() {
+    let fake = FakeMcp::start(vec![tool("search")]).await;
+    let resolver = HashMap::from([("docs.test".to_owned(), vec!["100.64.0.7".parse().unwrap()])]);
     let client = client_with(resolver, BlockedRanges::new([]).unwrap());
 
     let error = client
@@ -828,6 +852,8 @@ fn target_version(url: &str, secret: &str, config_version: u64) -> Target {
         credential_scheme: Some(scheme_bearer()),
         private_network: true,
         config_version,
+        oauth: false,
+        needs_authorization: false,
     };
     let credential = pb::ProviderCredential {
         value: secret.into(),

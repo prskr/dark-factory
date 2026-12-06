@@ -27,15 +27,18 @@ pub use calls::{McpCallRecord, insert_mcp_call, list_mcp_calls_of_runs};
 pub enum McpServerConflict {
     /// The name is taken, or cannot change after creation.
     Name(String),
-    /// The credential reference is used by a project or a model provider.
+    /// The credential reference is used by a project or a model provider, or is another
+    /// server's OAuth credential.
     Credential(String),
+    /// The URL is not the one the server's OAuth credential was issued for.
+    Url(String),
 }
 
 impl McpServerConflict {
     /// The message naming what is in the way.
     pub fn message(&self) -> &str {
         match self {
-            Self::Name(message) | Self::Credential(message) => message,
+            Self::Name(message) | Self::Credential(message) | Self::Url(message) => message,
         }
     }
 }
@@ -159,6 +162,85 @@ async fn load_servers(
     rows.into_iter().map(McpServerRecord::try_from).collect()
 }
 
+/// Whether the OAuth credential of an MCP server has a usable grant (design D7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionState {
+    Connected,
+    /// No grant and no mark: a board member has not connected it yet.
+    NotConnected,
+    /// The grant was lost (also by expiry); the credential is marked.
+    AuthorizationNeeded(df_core::AuthorizationNeededReason),
+}
+
+/// The connection of one server's OAuth credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerConnection {
+    pub state: ConnectionState,
+    pub credential_id: Uuid,
+    /// The credential's client signs in without a person: its next step is to open the
+    /// credential and save it again, not "Connect".
+    pub client_credentials: bool,
+}
+
+/// The connection state of every server that uses an `oauth` credential, by server id. The state
+/// comes from the existing columns: a grant, or the "authorization needed" mark.
+pub async fn connection_states(pool: &PgPool) -> Result<HashMap<Uuid, ServerConnection>, DbError> {
+    let rows = sqlx::query!(
+        r#"SELECT s.id AS "server_id!", c.id AS "credential_id!",
+                  c.authorization_needed_reason,
+                  (o.grant_type = 'client_credentials') AS "client_credentials?",
+                  EXISTS (SELECT 1 FROM oauth_grants g
+                          WHERE g.oauth_client_id = o.id AND g.subject = 'instance') AS "connected!"
+           FROM mcp_servers s
+           JOIN credential_refs c ON c.id = s.credential_ref_id AND c.kind = 'oauth'
+           LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id"#
+    )
+    .fetch_all(pool)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            let state = match row.authorization_needed_reason.as_deref() {
+                Some(reason) => ConnectionState::AuthorizationNeeded(crate::catalog::parse_reason(
+                    reason,
+                    row.credential_id,
+                )?),
+                None if row.connected => ConnectionState::Connected,
+                None => ConnectionState::NotConnected,
+            };
+            Ok((
+                row.server_id,
+                ServerConnection {
+                    state,
+                    credential_id: row.credential_id,
+                    client_credentials: row.client_credentials.unwrap_or(false),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Increases `config_version` of every server that uses credential reference `credential` and
+/// publishes `egress_policy`, so gateways end their upstream sessions and the snapshot reflects a
+/// connected, disconnected or lost grant within a second. Call it in the transaction that changes
+/// the grant.
+pub async fn touch_servers_of_credential(
+    conn: &mut sqlx::PgConnection,
+    credential: Uuid,
+) -> Result<(), DbError> {
+    let touched = sqlx::query!(
+        "UPDATE mcp_servers SET config_version = config_version + 1
+         WHERE credential_ref_id = $1",
+        credential
+    )
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if touched > 0 {
+        publish(&mut *conn, &Notification::EgressPolicy).await?;
+    }
+    Ok(())
+}
+
 /// Every server, by name.
 pub async fn list_mcp_servers(pool: &PgPool) -> Result<Vec<McpServerRecord>, DbError> {
     load_servers(pool, None).await
@@ -182,7 +264,7 @@ pub async fn save_mcp_server(
     input: &McpServerInput,
 ) -> Result<McpServerRecord, DbError> {
     let mut tx = pool.begin().await?;
-    crate::catalog::lock_token_credential(&mut tx, input.credential_ref_id).await?;
+    crate::catalog::lock_mcp_credential(&mut tx, id, input).await?;
     check_credential_free_of_factory_use(&mut tx, input.credential_ref_id).await?;
     let before = match id {
         Some(id) => Some(lock_server(&mut tx, id).await?),

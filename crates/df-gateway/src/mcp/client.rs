@@ -500,6 +500,14 @@ impl Client {
         }
     }
 
+    /// Forgets the sessions of server `server_id` without a `DELETE`: its credential needs a board
+    /// member, so there is no token to send it with.
+    pub(crate) fn end_server_sessions(&self, server_id: &str) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.retain(|key, _slot| key.server_id != server_id);
+        }
+    }
+
     fn slot(&self, key: &SessionKey) -> SlotRef {
         let Ok(mut sessions) = self.sessions.lock() else {
             return SlotRef::default();

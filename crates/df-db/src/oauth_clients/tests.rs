@@ -16,6 +16,30 @@ async fn stored_columns(pool: &PgPool, id: Uuid) -> (Option<String>, Option<Stri
 }
 
 #[tokio::test]
+async fn an_issuer_with_a_trailing_slash_and_the_new_columns_read_back_as_written() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let credential = oauth_credential(&pool, "mcp").await;
+    let new = NewClient {
+        issuer: "https://tenant.idp.example/".to_owned(),
+        resource: Some("https://mcp.example.com/mcp/".to_owned()),
+        block_private_addresses: true,
+        ..public_client(credential)
+    };
+
+    let created = create_unsealed(&pool, &new).await.unwrap();
+
+    let read = get_by_credential(&pool, credential).await.unwrap().unwrap();
+    assert_eq!(read, created);
+    assert_eq!(read.issuer, "https://tenant.idp.example/");
+    assert_eq!(
+        read.resource.as_deref(),
+        Some("https://mcp.example.com/mcp/")
+    );
+    assert!(read.block_private_addresses);
+    assert_eq!(read.grant_type, GrantType::AuthorizationCode);
+}
+
+#[tokio::test]
 async fn an_operators_client_secret_stays_in_the_secret_store() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let fake = FakeSecretStore::new();

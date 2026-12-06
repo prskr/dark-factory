@@ -209,10 +209,14 @@ pub fn credential_fits(forge: &ForgeKind, base_url: &str, kind: &CredentialKind)
         CredentialKind::GitHubApp { api_url, .. } => {
             *forge == ForgeKind::GitHub && base_url == api_url.as_str()
         }
-        CredentialKind::OAuth { issuer } => {
+        // An MCP server OAuth credential (with a resource) never acts on a forge; the issuer is
+        // compared as an `ApiUrl`, as the route's API URL is normalized.
+        kind @ CredentialKind::OAuth { issuer, .. } => {
             *forge == ForgeKind::Forgejo
+                && !kind.is_mcp_server_oauth()
                 && issuer
-                    .as_ref()
+                    .as_deref()
+                    .and_then(|issuer| ApiUrl::parse(issuer).ok())
                     .is_some_and(|issuer| issuer.as_str() == base_url)
         }
     }
@@ -596,8 +600,29 @@ mod tests {
 
     fn oauth(issuer: Option<&str>) -> CredentialKind {
         CredentialKind::OAuth {
-            issuer: issuer.map(|url| ApiUrl::parse(url).unwrap()),
+            issuer: issuer.map(str::to_owned),
+            resource: None,
         }
+    }
+
+    /// Scenario "MCP credential as forge credential": a client with a resource never fits a forge.
+    #[test]
+    fn an_mcp_server_oauth_credential_fits_no_forge_route() {
+        let mcp = CredentialKind::OAuth {
+            issuer: Some("https://git.example.org".to_owned()),
+            resource: Some("https://mcp.example.com/mcp".to_owned()),
+        };
+
+        assert!(!credential_fits(
+            &ForgeKind::Forgejo,
+            "https://git.example.org",
+            &mcp
+        ));
+        assert!(credential_fits(
+            &ForgeKind::Forgejo,
+            "https://git.example.org",
+            &oauth(Some("https://git.example.org"))
+        ));
     }
 
     #[test]

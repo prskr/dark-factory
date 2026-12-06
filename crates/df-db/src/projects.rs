@@ -22,7 +22,8 @@ pub async fn forge_target(
     let row = sqlx::query!(
         r#"SELECT p.repo_url, c.id AS credential_id, c.name AS credential_name,
                 c.kind AS credential_kind, c.secret_ref, c.github_app_id,
-                c.github_installation_id, c.github_api_url, o.issuer AS "oauth_issuer?"
+                c.github_installation_id, c.github_api_url, o.issuer AS "oauth_issuer?",
+                o.resource AS "oauth_resource?"
          FROM projects p LEFT JOIN credential_refs c ON c.id = p.forge_credential_id
               LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id
          WHERE p.id = $1"#,
@@ -43,7 +44,7 @@ pub async fn forge_target(
                     row.github_installation_id,
                     row.github_api_url,
                 ),
-                row.oauth_issuer,
+                (row.oauth_issuer, row.oauth_resource),
             )
             .map(credential_ref)
             .transpose()?,

@@ -129,6 +129,10 @@ refuses the connection if any resolved address is private, link-local, loopback,
 reserved ranges or in `gateway.blockedCidrs` (Helm value), and connects to a checked address, so a third party who controls a public name cannot point it at an
 internal service later (DNS rebinding). A server **with** "Private network" skips this check: for
 servers you registered on an internal address on purpose. Use it only for names in DNS you control.
+`gateway.blockedCidrs` is also the list of the control plane: it refuses these ranges for its OAuth
+requests (metadata, registration, token) of an MCP server OAuth credential reference unless that
+credential's own "Private network" is on. The lifecycle event deliveries of projects do not use it. An
+invalid CIDR in the list stops the control plane at start-up.
 With it on, the name may also resolve to `localhost` and to the gateway's own ports. Redirects are
 never followed, `http://` URLs are only used while `network.allowPlainHttp` is on, and no `http-host`
 egress rule is needed for a registered server.
@@ -153,11 +157,59 @@ the call. The gateway initializes each upstream session (`initialize`, then `not
 declares no client capabilities, replaces an expired session once and ends sessions (`DELETE`) when
 the run leaves the snapshot, the server's configuration changes or 10 minutes pass without use.
 
+## OAuth credentials
+
+A server can use an OAuth credential instead of a fixed token. The gateway sends its access token as
+`Authorization: Bearer <token>`, like any bearer credential, and never a header from the sandbox. The
+control plane puts the token into the policy snapshot and renews it there; the gateway never talks to
+an authorization server.
+
+- **Credential without a grant.** When the credential has no usable grant (never connected, refresh
+  rejected, expired, client refused), the snapshot marks the server `needs_authorization` and leaves
+  the credential out. The gateway then answers calls and `tools/list` without contacting the upstream
+  and records the outcome `not-authorized`; its open upstream sessions end without `DELETE`, because
+  there is no token to send.
+- **`401` from the upstream.** The gateway reports the refused token to the control plane
+  (`GatewayMcp.RejectCredential`, over the mTLS link the policy came on) at most once a minute per
+  server and token on each pod, in the background (each attempt gives up after 5 seconds); the
+  call itself answers "upstream refused the credential (401); Dark Factory renews it if it can,
+  call again in a minute" with the outcome `upstream-error`. A server with a static credential
+  answers "upstream refused the credential (401)". The control plane refreshes the grant once if it still holds that token and
+  sends a new policy. A token obtained less than a minute before it was rejected is not refreshed
+  again, so an upstream that rejects every token costs one refresh a minute at most. A `403` is not
+  reported: a missing scope is not fixed by a refresh.
+- **Requests of the control plane.** Requests to an authorization server (token, discovery) use no
+  proxy and follow no redirect, give up after 10 seconds and read at most 64 KiB. Unless the
+  credential's "Private network" switch is on, they refuse a host that is, or resolves to any,
+  address that is not public (the same rule and ranges as the gateway's, including
+  `gateway.blockedCidrs`), checked on every request. The switch is admin-only: a board member who
+  could turn it on, or change the URL of a credential whose switch is on, could make the control
+  plane probe internal addresses and read from the errors what is reachable.
+- **Mix-up defense.** Every client of an MCP server OAuth credential shares one callback, and the
+  metadata of its authorization server comes from the MCP server. A malicious MCP server could
+  relay the browser, with Dark Factory's `state` and PKCE challenge, to an honest authorization
+  server and receive that server's code at the callback. The callback therefore requires the `iss`
+  parameter of RFC 9207 and compares it with the issuer stored at save; discovery refuses an
+  authorization server that does not announce `authorization_response_iss_parameter_supported`.
+- **Client secrets go only to the typed server.** A client secret that a person provides (a
+  registered client, client credentials) is sent only to the token endpoint named by the metadata
+  of the authorization server the person typed, whose `issuer` equals the typed URL exactly and
+  which the MCP server's protected resource metadata lists exactly.
+
+## OAuth tokens and the control plane's requests
+
+The summary of what travels where: the access token lives encrypted in the database and in the
+memory of the control plane and the gateways; it is injected by the gateway and appears in no log,
+record, transcript or tool result (the gateway redacts it from upstream answers like a fixed
+token). A gateway reports the token an upstream refused over the mTLS link the policy came on: the
+control plane holds it already, and the report names the server and the token only to the control
+plane.
+
 ## Records and logs
 
 The gateway reports one record per call, and one per server left out of a `tools/list`: run, server,
 tool, outcome (`ok`, `tool-error`, `rejected`, `upstream-error`, `timeout`, `too-large`,
-`cancelled`), start time, duration and request and response size. Arguments, results and headers are
+`cancelled`, `not-authorized`), start time, duration and request and response size. Arguments, results and headers are
 never part of a record. The control plane stores each call once and shows the records in the run view
 ([MCP servers](../using/mcp-servers.md#call-records)). Reports are batched (every 2 s or at 100
 records), retried with backoff and buffered up to 10,000 records; beyond that the oldest are dropped

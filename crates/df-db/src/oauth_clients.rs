@@ -4,8 +4,8 @@
 //! A client secret an operator provides stays in the secret store (`client_secret_ref`); one
 //! obtained by client registration is stored sealed (`client_secret`, design D2).
 
+use df_core::SecretRef;
 use df_core::sealed::{self, DataKey, Place, SealError};
-use df_core::{ApiUrl, SecretRef};
 use secrecy::SecretString;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use thiserror::Error;
@@ -16,8 +16,8 @@ use crate::data_keys::{CLIENT_SECRET, CLIENT_TABLE, DataKeyError, DataKeys};
 /// Why an OAuth client or grant could not be read or written. Never carries a token or a secret.
 #[derive(Debug, Error)]
 pub enum OAuthStoreError {
-    #[error("database error: {0}")]
-    Db(#[from] sqlx::Error),
+    #[error(transparent)]
+    Db(#[from] crate::pool::DbError),
     #[error("{0}")]
     Key(#[from] DataKeyError),
     #[error("{0}")]
@@ -33,6 +33,12 @@ pub enum OAuthStoreError {
     LockTimeout(Uuid),
 }
 
+impl From<sqlx::Error> for OAuthStoreError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Db(error.into())
+    }
+}
+
 /// How the client authenticates at its token endpoint (RFC 6749 §2.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenEndpointAuth {
@@ -46,17 +52,56 @@ pub enum TokenEndpointAuth {
 
 impl TokenEndpointAuth {
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Basic => "client_secret_basic",
-            Self::Post => "client_secret_post",
-        }
+        self.with_secret()
+            .map_or("none", df_core::oauth_connect::SecretAuth::as_str)
     }
 
-    fn from_name(name: &str) -> Option<Self> {
+    pub fn from_name(name: &str) -> Option<Self> {
         [Self::None, Self::Basic, Self::Post]
             .into_iter()
             .find(|auth| auth.as_str() == name)
+    }
+
+    /// The authentication with a client secret; `None` for a public client.
+    pub fn with_secret(self) -> Option<df_core::oauth_connect::SecretAuth> {
+        match self {
+            Self::None => None,
+            Self::Basic => Some(df_core::oauth_connect::SecretAuth::Basic),
+            Self::Post => Some(df_core::oauth_connect::SecretAuth::Post),
+        }
+    }
+}
+
+impl From<df_core::oauth_connect::SecretAuth> for TokenEndpointAuth {
+    fn from(auth: df_core::oauth_connect::SecretAuth) -> Self {
+        match auth {
+            df_core::oauth_connect::SecretAuth::Basic => Self::Basic,
+            df_core::oauth_connect::SecretAuth::Post => Self::Post,
+        }
+    }
+}
+
+/// How the client obtains tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantType {
+    /// A person signs in (`authorization_code`, refreshed with a refresh token).
+    AuthorizationCode,
+    /// A machine client without sign-in (`client_credentials`, RFC 6749 §4.4).
+    ClientCredentials,
+}
+
+impl GrantType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AuthorizationCode => "authorization_code",
+            Self::ClientCredentials => "client_credentials",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::AuthorizationCode, Self::ClientCredentials]
+            .into_iter()
+            .find(|grant| grant.as_str() == name)
     }
 }
 
@@ -76,13 +121,17 @@ pub struct NewClient {
     pub client_id: String,
     /// The authorization server the client is registered at (RFC 8414 `issuer`).
     pub issuer: String,
-    pub authorization_endpoint: String,
+    /// `None` for client credentials.
+    pub authorization_endpoint: Option<String>,
     pub token_endpoint: String,
     /// RFC 8707 resource indicator.
     pub resource: Option<String>,
     pub scopes: Vec<String>,
     pub auth: TokenEndpointAuth,
     pub secret: ClientSecret,
+    pub grant_type: GrantType,
+    /// The control plane refuses private addresses for every request it makes for this client.
+    pub block_private_addresses: bool,
 }
 
 impl NewClient {
@@ -92,12 +141,14 @@ impl NewClient {
             credential_ref_id,
             client_id: client_id.to_owned(),
             issuer: issuer.to_owned(),
-            authorization_endpoint: format!("{issuer}/authorize"),
+            authorization_endpoint: Some(format!("{issuer}/authorize")),
             token_endpoint: format!("{issuer}/token"),
             resource: None,
             scopes: Vec::new(),
             auth: TokenEndpointAuth::None,
             secret: ClientSecret::None,
+            grant_type: GrantType::AuthorizationCode,
+            block_private_addresses: false,
         }
     }
 }
@@ -117,26 +168,36 @@ pub struct Client {
     pub id: Uuid,
     pub credential_ref_id: Uuid,
     pub client_id: String,
-    pub issuer: ApiUrl,
-    pub authorization_endpoint: String,
+    /// As the authorization server wrote it, a trailing `/` included.
+    pub issuer: String,
+    /// `None` for client credentials.
+    pub authorization_endpoint: Option<String>,
     pub token_endpoint: String,
     pub resource: Option<String>,
     pub scopes: Vec<String>,
     pub auth: TokenEndpointAuth,
     pub secret: StoredSecret,
+    pub grant_type: GrantType,
+    pub block_private_addresses: bool,
     /// Bumped by a disconnect and by an issuer or client ID change; a connect stores its grant
     /// only while it is unchanged since the connect started.
     pub generation: i64,
 }
 
 impl Client {
+    /// The client of an MCP server OAuth credential reference: it has the resource of its server
+    /// (a Forgejo application has none).
+    pub fn is_mcp_server_oauth(&self) -> bool {
+        self.resource.is_some()
+    }
+
     /// The values the authorization URL of this client is built from.
     pub fn start_request(&self) -> df_core::oauth_connect::StartRequest<'_> {
         df_core::oauth_connect::StartRequest {
             credential_id: self.credential_ref_id,
             client_id: &self.client_id,
             issuer: &self.issuer,
-            authorization_endpoint: &self.authorization_endpoint,
+            authorization_endpoint: self.authorization_endpoint.as_deref(),
             scopes: &self.scopes,
             resource: self.resource.as_deref(),
             generation: self.generation,
@@ -149,7 +210,7 @@ struct ClientRow {
     credential_ref_id: Uuid,
     client_id: String,
     issuer: String,
-    authorization_endpoint: String,
+    authorization_endpoint: Option<String>,
     generation: i64,
     token_endpoint: String,
     resource: Option<String>,
@@ -157,6 +218,8 @@ struct ClientRow {
     token_endpoint_auth: String,
     client_secret_ref: Option<String>,
     client_secret: Option<String>,
+    grant_type: String,
+    block_private_addresses: bool,
 }
 
 impl TryFrom<ClientRow> for Client {
@@ -181,8 +244,11 @@ impl TryFrom<ClientRow> for Client {
             id,
             credential_ref_id: row.credential_ref_id,
             client_id: row.client_id,
-            issuer: ApiUrl::parse(&row.issuer).map_err(|_invalid| invalid("issuer"))?,
+            issuer: row.issuer,
             authorization_endpoint: row.authorization_endpoint,
+            grant_type: GrantType::from_name(&row.grant_type)
+                .ok_or_else(|| invalid("grant type"))?,
+            block_private_addresses: row.block_private_addresses,
             token_endpoint: row.token_endpoint,
             resource: row.resource,
             scopes: row.scopes,
@@ -259,13 +325,16 @@ async fn insert(
         ClientRow,
         r#"INSERT INTO oauth_clients (id, credential_ref_id, client_id, issuer, authorization_endpoint,
                                       token_endpoint, resource, scopes, token_endpoint_auth,
-                                      client_secret_ref, client_secret)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                      client_secret_ref, client_secret, grant_type,
+                                      block_private_addresses)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            RETURNING id AS "id!", credential_ref_id AS "credential_ref_id!", client_id AS "client_id!",
-                     issuer AS "issuer!", authorization_endpoint AS "authorization_endpoint!",
+                     issuer AS "issuer!", authorization_endpoint,
                      generation AS "generation!",
                      token_endpoint AS "token_endpoint!", resource, scopes AS "scopes!",
-                     token_endpoint_auth AS "token_endpoint_auth!", client_secret_ref, client_secret"#,
+                     token_endpoint_auth AS "token_endpoint_auth!", client_secret_ref, client_secret,
+                     grant_type AS "grant_type!",
+                     block_private_addresses AS "block_private_addresses!""#,
         id,
         client.credential_ref_id,
         client.client_id,
@@ -276,7 +345,9 @@ async fn insert(
         &client.scopes,
         client.auth.as_str(),
         reference,
-        sealed
+        sealed,
+        client.grant_type.as_str(),
+        client.block_private_addresses
     )
     .fetch_one(executor)
     .await?;
@@ -292,7 +363,7 @@ pub async fn get(
         ClientRow,
         "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,
                 token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,
-                client_secret
+                client_secret, grant_type, block_private_addresses
          FROM oauth_clients WHERE id = $1",
         id
     )
@@ -312,7 +383,7 @@ pub async fn get_by_credential(
         ClientRow,
         "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,
                 token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,
-                client_secret
+                client_secret, grant_type, block_private_addresses
          FROM oauth_clients WHERE credential_ref_id = $1",
         credential_ref_id
     )
@@ -332,7 +403,7 @@ pub async fn lock_by_credential(
         ClientRow,
         "SELECT id, credential_ref_id, client_id, issuer, authorization_endpoint, generation,
                 token_endpoint, resource, scopes, token_endpoint_auth, client_secret_ref,
-                client_secret
+                client_secret, grant_type, block_private_addresses
          FROM oauth_clients WHERE credential_ref_id = $1 FOR UPDATE",
         credential_ref_id
     )
@@ -363,6 +434,49 @@ pub async fn update_unsealed(
         "UPDATE oauth_clients
          SET client_id = $2, issuer = $3, authorization_endpoint = $4, token_endpoint = $5,
              resource = $6, scopes = $7, token_endpoint_auth = $8, client_secret_ref = $9,
+             grant_type = $10, block_private_addresses = $11, updated_at = now()
+         WHERE id = $1",
+        id,
+        client.client_id,
+        client.issuer,
+        client.authorization_endpoint,
+        client.token_endpoint,
+        client.resource,
+        &client.scopes,
+        client.auth.as_str(),
+        reference,
+        client.grant_type.as_str(),
+        client.block_private_addresses
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Replaces the registration of client `id` with `client`, secret included: a registered client
+/// secret is sealed with the current data key, a reference or none clears the sealed one. The
+/// caller holds the row lock ([`lock_by_credential`]).
+pub async fn update(
+    conn: &mut PgConnection,
+    keys: &DataKeys,
+    id: Uuid,
+    client: &NewClient,
+) -> Result<(), OAuthStoreError> {
+    let sealed = match &client.secret {
+        ClientSecret::Registered(secret) => {
+            Some(seal_secret(keys.current().await?.as_ref(), id, secret)?)
+        }
+        ClientSecret::None | ClientSecret::Reference(_) => None,
+    };
+    let reference = match &client.secret {
+        ClientSecret::Reference(reference) => Some(reference.as_str()),
+        ClientSecret::None | ClientSecret::Registered(_) => None,
+    };
+    sqlx::query!(
+        "UPDATE oauth_clients
+         SET client_id = $2, issuer = $3, authorization_endpoint = $4, token_endpoint = $5,
+             resource = $6, scopes = $7, token_endpoint_auth = $8, client_secret_ref = $9,
+             client_secret = $10, grant_type = $11, block_private_addresses = $12,
              updated_at = now()
          WHERE id = $1",
         id,
@@ -373,7 +487,10 @@ pub async fn update_unsealed(
         client.resource,
         &client.scopes,
         client.auth.as_str(),
-        reference
+        reference,
+        sealed,
+        client.grant_type.as_str(),
+        client.block_private_addresses
     )
     .execute(&mut *conn)
     .await?;

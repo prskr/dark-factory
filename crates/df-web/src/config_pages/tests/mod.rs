@@ -9,6 +9,7 @@ mod forge_hints;
 mod forms;
 mod integrations_tab;
 mod lists;
+mod mcp_oauth_credentials;
 mod oauth_credentials;
 mod persona_page;
 mod personas;

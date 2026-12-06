@@ -641,10 +641,14 @@ fn check_route(target: &RepoTarget) -> Result<(), IntegrationError> {
         CredentialKind::GitHubApp { api_url, .. } => {
             format!("is a GitHub App for the API `{api_url}`")
         }
+        kind @ CredentialKind::OAuth { .. } if kind.is_mcp_server_oauth() => {
+            "is an MCP server OAuth credential reference, which acts on no forge".to_owned()
+        }
         CredentialKind::OAuth {
             issuer: Some(issuer),
+            ..
         } => format!("is a Forgejo OAuth application for `{issuer}`"),
-        CredentialKind::OAuth { issuer: None } => "has no OAuth client".to_owned(),
+        CredentialKind::OAuth { issuer: None, .. } => "has no OAuth client".to_owned(),
         CredentialKind::Token { .. } => "does not fit the route".to_owned(),
     };
     Err(IntegrationError::Config(format!(

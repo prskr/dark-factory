@@ -46,6 +46,7 @@ A reference has a **kind**, chosen in the field "Kind":
 | Token (default) | the token | forge credential of a project, model providers, MCP servers |
 | GitHub App | the App's private key (label "Private key"); the form adds "App ID", "Installation ID" and "API URL" | forge credential of a project only |
 | Forgejo OAuth application | the optional client secret (label "Client secret (optional)"); the form adds "Forgejo" and "Client ID" | forge credential of a project on its own Forgejo only |
+| MCP server OAuth | the client secret of a registered client or of client credentials (label "Client secret"); the form adds "MCP server URL", "Private network", "Client", "Scopes" and the redirect URI | MCP servers with that URL only |
 
 A **Forgejo OAuth application** is offered when the Forgejo plugin has a route with a host. Its
 credential holds an [OAuth grant](../operations/oauth-grants.md), not a token: a board member connects
@@ -55,9 +56,13 @@ Forgejo and its state (`git.example.org · Connected as df-bot`, "Not connected"
 Setup and use: [Connect Forgejo with an OAuth
 application](../integrations/forges/forgejo-oauth.md).
 
-The row of a GitHub App also shows its IDs (`k8s://gh-app/private-key · App 12345 / 678`). The
-pickers of model providers and MCP servers offer only tokens, and a reference cannot change its
-kind while one of them uses it. How to set up a GitHub App:
+An **MCP server OAuth** reference is created and connected like a Forgejo one, for an MCP server
+that signs in with OAuth: [Servers with OAuth](mcp-servers.md#servers-with-oauth). Its row shows the
+server's URL and its state. The pickers of model providers offer only tokens, and the picker of an
+MCP server offers tokens and the MCP server OAuth references issued for its URL. A reference
+cannot change its kind while one of them uses it.
+
+The row of a GitHub App also shows its IDs (`k8s://gh-app/private-key · App 12345 / 678`). How to set up a GitHub App:
 [Connect GitHub with a GitHub App](../integrations/forges/github-app.md).
 
 Two kinds of credentials are referenced:

@@ -57,6 +57,11 @@ const REQUEST_IDLE: Duration = Duration::from_secs(60);
 const SESSION_IDLE: Duration = Duration::from_mins(10);
 /// How often the janitor looks for idle sessions.
 const JANITOR_INTERVAL: Duration = Duration::from_secs(30);
+/// A token an upstream refused is reported at most once in this time per pod.
+const REJECTION_WINDOW: Duration = Duration::from_secs(60);
+/// The most rejections remembered; when full the oldest is dropped, so that token may be reported
+/// again within the window (the control plane's guards still bound the refreshes).
+const MAX_REPORTED: usize = 1_000;
 
 const NO_SNAPSHOT: &str = "df: no policy snapshot yet";
 const UNKNOWN_SOURCE: &str = "df: unknown source";
@@ -70,7 +75,7 @@ pub fn start(
     outside: &Outside,
     settings: &Settings,
     connector: UpstreamConnector,
-) -> Result<(Arc<Mcp>, Arc<report::CallReporter>), ipnet::AddrParseError> {
+) -> Result<(Arc<Mcp>, Arc<report::CallReporter>), df_core::public_address::CidrParseError> {
     let calls = Arc::new(report::CallReporter::new(
         outside.connector.clone(),
         settings.control_plane.clone(),
@@ -79,12 +84,12 @@ pub fn start(
         crate::batch::Timing::default(),
     ));
     let blocked = BlockedRanges::new(settings.blocked_cidrs.iter().map(String::as_str))?;
-    let mcp = Arc::new(Mcp::new(
-        connector,
-        outside.resolver.clone(),
-        blocked,
-        calls.clone(),
-    ));
+    let rejector =
+        report::GrpcRejector::new(outside.connector.clone(), settings.control_plane.clone());
+    let mcp = Arc::new(
+        Mcp::new(connector, outside.resolver.clone(), blocked, calls.clone())
+            .with_rejector(Arc::new(rejector)),
+    );
     Ok((mcp, calls))
 }
 
@@ -109,6 +114,10 @@ pub struct Mcp {
     slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// Calls that `notifications/cancelled` can end, by run and JSON-RPC request id.
     cancels: Mutex<HashMap<(String, String), CancellationToken>>,
+    /// Where a token an OAuth upstream refused is reported; `None` reports nothing.
+    rejector: Option<Arc<dyn report::CredentialRejector>>,
+    /// The rejections reported within the last [`REJECTION_WINDOW`], by server and token digest.
+    reported: Mutex<HashMap<(String, [u8; 32]), Instant>>,
 }
 
 impl Mcp {
@@ -127,7 +136,56 @@ impl Mcp {
             lists: Mutex::new(HashMap::new()),
             slots: Mutex::new(HashMap::new()),
             cancels: Mutex::new(HashMap::new()),
+            rejector: None,
+            reported: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Lets the pending reports of refused tokens finish for up to `grace`, then aborts them.
+    pub async fn shutdown(&self, grace: Duration) {
+        if let Some(rejector) = &self.rejector {
+            rejector.shutdown(grace).await;
+        }
+    }
+
+    /// Reports the tokens OAuth upstreams refuse to `rejector`.
+    #[must_use]
+    pub fn with_rejector(mut self, rejector: Arc<dyn report::CredentialRejector>) -> Self {
+        self.rejector = Some(rejector);
+        self
+    }
+
+    /// Reports that the upstream of OAuth server `server_id` refused `target`'s token, unless the
+    /// same token was reported within [`REJECTION_WINDOW`].
+    pub(crate) fn report_rejected(&self, server_id: &str, target: &Target) {
+        let Some(rejector) = &self.rejector else {
+            return;
+        };
+        let digest = token_digest(target.secret_value());
+        let now = Instant::now();
+        {
+            let Ok(mut reported) = self.reported.lock() else {
+                return;
+            };
+            let key = (server_id.to_owned(), digest);
+            if reported
+                .get(&key)
+                .is_some_and(|at| now.duration_since(*at) < REJECTION_WINDOW)
+            {
+                return;
+            }
+            if reported.len() >= MAX_REPORTED
+                && !reported.contains_key(&key)
+                && let Some(oldest) = reported
+                    .iter()
+                    .min_by_key(|(_key, at)| **at)
+                    .map(|(key, _at)| key.clone())
+            {
+                reported.remove(&oldest);
+            }
+            reported.insert(key, now);
+        }
+        rejector.reject(server_id, target.secret_value());
     }
 
     /// Shortens the time an upstream `tools/list` may take (see `Client::with_list_timeout`).
@@ -282,6 +340,16 @@ impl Mcp {
                 SESSION_IDLE,
             )
             .await;
+        // A server's remembered rejections are cleared when its token in the snapshot changes
+        // (design D9): only an entry of the snapshot's current token stays.
+        if let Ok(mut reported) = self.reported.lock() {
+            reported.retain(|(server_id, digest), _at| {
+                policy
+                    .mcp_server_by_id(server_id)
+                    .and_then(|server| policy.provider_credential(&server.credential_ref))
+                    .is_some_and(|credential| token_digest(&credential.value) == *digest)
+            });
+        }
         if let Ok(mut lists) = self.lists.lock() {
             lists.retain(|run_id, _| policy.has_run(run_id));
         }
@@ -313,6 +381,12 @@ impl Mcp {
             self.sweep(current.as_deref()).await;
         }
     }
+}
+
+/// The digest by which a refused token is remembered; the token itself never is.
+fn token_digest(token: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(token.as_bytes()).into()
 }
 
 /// `initialize`: no session id needed; the answer carries the new one.

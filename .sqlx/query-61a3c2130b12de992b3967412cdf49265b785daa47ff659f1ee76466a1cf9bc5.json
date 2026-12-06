@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id AS \"server_id!\", c.id AS \"credential_id!\",\n                  c.authorization_needed_reason,\n                  (o.grant_type = 'client_credentials') AS \"client_credentials?\",\n                  EXISTS (SELECT 1 FROM oauth_grants g\n                          WHERE g.oauth_client_id = o.id AND g.subject = 'instance') AS \"connected!\"\n           FROM mcp_servers s\n           JOIN credential_refs c ON c.id = s.credential_ref_id AND c.kind = 'oauth'\n           LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "server_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "mcp_servers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "credential_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "authorization_needed_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "credential_refs",
+            "name": "authorization_needed_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "client_credentials?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "connected!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "61a3c2130b12de992b3967412cdf49265b785daa47ff659f1ee76466a1cf9bc5"
+}

@@ -126,7 +126,9 @@ pub fn field_with_markup_hint(
             (field_label(name, label))
             (control)
             @if let Some(hint) = hint { p id={(name) "-hint"} class="text-xs text-faint" { (hint) } }
-            @if let Some(error) = errors.get(name) {
+            // An empty message marks the field (error border) without text: the text shows once
+            // elsewhere.
+            @if let Some(error) = errors.get(name).filter(|error| !error.is_empty()) {
                 p id={(name) "-error"} class="text-sm text-failed" role="alert" { (error) }
             }
         }

@@ -95,9 +95,14 @@ pub async fn build(
         let references = df_db::catalog::list_credential_refs(pool).await?;
         snapshot.provider_credentials =
             inference_routes::credentials(secrets.as_ref(), &snapshot.sandboxes, &references).await;
-        snapshot.provider_credentials.extend(
-            mcp_servers::credentials(secrets.as_ref(), &snapshot.mcp_servers, &references).await,
-        );
+        let mcp_credentials = mcp_servers::read_credentials_and_mark_oauth_servers(
+            secrets.as_ref(),
+            tokens.as_ref(),
+            &mut snapshot.mcp_servers,
+            &references,
+        )
+        .await;
+        snapshot.provider_credentials.extend(mcp_credentials);
     }
     Ok(update)
 }
@@ -272,7 +277,7 @@ fn fitting_credential<'a>(run: &'a ActiveRun, routes: &RoutingTable) -> Option<&
     }
     let credential_url = match &reference.kind {
         CredentialKind::GitHubApp { api_url, .. } => Some(api_url.to_string()),
-        CredentialKind::OAuth { issuer } => issuer.as_ref().map(ToString::to_string),
+        CredentialKind::OAuth { issuer, .. } => issuer.clone(),
         CredentialKind::Token { .. } => None,
     };
     tracing::warn!(

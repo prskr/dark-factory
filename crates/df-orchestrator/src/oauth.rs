@@ -15,8 +15,10 @@ use df_core::{
 };
 use df_db::catalog::{self, INSTANCE_SUBJECT};
 use df_db::data_keys::{DataKeyError, DataKeys};
-use df_db::oauth_clients::{self, Client, OAuthStoreError, StoredSecret, TokenEndpointAuth};
-use df_db::oauth_grants::{self, Grant, NO_EXPIRY, TokenSet};
+use df_db::oauth_clients::{
+    self, Client, GrantType, OAuthStoreError, StoredSecret, TokenEndpointAuth,
+};
+use df_db::oauth_grants::{self, Grant, TokenSet};
 use jiff::{SignedDuration, Timestamp};
 use secrecy::{ExposeSecret, SecretString};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -26,7 +28,9 @@ use uuid::Uuid;
 
 mod connect;
 mod credential;
+pub mod discovery;
 mod endpoint;
+pub mod registration;
 mod sweep;
 
 use credential::token_error;
@@ -35,8 +39,8 @@ use credential::token_error;
 pub mod fake;
 
 pub use endpoint::{
-    ClientAuth, ExchangeRequest, HttpTokenEndpoint, REQUEST_TIMEOUT, RefreshRequest, TokenEndpoint,
-    TokenEndpointError, TokenResponse,
+    ClientAuth, ClientCredentialsRequest, ExchangeRequest, HttpTokenEndpoint, REQUEST_TIMEOUT,
+    RefreshRequest, TokenEndpoint, TokenEndpointError, TokenResponse,
 };
 pub use sweep::{RefreshSweep, SWEEP_INTERVAL};
 
@@ -98,9 +102,12 @@ pub enum OAuthError {
     Store(OAuthStoreError),
 }
 
-/// The error of a call whose refresh found the refresh token rejected.
-const REFRESH_REJECTED: OAuthError =
-    OAuthError::AuthorizationNeeded(AuthorizationNeededReason::RefreshRejected);
+/// A token that was rejected less than this many seconds after it was obtained is not refreshed
+/// again: an upstream that rejects every token would cost a refresh per call.
+const REFRESH_REJECTED_GUARD_SECS: i64 = 60;
+/// An expired grant without refresh token is deleted only after this many seconds: replicas
+/// compare `expires_at` with their own clocks.
+const EXPIRY_MARGIN_SECS: i64 = 60;
 
 fn unavailable(reason: impl Into<String>) -> OAuthError {
     OAuthError::Refresh {
@@ -126,6 +133,12 @@ impl From<OAuthStoreError> for OAuthError {
     }
 }
 
+impl From<df_db::DbError> for OAuthError {
+    fn from(error: df_db::DbError) -> Self {
+        Self::Store(error.into())
+    }
+}
+
 impl From<sqlx::Error> for OAuthError {
     fn from(error: sqlx::Error) -> Self {
         Self::Store(error.into())
@@ -143,8 +156,8 @@ impl OAuthError {
 
 enum Refreshed {
     Token(AccessToken),
-    /// The server rejected the refresh token: the grant was deleted.
-    Revoked,
+    /// The server rejected the refresh token or the client: the grant was deleted.
+    Revoked(AuthorizationNeededReason),
 }
 
 /// The access tokens of the grants of this instance.
@@ -208,16 +221,21 @@ impl OAuthGrants {
         if is_fresh(locked.tokens.obtained_at, locked.tokens.expires_at, now) {
             return Ok((&locked).into()); // another replica refreshed it
         }
-        if locked.tokens.refresh_token.is_none() {
+        let client = oauth_clients::get(&mut *tx, locked.oauth_client_id)
+            .await?
+            .ok_or(OAuthError::NotConnected)?;
+        if locked.tokens.refresh_token.is_none()
+            && client.grant_type != GrantType::ClientCredentials
+        {
             return if locked.tokens.expires_at > now {
                 Ok((&locked).into())
             } else {
-                Err(OAuthError::Expired)
+                self.expired(tx, &client, &locked, now).await
             };
         }
         match self.refresh(tx, &locked).await {
             Ok(Refreshed::Token(token)) => Ok(token),
-            Ok(Refreshed::Revoked) => Err(REFRESH_REJECTED),
+            Ok(Refreshed::Revoked(reason)) => Err(OAuthError::AuthorizationNeeded(reason)),
             Err(error) if locked.tokens.expires_at > Timestamp::now() => {
                 tracing::warn!(grant = %grant, error = %error, "using the stored access token after a failed refresh");
                 Ok((&locked).into())
@@ -247,13 +265,41 @@ impl OAuthGrants {
         if !bool::from(same) {
             return Ok((&locked).into()); // refreshed elsewhere already
         }
-        if locked.tokens.refresh_token.is_none() {
+        let client = oauth_clients::get(&mut *tx, locked.oauth_client_id)
+            .await?
+            .ok_or(OAuthError::NotConnected)?;
+        let obtained_ago = Timestamp::now().duration_since(locked.tokens.obtained_at);
+        if obtained_ago < SignedDuration::from_secs(REFRESH_REJECTED_GUARD_SECS) {
+            // An upstream that rejects every token would cost a refresh per call.
+            // Read through the transaction: it holds the grant's row lock.
+            let credential =
+                match catalog::get_credential_ref(&mut *tx, client.credential_ref_id).await {
+                    Ok(Some(credential)) => credential.name,
+                    Ok(None) => client.credential_ref_id.to_string(),
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            credential_id = %client.credential_ref_id,
+                            "the name of a credential could not be read"
+                        );
+                        client.credential_ref_id.to_string()
+                    }
+                };
+            tracing::warn!(
+                credential,
+                "a token obtained less than a minute ago was rejected; not refreshing"
+            );
+            return Ok((&locked).into());
+        }
+        if locked.tokens.refresh_token.is_none()
+            && client.grant_type != GrantType::ClientCredentials
+        {
             // A `401` alone is no proof that the grant is dead: it stays.
             return Err(OAuthError::ReauthorizationNeeded);
         }
         match self.refresh(tx, &locked).await? {
             Refreshed::Token(token) => Ok(token),
-            Refreshed::Revoked => Err(REFRESH_REJECTED),
+            Refreshed::Revoked(reason) => Err(OAuthError::AuthorizationNeeded(reason)),
         }
     }
 
@@ -266,6 +312,7 @@ impl OAuthGrants {
             return Ok(());
         };
         let tokens = &locked.tokens;
+        // A grant without refresh token (client credentials) is renewed when used.
         if tokens.refresh_token.is_none()
             || !is_due_for_sweep(tokens.obtained_at, tokens.expires_at, now)
         {
@@ -363,9 +410,6 @@ impl OAuthGrants {
             });
         }
         let client_secret = self.client_secret(&client).await?;
-        let Some(refresh_token) = &grant.tokens.refresh_token else {
-            return Err(OAuthError::Expired);
-        };
         let auth = match (client.auth, &client_secret) {
             (TokenEndpointAuth::Basic, Some(secret)) => ClientAuth::Basic(secret),
             (TokenEndpointAuth::Post, Some(secret)) => ClientAuth::Post(secret),
@@ -377,12 +421,21 @@ impl OAuthGrants {
                 });
             }
         };
+        if client.grant_type == GrantType::ClientCredentials {
+            return self
+                .renew_client_credentials(tx, &client, grant, auth)
+                .await;
+        }
+        let Some(refresh_token) = &grant.tokens.refresh_token else {
+            return Err(OAuthError::Expired);
+        };
         let request = RefreshRequest {
             endpoint: &client.token_endpoint,
             client_id: &client.client_id,
             auth,
             refresh_token,
             resource: client.resource.as_deref(),
+            block_private_addresses: client.block_private_addresses,
         };
         match self.endpoint.refresh(&request).await {
             Ok(response) => {
@@ -396,23 +449,103 @@ impl OAuthGrants {
                 }))
             }
             Err(error) if error.is_invalid_grant() => {
-                oauth_grants::delete(&mut *tx, grant.id).await?;
-                let marked = catalog::mark_authorization_needed(
-                    &mut tx,
-                    client.credential_ref_id,
+                Self::lose_grant(
+                    tx,
+                    &client,
+                    grant,
                     AuthorizationNeededReason::RefreshRejected,
-                    Timestamp::now(),
                 )
                 .await?;
+                Ok(Refreshed::Revoked(
+                    AuthorizationNeededReason::RefreshRejected,
+                ))
+            }
+            Err(error) => Err(OAuthError::from_endpoint(&error)),
+        }
+    }
+
+    /// Deletes `grant`, marks its credential "authorization needed" with `reason` and commits,
+    /// logging the transition once.
+    async fn lose_grant(
+        mut tx: Transaction<'_, Postgres>,
+        client: &Client,
+        grant: &Grant,
+        reason: AuthorizationNeededReason,
+    ) -> Result<(), OAuthError> {
+        oauth_grants::delete(&mut *tx, grant.id).await?;
+        let marked = catalog::mark_authorization_needed(
+            &mut tx,
+            client.credential_ref_id,
+            reason,
+            Timestamp::now(),
+        )
+        .await?;
+        tx.commit().await?;
+        if let Some(credential) = marked {
+            tracing::warn!(
+                credential,
+                reason = reason.as_str(),
+                "credential needs authorization"
+            );
+        }
+        Ok(())
+    }
+
+    /// An access token without refresh token expired: within the clock-skew margin the grant
+    /// stays (another replica's clock may differ), later it is deleted and its credential marked.
+    async fn expired(
+        &self,
+        tx: Transaction<'_, Postgres>,
+        client: &Client,
+        grant: &Grant,
+        now: Timestamp,
+    ) -> Result<AccessToken, OAuthError> {
+        let ago = now.duration_since(grant.tokens.expires_at);
+        if ago <= SignedDuration::from_secs(EXPIRY_MARGIN_SECS) {
+            return Err(OAuthError::Expired);
+        }
+        let reason = AuthorizationNeededReason::Expired;
+        Self::lose_grant(tx, client, grant, reason).await?;
+        Err(OAuthError::AuthorizationNeeded(reason))
+    }
+
+    /// Requests a new token for a client credentials grant (design D12); a refusal of the client
+    /// deletes the grant and marks the credential `client-rejected`.
+    async fn renew_client_credentials(
+        &self,
+        mut tx: Transaction<'_, Postgres>,
+        client: &Client,
+        grant: &Grant,
+        auth: ClientAuth<'_>,
+    ) -> Result<Refreshed, OAuthError> {
+        let scope = client.scopes.join(" ");
+        let request = ClientCredentialsRequest {
+            endpoint: &client.token_endpoint,
+            client_id: &client.client_id,
+            auth,
+            resource: client.resource.as_deref(),
+            scope: (!scope.is_empty()).then_some(scope.as_str()),
+            block_private_addresses: client.block_private_addresses,
+        };
+        match self.endpoint.client_credentials(&request).await {
+            Ok(response) => {
+                // A refresh token in the answer is ignored.
+                let mut tokens = token_set(grant, response, Timestamp::now());
+                tokens.refresh_token = None;
+                oauth_grants::update_refreshed(&mut tx, &self.keys, grant, &tokens).await?;
+                oauth_clients::reseal_client_secret(&mut tx, &self.keys, client.id).await?;
                 tx.commit().await?;
-                if let Some(credential) = marked {
-                    tracing::warn!(
-                        credential,
-                        reason = AuthorizationNeededReason::RefreshRejected.as_str(),
-                        "credential needs authorization"
-                    );
-                }
-                Ok(Refreshed::Revoked)
+                Ok(Refreshed::Token(AccessToken {
+                    value: tokens.access_token,
+                    expires_at: tokens.expires_at,
+                }))
+            }
+            Err(error) if error.is_client_rejected() => {
+                Self::lose_grant(tx, client, grant, AuthorizationNeededReason::ClientRejected)
+                    .await?;
+                Ok(Refreshed::Revoked(
+                    AuthorizationNeededReason::ClientRejected,
+                ))
             }
             Err(error) => Err(OAuthError::from_endpoint(&error)),
         }
@@ -438,11 +571,7 @@ impl OAuthGrants {
 /// The tokens a refresh response gives: the new refresh token or else the old one, and the new
 /// scopes or else the old ones. A response without lifetime gives [`NO_EXPIRY`].
 fn token_set(grant: &Grant, response: TokenResponse, now: Timestamp) -> TokenSet {
-    let expires_at = response
-        .expires_in
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| now.checked_add(SignedDuration::from_secs(seconds)).ok())
-        .unwrap_or(NO_EXPIRY);
+    let expires_at = response.expires_at(now);
     TokenSet {
         access_token: response.access_token,
         refresh_token: response
@@ -456,6 +585,8 @@ fn token_set(grant: &Grant, response: TokenResponse, now: Timestamp) -> TokenSet
     }
 }
 
+#[cfg(test)]
+mod blocked_tests;
 #[cfg(test)]
 mod credential_tests;
 #[cfg(test)]

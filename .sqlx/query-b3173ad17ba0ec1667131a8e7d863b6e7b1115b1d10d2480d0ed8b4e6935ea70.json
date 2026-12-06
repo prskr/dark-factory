@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id, c.github_installation_id,\n                  c.github_api_url, o.issuer AS \"oauth_issuer?\"\n           FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id\n           ORDER BY c.name",
+  "query": "SELECT c.id, c.name, c.kind, c.secret_ref, c.github_app_id, c.github_installation_id,\n                  c.github_api_url, o.issuer AS \"oauth_issuer?\", o.resource AS \"oauth_resource?\"\n           FROM credential_refs c LEFT JOIN oauth_clients o ON o.credential_ref_id = c.id\n           WHERE c.id = $1",
   "describe": {
     "columns": [
       {
@@ -90,10 +90,23 @@
             "name": "issuer"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "oauth_resource?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oauth_clients",
+            "name": "resource"
+          }
+        }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Uuid"
+      ]
     },
     "nullable": [
       false,
@@ -103,8 +116,9 @@
       true,
       true,
       true,
-      false
+      true,
+      true
     ]
   },
-  "hash": "d24ddf7ce0c846e19c92dd515f66b154c8a1b0edab08bc4363ef9d66864aef8e"
+  "hash": "b3173ad17ba0ec1667131a8e7d863b6e7b1115b1d10d2480d0ed8b4e6935ea70"
 }

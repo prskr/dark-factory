@@ -127,7 +127,7 @@ async fn start_gateway_with(control_plane: SocketAddr, metrics: Arc<Metrics>) ->
     };
     let outside = Outside {
         connector: Arc::new(PlainConnector),
-        resolver: Arc::new(StubResolver::of(&[("api.anthropic.com", "203.0.113.10")])),
+        resolver: Arc::new(StubResolver::of(&[("api.anthropic.com", "93.184.216.34")])),
         dialer: Arc::new(RedirectDialer {
             to: "127.0.0.1:1".parse()?,
         }),

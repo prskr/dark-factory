@@ -4,14 +4,17 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use df_core::oauth_connect::{ConnectError, PendingConnect};
+use df_core::config::InstanceConfig;
+use df_core::oauth_connect::{
+    ConnectError, DiscoverRequest, Discovered, DiscoveryFailure, FirstTokenRequest,
+    RegisterRequest, Registered,
+};
 use df_core::{CredentialRef, IntegrationError};
-use df_db::catalog::Actor;
-use df_db::data_keys::DataKeys;
 use df_db::oauth_clients::Client;
 use df_db::oauth_grants::TokenSet;
-use df_db::{DbError, PgPool};
 use df_orchestrator::oauth::OAuthGrants;
+use df_orchestrator::oauth::discovery::Discovery;
+use df_orchestrator::outbound::OutboundClients;
 use df_plugins::ForgeRouter;
 use df_web::oauth_connect::{AccountError, OAuthConnector};
 use secrecy::SecretString;
@@ -19,25 +22,24 @@ use secrecy::SecretString;
 /// The connector of the control plane.
 pub(crate) struct Connector {
     grants: Arc<OAuthGrants>,
-    pool: PgPool,
-    keys: Arc<DataKeys>,
     forge: Arc<ForgeRouter>,
+    discovery: Discovery,
 }
 
 impl Connector {
-    /// The connector over `grants` (the exchange), `pool` and `keys` (the storage) and `forge`,
-    /// as `df-web` takes it.
+    /// The connector over `grants` (the exchange), `forge` (the account step) and the discovery of
+    /// the credential form of an MCP server (the instance's outbound clients), as `df-web` takes
+    /// it.
     pub(crate) fn shared(
         grants: Arc<OAuthGrants>,
-        pool: PgPool,
-        keys: Arc<DataKeys>,
         forge: &Arc<ForgeRouter>,
+        cfg: &InstanceConfig,
+        outbound: &OutboundClients,
     ) -> Arc<dyn OAuthConnector> {
         Arc::new(Self {
             grants,
-            pool,
-            keys,
             forge: forge.clone(),
+            discovery: Discovery::new(outbound.clone(), cfg.network.allow_plain_http),
         })
     }
 }
@@ -78,9 +80,12 @@ impl OAuthConnector for Connector {
         credential: &CredentialRef,
         access_token: SecretString,
     ) -> Result<String, AccountError> {
+        // Only Forgejo clients have an account step; their issuer is a route's API URL.
+        let issuer =
+            df_core::ApiUrl::parse(&client.issuer).map_err(|_invalid| AccountError::NoAnswer)?;
         let login = self
             .forge
-            .whoami_with(&client.issuer, credential, access_token)
+            .whoami_with(&issuer, credential, access_token)
             .await
             .map_err(|error| {
                 tracing::warn!(%error, credential = %credential.name, "the account lookup failed");
@@ -93,16 +98,19 @@ impl OAuthConnector for Connector {
         }
     }
 
-    async fn store(
+    async fn discover(&self, request: &DiscoverRequest) -> Result<Discovered, DiscoveryFailure> {
+        self.discovery.discover(request).await
+    }
+
+    async fn register(&self, request: &RegisterRequest) -> Result<Registered, DiscoveryFailure> {
+        self.discovery.register(request).await
+    }
+
+    async fn client_credentials_token(
         &self,
-        actor: Actor<'_>,
-        pending: &PendingConnect,
-        tokens: &TokenSet,
-        account: &str,
-    ) -> Result<(), DbError> {
-        df_db::catalog::store_connected(&self.pool, &self.keys, actor, pending, tokens, account)
-            .await
-            .map(drop)
+        request: &FirstTokenRequest,
+    ) -> Result<TokenSet, ConnectError> {
+        self.grants.request_client_credentials(request).await
     }
 }
 

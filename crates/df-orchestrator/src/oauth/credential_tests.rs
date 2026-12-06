@@ -3,6 +3,7 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use df_core::{CredentialRef, CredentialTokenError, CredentialTokens};
 use df_db::oauth_clients::NewClient;
+use df_db::oauth_grants::NO_EXPIRY;
 
 use super::fixture::{Fixture, HOUR, key_config, minutes, secret};
 use super::*;
@@ -33,7 +34,8 @@ async fn a_token_without_expiry_still_carries_one_and_a_rejection_refreshes_it()
         &TokenSet {
             access_token: secret("t1"),
             refresh_token: Some(secret("r1")),
-            obtained_at: Timestamp::now(),
+            // Not obtained within the last minute: that would stop the refresh (loop guard).
+            obtained_at: Timestamp::now() - SignedDuration::from_mins(5),
             expires_at: NO_EXPIRY,
             scopes: vec![],
         },
@@ -194,7 +196,10 @@ async fn a_credential_without_client_is_not_connected() {
         None,
         &catalog::CredentialRefInput {
             name: "linear-mcp".into(),
-            kind: CredentialKind::OAuth { issuer: None },
+            kind: CredentialKind::OAuth {
+                issuer: None,
+                resource: None,
+            },
         },
     )
     .await
@@ -289,7 +294,10 @@ async fn a_failed_refresh_logs_neither_the_refresh_token_nor_the_response_body()
         f.pool.clone(),
         Arc::clone(&f.keys),
         Arc::new(f.client_secrets.clone()),
-        Arc::new(HttpTokenEndpoint::new().unwrap()),
+        Arc::new(HttpTokenEndpoint::new(
+            crate::outbound::OutboundClients::new(df_core::public_address::BlockedRanges::none())
+                .unwrap(),
+        )),
         true,
     );
     let (logs, _guard) = df_telemetry::testing::capture("debug");

@@ -85,7 +85,10 @@ mod tests {
         let token = credential(CredentialKind::Token {
             secret_ref: SecretRef::parse("k8s://t/token").unwrap(),
         });
-        let connected = credential(CredentialKind::OAuth { issuer: None });
+        let connected = credential(CredentialKind::OAuth {
+            issuer: None,
+            resource: None,
+        });
         host.push_fixed(token.id, "from-host");
         oauth.push_fixed(connected.id, "from-oauth");
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use df_core::mcp::{McpCallOutcome, split_tool_name};
+use df_proto::gateway::v1 as pb;
 use hyper::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -78,6 +79,9 @@ impl Mcp {
                 tool_error("too many concurrent calls"),
             );
         };
+        if server.needs_authorization {
+            return self.not_authorized(server, id, pending);
+        }
         let credential = policy.provider_credential(&server.credential_ref);
         let target = match Target::from_proto(server, credential, self.client.allows_plain_http()) {
             Ok(target) => target,
@@ -132,13 +136,31 @@ impl Mcp {
                 empty(StatusCode::ACCEPTED)
             }
             Ok(Err(error)) => {
-                let outcome = match error {
-                    ClientError::TimedOut => McpCallOutcome::Timeout,
-                    ClientError::TooLarge => McpCallOutcome::TooLarge,
-                    _ => McpCallOutcome::UpstreamError,
-                };
-                answer(id, pending, outcome, tool_error(&error.message()))
+                self.report_if_rejected(server, &target, error);
+                let message = tool_error(&error_message(server, error));
+                answer(id, pending, error_outcome(error), message)
             }
+        }
+    }
+
+    /// The answer for a server whose OAuth credential needs a board member: there is no
+    /// credential to send, so its upstream sessions end without `DELETE` (no token to send it
+    /// with) and the upstream is not contacted.
+    fn not_authorized(&self, server: &pb::McpServer, id: &Value, pending: Pending) -> Response {
+        self.client.end_server_sessions(&server.id);
+        answer(
+            id,
+            pending,
+            McpCallOutcome::NotAuthorized,
+            tool_error(&not_authorized_message(&server.name)),
+        )
+    }
+
+    /// A `401` from an OAuth server reports the refused token (design D9); a `403` or a static
+    /// credential does not.
+    fn report_if_rejected(&self, server: &pb::McpServer, target: &Target, error: ClientError) {
+        if server.oauth && matches!(error, ClientError::Status(401)) {
+            self.report_rejected(&server.id, target);
         }
     }
 
@@ -159,6 +181,32 @@ impl Mcp {
         }
         Registered { mcp: self, key }
     }
+}
+
+/// The outcome recorded for a call that failed with `error`.
+fn error_outcome(error: ClientError) -> McpCallOutcome {
+    match error {
+        ClientError::TimedOut => McpCallOutcome::Timeout,
+        ClientError::TooLarge => McpCallOutcome::TooLarge,
+        _ => McpCallOutcome::UpstreamError,
+    }
+}
+
+/// What an agent is told of `error`: the token of an OAuth server is renewed by the control plane,
+/// so its `401` says to call again.
+fn error_message(server: &pb::McpServer, error: ClientError) -> String {
+    match error {
+        ClientError::Status(401) if server.oauth => RENEWAL_MESSAGE.to_owned(),
+        other => other.message(),
+    }
+}
+
+/// What an agent is told when the upstream of an OAuth server refused the access token (`401`).
+const RENEWAL_MESSAGE: &str = "upstream refused the credential (401); Dark Factory renews it if it can, call again in a minute";
+
+/// What an agent is told while the OAuth credential of server `name` has no usable grant.
+pub(super) fn not_authorized_message(name: &str) -> String {
+    format!("MCP server `{name}` needs a board member to connect its credential again")
 }
 
 /// The JSON-RPC answer with `result`, reported with `outcome`.

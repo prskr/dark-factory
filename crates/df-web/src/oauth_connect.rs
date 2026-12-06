@@ -13,7 +13,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
-use df_core::oauth_connect::{ConnectError, PendingConnect};
+use df_core::oauth_connect::{
+    ConnectError, DiscoverRequest, Discovered, DiscoveryFailure, FirstTokenRequest, PendingConnect,
+    RegisterRequest, Registered,
+};
 use df_core::{CredentialRef, ForgeKind};
 use df_db::DbError;
 use df_db::catalog::Actor;
@@ -84,15 +87,18 @@ pub trait OAuthConnector: Send + Sync {
         access_token: SecretString,
     ) -> Result<String, AccountError>;
 
-    /// Stores the grant with its account and the audit entry of the connect, unless the
-    /// credential changed since `pending`.
-    async fn store(
+    /// Discovery for the credential form of an MCP server (design D4 steps 1 to 3 and D13): the
+    /// protected resource, the authorization server and the scopes. Makes no change.
+    async fn discover(&self, request: &DiscoverRequest) -> Result<Discovered, DiscoveryFailure>;
+
+    /// Registers Dark Factory as a public client (design D4 step 4).
+    async fn register(&self, request: &RegisterRequest) -> Result<Registered, DiscoveryFailure>;
+
+    /// The first token of a client credentials save (design D12); stores nothing.
+    async fn client_credentials_token(
         &self,
-        actor: Actor<'_>,
-        pending: &PendingConnect,
-        tokens: &TokenSet,
-        account: &str,
-    ) -> Result<(), DbError>;
+        request: &FirstTokenRequest,
+    ) -> Result<TokenSet, ConnectError>;
 }
 
 pub(crate) fn routes() -> Router<WebState> {
@@ -158,7 +164,8 @@ async fn connect(
     let Some(client) = client else {
         return refused("This credential has no OAuth client.");
     };
-    if !forgejo_route_exists(&state, client.issuer.as_str()) {
+    // An MCP server OAuth client (with a resource) has no forge route.
+    if !client.is_mcp_server_oauth() && !forgejo_route_exists(&state, &client.issuer) {
         return refused("No Forgejo route has this URL any more.");
     }
     let Some(redirect) = redirect_uri(&state) else {
@@ -297,13 +304,17 @@ async fn callback(
     else {
         return changed();
     };
+    // RFC 9207: a present `iss` must be the stored issuer, as written. A missing one is accepted
+    // only for a Forgejo client (no resource) whose issuer is a configured route: an MCP server's
+    // authorization server comes from remote metadata and needs the mix-up defense (design D5).
+    let for_mcp = client.as_ref().is_some_and(Client::is_mcp_server_oauth);
     if let Some(iss) = &query.iss {
-        if !same(iss, pending.issuer.as_str()) {
+        if !same(iss, &pending.issuer) {
             return bad_request(
                 "The answer came from another authorization server. Start it again.",
             );
         }
-    } else if !forgejo_route_exists(&state, pending.issuer.as_str()) {
+    } else if for_mcp || !forgejo_route_exists(&state, &pending.issuer) {
         return bad_request("The authorization server did not identify itself. Start it again.");
     }
     let Some(code) = query.code.as_deref() else {
@@ -312,7 +323,7 @@ async fn callback(
     let unchanged = client.as_ref().is_some_and(|client| {
         client.client_id == pending.client_id
             && client.issuer == pending.issuer
-            && forgejo_route_exists(&state, client.issuer.as_str())
+            && (client.is_mcp_server_oauth() || forgejo_route_exists(&state, &client.issuer))
     });
     let (true, Some(client)) = (unchanged, client) else {
         return changed();
@@ -359,15 +370,20 @@ async fn finish(
             return bad_request("The code could not be exchanged. Start it again.");
         }
     };
-    let account = match state
-        .oauth
-        .account(client, credential, tokens.access_token.clone())
-        .await
-    {
-        Ok(account) => account,
-        Err(error) => {
-            tracing::warn!(?error, credential = %credential.name, "the account of the new token could not be read");
-            return bad_request(&error.text());
+    // An MCP server has no account to read: the grant is stored without one.
+    let account = if client.is_mcp_server_oauth() {
+        None
+    } else {
+        match state
+            .oauth
+            .account(client, credential, tokens.access_token.clone())
+            .await
+        {
+            Ok(account) => Some(account),
+            Err(error) => {
+                tracing::warn!(?error, credential = %credential.name, "the account of the new token could not be read");
+                return bad_request(&error.text());
+            }
         }
     };
     let principal = user.principal();
@@ -375,18 +391,28 @@ async fn finish(
         principal: &principal,
         roles: &user.roles,
     };
-    match state.oauth.store(actor, pending, &tokens, &account).await {
-        Ok(()) => {}
+    match df_db::catalog::store_connected(
+        &state.pool,
+        &state.data_keys,
+        actor,
+        pending,
+        &tokens,
+        account.as_deref(),
+    )
+    .await
+    {
+        Ok(_) => {}
         Err(DbError::CredentialChanged) => return changed(),
         Err(error) => {
             tracing::warn!(%error, credential = %credential.name, "storing the grant failed");
             return internal_error(&"the grant could not be stored");
         }
     }
-    if let Err(error) = session
-        .insert(SESSION_TOAST, format!("Connected as {account}"))
-        .await
-    {
+    let toast = account.map_or_else(
+        || "Connected".to_owned(),
+        |login| format!("Connected as {login}"),
+    );
+    if let Err(error) = session.insert(SESSION_TOAST, toast).await {
         tracing::warn!(%error, "saving the toast failed");
     }
     Redirect::to(&format!("/credentials/{}", credential.id)).into_response()

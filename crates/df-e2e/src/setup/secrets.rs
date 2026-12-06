@@ -29,6 +29,12 @@ pub fn manifest(namespace: &str, oauth_client_secret: Option<&str>) -> Value {
             data::MCP_TOKEN,
         ),
         secret(
+            namespace,
+            data::MCP_OAUTH_SECRET_NAME,
+            "secret",
+            data::MCP_OAUTH_CLIENT_SECRET,
+        ),
+        secret(
             data::FAKE_UPSTREAM_NAMESPACE,
             FAKE_UPSTREAM_KEY_SECRET,
             "key",
@@ -92,6 +98,11 @@ mod tests {
                     json!({ "key": "e2e-model-api-key" })
                 ),
                 ("df-e2e", "fake-mcp-key", json!({ "key": "e2e-mcp-token" })),
+                (
+                    "df-e2e",
+                    "fake-mcp-oauth",
+                    json!({ "secret": "e2e-oauth-client-secret" })
+                ),
                 (
                     "fake-upstream",
                     "fake-upstream-key",

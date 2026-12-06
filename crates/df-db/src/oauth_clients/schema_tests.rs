@@ -297,6 +297,107 @@ async fn the_authorization_needed_mark_needs_a_reason_and_a_time_together_and_an
     .unwrap();
 }
 
+/// Client credentials without authorization endpoint, with the given extra columns.
+async fn client_credentials(
+    pool: &PgPool,
+    credential: Uuid,
+    columns: &str,
+    values: &str,
+) -> String {
+    let sql = format!(
+        "INSERT INTO oauth_clients (id, credential_ref_id, client_id, issuer, token_endpoint,
+                                    grant_type, {columns})
+         VALUES (gen_random_uuid(), $1, 'c', 'https://auth.example.com',
+                 'https://auth.example.com/token', 'client_credentials', {values})"
+    );
+    let error = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(credential)
+        .execute(pool)
+        .await;
+    match error {
+        Ok(_) => String::new(),
+        Err(error) => error
+            .as_database_error()
+            .and_then(|e| e.constraint())
+            .unwrap_or_default()
+            .to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn client_credentials_need_a_resource_a_secret_reference_and_an_authentication_method() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let resource = "'https://mcp.example.com/mcp'";
+    let complete = "resource, token_endpoint_auth, client_secret_ref";
+    let basic = "'client_secret_basic', 'k8s://s/secret'";
+    for (name, columns, values) in [
+        (
+            "no resource",
+            "token_endpoint_auth, client_secret_ref",
+            basic.to_owned(),
+        ),
+        (
+            "registered secret instead of a reference",
+            "resource, token_endpoint_auth, client_secret",
+            format!("{resource}, 'client_secret_basic', '$aes-256-gcm$k=1$AAAA$BBBB'"),
+        ),
+        (
+            "no authentication",
+            "resource, token_endpoint_auth",
+            format!("{resource}, 'none'"),
+        ),
+    ] {
+        let credential = oauth_credential(&pool, name).await;
+        let constraint = client_credentials(&pool, credential, columns, &values).await;
+        assert_eq!(
+            constraint, "oauth_clients_client_credentials_complete",
+            "{name}"
+        );
+    }
+    let credential = oauth_credential(&pool, "complete").await;
+    let values = format!("{resource}, {basic}");
+    assert_eq!(
+        client_credentials(&pool, credential, complete, &values).await,
+        ""
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_client_needs_an_authorization_endpoint() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let credential = oauth_credential(&pool, "docs").await;
+    let sql = "INSERT INTO oauth_clients (id, credential_ref_id, client_id, issuer, token_endpoint,
+                                          token_endpoint_auth)
+               VALUES (gen_random_uuid(), $1, 'c', 'https://auth.example.com',
+                       'https://auth.example.com/token', 'none')";
+    let error = sqlx::query(sql)
+        .bind(credential)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.as_database_error().and_then(|e| e.constraint()),
+        Some("oauth_clients_authorization_endpoint_needed")
+    );
+}
+
+#[tokio::test]
+async fn the_new_authorization_needed_reasons_are_accepted() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    for (name, reason) in [("a", "expired"), ("b", "client-rejected")] {
+        let oauth = oauth_credential(&pool, name).await;
+        sqlx::query(
+            "UPDATE credential_refs SET authorization_needed_since = now(),
+                    authorization_needed_reason = $2 WHERE id = $1",
+        )
+        .bind(oauth)
+        .bind(reason)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn an_unknown_authorization_needed_reason_is_refused() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;

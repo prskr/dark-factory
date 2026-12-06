@@ -265,8 +265,9 @@ The key is stable: the chart creates it with cert-manager `rotationPolicy: Never
 
 Project subscriptions are configured by project admins in the UI, so their targets are restricted:
 
-- The URL must be `https://`. An IP literal in the URL must be public; this is checked on save and before each attempt.
-- Before each attempt the host is resolved, and the attempt is refused (`address refused: …`) if **any** resolved address is loopback, private (RFC 1918), CGNAT (`100.64.0.0/10`), link-local (including `169.254.169.254`), unique-local (`fc00::/7`), unspecified, broadcast or documentation, or an IPv4-mapped IPv6 form of these. The checked address is the one connected to, so DNS rebinding does not get around it.
+- The URL must be `https://`. An IP literal in the URL must not be in the refused ranges below; this is checked on save and before each attempt.
+- Before each attempt the host is resolved, and the attempt is refused (`address refused: …`) if **any** resolved address is in the refused ranges. The checked address is the one connected to, so DNS rebinding does not get around it.
+- The refused ranges are the same for IP literals and resolved names: loopback, private (RFC 1918), CGNAT (`100.64.0.0/10`), link-local (including `169.254.169.254`), unique-local (`fc00::/7`), unspecified, broadcast, documentation, `0.0.0.0/8`, multicast and reserved (`224.0.0.0/3`, `ff00::/8`), NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), and an IPv4-mapped IPv6 form of these. `gateway.blockedCidrs` does not apply to lifecycle event deliveries.
 - Redirects are not followed, and no proxy from the environment is used.
 
 Limits: the filter knows only these well-known ranges. It does not know a cluster's own public address ranges (pod or Service CIDRs outside the private ranges) or internal services reachable on public addresses. To restrict the control plane further, add an egress NetworkPolicy. The chart's control plane NetworkPolicy restricts ingress only. An egress policy must still allow everything else the control plane talks to (DNS, PostgreSQL, the Kubernetes API, the OIDC provider, forges, the gateway, instance receivers). Sketch:

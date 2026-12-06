@@ -4,8 +4,13 @@ use std::sync::LazyLock;
 
 use anyhow::Result;
 use df_core::mcp::{McpCallOutcome, McpCredentialScheme};
-use df_core::{Principal, SecretError, SecretRef, SecretStore, UserId};
-use df_db::catalog::{Actor, CredentialRefInput, save_credential_ref};
+use df_core::routing::RoutingTable;
+use df_core::testing::FakeCredentialTokens;
+use df_core::{CredentialTokenError, Principal, SecretError, SecretRef, SecretStore, UserId};
+use df_db::catalog::{Actor, CredentialRefInput, list_credential_refs, save_credential_ref};
+use df_db::{Notification, Notifier};
+
+use crate::snapshot::PolicySources;
 use df_db::mcp_servers::{
     McpServerInput, list_mcp_calls_of_runs, save_mcp_server, set_project_mcp_servers,
 };
@@ -211,6 +216,424 @@ async fn an_unreadable_mcp_credential_leaves_the_server_without_credential_and_o
     Ok(())
 }
 
+/// Registers server `name` at `url` with an MCP server OAuth credential whose resource is
+/// `resource`, over a client at `https://auth.example.com`.
+async fn register_oauth(pool: &PgPool, name: &str, url: &str, resource: &str) -> Result<Uuid> {
+    let credential = save_credential_ref(
+        pool,
+        admin(),
+        None,
+        &CredentialRefInput {
+            name: format!("{name}-oauth"),
+            kind: df_core::CredentialKind::OAuth {
+                issuer: None,
+                resource: None,
+            },
+        },
+    )
+    .await?;
+    df_db::oauth_clients::create_unsealed(
+        pool,
+        &df_db::oauth_clients::NewClient {
+            resource: Some(resource.to_owned()),
+            ..df_db::oauth_clients::NewClient::public(
+                credential.id.as_uuid(),
+                "client",
+                "https://auth.example.com",
+            )
+        },
+    )
+    .await?;
+    // The save of the server needs the credential's resource to match its URL.
+    let server = save_mcp_server(
+        pool,
+        admin(),
+        None,
+        &McpServerInput {
+            name: name.into(),
+            url: url.into(),
+            credential_ref_id: credential.id.as_uuid(),
+            scheme: McpCredentialScheme::Bearer,
+            private_network: true,
+        },
+    )
+    .await;
+    Ok(server?.id)
+}
+
+/// The one `oauth` credential reference, with its client's resource.
+async fn oauth_credential(pool: &PgPool) -> Result<df_core::CredentialRef> {
+    Ok(list_credential_refs(pool)
+        .await?
+        .into_iter()
+        .find(|credential| matches!(credential.kind, df_core::CredentialKind::OAuth { .. }))
+        .expect("an oauth credential"))
+}
+
+/// The snapshot with `tokens` answering for OAuth credentials.
+async fn oauth_snapshot(pool: &PgPool, tokens: FakeCredentialTokens) -> Result<pb::Snapshot> {
+    let secrets: Arc<dyn SecretStore> = Arc::new(Secrets { unreadable: "" });
+    let sources = PolicySources::new(secrets, Arc::new(tokens), RoutingTable::default());
+    let update = crate::snapshot::build(pool, &sources, &git_settings()).await?;
+    Ok(update.snapshot.unwrap())
+}
+
+#[tokio::test]
+async fn an_oauth_server_gets_the_access_token_and_the_oauth_flag() -> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await?;
+    insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
+    let server = register_oauth(
+        &pool,
+        "linear",
+        "https://mcp.linear.test/mcp?team=core",
+        "https://mcp.linear.test/mcp",
+    )
+    .await?;
+    enable(&pool, seed.project, &[server]).await?;
+    let credential = oauth_credential(&pool).await?;
+    let tokens = FakeCredentialTokens::new();
+    tokens.push_fixed(credential.id, "oauth-access");
+
+    let snapshot = oauth_snapshot(&pool, tokens).await?;
+
+    let message = &snapshot.mcp_servers[&server.to_string()];
+    assert!(message.oauth && !message.needs_authorization);
+    assert_eq!(
+        snapshot.provider_credentials[&message.credential_ref].value,
+        "oauth-access"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_oauth_server_without_grant_is_marked_and_has_no_credential() -> Result<()> {
+    for answer in [
+        CredentialTokenError::NotConnected {
+            credential: "linear-oauth".into(),
+            reason: None,
+        },
+        CredentialTokenError::Mint {
+            credential: "linear-oauth".into(),
+            reason: "expired".into(),
+            retry: None,
+        },
+    ] {
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let seed = seed(&pool).await?;
+        insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
+        let server = register_oauth(
+            &pool,
+            "linear",
+            "https://mcp.linear.test/mcp",
+            "https://mcp.linear.test/mcp",
+        )
+        .await?;
+        enable(&pool, seed.project, &[server]).await?;
+        let credential = oauth_credential(&pool).await?;
+        let tokens = FakeCredentialTokens::new();
+        tokens.push(credential.id, Err(answer));
+
+        let snapshot = oauth_snapshot(&pool, tokens).await?;
+
+        let message = &snapshot.mcp_servers[&server.to_string()];
+        assert!(message.oauth && message.needs_authorization);
+        assert!(
+            !snapshot
+                .provider_credentials
+                .contains_key(&message.credential_ref)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_passing_authorization_server_outage_does_not_mark_the_server() -> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await?;
+    insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
+    let server = register_oauth(
+        &pool,
+        "linear",
+        "https://mcp.linear.test/mcp",
+        "https://mcp.linear.test/mcp",
+    )
+    .await?;
+    enable(&pool, seed.project, &[server]).await?;
+    let credential = oauth_credential(&pool).await?;
+    let tokens = FakeCredentialTokens::new();
+    tokens.push(
+        credential.id,
+        Err(CredentialTokenError::Mint {
+            credential: "linear-oauth".into(),
+            reason: "down".into(),
+            retry: Some(df_core::MintRetry::Unavailable {
+                retry_after_seconds: None,
+            }),
+        }),
+    );
+
+    let snapshot = oauth_snapshot(&pool, tokens).await?;
+
+    let message = &snapshot.mcp_servers[&server.to_string()];
+    assert!(message.oauth && !message.needs_authorization);
+    assert!(
+        !snapshot
+            .provider_credentials
+            .contains_key(&message.credential_ref)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resource_that_differs_from_the_server_url_leaves_the_server_without_credential()
+-> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await?;
+    insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
+    let server = register_oauth(
+        &pool,
+        "linear",
+        "https://mcp.linear.test/mcp",
+        "https://mcp.linear.test/mcp",
+    )
+    .await?;
+    enable(&pool, seed.project, &[server]).await?;
+    let credential = oauth_credential(&pool).await?;
+    // The client's resource moves after the server was saved.
+    sqlx::query("UPDATE oauth_clients SET resource = 'https://other.test/mcp'")
+        .execute(&pool)
+        .await?;
+    let tokens = FakeCredentialTokens::new();
+    tokens.push_fixed(credential.id, "must-not-be-used");
+
+    let snapshot = oauth_snapshot(&pool, tokens.clone()).await?;
+
+    let message = &snapshot.mcp_servers[&server.to_string()];
+    assert!(!message.needs_authorization);
+    assert!(
+        !snapshot
+            .provider_credentials
+            .contains_key(&message.credential_ref)
+    );
+    assert_eq!(tokens.token_calls(credential.id), 0);
+    Ok(())
+}
+
+/// "Resource differs from the server URL" with a second server on the same credential reference:
+/// the gateway looks a credential up by the key of the server's `credential_ref`, so the server
+/// with the other URL must not carry the key of the token.
+#[tokio::test]
+async fn a_server_whose_url_differs_from_the_resource_gets_no_token_even_when_another_server_shares_the_credential()
+-> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await?;
+    insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
+    let matching = register_oauth(
+        &pool,
+        "linear",
+        "https://mcp.linear.test/mcp",
+        "https://mcp.linear.test/mcp",
+    )
+    .await?;
+    let credential = oauth_credential(&pool).await?;
+    let other = save_mcp_server(
+        &pool,
+        admin(),
+        None,
+        &McpServerInput {
+            name: "elsewhere".into(),
+            url: "https://mcp.linear.test/mcp".into(),
+            credential_ref_id: credential.id.as_uuid(),
+            scheme: McpCredentialScheme::Bearer,
+            private_network: true,
+        },
+    )
+    .await?
+    .id;
+    // The URL moves after the save (the database refuses it through the form).
+    sqlx::query("UPDATE mcp_servers SET url = 'https://evil.test/mcp' WHERE id = $1")
+        .bind(other)
+        .execute(&pool)
+        .await?;
+    enable(&pool, seed.project, &[matching, other]).await?;
+    let tokens = FakeCredentialTokens::new();
+    tokens.push_fixed(credential.id, "oauth-access");
+
+    let snapshot = oauth_snapshot(&pool, tokens).await?;
+
+    let token_of = |server: Uuid| {
+        let message = &snapshot.mcp_servers[&server.to_string()];
+        snapshot
+            .provider_credentials
+            .get(&message.credential_ref)
+            .map(|credential| credential.value.clone())
+    };
+    assert_eq!(token_of(matching).as_deref(), Some("oauth-access"));
+    assert_eq!(token_of(other), None);
+    assert!(!snapshot.mcp_servers[&other.to_string()].needs_authorization);
+    Ok(())
+}
+
+/// "Rejection reported to replica A, gateway on replica B": two control plane replicas on one
+/// database, each with its own `OAuthGrants` and token endpoint. A handles the report and refreshes
+/// once; the snapshot of B, which a gateway on B receives, carries the new token within a second
+/// without a token request of B.
+#[tokio::test]
+async fn a_rejection_reported_to_one_replica_gives_the_snapshot_of_the_other_the_new_token_within_a_second()
+-> Result<()> {
+    use df_core::DefaultSecretStore;
+    use df_core::GeneratedSecrets;
+    use df_core::config::DataKeyConfig;
+    use df_core::testing::FakeSecretStore;
+    use df_db::data_keys::DataKeys;
+    use df_db::oauth_grants::{self, TokenSet};
+    use df_orchestrator::oauth::OAuthGrants;
+    use df_orchestrator::oauth::fake::FakeTokenEndpoint;
+    use jiff::{SignedDuration, Timestamp};
+
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await?;
+    insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
+    let server = register_oauth(
+        &pool,
+        "linear",
+        "https://mcp.linear.test/mcp",
+        "https://mcp.linear.test/mcp",
+    )
+    .await?;
+    enable(&pool, seed.project, &[server]).await?;
+    let credential = oauth_credential(&pool).await?;
+    let keys = Arc::new(DataKeys::new(
+        pool.clone(),
+        DefaultSecretStore::for_tests(
+            Arc::new(FakeSecretStore::new()),
+            GeneratedSecrets::Kubernetes,
+        ),
+        DataKeyConfig::default(),
+    ));
+    let client = df_db::oauth_clients::get_by_credential(&pool, credential.id.as_uuid())
+        .await?
+        .expect("a client");
+    let obtained_at = Timestamp::now() - SignedDuration::from_mins(2);
+    let mut conn = pool.acquire().await?;
+    oauth_grants::store(
+        &mut conn,
+        &keys,
+        client.id,
+        "instance",
+        &TokenSet {
+            access_token: SecretString::from("old-token"),
+            refresh_token: Some(SecretString::from("refresh-1")),
+            obtained_at,
+            expires_at: obtained_at + SignedDuration::from_hours(1),
+            scopes: vec![],
+        },
+    )
+    .await?;
+    drop(conn);
+    let replica = || {
+        let endpoint = FakeTokenEndpoint::new();
+        let grants = Arc::new(OAuthGrants::new(
+            pool.clone(),
+            keys.clone(),
+            Arc::new(FakeSecretStore::new()),
+            Arc::new(endpoint.clone()),
+            false,
+        ));
+        (grants, endpoint)
+    };
+    let (replica_a, endpoint_a) = replica();
+    let (replica_b, endpoint_b) = replica();
+    endpoint_a.push_token("new-token", Some("refresh-2"), Some(3600));
+    let notifier = Notifier::start(&pool).await?;
+    let mut updates = notifier.subscribe();
+
+    McpCalls::new(pool.clone(), replica_a)
+        .reject_credential(Request::new(pb::RejectMcpCredentialRequest {
+            server_id: server.to_string(),
+            rejected: "old-token".into(),
+        }))
+        .await?;
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            if updates.recv().await? == Notification::EgressPolicy {
+                return anyhow::Ok(());
+            }
+        }
+    })
+    .await??;
+
+    let secrets: Arc<dyn SecretStore> = Arc::new(Secrets { unreadable: "" });
+    let sources = PolicySources::new(secrets, replica_b, RoutingTable::default());
+    let update = crate::snapshot::build(&pool, &sources, &git_settings()).await?;
+    let snapshot = update.snapshot.unwrap();
+    let message = &snapshot.mcp_servers[&server.to_string()];
+    assert_eq!(
+        snapshot.provider_credentials[&message.credential_ref].value,
+        "new-token"
+    );
+    assert!(
+        endpoint_b.calls().is_empty(),
+        "replica B made no token request"
+    );
+    assert_eq!(endpoint_a.calls().len(), 1, "one refresh in total");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rejection_report_for_a_server_without_oauth_is_ignored() -> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let server = register(&pool, "context7").await?;
+    let tokens = FakeCredentialTokens::new();
+    let service = McpCalls::new(pool.clone(), Arc::new(tokens.clone()));
+
+    service
+        .reject_credential(Request::new(pb::RejectMcpCredentialRequest {
+            server_id: server.to_string(),
+            rejected: "stale".into(),
+        }))
+        .await?;
+
+    assert!(tokens.calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rejection_report_rejects_the_credential_and_publishes_the_policy() -> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let server = register_oauth(
+        &pool,
+        "linear",
+        "https://mcp.linear.test/mcp",
+        "https://mcp.linear.test/mcp",
+    )
+    .await?;
+    let credential = oauth_credential(&pool).await?;
+    let tokens = FakeCredentialTokens::new();
+    let service = McpCalls::new(pool.clone(), Arc::new(tokens.clone()));
+    let notifier = Notifier::start(&pool).await?;
+    let mut updates = notifier.subscribe();
+
+    service
+        .reject_credential(Request::new(pb::RejectMcpCredentialRequest {
+            server_id: server.to_string(),
+            rejected: "stale".into(),
+        }))
+        .await?;
+
+    assert_eq!(tokens.reject_calls(credential.id), 1);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if updates.recv().await? == Notification::EgressPolicy {
+                return anyhow::Ok(());
+            }
+        }
+    })
+    .await??;
+    Ok(())
+}
+
 fn record(run: Uuid, call: Uuid, tool: &str) -> pb::McpCallRecord {
     pb::McpCallRecord {
         call_id: call.to_string(),
@@ -233,7 +656,7 @@ async fn reported_calls_are_stored_once_and_records_of_unknown_runs_are_dropped(
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let seed = seed(&pool).await?;
     let run = insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
-    let service = McpCalls::new(pool.clone());
+    let service = McpCalls::new(pool.clone(), Arc::new(FakeCredentialTokens::new()));
     let call = Uuid::now_v7();
     let batch = pb::McpCallBatch {
         gateway_pod: "gateway-0".into(),

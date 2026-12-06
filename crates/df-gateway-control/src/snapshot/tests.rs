@@ -465,7 +465,8 @@ fn oauth(name: &str, issuer: &str) -> CredentialRef {
         id: CredentialRefId::new(),
         name: name.into(),
         kind: CredentialKind::OAuth {
-            issuer: Some(ApiUrl::parse(issuer).unwrap()),
+            issuer: Some(issuer.to_owned()),
+            resource: None,
         },
     }
 }

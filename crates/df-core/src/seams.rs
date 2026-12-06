@@ -603,11 +603,15 @@ pub enum CredentialKind {
     /// An OAuth grant Dark Factory obtained and refreshes itself. It has no secret reference: the
     /// OAuth client and its grants are in their own tables, the client secret on the client.
     /// `issuer` is the authorization server of the client (for a forge: the route's API URL);
-    /// `None` while the reference has no client.
+    /// `None` while the reference has no client. The issuer is kept as the authorization server
+    /// wrote it (a trailing `/` stays); `resource` is the client's RFC 8707 resource, set for an
+    /// MCP server OAuth credential.
     #[serde(rename = "oauth")]
     OAuth {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        issuer: Option<ApiUrl>,
+        issuer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resource: Option<String>,
     },
 }
 
@@ -618,14 +622,27 @@ pub enum AuthorizationNeededReason {
     RefreshRejected,
     /// The data key of the grant was discarded at start-up.
     KeyDiscarded,
+    /// The access token expired and there is no refresh token.
+    Expired,
+    /// The authorization server refused the client credentials (a client credentials client).
+    ClientRejected,
 }
 
 impl AuthorizationNeededReason {
+    const ALL: [Self; 4] = [
+        Self::RefreshRejected,
+        Self::KeyDiscarded,
+        Self::Expired,
+        Self::ClientRejected,
+    ];
+
     /// The name as stored (`credential_refs.authorization_needed_reason`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RefreshRejected => "refresh-rejected",
             Self::KeyDiscarded => "key-discarded",
+            Self::Expired => "expired",
+            Self::ClientRejected => "client-rejected",
         }
     }
 
@@ -634,13 +651,13 @@ impl AuthorizationNeededReason {
         match self {
             Self::RefreshRejected => "the refresh token was rejected",
             Self::KeyDiscarded => "the data key was discarded",
+            Self::Expired => "the token expired",
+            Self::ClientRejected => "the authorization server refused the client credentials",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::RefreshRejected, Self::KeyDiscarded]
-            .into_iter()
-            .find(|reason| reason.as_str() == name)
+        Self::ALL.into_iter().find(|reason| reason.as_str() == name)
     }
 }
 
@@ -703,6 +720,18 @@ impl CredentialKind {
     /// Whether this is a fixed token: model providers and MCP servers accept only these.
     pub fn is_token(&self) -> bool {
         self.kind_name() == CredentialKindName::Token
+    }
+
+    /// Whether this is an MCP server OAuth credential reference: an `oauth` reference whose
+    /// client has the resource of its server (a Forgejo application has none).
+    pub fn is_mcp_server_oauth(&self) -> bool {
+        matches!(
+            self,
+            Self::OAuth {
+                resource: Some(_),
+                ..
+            }
+        )
     }
 
     /// The secret the kind reads: the token, or the App's private key. `None` for `OAuth`.
@@ -919,6 +948,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_authorization_needed_reason_round_trips_through_its_name() {
+        for reason in AuthorizationNeededReason::ALL {
+            assert_eq!(
+                AuthorizationNeededReason::from_name(reason.as_str()),
+                Some(reason)
+            );
+        }
+        assert_eq!(AuthorizationNeededReason::Expired.as_str(), "expired");
+        assert_eq!(
+            AuthorizationNeededReason::ClientRejected.as_str(),
+            "client-rejected"
+        );
+    }
+
+    #[test]
     fn random_hex_secret_is_64_hex_characters_and_differs() {
         let a = random_hex_secret().unwrap();
         let b = random_hex_secret().unwrap();
@@ -984,7 +1028,8 @@ mod tests {
             id,
             name: "forgejo-app".into(),
             kind: CredentialKind::OAuth {
-                issuer: Some(ApiUrl::parse("https://git.example.org").unwrap()),
+                issuer: Some("https://git.example.org".to_owned()),
+                resource: None,
             },
         };
         let json = serde_json::to_value(&r).unwrap();

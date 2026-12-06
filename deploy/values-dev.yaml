@@ -32,6 +32,8 @@ plugins:
       repository: ghcr.io/prskr/dark-factory/plugin-forgejo
       tag: 'dev'
       digest: ''
+    hosts:
+      - code.icb4dc0.de
   github:
     image:
       repository: ghcr.io/prskr/dark-factory/plugin-github

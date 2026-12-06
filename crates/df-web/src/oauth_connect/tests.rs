@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use super::AccountError;
 use crate::testkit::{
-    TestApp, forge_with_api, forgejo_oauth_credential, header_str, mark_needs_authorization, text,
+    TestApp, forge_with_api, forgejo_oauth_credential, header_str, mark_needs_authorization,
+    mcp_oauth_credential, text,
 };
 
 const GIT: &str = "https://git.example.org";
@@ -567,6 +568,184 @@ async fn a_disconnect_during_the_exchange_stores_no_grant_and_shows_the_409_page
     assert!(!has_grant(&app, id).await);
     let credential = text(app.get(&format!("/credentials/{id}"), &cookie).await).await;
     assert!(credential.contains("Not connected"), "{credential}");
+}
+
+const MCP: &str = "https://mcp.example.com/mcp";
+const MCP_AUTH: &str = "https://auth.mcp.example";
+
+/// Scenario "Connect an MCP credential": no forge route, no account, audited.
+#[tokio::test]
+async fn an_mcp_credential_connects_without_route_or_account() {
+    let app = app().await;
+    let cookie = app.login().await;
+    let id = mcp_oauth_credential(&app.pool, "linear-oauth", MCP_AUTH, MCP).await;
+    let (url, state) = start_with_url(&app, &cookie, id).await;
+    assert_eq!(url.path(), "/authorize");
+    assert_eq!(
+        url.query_pairs()
+            .find(|(k, _)| k == "resource")
+            .map(|(_, v)| v.into_owned()),
+        Some(MCP.to_owned())
+    );
+
+    let response = app
+        .get(
+            &callback_uri(&[("code", "good"), ("state", &state), ("iss", MCP_AUTH)]),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(has_grant(&app, id).await);
+    assert_eq!(account(&app, id).await, None);
+    assert!(app.oauth.account_calls().is_empty(), "no account step");
+    let resource = &app.oauth.exchange_calls().len();
+    assert_eq!(*resource, 1);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'credential_ref.connect' AND resource_id = 'linear-oauth'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+}
+
+/// Scenario "MCP code exchange": the token request carries the resource next to the code and the
+/// verifier; scenario "Connect an MCP credential": the toast says "Connected".
+#[tokio::test]
+async fn the_code_exchange_of_an_mcp_credential_carries_its_resource_and_the_toast_says_connected()
+{
+    let app = app().await;
+    let cookie = app.login().await;
+    let id = mcp_oauth_credential(&app.pool, "linear-oauth", MCP_AUTH, MCP).await;
+    let (_url, state) = start_with_url(&app, &cookie, id).await;
+
+    let response = app
+        .get(
+            &callback_uri(&[("code", "good"), ("state", &state), ("iss", MCP_AUTH)]),
+            &cookie,
+        )
+        .await;
+
+    let calls = app.oauth.exchange_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].resource.as_deref(), Some(MCP));
+    assert_eq!(calls[0].code, "good");
+    assert!(!calls[0].verifier.is_empty());
+    let location = header_str(&response, "location").to_owned();
+    let page = text(app.get(&location, &cookie).await).await;
+    let toasts = &page[page.find("id=\"toasts\"").expect("toast region")..];
+    assert!(toasts.contains("Connected"), "{toasts}");
+    assert!(!toasts.contains("Connected as"), "{toasts}");
+}
+
+/// Scenario "Reconnect with more scopes": the connect raises the `config_version` of the server
+/// that uses the credential, so every gateway opens a new upstream session.
+#[tokio::test]
+async fn connecting_again_raises_the_config_version_of_the_servers_using_the_credential() {
+    let app = app().await;
+    let cookie = app.login().await;
+    let id = mcp_oauth_credential(&app.pool, "linear-oauth", MCP_AUTH, MCP).await;
+    let (principal, roles) = crate::testkit::actor();
+    let server = df_db::mcp_servers::save_mcp_server(
+        &app.pool,
+        df_db::catalog::Actor {
+            principal: &principal,
+            roles: &roles,
+        },
+        None,
+        &df_db::mcp_servers::McpServerInput {
+            name: "linear".into(),
+            url: MCP.into(),
+            credential_ref_id: id,
+            scheme: df_core::mcp::McpCredentialScheme::Bearer,
+            private_network: false,
+        },
+    )
+    .await
+    .unwrap();
+    let (_url, state) = start_with_url(&app, &cookie, id).await;
+
+    app.get(
+        &callback_uri(&[("code", "good"), ("state", &state), ("iss", MCP_AUTH)]),
+        &cookie,
+    )
+    .await;
+
+    let after = df_db::mcp_servers::get_mcp_server(&app.pool, server.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.config_version, server.config_version + 1);
+}
+
+/// Scenario "No iss parameter for an MCP credential on a forge host".
+#[tokio::test]
+async fn an_mcp_credential_without_iss_is_refused_even_at_a_forge_host() {
+    let app = app().await;
+    let cookie = app.login().await;
+    let id = mcp_oauth_credential(&app.pool, "linear-oauth", GIT, MCP).await;
+    let state = start(&app, &cookie, id).await;
+
+    let (status, body) = page(
+        app.get(
+            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &cookie,
+        )
+        .await,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("did not identify itself"), "{body}");
+    assert!(app.oauth.exchange_calls().is_empty());
+    assert!(!has_grant(&app, id).await);
+}
+
+/// Scenario "Mix-up through a malicious MCP server": no token request is made.
+#[tokio::test]
+async fn a_callback_naming_another_issuer_makes_no_token_request() {
+    let app = app().await;
+    let cookie = app.login().await;
+    let id = mcp_oauth_credential(&app.pool, "linear-oauth", MCP_AUTH, MCP).await;
+    let state = start(&app, &cookie, id).await;
+
+    let (status, body) = page(
+        app.get(
+            &callback_uri(&[
+                ("code", "good"),
+                ("state", &state),
+                ("iss", "https://honest.example"),
+            ]),
+            &cookie,
+        )
+        .await,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("another authorization server"), "{body}");
+    assert!(app.oauth.exchange_calls().is_empty());
+}
+
+/// Scenario "Issuer with trailing slash" (callback part): `iss` is compared as stored.
+#[tokio::test]
+async fn an_issuer_with_a_trailing_slash_passes_the_callback_as_written() {
+    let app = app().await;
+    let cookie = app.login().await;
+    let slashed = "https://tenant.idp.example/";
+    let id = mcp_oauth_credential(&app.pool, "tenant-oauth", slashed, MCP).await;
+    let state = start(&app, &cookie, id).await;
+
+    let response = app
+        .get(
+            &callback_uri(&[("code", "good"), ("state", &state), ("iss", slashed)]),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(has_grant(&app, id).await);
 }
 
 /// Scenario "Token endpoint refuses the code" (page).

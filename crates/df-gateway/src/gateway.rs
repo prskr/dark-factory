@@ -50,7 +50,7 @@ pub struct Outside {
 #[derive(Debug, Error)]
 pub enum GatewayError {
     #[error("invalid blocked CIDR: {0}")]
-    BlockedCidr(#[from] ipnet::AddrParseError),
+    BlockedCidr(#[from] df_core::public_address::CidrParseError),
     #[error("{0} stopped unexpectedly")]
     Stopped(&'static str),
 }

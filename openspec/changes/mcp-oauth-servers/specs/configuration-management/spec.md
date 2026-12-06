@@ -7,7 +7,11 @@ The credential form SHALL offer the kind "MCP server OAuth" with the fields "MCP
 
 #### Scenario: Fields
 - **WHEN** a board member chooses "MCP server OAuth" in the field "Kind"
-- **THEN** the form shows, in this order: "Name", "Kind", "MCP server URL", "Private network", "Client", "Scopes" with the hint "Leave empty to request what the server asks for.", and the read-only "Redirect URI" `https://df.example.org/oauth/callback` with a copy button
+- **THEN** the form shows, in this order: "Name", "Kind", "MCP server URL" with the hint "MCP Streamable HTTP endpoint. Saving discovers its authorization server.", the checkbox "Private network" with the hint "Allow the MCP server and its authorization server on private addresses. Only for servers in networks you control.", "Client" with the radio buttons "Register Dark Factory automatically" (checked; hint "For servers that offer dynamic client registration."), "Use a registered client" (hint "A client you registered at the authorization server.") and "Client credentials (no sign-in)" (hint "For machine clients, such as an MCP gateway."), "Scopes (optional)" with the placeholder `e.g. read write` and the hint "Leave empty to request what the server asks for.", and the read-only "Redirect URI" `https://df.example.org/oauth/callback` with a copy button and the hint "Register this URI when you register a client yourself."
+
+#### Scenario: Fields of a client with a secret
+- **WHEN** a board member chooses "Use a registered client" or "Client credentials (no sign-in)"
+- **THEN** the form shows below the chosen radio button, indented: "Authorization server", "Client ID", "Client authentication" ("Client secret (HTTP Basic)" or "Client secret (form post)", and for "Use a registered client" also "None (public client)") and "Client secret" with the hint "Sent only to the authorization server above."; for "Client credentials (no sign-in)" the form shows no "Redirect URI"
 
 #### Scenario: Create
 - **WHEN** a board member saves `linear-oauth` with URL `https://mcp.linear.app/mcp` and "Register Dark Factory automatically"
@@ -17,12 +21,30 @@ The credential form SHALL offer the kind "MCP server OAuth" with the fields "MCP
 - **WHEN** a board member chooses "Use a registered client" and enters authorization server `https://auth.linear.app`, client ID `df-prod`, "Client secret (HTTP Basic)" and secret reference `k8s://linear-oauth/client-secret`
 - **THEN** the OAuth client stores the secret reference, not a value, and the reference is checked with the secret store before saving
 
+### Requirement: Field of an MCP server OAuth discovery error
+A discovery or registration error of the MCP server OAuth form SHALL show at one field: an error about the MCP server or its protected resource metadata at "MCP server URL"; an error about the authorization server or its requests at "Authorization server" when the person entered one, otherwise at "MCP server URL"; a missing registration endpoint at "Client".
+
+#### Scenario: Authorization server error with an entered server
+- **WHEN** a board member saves "Use a registered client" with authorization server `https://auth.example.com`, whose metadata has no `code_challenge_methods_supported`
+- **THEN** the PKCE error shows at the field "Authorization server" with its error border, and "MCP server URL" shows no error
+
+#### Scenario: Authorization server error with automatic registration
+- **WHEN** a board member saves "Register Dark Factory automatically" and the authorization server named by the MCP server does not set `authorization_response_iss_parameter_supported`
+- **THEN** the RFC 9207 error shows at the field "MCP server URL"
+
+### Requirement: MCP server OAuth form on a phone
+Below 768 px the MCP server OAuth form SHALL open as a full-height sheet, like the other credential forms (`DialogStyle::Form`).
+
+#### Scenario: Form on a phone
+- **WHEN** a board member opens "New credential reference" at 390 px width and chooses "MCP server OAuth"
+- **THEN** the form opens as a full-height sheet with the same fields in the same order, one per row, and the sub-fields of the chosen client indented below it
+
 ### Requirement: Private network of an MCP server OAuth credential reference
-Only admins SHALL turn on or keep on "Private network" of an MCP server OAuth credential reference, and only admins SHALL change the URL of one whose "Private network" is on. The switch SHALL cover every request the control plane makes for it: the probe of the MCP server URL, metadata, registration and token requests.
+Only admins SHALL turn on or keep on "Private network" of an MCP server OAuth credential reference, and only admins SHALL change the URL of one whose "Private network" is on. It SHALL be a checkbox, as in the MCP server form, and SHALL cover every request the control plane makes for it: the probe of the MCP server URL, metadata, registration and token requests.
 
 #### Scenario: Board member without admin
 - **WHEN** a board member without the role `admin` opens the form of `wiki-oauth`
-- **THEN** "Private network" is shown read-only with "Only admins change this.", and a submitted form that turns it on is refused at the field and nothing is stored
+- **THEN** "Private network" is shown read-only and dimmed, its hint reads "Only admins change this. Allows the MCP server and its authorization server on private addresses.", and a submitted form that turns it on is refused at the field and nothing is stored
 
 #### Scenario: Board member edits another field
 - **WHEN** a board member without the role `admin` changes the scopes of `wiki-oauth`, whose "Private network" an admin turned on
@@ -155,7 +177,7 @@ The credentials list and the credential's page SHALL show the connection state o
 
 #### Scenario: Connected MCP credential
 - **WHEN** `linear-oauth` is connected and its access token expires at 14:32
-- **THEN** its list row shows `https://mcp.linear.app/mcp · Connected`, and its page shows "MCP server OAuth", "Connected · token valid until 14:32", and a "Settings" section with MCP server URL, Private network, authorization server, Client ID, Client secret, Redirect URI and Scopes
+- **THEN** its list row shows `https://mcp.linear.app/mcp · Connected` (the URL in monospace), and its page shows the subtitle "MCP server OAuth", "Connected · token valid until 14:32" with the buttons "Connect again" and "Disconnect", and a "Settings" section with the rows "MCP server URL", "Private network" ("On" or "Off"), "Authorization server", "Client" ("Registered automatically", "Registered client" or "Client credentials (no sign-in)"), "Client ID", "Client secret" (the secret reference with the client authentication, "stored encrypted" for a secret from registration, or "none (public client)"), "Redirect URI" (not for client credentials) and "Scopes"
 
 #### Scenario: Client credentials page
 - **WHEN** `agw-oauth` uses client credentials and is connected
