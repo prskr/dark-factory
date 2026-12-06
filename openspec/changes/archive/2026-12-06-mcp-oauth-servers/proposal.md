@@ -2,7 +2,7 @@
 
 ## Why
 
-Many hosted MCP servers (Linear, Notion, Atlassian, Sentry and others) accept only OAuth access tokens, not a static API key. The MCP gateway (`iter4-mcp-gateway`) supports fixed tokens only, so these servers cannot be used. The archived proposal of `iter4-mcp-gateway` put "OAuth-based upstream servers" in the backlog (decision 7); this is that item, Kaneo DF-55. It is change 6 of 6 of the secret storage plan and builds on the implemented changes 3 `oauth-grant-storage` (OAuth clients and encrypted OAuth grants owned by a credential reference, refresh), 4 `forge-auth-modes` (credential kinds, `CredentialTokens`) and 5 `forgejo-oauth-app` (the connect flow `oauth-connect`, "authorization needed", the board alert).
+Many hosted MCP servers (Linear, Notion, Atlassian, Sentry and others) accept only OAuth access tokens, not a static API key. The MCP gateway (`iter4-mcp-gateway`) supports fixed tokens only, so these servers cannot be used. The archived proposal of `iter4-mcp-gateway` put "OAuth-based upstream servers" in the backlog (decision 7); this is that item, Kaneo DF-184. It is change 6 of 6 of the secret storage plan and builds on the implemented changes 3 `oauth-grant-storage` (OAuth clients and encrypted OAuth grants owned by a credential reference, refresh), 4 `forge-auth-modes` (credential kinds, `CredentialTokens`) and 5 `forgejo-oauth-app` (the connect flow `oauth-connect`, "authorization needed", the board alert).
 
 ## What Changes
 
