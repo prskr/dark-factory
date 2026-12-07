@@ -43,10 +43,12 @@ A reference has a **kind**, chosen in the field "Kind":
 
 | Kind | The secret reference names | Accepted by |
 | --- | --- | --- |
-| Token (default) | the token | forge credential of a project, model providers, MCP servers |
+| Token (default) | the token | forge credential of a project, model providers, MCP servers with "Token" |
 | GitHub App | the App's private key (label "Private key"); the form adds "App ID", "Installation ID" and "API URL" | forge credential of a project only |
 | Forgejo OAuth application | the optional client secret (label "Client secret (optional)"); the form adds "Forgejo" and "Client ID" | forge credential of a project on its own Forgejo only |
-| MCP server OAuth | the client secret of a registered client or of client credentials (label "Client secret"); the form adds "MCP server URL", "Private network", "Client", "Scopes" and the redirect URI | MCP servers with that URL only |
+
+The form has no kind "MCP server OAuth": that reference is created by an MCP server with
+**Authentication → OAuth** and belongs to it.
 
 A **Forgejo OAuth application** is offered when the Forgejo plugin has a route with a host. Its
 credential holds an [OAuth grant](../operations/oauth-grants.md), not a token: a board member connects
@@ -56,11 +58,22 @@ Forgejo and its state (`git.example.org · Connected as df-bot`, "Not connected"
 Setup and use: [Connect Forgejo with an OAuth
 application](../integrations/forges/forgejo-oauth.md).
 
-An **MCP server OAuth** reference is created and connected like a Forgejo one, for an MCP server
-that signs in with OAuth: [Servers with OAuth](mcp-servers.md#servers-with-oauth). Its row shows the
-server's URL and its state. The pickers of model providers offer only tokens, and the picker of an
-MCP server offers tokens and the MCP server OAuth references issued for its URL. A reference
-cannot change its kind while one of them uses it.
+An **MCP server OAuth** reference is created with its MCP server, which owns it:
+[Servers with OAuth](mcp-servers.md#servers-with-oauth). Its row shows the server's URL and its
+state, and its page "Owned by MCP server `<name>`" with the buttons **Edit MCP server** and **Delete
+MCP server** (admins). It is changed and deleted only with its server. The pickers of model
+providers and MCP servers offer only tokens. A reference cannot change its kind while one of them
+uses it.
+
+### Delete a credential reference
+
+Every row of the credentials list ends with a trash button ("Delete credential reference
+`<name>`"); it asks for confirmation. A reference that a project (forge credential), a model
+provider or an MCP server uses is not deleted: an alert above the list names them. A reference
+that an MCP server owns is refused with "Delete the MCP server instead". Deleting an OAuth
+reference also deletes its OAuth client and grant (Dark Factory does not revoke the token at the
+authorization server). The Secret in the secret store stays. Every deletion is audited as
+`credential_ref.delete`.
 
 The row of a GitHub App also shows its IDs (`k8s://gh-app/private-key · App 12345 / 678`). How to set up a GitHub App:
 [Connect GitHub with a GitHub App](../integrations/forges/github-app.md).

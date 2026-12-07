@@ -522,25 +522,21 @@ async fn discarding_a_data_key_raises_the_config_version_of_the_servers_of_the_l
  {
     let f = Fixture::new().await;
     key_1_lost_with_grants_of_both_keys(&f).await;
-    let principal = df_core::Principal::human(df_core::UserId::new(), "Peter");
-    let roles = vec!["board-member".to_owned()];
-    let server = crate::mcp_servers::save_mcp_server(
-        &f.pool,
-        crate::catalog::Actor {
-            principal: &principal,
-            roles: &roles,
-        },
-        None,
-        &crate::mcp_servers::McpServerInput {
-            name: "docs".into(),
-            url: "https://mcp.example.com/mcp".into(),
-            credential_ref_id: f.client.credential_ref_id,
-            scheme: df_core::mcp::McpCredentialScheme::Bearer,
-            private_network: false,
-        },
+    let id = Uuid::now_v7();
+    // The server owns the credential of the lost grant.
+    sqlx::query(
+        "INSERT INTO mcp_servers (id, name, url, credential_ref_id, credential_scheme, owns_credential)
+         VALUES ($1, 'docs', 'https://mcp.example.com/mcp', $2, 'bearer', true)",
     )
+    .bind(id)
+    .bind(f.client.credential_ref_id)
+    .execute(&f.pool)
     .await
     .unwrap();
+    let server = crate::mcp_servers::get_mcp_server(&f.pool, id)
+        .await
+        .unwrap()
+        .unwrap();
     let notifier = crate::Notifier::start(&f.pool).await.unwrap();
     let mut updates = notifier.subscribe();
 

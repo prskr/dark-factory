@@ -18,9 +18,6 @@ pub struct E2eEnv {
     /// Forgejo token of a second user with write access to the repository
     /// (`E2E_FORGEJO_REVIEWER_TOKEN`).
     pub forgejo_reviewer_token: String,
-    /// Client ID of the bot's OAuth application in Forgejo (`E2E_FORGEJO_OAUTH_CLIENT_ID`); its
-    /// client secret is the Secret `forgejo-oauth` of the release namespace.
-    pub forgejo_oauth_client_id: String,
     /// Kube context and release namespace of the instance (`E2E_KUBE_CONTEXT`, `E2E_NAMESPACE`):
     /// where the data keys of the database are.
     pub kube_context: String,
@@ -39,7 +36,6 @@ impl E2eEnv {
             forgejo_url: required("E2E_FORGEJO_URL")?,
             forgejo_token: required("E2E_FORGEJO_TOKEN")?,
             forgejo_reviewer_token: required("E2E_FORGEJO_REVIEWER_TOKEN")?,
-            forgejo_oauth_client_id: required("E2E_FORGEJO_OAUTH_CLIENT_ID")?,
             kube_context: required("E2E_KUBE_CONTEXT")?,
             namespace: required("E2E_NAMESPACE")?,
             user: required("E2E_USER")?,

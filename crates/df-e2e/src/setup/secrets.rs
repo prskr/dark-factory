@@ -12,10 +12,8 @@ pub const FAKE_UPSTREAM_KEY_SECRET: &str = "fake-upstream-key";
 pub const FAKE_MCP_TOKEN_SECRET: &str = "fake-mcp-token";
 
 /// A `v1` `List` of the Secrets for `kubectl apply -f -`; `namespace` is the release namespace.
-/// `oauth_client_secret`, once `setup forgejo` created the bot's OAuth application, adds the Secret
-/// of its client secret ([`data::OAUTH_SECRET_NAME`], key `secret`).
-pub fn manifest(namespace: &str, oauth_client_secret: Option<&str>) -> Value {
-    let mut items = vec![
+pub fn manifest(namespace: &str) -> Value {
+    let items = vec![
         secret(
             namespace,
             data::MODEL_CREDENTIAL_SECRET,
@@ -47,14 +45,6 @@ pub fn manifest(namespace: &str, oauth_client_secret: Option<&str>) -> Value {
             data::MCP_TOKEN,
         ),
     ];
-    if let Some(client_secret) = oauth_client_secret {
-        items.push(secret(
-            namespace,
-            data::OAUTH_SECRET_NAME,
-            "secret",
-            client_secret,
-        ));
-    }
     json!({ "apiVersion": "v1", "kind": "List", "items": items })
 }
 
@@ -75,7 +65,7 @@ mod tests {
 
     #[test]
     fn the_secrets_carry_the_values_of_the_suite() {
-        let manifest = manifest("df-e2e", None);
+        let manifest = manifest("df-e2e");
 
         let items: Vec<(&str, &str, Value)> = manifest["items"]
             .as_array()
@@ -116,15 +106,5 @@ mod tests {
             ]
         );
         assert_eq!(manifest["kind"], "List");
-    }
-
-    #[test]
-    fn the_client_secret_of_the_bots_oauth_application_is_a_secret_of_the_release_namespace() {
-        let manifest = manifest("df-e2e", Some("gto_client"));
-
-        let last = manifest["items"].as_array().unwrap().last().unwrap();
-        assert_eq!(last["metadata"]["namespace"], "df-e2e");
-        assert_eq!(last["metadata"]["name"], "forgejo-oauth");
-        assert_eq!(last["stringData"], json!({ "secret": "gto_client" }));
     }
 }

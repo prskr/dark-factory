@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, s.name, s.url, s.credential_ref_id, s.credential_scheme,\n               s.credential_header, s.credential_prefix, s.credential_query_param,\n               s.private_network, s.config_version,\n               COALESCE(array_agg(p.key ORDER BY p.key) FILTER (WHERE p.key IS NOT NULL),\n                        '{}') AS \"projects!\"\n        FROM mcp_servers s\n        LEFT JOIN project_mcp_servers ps ON ps.server_id = s.id\n        LEFT JOIN projects p ON p.id = ps.project_id\n        WHERE ($1::uuid[] IS NULL OR s.id = ANY($1))\n        GROUP BY s.id ORDER BY s.name\n        ",
+  "query": "\n        SELECT s.id, s.name, s.url, s.credential_ref_id, s.credential_scheme,\n               s.credential_header, s.credential_prefix, s.credential_query_param,\n               s.private_network, s.owns_credential, s.config_version,\n               COALESCE(array_agg(p.key ORDER BY p.key) FILTER (WHERE p.key IS NOT NULL),\n                        '{}') AS \"projects!\"\n        FROM mcp_servers s\n        LEFT JOIN project_mcp_servers ps ON ps.server_id = s.id\n        LEFT JOIN projects p ON p.id = ps.project_id\n        WHERE ($1::uuid[] IS NULL OR s.id = ANY($1))\n        GROUP BY s.id ORDER BY s.name\n        ",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 9,
+        "name": "owns_credential",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "mcp_servers",
+            "name": "owns_credential"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "config_version",
         "type_info": "Int8",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "projects!",
         "type_info": "TextArray",
         "origin": "Expression"
@@ -136,8 +147,9 @@
       true,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "e5b9d7036766559dba279da441dc784c201371b9bd906b5327b64d05c944d167"
+  "hash": "8cc45d8c419320385664fbc7d8bb42971dbf89cecaee71e2e63a0afaf82920e6"
 }

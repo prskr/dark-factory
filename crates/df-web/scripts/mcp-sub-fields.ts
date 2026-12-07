@@ -1,6 +1,6 @@
-// Alpine component of the sign-in fields of the MCP server OAuth credential form
+// Alpine component of the client fields of the MCP server form with "OAuth"
 // (`x-data="mcpSubFields"` on `#mcp-sub-fields`, see `sub_fields` in
-// `src/config_pages/credentials/mcp_oauth.rs`).
+// `src/config_pages/mcp_servers/oauth.rs`).
 //
 // The fields (authorization server, client ID, client authentication) belong under whichever
 // client choice shows them: the element moves into the form's `[data-client-slot="<client>"]`

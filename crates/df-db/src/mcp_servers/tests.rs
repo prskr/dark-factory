@@ -468,6 +468,7 @@ fn debug_output_omits_the_url_query() {
     let record = McpServerRecord {
         id: Uuid::now_v7(),
         input: server.clone(),
+        owns_credential: false,
         config_version: 1,
         projects: Vec::new(),
     };
@@ -577,194 +578,34 @@ fn conflict(error: DbError) -> McpServerConflict {
     }
 }
 
-/// Scenarios "Forged MCP server submission", "New host" and "Query parameter added".
+mod owned;
+
+/// Scenario "Forged MCP server submission" (database part): a server with "Token" takes token
+/// references only; an unowned MCP server OAuth reference is refused like any other kind.
 #[tokio::test]
-async fn an_oauth_credential_serves_only_the_url_it_was_issued_for() {
+async fn a_token_server_refuses_every_reference_that_is_not_a_token() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let (principal, roles) = actor();
     let actor = Actor {
         principal: &principal,
         roles: &roles,
     };
-    let linear = oauth_credential(&pool, actor, "linear-oauth", "https://mcp.linear.app/mcp").await;
     let notion = oauth_credential(&pool, actor, "notion-oauth", "https://mcp.notion.com/mcp").await;
-    let saved = save_mcp_server(
+
+    let error = save_mcp_server(
         &pool,
         actor,
         None,
-        &oauth_input("linear", "https://mcp.linear.app/mcp", linear),
-    )
-    .await
-    .unwrap();
-
-    let forged = save_mcp_server(
-        &pool,
-        actor,
-        Some(saved.id),
-        &oauth_input("linear", "https://mcp.linear.app/mcp", notion),
+        &oauth_input("notion", "https://mcp.notion.com/mcp", notion),
     )
     .await
     .unwrap_err();
-    assert_eq!(
-        conflict(forged),
-        McpServerConflict::Credential(
-            "This OAuth credential belongs to another MCP server URL.".into()
-        )
+
+    assert!(
+        matches!(&error, DbError::CredentialKind(text) if text == "This credential reference is not a token."),
+        "{error:?}"
     );
-
-    let new_host = save_mcp_server(
-        &pool,
-        actor,
-        Some(saved.id),
-        &oauth_input("linear", "https://mcp2.linear.app/mcp", linear),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-        conflict(new_host),
-        McpServerConflict::Url(
-            "The credential linear-oauth was issued for https://mcp.linear.app/mcp.".into()
-        )
-    );
-
-    let with_query = save_mcp_server(
-        &pool,
-        actor,
-        Some(saved.id),
-        &oauth_input("linear", "https://mcp.linear.app/mcp?team=core", linear),
-    )
-    .await
-    .unwrap();
-    assert_eq!(with_query.input.url, "https://mcp.linear.app/mcp?team=core");
-    assert_eq!(with_query.config_version, 2);
-}
-
-#[tokio::test]
-async fn an_oauth_credential_is_sent_as_bearer_only() {
-    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
-    let (principal, roles) = actor();
-    let actor = Actor {
-        principal: &principal,
-        roles: &roles,
-    };
-    let linear = oauth_credential(&pool, actor, "linear-oauth", "https://mcp.linear.app/mcp").await;
-    let header = McpServerInput {
-        scheme: McpCredentialScheme::Query {
-            parameter: "token".into(),
-        },
-        ..oauth_input("linear", "https://mcp.linear.app/mcp", linear)
-    };
-
-    let error = save_mcp_server(&pool, actor, None, &header)
-        .await
-        .unwrap_err();
-
-    assert!(matches!(conflict(error), McpServerConflict::Credential(_)));
-}
-
-/// "Connect, disconnect and a lost grant of a credential used by a server increase its
-/// `config_version` and publish".
-#[tokio::test]
-async fn a_lost_or_changed_grant_increases_the_config_version_of_its_servers() {
-    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
-    let (principal, roles) = actor();
-    let actor = Actor {
-        principal: &principal,
-        roles: &roles,
-    };
-    let linear = oauth_credential(&pool, actor, "linear-oauth", "https://mcp.linear.app/mcp").await;
-    let saved = save_mcp_server(
-        &pool,
-        actor,
-        None,
-        &oauth_input("linear", "https://mcp.linear.app/mcp", linear),
-    )
-    .await
-    .unwrap();
-    let notifier = crate::Notifier::start(&pool).await.unwrap();
-    let mut updates = notifier.subscribe();
-
-    let mut conn = pool.acquire().await.unwrap();
-    crate::catalog::mark_authorization_needed(
-        &mut conn,
-        linear,
-        df_core::AuthorizationNeededReason::RefreshRejected,
-        jiff::Timestamp::now(),
-    )
-    .await
-    .unwrap();
-    drop(conn);
-
-    let version = get_mcp_server(&pool, saved.id)
-        .await
-        .unwrap()
-        .unwrap()
-        .config_version;
-    assert_eq!(version, saved.config_version + 1);
-    let announced = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            if updates.recv().await.unwrap() == Notification::EgressPolicy {
-                return true;
-            }
-        }
-    })
-    .await;
-    assert_eq!(announced, Ok(true));
-}
-
-/// Scenario "Authorization needed" (also after an expiry) and the two other states.
-#[tokio::test]
-async fn the_connection_state_of_a_server_follows_its_credential() {
-    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
-    let (principal, roles) = actor();
-    let actor = Actor {
-        principal: &principal,
-        roles: &roles,
-    };
-    let mut ids = Vec::new();
-    for (name, url) in [
-        ("linear", "https://mcp.linear.app/mcp"),
-        ("notion", "https://mcp.notion.com/mcp"),
-        ("sentry", "https://mcp.sentry.dev/mcp"),
-    ] {
-        let credential = oauth_credential(&pool, actor, &format!("{name}-oauth"), url).await;
-        let server = save_mcp_server(&pool, actor, None, &oauth_input(name, url, credential))
-            .await
-            .unwrap();
-        ids.push((server.id, credential));
-    }
-    let token = Uuid::now_v7();
-    // notion: a grant; sentry: nothing; linear: marked "expired".
-    sqlx::query(
-        "INSERT INTO oauth_grants (id, oauth_client_id, subject, access_token, obtained_at, expires_at)
-         SELECT $1, o.id, 'instance', '$xchacha20poly1305$k=1$AAAA$AAAA', now(), now() + interval '1 hour'
-         FROM oauth_clients o WHERE o.credential_ref_id = $2",
-    )
-    .bind(token)
-    .bind(ids[1].1)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let mut conn = pool.acquire().await.unwrap();
-    crate::catalog::mark_authorization_needed(
-        &mut conn,
-        ids[0].1,
-        df_core::AuthorizationNeededReason::Expired,
-        jiff::Timestamp::now(),
-    )
-    .await
-    .unwrap();
-    drop(conn);
-
-    let states = connection_states(&pool).await.unwrap();
-
-    assert_eq!(
-        states[&ids[0].0].state,
-        ConnectionState::AuthorizationNeeded(df_core::AuthorizationNeededReason::Expired)
-    );
-    assert_eq!(states[&ids[1].0].state, ConnectionState::Connected);
-    assert_eq!(states[&ids[2].0].state, ConnectionState::NotConnected);
-    assert_eq!(states[&ids[2].0].credential_id, ids[2].1);
+    assert!(list_mcp_servers(&pool).await.unwrap().is_empty());
 }
 
 #[tokio::test]

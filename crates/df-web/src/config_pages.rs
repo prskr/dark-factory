@@ -276,6 +276,42 @@ fn conflict(errors: &mut FormErrors, field: &'static str, error: DbError) -> Opt
     }
 }
 
+/// Why a valid form was not stored: an answer to send, or errors at fields.
+pub(crate) enum Failed {
+    Response(Box<Response>),
+    Errors(FormErrors),
+}
+
+/// Errors with one message at `field`.
+pub(crate) fn single(field: &'static str, message: String) -> FormErrors {
+    let mut errors = FormErrors::default();
+    errors.add(field, message);
+    errors
+}
+
+/// The redirect URI of the credential reference whose ID (`credential_id`, a hidden field) a form
+/// chose when it was rendered (ADR-0071).
+pub(crate) fn form_redirect_uri(state: &WebState, credential_id: &str) -> Option<String> {
+    Uuid::parse_str(credential_id)
+        .ok()
+        .and_then(|id| crate::oauth_connect::redirect_uri(state, id))
+}
+
+/// The ID a new credential reference gets: the one its form chose. It must be a UUID that no
+/// reference has; anything else is refused at the form, nothing stored.
+pub(crate) async fn new_credential_id(
+    state: &WebState,
+    credential_id: &str,
+) -> Result<Uuid, Failed> {
+    let refused = || Failed::Errors(single("", "Start again: open a new form.".to_owned()));
+    let chosen = Uuid::parse_str(credential_id).map_err(|_invalid| refused())?;
+    match df_db::catalog::get_credential_ref(&state.pool, chosen).await {
+        Ok(None) => Ok(chosen),
+        Ok(Some(_)) => Err(refused()),
+        Err(e) => Err(Failed::Response(Box::new(internal_error(&e)))),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Shared: modals, saved lists, plain-browser redirects
 // ---------------------------------------------------------------------------------------------

@@ -182,7 +182,7 @@ async fn the_credential_row_is_a_button_that_covers_it_with_the_secret_reference
     let table = table_of(&html);
     let head = head_of(table);
     assert!(
-        head.contains(">Name</th>") && !head.contains("Secret") && !head.contains("Actions"),
+        head.contains(">Name</th>") && !head.contains("Secret") && head.contains("Actions"),
         "{head}"
     );
     // The kind chip stands 8 px after the name, inside the button that covers the row.
@@ -208,7 +208,9 @@ async fn the_credential_row_is_a_button_that_covers_it_with_the_secret_reference
         html.contains("<p class=\"mt-1 text-sm text-muted\">References to secrets in a secret store, and OAuth connections with encrypted tokens.</p>"),
         "{html}"
     );
-    assert!(!table.contains("<svg"), "no pencil: {table}");
+    // No pencil in the name button; the one icon of the row is the trash of its delete button.
+    assert!(!button.contains("<svg"), "no pencil: {button}");
+    assert_eq!(table.matches("<svg").count(), 1, "{table}");
 }
 
 #[tokio::test]

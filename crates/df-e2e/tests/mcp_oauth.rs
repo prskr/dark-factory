@@ -1,17 +1,18 @@
-//! OAuth MCP servers through the gateway (`just e2e-local`; `mcp-oauth-servers`): a board member
-//! creates the MCP server OAuth credential reference in the form and connects it in the browser,
-//! the server uses it, and a run calls its tool through the gateway. The fake MCP server
-//! (`fake-acp-agent --serve-fake-mcp`) is its own authorization server under `/mcp/oauth-<name>`.
-//! Needs the environment of `E2eEnv`, so the tests are ignored by default.
+//! OAuth MCP servers through the gateway (`just e2e-local`; `mcp-oauth-servers`,
+//! `mcp-oauth-server-form`): an admin creates the MCP server with "OAuth" in the server form and
+//! connects it from the server list, the server uses its credential, and a run calls its tool
+//! through the gateway. The fake MCP server (`fake-acp-agent --serve-fake-mcp`) is its own
+//! authorization server under `/mcp/oauth-<name>`; `oauth-noiss-<name>` has one that sends no RFC
+//! 9207 `iss`. Needs the environment of `E2eEnv`, so the tests are ignored by default.
 
 use anyhow::{Context, Result};
 use df_core::mcp::McpCallOutcome;
-use df_e2e::browser::{button, button_in};
+use df_e2e::browser::{assert_no_sideways_scroll, button, button_in};
 use df_e2e::fixture::World;
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT, eventually};
 use df_e2e::{data, db, fixture};
-use playwright_rs::expect;
-use playwright_rs::protocol::{AriaRole, SelectOption};
+use playwright_rs::protocol::{AriaRole, Locator};
+use playwright_rs::{Viewport, expect};
 
 /// The tests of this binary share one board session, which holds one started connect.
 static CONNECT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -22,71 +23,73 @@ fn server_name(world: &World) -> String {
     world.unique("oauth-m")
 }
 
-/// Opens "New credential reference" with the kind "MCP server OAuth" and the name and URL of the
-/// fake's server `server`.
-async fn open_form(
-    world: &World,
-    name: &str,
-    server: &str,
-) -> Result<playwright_rs::protocol::Locator> {
+/// Opens "New MCP server" with the name and URL of the fake's server `server`, "OAuth" and
+/// "Private network" (the fake runs on a cluster address).
+async fn open_form(world: &World, server: &str) -> Result<Locator> {
     let page = &world.session.page;
-    page.goto(&format!("{}/credentials", world.env.base_url), None)
+    page.goto(&format!("{}/mcp-servers", world.env.base_url), None)
         .await?;
-    button(page, "New credential reference")
+    // The empty list offers the button a second time, below the header's.
+    button_in(&page.locator("header"), "New MCP server")
         .click(None)
         .await
-        .context("open the New credential reference dialog")?;
+        .context("open the New MCP server dialog")?;
     let dialog = page.get_by_role(AriaRole::Dialog, None);
+    dialog.get_by_label("Name", true).fill(server, None).await?;
     dialog
-        .get_by_label("Kind", true)
-        .select_option(SelectOption::Label("MCP server OAuth".into()), None)
-        .await?;
-    dialog.get_by_label("Name", true).fill(name, None).await?;
-    dialog
-        .locator("#mcp_url")
+        .locator("#url")
         .fill(&data::fake_mcp_url(server), None)
         .await?;
-    // The fake runs on a cluster address: only an admin (the e2e user) may allow it.
+    dialog.get_by_label("OAuth", true).check(None).await?;
     dialog.locator("#private_network").check(None).await?;
     Ok(dialog)
 }
 
-/// Saves the form and waits for the credential's page.
-async fn save_form(world: &World) -> Result<()> {
+/// Saves the form and waits for the server's row in the list.
+async fn save_form(world: &World, server: &str) -> Result<Locator> {
     let page = &world.session.page;
-    button(page, "Create credential reference")
+    button(page, "Create MCP server")
         .click(None)
         .await
-        .context("save the credential")?;
-    expect(page.locator("main"))
+        .context("save the server")?;
+    let row = row_of(world, server);
+    expect(row.clone())
         .with_timeout(UI_TIMEOUT)
-        .to_contain_text("MCP server OAuth")
+        .to_contain_text(server)
         .await
-        .context("the new credential's page")
+        .context("the server's row")?;
+    Ok(row)
 }
 
-/// Creates the credential `name` for the fake's server `server` with automatic registration, and
-/// connects it: the browser follows the fake's authorization endpoint (it approves at once) back to
-/// the callback. One connect at a time (see [`CONNECT`]).
-async fn create_and_connect(world: &World, name: &str, server: &str) -> Result<()> {
+/// The row of `server` in the list.
+fn row_of(world: &World, server: &str) -> Locator {
+    world
+        .session
+        .page
+        .locator(format!("tr:has-text(\"{server}\")"))
+}
+
+/// Creates the server `server` with "OAuth" and automatic registration and connects it from the
+/// list: the browser follows the fake's authorization endpoint (it approves at once) back to the
+/// callback, which returns to the list. One connect at a time (see [`CONNECT`]).
+async fn create_and_connect(world: &World, server: &str) -> Result<()> {
     let _one_connect_at_a_time = CONNECT.lock().await;
-    open_form(world, name, server).await?;
-    save_form(world).await?;
-    let page = &world.session.page;
-    expect(page.locator("main"))
+    open_form(world, server).await?;
+    let row = save_form(world, server).await?;
+    expect(row.clone())
         .with_timeout(UI_TIMEOUT)
         .to_contain_text("Not connected")
         .await
-        .context("a new credential is not connected")?;
-    button(page, "Connect")
+        .context("a new server is not connected")?;
+    button_in(&row, "Connect")
         .click(None)
         .await
         .context("start the connect")?;
-    expect(page.locator("main"))
+    expect(row_of(world, server))
         .with_timeout(UI_TIMEOUT)
         .to_contain_text("Connected")
         .await
-        .context("the credential's page after the callback")
+        .context("the list after the callback shows the server connected")
 }
 
 /// A task of the MCP project that calls the tool of `server` twice.
@@ -114,13 +117,9 @@ async fn calls(
     .await
 }
 
-/// Removes what a test created: the credential, and the server that uses it first.
-async fn clean_up(world: &World, name: &str, server: &str) -> Result<()> {
-    db::remove_oauth_mcp_server(&world.pool, server).await?;
-    if let Ok(id) = db::credential_id(&world.pool, name).await {
-        db::delete_credential(&world.pool, id).await?;
-    }
-    Ok(())
+/// Removes what a test created: the server, which takes its credential reference with it.
+async fn clean_up(world: &World, server: &str) -> Result<()> {
+    db::remove_oauth_mcp_server(&world.pool, server).await
 }
 
 async fn transcript_has(world: &World, key: &str, what: &str, text: &str) -> Result<()> {
@@ -132,21 +131,19 @@ async fn transcript_has(world: &World, key: &str, what: &str, text: &str) -> Res
 }
 
 /// oauth-connect "Connect an MCP credential", mcp-endpoint "Call with OAuth": an admin creates the
-/// credential in the form with automatic registration and "Private network" on and connects it;
-/// the server is registered with it and enabled for the project in the database (the server form
-/// is covered by the router tests), and a run calls its tool through the gateway; the token never
-/// reaches the transcript.
+/// server with "OAuth", automatic registration and "Private network" on and connects it from the
+/// list; the server is enabled for the project in the database, and a run calls its tool through
+/// the gateway; the token never reaches the transcript.
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
-async fn an_mcp_oauth_credential_registered_and_connected_serves_a_tool_call() -> Result<()> {
+async fn an_mcp_oauth_server_created_in_the_form_and_connected_serves_a_tool_call() -> Result<()> {
     fixture::run(
-        "an_mcp_oauth_credential_registered_and_connected_serves_a_tool_call",
+        "an_mcp_oauth_server_created_in_the_form_and_connected_serves_a_tool_call",
         |world| async move {
-            let (name, server) = (world.unique("mcp-oauth"), server_name(&world));
+            let server = server_name(&world);
             let result = async {
-                create_and_connect(&world, &name, &server).await?;
-                db::register_oauth_mcp_server(&world.pool, &server, &name, data::MCP_PROJECT_KEY)
-                    .await?;
+                create_and_connect(&world, &server).await?;
+                db::enable_mcp_server_by_name(&world.pool, &server, data::MCP_PROJECT_KEY).await?;
                 let key = run_task(&world, &server).await?;
 
                 let calls = calls(&world, &key, 2).await?;
@@ -159,6 +156,7 @@ async fn an_mcp_oauth_credential_registered_and_connected_serves_a_tool_call() -
                 let answered =
                     format!("{server} reached; credential line: Authorization: Bearer [redacted]");
                 transcript_has(&world, &key, "the answer of the OAuth server", &answered).await?;
+                let name = df_db::catalog::owned_credential_name(&server);
                 let token = db::oauth_access_token(&world.env, &world.pool, &name).await?;
                 assert_eq!(
                     db::transcript_events_containing(&world.pool, &key, &token).await?,
@@ -168,7 +166,40 @@ async fn an_mcp_oauth_credential_registered_and_connected_serves_a_tool_call() -
                 Ok(())
             }
             .await;
-            clean_up(&world, &name, &server).await?;
+            clean_up(&world, &server).await?;
+            result
+        },
+    )
+    .await
+}
+
+/// oauth-connect "No issuer in answers" and "No iss parameter from another server": the
+/// authorization server of the server sends no `iss` (like Kaneo's), the admin creates the server
+/// with "OAuth", connects it from the list, the list returns showing "Connected", and a run calls
+/// its tool.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn an_mcp_server_whose_authorization_server_sends_no_iss_connects() -> Result<()> {
+    fixture::run(
+        "an_mcp_server_whose_authorization_server_sends_no_iss_connects",
+        |world| async move {
+            let server = world.unique("oauth-noiss");
+            let result = async {
+                create_and_connect(&world, &server).await?;
+                db::enable_mcp_server_by_name(&world.pool, &server, data::MCP_PROJECT_KEY).await?;
+                let key = run_task(&world, &server).await?;
+
+                let calls = calls(&world, &key, 2).await?;
+                assert!(
+                    calls
+                        .iter()
+                        .all(|(s, _, outcome)| s == &server && *outcome == McpCallOutcome::Ok),
+                    "{calls:?}"
+                );
+                Ok(())
+            }
+            .await;
+            clean_up(&world, &server).await?;
             result
         },
     )
@@ -185,11 +216,11 @@ async fn a_revoked_mcp_oauth_token_is_refreshed_after_the_upstream_rejects_it() 
     fixture::run(
         "a_revoked_mcp_oauth_token_is_refreshed_after_the_upstream_rejects_it",
         |world| async move {
-            let (name, server) = (world.unique("mcp-oauth"), server_name(&world));
+            let server = server_name(&world);
+            let name = df_db::catalog::owned_credential_name(&server);
             let result = async {
-                create_and_connect(&world, &name, &server).await?;
-                db::register_oauth_mcp_server(&world.pool, &server, &name, data::MCP_PROJECT_KEY)
-                    .await?;
+                create_and_connect(&world, &server).await?;
+                db::enable_mcp_server_by_name(&world.pool, &server, data::MCP_PROJECT_KEY).await?;
                 let before = db::oauth_access_token(&world.env, &world.pool, &name).await?;
                 db::age_oauth_grant(&world.pool, &name).await?;
                 // The browser runs in the cluster: it reaches the fake's `/revoke-all`.
@@ -235,28 +266,31 @@ async fn a_revoked_mcp_oauth_token_is_refreshed_after_the_upstream_rejects_it() 
                 Ok(())
             }
             .await;
-            clean_up(&world, &name, &server).await?;
+            clean_up(&world, &server).await?;
             result
         },
     )
     .await
 }
 
-/// mcp-servers "Server not connected during a run": a board member disconnects the credential, a
-/// run's call is answered without reaching the upstream, the transcript says a board member must
-/// connect it again, and the run view shows `not-authorized`.
+/// mcp-servers "Server not connected during a run": a board member disconnects the credential on
+/// its page, a run's call is answered without reaching the upstream, the transcript says a board
+/// member must connect it again, and the run view shows `not-authorized`.
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
 async fn a_disconnected_mcp_oauth_credential_shows_not_authorized_in_the_run_view() -> Result<()> {
     fixture::run(
         "a_disconnected_mcp_oauth_credential_shows_not_authorized_in_the_run_view",
         |world| async move {
-            let (name, server) = (world.unique("mcp-oauth"), server_name(&world));
+            let server = server_name(&world);
             let result = async {
-                create_and_connect(&world, &name, &server).await?;
-                db::register_oauth_mcp_server(&world.pool, &server, &name, data::MCP_PROJECT_KEY)
-                    .await?;
+                create_and_connect(&world, &server).await?;
+                db::enable_mcp_server_by_name(&world.pool, &server, data::MCP_PROJECT_KEY).await?;
+                let name = df_db::catalog::owned_credential_name(&server);
+                let id = db::credential_id(&world.pool, &name).await?;
                 let page = &world.session.page;
+                page.goto(&format!("{}/credentials/{id}", world.env.base_url), None)
+                    .await?;
                 button(page, "Disconnect")
                     .click(None)
                     .await
@@ -297,25 +331,25 @@ async fn a_disconnected_mcp_oauth_credential_shows_not_authorized_in_the_run_vie
                 Ok(())
             }
             .await;
-            clean_up(&world, &name, &server).await?;
+            clean_up(&world, &server).await?;
             result
         },
     )
     .await
 }
 
-/// oauth-connect "Create with client credentials" and mcp-endpoint "Call with OAuth": a board
-/// member saves the credential with client credentials (no sign-in), the server uses it and a run
+/// oauth-connect "Create with client credentials" and mcp-endpoint "Call with OAuth": an admin
+/// saves the server with client credentials (no sign-in), which is connected at once, and a run
 /// calls its tool. The fake checks HTTP Basic and the `resource`.
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
-async fn an_mcp_client_credentials_credential_serves_a_tool_call() -> Result<()> {
+async fn an_mcp_client_credentials_server_serves_a_tool_call() -> Result<()> {
     fixture::run(
-        "an_mcp_client_credentials_credential_serves_a_tool_call",
+        "an_mcp_client_credentials_server_serves_a_tool_call",
         |world| async move {
-            let (name, server) = (world.unique("mcp-oauth"), server_name(&world));
+            let server = server_name(&world);
             let result = async {
-                let dialog = open_form(&world, &name, &server).await?;
+                let dialog = open_form(&world, &server).await?;
                 dialog
                     .get_by_label("Client credentials (no sign-in)", true)
                     .check(None)
@@ -332,15 +366,13 @@ async fn an_mcp_client_credentials_credential_serves_a_tool_call() -> Result<()>
                     .locator("#mcp_secret_ref_rest")
                     .fill(&format!("{}/secret", data::MCP_OAUTH_SECRET_NAME), None)
                     .await?;
-                save_form(&world).await?;
-                let page = &world.session.page;
-                expect(page.locator("main"))
+                let row = save_form(&world, &server).await?;
+                expect(row)
                     .with_timeout(UI_TIMEOUT)
                     .to_contain_text("Connected")
                     .await
-                    .context("a client credentials credential is connected at once")?;
-                db::register_oauth_mcp_server(&world.pool, &server, &name, data::MCP_PROJECT_KEY)
-                    .await?;
+                    .context("a client credentials server is connected at once")?;
+                db::enable_mcp_server_by_name(&world.pool, &server, data::MCP_PROJECT_KEY).await?;
                 let key = run_task(&world, &server).await?;
 
                 let calls = calls(&world, &key, 2).await?;
@@ -353,7 +385,68 @@ async fn an_mcp_client_credentials_credential_serves_a_tool_call() -> Result<()>
                 Ok(())
             }
             .await;
-            clean_up(&world, &name, &server).await?;
+            clean_up(&world, &server).await?;
+            result
+        },
+    )
+    .await
+}
+
+/// mcp-servers "Form on a phone": at 390 px the form with "OAuth" is a full-height sheet whose
+/// sub-fields of the chosen client are indented below it, and the page does not scroll sideways.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn an_oauth_mcp_server_form_on_a_phone_is_a_full_height_sheet() -> Result<()> {
+    fixture::run(
+        "an_oauth_mcp_server_form_on_a_phone_is_a_full_height_sheet",
+        |world| async move {
+            let page = &world.session.page;
+            page.set_viewport_size(Viewport {
+                width: 390,
+                height: 844,
+            })
+            .await?;
+            let result = async {
+                let dialog = open_form(&world, &world.unique("oauth-phone")).await?;
+                dialog
+                    .get_by_label("Use a registered client", true)
+                    .check(None)
+                    .await?;
+                let sheet = dialog
+                    .bounding_box()
+                    .await?
+                    .context("the sheet has a box")?;
+                assert!(
+                    sheet.width >= 389.0 && sheet.height >= 843.0,
+                    "a full-height sheet: {sheet:?}"
+                );
+                expect(dialog.locator("#mcp-sub-fields"))
+                    .with_timeout(UI_TIMEOUT)
+                    .to_be_visible()
+                    .await
+                    .context("the sub-fields of the chosen client show")?;
+                let sub = dialog
+                    .locator("#authorization_server")
+                    .bounding_box()
+                    .await?
+                    .context("the first sub-field has a box")?;
+                let radio = dialog
+                    .get_by_label("Use a registered client", true)
+                    .bounding_box()
+                    .await?
+                    .context("the radio button has a box")?;
+                assert!(
+                    sub.x >= radio.x + 24.0,
+                    "the sub-fields are indented 24 px below the radio button: {sub:?} {radio:?}"
+                );
+                assert_no_sideways_scroll(page, "at 390 px").await
+            }
+            .await;
+            page.set_viewport_size(Viewport {
+                width: 1440,
+                height: 900,
+            })
+            .await?;
             result
         },
     )

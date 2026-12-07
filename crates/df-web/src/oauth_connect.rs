@@ -1,6 +1,6 @@
 //! Connecting an `oauth` credential reference: `POST /credentials/{id}/connect`,
-//! `GET /oauth/callback` and `POST /credentials/{id}/disconnect` (`specs/oauth-connect`, design D2
-//! to D5, ADR-0069).
+//! `GET /oauth/callback/{id}` and `POST /credentials/{id}/disconnect` (`specs/oauth-connect`,
+//! ADR-0069, ADR-0071).
 //!
 //! The authorization URL is `df_core::oauth_connect::start`; the exchange, the account step and the
 //! storage are behind [`OAuthConnector`], implemented in the binary over `df-orchestrator`,
@@ -8,6 +8,7 @@
 //! member's session, the checks of the callback and the pages.
 
 use async_trait::async_trait;
+use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -36,12 +37,17 @@ use crate::responses::{htmx_location, htmx_redirect, internal_error, not_found};
 
 /// The session key of the state of a started connect.
 const SESSION_KEY: &str = "oauth_connect";
-/// The session key of the toast the credential's page shows once after a connect.
-pub(crate) const SESSION_TOAST: &str = "oauth_connect_toast";
+/// The session key of the toast the page a connect returns to shows once.
+const SESSION_TOAST: &str = "oauth_connect_toast";
 /// How long a started connect stays valid.
 const MAX_AGE: SignedDuration = SignedDuration::from_mins(10);
 const TITLE: &str = "Authorization failed";
 const BACK: (&str, &str) = ("/credentials", "Back to credentials");
+
+/// The toast of a finished connect, once: the page the browser returns to takes it.
+pub(crate) async fn take_toast(session: &Session) -> Option<String> {
+    session.remove::<String>(SESSION_TOAST).await.ok().flatten()
+}
 
 /// Why the account of a new token could not be read. Never carries text of the forge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,15 +111,26 @@ pub(crate) fn routes() -> Router<WebState> {
     Router::new()
         .route("/credentials/{id}/connect", post(connect))
         .route("/credentials/{id}/disconnect", post(disconnect))
-        .route("/oauth/callback", get(callback))
+        .route("/oauth/callback/{id}", get(callback))
 }
 
-/// The redirect URI of every OAuth client: `<publicUrl>/oauth/callback` (ADR-0069).
-pub(crate) fn redirect_uri(state: &WebState) -> Option<String> {
-    state
-        .public_url
-        .as_ref()
-        .map(|base| format!("{}/oauth/callback", base.as_str().trim_end_matches('/')))
+/// The redirect URI of the OAuth client of credential reference `credential_id`:
+/// `<publicUrl>/oauth/callback/<credential-id>` (ADR-0071).
+pub(crate) fn redirect_uri(state: &WebState, credential_id: Uuid) -> Option<String> {
+    state.public_url.as_ref().map(|base| {
+        format!(
+            "{}/oauth/callback/{credential_id}",
+            base.as_str().trim_end_matches('/')
+        )
+    })
+}
+
+/// The form of `POST /credentials/{id}/connect`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ConnectForm {
+    /// The page the connect starts from; kept only as a local path.
+    return_to: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -156,6 +173,7 @@ async fn connect(
     State(state): State<WebState>,
     session: Session,
     Path(id): Path<Uuid>,
+    Form(form): Form<ConnectForm>,
 ) -> Response {
     let (_credential, client) = match credential_and_client(&state, id).await {
         Ok(found) => found,
@@ -168,11 +186,11 @@ async fn connect(
     if !client.is_mcp_server_oauth() && !forgejo_route_exists(&state, &client.issuer) {
         return refused("No Forgejo route has this URL any more.");
     }
-    let Some(redirect) = redirect_uri(&state) else {
+    let Some(redirect) = redirect_uri(&state, id) else {
         return refused("Set `publicUrl` in the instance configuration to connect.");
     };
     let now = Timestamp::from_second(state.clock.now_unix()).unwrap_or_else(|_| Timestamp::now());
-    let (url, pending) = match df_core::oauth_connect::start(
+    let (url, mut pending) = match df_core::oauth_connect::start(
         &client.start_request(),
         &redirect,
         state.allow_plain_http,
@@ -181,6 +199,10 @@ async fn connect(
         Ok(started) => started,
         Err(error) => return refused(&capitalized(&error.to_string())),
     };
+    pending.return_to = form
+        .return_to
+        .as_deref()
+        .and_then(df_core::oauth_connect::local_path);
     if let Err(error) = session.insert(SESSION_KEY, &pending).await {
         return internal_error(&error);
     }
@@ -273,11 +295,12 @@ fn error_text(code: &str) -> String {
     }
 }
 
-/// `GET /oauth/callback`: the one redirect URI of every OAuth client (design D3).
+/// `GET /oauth/callback/{id}`: the redirect URI of credential reference `id` (ADR-0071).
 async fn callback(
     State(state): State<WebState>,
     Extension(user): Extension<CurrentUser>,
     session: Session,
+    Path(id): Path<Uuid>,
     Query(query): Query<CallbackQuery>,
 ) -> Response {
     let Some(pending) = take_pending(&state, &session).await else {
@@ -297,6 +320,11 @@ async fn callback(
         tracing::warn!("an authorization callback came with a state this session did not start");
         return bad_request("The authorization state does not match. Start it again.");
     }
+    // The redirect URI names the credential the answer is for; before anything uses the code, it
+    // must be the one this session started (mix-up defense without RFC 9207, ADR-0071).
+    if pending.credential_id != id {
+        return bad_request("This answer belongs to another credential reference. Start it again.");
+    }
     if let Some(error) = &query.error {
         return bad_request(&error_text(error));
     }
@@ -304,18 +332,11 @@ async fn callback(
     else {
         return changed();
     };
-    // RFC 9207: a present `iss` must be the stored issuer, as written. A missing one is accepted
-    // only for a Forgejo client (no resource) whose issuer is a configured route: an MCP server's
-    // authorization server comes from remote metadata and needs the mix-up defense (design D5).
-    let for_mcp = client.as_ref().is_some_and(Client::is_mcp_server_oauth);
-    if let Some(iss) = &query.iss {
-        if !same(iss, &pending.issuer) {
-            return bad_request(
-                "The answer came from another authorization server. Start it again.",
-            );
-        }
-    } else if for_mcp || !forgejo_route_exists(&state, &pending.issuer) {
-        return bad_request("The authorization server did not identify itself. Start it again.");
+    // RFC 9207: a present `iss` must be the stored issuer, as written; a missing one is accepted.
+    if let Some(iss) = &query.iss
+        && !same(iss, &pending.issuer)
+    {
+        return bad_request("The answer came from another authorization server. Start it again.");
     }
     let Some(code) = query.code.as_deref() else {
         return bad_request("The authorization server sent no usable code.");
@@ -328,7 +349,7 @@ async fn callback(
     let (true, Some(client)) = (unchanged, client) else {
         return changed();
     };
-    let Some(redirect) = redirect_uri(&state) else {
+    let Some(redirect) = redirect_uri(&state, id) else {
         return internal_error(&"publicUrl is not set");
     };
     finish(
@@ -415,7 +436,11 @@ async fn finish(
     if let Err(error) = session.insert(SESSION_TOAST, toast).await {
         tracing::warn!(%error, "saving the toast failed");
     }
-    Redirect::to(&format!("/credentials/{}", credential.id)).into_response()
+    let target = pending
+        .return_to
+        .clone()
+        .unwrap_or_else(|| format!("/credentials/{}", credential.id));
+    Redirect::to(&target).into_response()
 }
 
 #[cfg(test)]

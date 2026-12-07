@@ -167,7 +167,7 @@ impl FakeOAuthConnector {
             .expect("a client");
         let (_url, pending) = df_core::oauth_connect::start(
             &client.start_request(),
-            "https://factory.test/oauth/callback",
+            &format!("https://factory.test/oauth/callback/{credential}"),
             true,
             Timestamp::now(),
         )

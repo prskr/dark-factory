@@ -39,7 +39,9 @@ fn two_forgejos() -> ForgeRoutes {
 
 /// The form of a Forgejo OAuth application, `extra` overriding fields.
 fn oauth_form(extra: &[(&str, &str)]) -> String {
+    let id = Uuid::now_v7().to_string();
     let mut pairs = vec![
+        ("credential_id", id.as_str()),
         ("name", "forgejo-app"),
         ("kind", "oauth"),
         ("forgejo_url", GIT),
@@ -93,7 +95,7 @@ async fn the_form_of_a_forgejo_oauth_application_has_its_fields_in_order_with_th
         "Client secret (optional)",
         "Leave empty for a public client; PKCE protects it.",
         ">Redirect URI<",
-        "readonly value=\"https://factory.test/oauth/callback\"",
+        "id=\"redirect-uri\"",
         "Register this URI in the Forgejo application.",
         ">Scopes<",
         "read:user write:repository write:issue",
@@ -101,8 +103,47 @@ async fn the_form_of_a_forgejo_oauth_application_has_its_fields_in_order_with_th
     ];
     let positions: Vec<usize> = order.iter().map(|needle| at(needle)).collect();
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "{positions:?}");
+    // The redirect URI names the ID the form posts back, in full and wrapping in its field.
+    let hidden = crate::testkit::tag_around(&html, "name=\"credential_id\"");
+    let id = crate::testkit::attribute_value(hidden, "value").expect("the ID");
+    let uri = &html[html.find("id=\"redirect-uri\"").unwrap()..];
+    assert!(
+        uri.contains(&format!(">https://factory.test/oauth/callback/{id}</div>"))
+            && uri[..uri.find("</div>").unwrap()].contains("break-all"),
+        "{uri}"
+    );
     assert!(html.contains("Forgejo OAuth application"), "{html}");
     assert!(!html.contains("ENABLE_ADDITIONAL_GRANT_SCOPES"), "{html}");
+}
+
+/// In a form the copy button is centred on the whole field, which grows when the value wraps; on
+/// the credential's page it sits in a box as high as the text line, centred on it.
+#[test]
+fn the_copy_button_of_a_redirect_uri_is_centred_on_the_field_or_the_text_line() {
+    use crate::config_pages::credentials::{UriDisplay, redirect_uri_copy};
+    let box_of_button = |display| {
+        let html = redirect_uri_copy(
+            Some("https://factory.test/oauth/callback/x"),
+            maud::html! { span { "uri" } },
+            display,
+        )
+        .into_string();
+        let button = html.find("<button").expect("the copy button");
+        let open = html[..button].rfind("<div").expect("the box of the button");
+        html[open..button].to_owned()
+    };
+
+    // The button's box is the row with the field itself.
+    let field = box_of_button(UriDisplay::Field);
+    assert!(
+        field.contains("items-center") && field.contains("<span>uri</span>"),
+        "{field}"
+    );
+    let text = box_of_button(UriDisplay::Text);
+    assert!(
+        text.contains("h-5") && text.contains("items-center"),
+        "{text}"
+    );
 }
 
 /// Scenario "No Forgejo route".
@@ -123,8 +164,15 @@ async fn without_a_forgejo_route_the_form_does_not_offer_the_kind() {
 #[tokio::test]
 async fn a_new_forgejo_oauth_application_is_stored_without_a_grant_and_audited_without_a_value() {
     let (app, cookie) = app().await;
+    let chosen = Uuid::now_v7();
 
-    let response = app.post("/credentials", &oauth_form(&[]), &cookie).await;
+    let response = app
+        .post(
+            "/credentials",
+            &oauth_form(&[("credential_id", &chosen.to_string())]),
+            &cookie,
+        )
+        .await;
 
     assert_eq!(response.status(), StatusCode::OK);
     let location = header_str(&response, "hx-location").to_owned();
@@ -133,6 +181,10 @@ async fn a_new_forgejo_oauth_application_is_stored_without_a_grant_and_audited_w
         .unwrap()
         .parse()
         .unwrap();
+    assert_eq!(
+        id, chosen,
+        "stored with the ID the form's redirect URI named"
+    );
     assert_eq!(stored_kind(&app, id).await, "oauth");
     assert!(!has_grant(&app, id).await);
     let page = text(app.get(&location, &cookie).await).await;
@@ -144,6 +196,77 @@ async fn a_new_forgejo_oauth_application_is_stored_without_a_grant_and_audited_w
     assert_eq!(entry["client_id"], "abc");
     assert_eq!(entry["client_secret_ref"], "k8s://forgejo-oauth/secret");
     assert_eq!(entry["issuer"], GIT);
+    assert!(
+        page.contains(&format!("https://factory.test/oauth/callback/{id}")),
+        "{page}"
+    );
+}
+
+/// Scenario "Create": an ID that is no UUID or that a reference has is refused at the form.
+#[tokio::test]
+async fn an_invalid_or_existing_credential_id_is_refused_and_nothing_is_stored() {
+    let (app, cookie) = app().await;
+    let existing = token_credential(&app, "claude-key").await.to_string();
+
+    for bad in ["not-a-uuid", "", existing.as_str()] {
+        let response = app
+            .post(
+                "/credentials",
+                &oauth_form(&[("credential_id", bad)]),
+                &cookie,
+            )
+            .await;
+
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert!(
+            text(response)
+                .await
+                .contains("Start again: open a new form."),
+            "{bad}"
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_clients")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+/// Scenario "No OAuth kind in the form": the kind select has no "MCP server OAuth".
+#[tokio::test]
+async fn the_kind_select_offers_no_mcp_server_oauth() {
+    let (app, cookie) = app().await;
+
+    let html = text(app.get_htmx("/credentials/new", &cookie).await).await;
+
+    assert!(
+        !html.contains("MCP server OAuth") && !html.contains("mcp-oauth"),
+        "{html}"
+    );
+    assert!(html.contains("Forgejo OAuth application"), "{html}");
+}
+
+/// Scenario "Forgejo OAuth to MCP server OAuth": a forged kind value of an edit is refused.
+#[tokio::test]
+async fn a_forged_mcp_kind_in_the_edit_of_a_forgejo_application_is_refused() {
+    let (app, cookie) = app().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
+
+    let response = app
+        .post(
+            &format!("/credentials/{id}"),
+            &oauth_form(&[("kind", "mcp-oauth")]),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        text(response)
+            .await
+            .contains("Create a new credential reference for another kind."),
+    );
+    assert_eq!(stored_kind(&app, id).await, "oauth");
 }
 
 /// Scenario "Forgejo URL of no route".
@@ -508,6 +631,14 @@ async fn the_page_of_a_connected_credential_has_the_connection_and_its_settings(
     ] {
         assert!(html.contains(expected), "{expected} in {html}");
     }
+    // The expiry names the day as well, so a token valid for days is not read as today.
+    let until =
+        &html[html.find(" · token valid until ").unwrap() + " · token valid until ".len()..];
+    let until = &until[..until.find('<').unwrap()];
+    assert!(
+        jiff::fmt::strtime::BrokenDownTime::parse("%d %b, %H:%M", until).is_ok(),
+        "{until}"
+    );
     assert!(
         !html.contains("gto_connected") && !html.contains("$xchacha20poly1305$"),
         "{html}"

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Deleting a credential reference
-Each row of the credentials list SHALL have a delete button labeled "Delete credential reference `<name>`" that asks "Delete credential reference `<name>`?" before it deletes. A reference that a project, model provider or MCP server uses SHALL NOT be deleted; the list SHALL name them. Deleting an `oauth` reference SHALL delete its OAuth client and grant. Every deletion SHALL be audited as `credential_ref.delete`.
+Each row of the credentials list SHALL end with a trash icon button labeled "Delete credential reference `<name>`" that asks "Delete credential reference `<name>`?" before it deletes. A reference that a project, model provider or MCP server uses SHALL NOT be deleted; the list SHALL name them in an alert between the page header and the table. Deleting an `oauth` reference SHALL delete its OAuth client and grant. Every deletion SHALL be audited as `credential_ref.delete`.
 
 #### Scenario: Delete an unused reference
 - **WHEN** a board member deletes `old-key`, which nothing uses, and confirms
@@ -20,11 +20,22 @@ Each row of the credentials list SHALL have a delete button labeled "Delete cred
 - **THEN** the confirmation "Delete credential reference old-key?" appears and the edit modal of `old-key` does not open
 
 ### Requirement: Credential reference owned by an MCP server
-A credential reference that an MCP server owns SHALL be changed and deleted only with that server. Its page SHALL show "Owned by MCP server `<name>`" with a link to the server's form, the button "Edit MCP server" instead of "Edit", and its connection; deleting it from the credentials list SHALL be refused.
+A credential reference that an MCP server owns SHALL be changed and deleted only with that server. Its page SHALL show "Owned by MCP server `<name>`" below the subtitle and its connection, and no "Edit". Deleting it from the credentials list SHALL be refused.
 
 #### Scenario: Page of an owned reference
-- **WHEN** a board member opens `linear-oauth`, owned by server `linear`
-- **THEN** the page shows "Owned by MCP server `linear`" linking to the form of `linear`, the button "Edit MCP server", and no "Edit"
+- **WHEN** an admin opens `linear-oauth`, owned by server `linear`
+- **THEN** the page shows "Owned by MCP server `linear`" with `linear` linking to the form of `linear`, the buttons "Edit MCP server" and "Delete MCP server", and no "Edit"
+
+### Requirement: Server actions on an owned credential's page
+For an admin, the server name on the page of an owned credential reference SHALL link to the server's form, and the header SHALL show the buttons "Edit MCP server" (pencil icon) and "Delete MCP server" (trash icon, danger style). A board member without `admin` SHALL see the server name as text and neither button.
+
+#### Scenario: Page of an owned reference for a board member
+- **WHEN** a board member without the `admin` role opens `linear-oauth`
+- **THEN** the page shows "Owned by MCP server `linear`" without a link, and neither "Edit MCP server" nor "Delete MCP server"
+
+#### Scenario: Delete the MCP server from its credential
+- **WHEN** an admin activates "Delete MCP server" on the page of `linear-oauth` and confirms "Delete MCP server linear? Its credential reference linear-oauth is deleted with it."
+- **THEN** server `linear` and `linear-oauth` are deleted as by the delete on the MCP servers page, and the browser goes to the credentials list; when a project enables `linear`, the deletion is refused with the same alert as on the MCP servers page
 
 #### Scenario: Delete an owned reference
 - **WHEN** a board member deletes `linear-oauth` in the credentials list
@@ -36,7 +47,7 @@ A credential reference that an MCP server owns SHALL be changed and deleted only
 
 #### Scenario: Unowned MCP server OAuth reference
 - **WHEN** a board member opens `notion-oauth`, an MCP server OAuth credential reference that no server owns
-- **THEN** the page shows "Not owned by an MCP server; delete it, or create the MCP server with OAuth.", no "Edit" and no "Connect", and the list offers its delete button
+- **THEN** the page shows "Not owned by an MCP server; delete it, or create the MCP server with OAuth." below the subtitle, no header button, its connection state in the "Connection" section ("Not connected" when it has no grant) without "Connect", "Connect again" or "Disconnect", no "Private network" row in "Settings", and the list offers its delete button
 
 ## MODIFIED Requirements
 
@@ -99,7 +110,7 @@ When a route is served by the Forgejo plugin, the credential form SHALL offer th
 
 #### Scenario: Fields
 - **WHEN** a board member chooses "Forgejo OAuth application" in the field "Kind"
-- **THEN** the form shows, in this order: "Name", "Kind", "Forgejo" with the hint "Board members' browsers must reach this Forgejo URL.", "Client ID", "Client secret (optional)" with the hint "Leave empty for a public client; PKCE protects it.", the read-only "Redirect URI" `https://df.example.org/oauth/callback/<credential-id>` with a copy button and the hint "Register this URI in the Forgejo application.", and "Scopes" `read:user write:repository write:issue` as text with the hint "Forgejo limits the token to these scopes."
+- **THEN** the form shows, in this order: "Name", "Kind", "Forgejo" with the hint "Board members' browsers must reach this Forgejo URL.", "Client ID", "Client secret (optional)" with the hint "Leave empty for a public client; PKCE protects it.", the read-only "Redirect URI" `https://df.example.org/oauth/callback/<credential-id>` in full (wrapping inside the field, not cut off) with a copy button and the hint "Register this URI in the Forgejo application.", and "Scopes" `read:user write:repository write:issue` as text with the hint "Forgejo limits the token to these scopes."
 
 #### Scenario: Create
 - **WHEN** a board member saves `forgejo-app` with Forgejo `https://git.example.org`, client ID `abc` and client secret `k8s://forgejo-oauth/secret`
@@ -165,7 +176,7 @@ The credentials list and the credential's page SHALL show the connection state o
 
 #### Scenario: Connected MCP credential
 - **WHEN** `linear-oauth`, owned by server `linear`, is connected and its access token expires at 14:32
-- **THEN** its list row shows `https://mcp.linear.app/mcp · Connected` (the URL in monospace), and its page shows the subtitle "MCP server OAuth", "Owned by MCP server `linear`", the button "Edit MCP server", "Connected · token valid until 14:32" with the buttons "Connect again" and "Disconnect", and a "Settings" section with the rows "MCP server URL", "Private network" ("On" or "Off", the server's switch), "Authorization server", "Client" ("Registered automatically", "Registered client" or "Client credentials (no sign-in)"), "Client ID", "Client secret" (the secret reference with the client authentication, "stored encrypted" for a secret from registration, or "none (public client)"), "Redirect URI" (not for client credentials) and "Scopes"
+- **THEN** its list row shows `https://mcp.linear.app/mcp · Connected` (the URL in monospace), and its page shows the subtitle "MCP server OAuth", "Owned by MCP server `linear`", the buttons "Edit MCP server" and "Delete MCP server" (for an admin), "Connected · token valid until 14:32" with the buttons "Connect again" and "Disconnect", and a "Settings" section with the rows "MCP server URL", "Private network" ("On" or "Off", the server's switch), "Authorization server", "Client" ("Registered automatically", "Registered client" or "Client credentials (no sign-in)"), "Client ID", "Client secret" (the secret reference with the client authentication, "stored encrypted" for a secret from registration, or "none (public client)"), "Redirect URI" (`https://df.example.org/oauth/callback/<id of linear-oauth>` on one line with a copy button; not for client credentials) and "Scopes"
 
 #### Scenario: Client credentials page
 - **WHEN** `agw-oauth` uses client credentials and is connected

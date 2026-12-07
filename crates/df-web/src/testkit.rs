@@ -761,6 +761,7 @@ pub(crate) async fn forgejo_oauth_credential_with(
         },
         None,
         &OAuthCredentialInput {
+            new_id: None,
             name: name.into(),
             issuer,
             client_id: client_id.into(),
@@ -818,6 +819,71 @@ pub(crate) async fn mcp_oauth_credential(
     .await
     .unwrap();
     credential.id.as_uuid()
+}
+
+/// An MCP server `name` for `url` that owns its OAuth credential reference `<name>-oauth`
+/// (authorization server `issuer`, client ID `abc`, not connected); returns the server and the
+/// reference. `edit` changes the client before the save.
+pub(crate) async fn owned_mcp_server_with(
+    app: &TestApp,
+    name: &str,
+    url: &str,
+    issuer: &str,
+    edit: impl FnOnce(&mut df_db::catalog::McpOAuthInput),
+) -> (uuid::Uuid, uuid::Uuid) {
+    use df_db::catalog::{Actor, McpClientSecret, McpOAuthInput, OwnedOAuth};
+    use df_db::mcp_servers::{McpServerInput, save_oauth_mcp_server};
+    use df_db::oauth_clients::{GrantType, TokenEndpointAuth};
+    let (principal, roles) = actor();
+    let mut client = McpOAuthInput {
+        resource: url.into(),
+        issuer: issuer.into(),
+        authorization_endpoint: Some(format!("{}/authorize", issuer.trim_end_matches('/'))),
+        token_endpoint: format!("{}/token", issuer.trim_end_matches('/')),
+        client_id: "abc".into(),
+        scopes: Vec::new(),
+        grant_type: GrantType::AuthorizationCode,
+        auth: TokenEndpointAuth::None,
+        secret: McpClientSecret::None,
+        block_private_addresses: true,
+        registered_automatically: true,
+    };
+    edit(&mut client);
+    let server = save_oauth_mcp_server(
+        &app.pool,
+        &app.oauth.keys(),
+        Actor {
+            principal: &principal,
+            roles: &roles,
+        },
+        None,
+        &McpServerInput {
+            name: name.into(),
+            url: url.into(),
+            credential_ref_id: uuid::Uuid::nil(),
+            scheme: df_core::mcp::McpCredentialScheme::Bearer,
+            private_network: false,
+        },
+        OwnedOAuth {
+            new_credential_id: uuid::Uuid::now_v7(),
+            client,
+            expected_generation: None,
+            tokens: None,
+        },
+    )
+    .await
+    .unwrap();
+    (server.id, server.input.credential_ref_id)
+}
+
+/// [`owned_mcp_server_with`] for a sign-in client.
+pub(crate) async fn owned_mcp_server(
+    app: &TestApp,
+    name: &str,
+    url: &str,
+    issuer: &str,
+) -> (uuid::Uuid, uuid::Uuid) {
+    owned_mcp_server_with(app, name, url, issuer, |_| {}).await
 }
 
 /// Marks `credential` "authorization needed" because its refresh token was rejected.

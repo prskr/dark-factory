@@ -4,7 +4,8 @@
 //! reach the fake as `fake-mcp.fake-upstream.svc:8081`, follow links that work for them.
 //!
 //! It implements what Dark Factory uses: the `401` challenge, protected resource and authorization
-//! server metadata (with RFC 9207 `iss`), RFC 7591 registration, authorization code with PKCE
+//! server metadata (with RFC 9207 `iss`; the servers `oauth-noiss-*` use a second authorization
+//! server under `/noiss` without it), RFC 7591 registration, authorization code with PKCE
 //! (`S256`), refresh tokens that rotate, `client_credentials` with HTTP Basic, and
 //! `POST /revoke-all`, which invalidates every access token (the refresh tokens stay valid).
 
@@ -21,6 +22,10 @@ use url::form_urlencoded;
 
 /// The prefix of the MCP paths served in OAuth mode.
 pub(super) const MCP_PREFIX: &str = "/mcp/oauth-";
+/// The servers whose names start with `oauth-noiss-` name an authorization server under this path
+/// that sends no `iss` (RFC 9207), like Kaneo's: no metadata field, no `iss` in the redirect.
+const NO_ISS_SERVER: &str = "/noiss";
+const NO_ISS_MCP_PREFIX: &str = "/mcp/oauth-noiss-";
 /// The client the `client_credentials` grant accepts, with its secret (`df_e2e::data` has the
 /// same values for the Secret the credential references).
 const CLIENT_CREDENTIALS_ID: &str = "dark-factory-e2e";
@@ -95,7 +100,30 @@ pub(super) struct OAuth {
 pub(super) fn handles(path: &str) -> bool {
     path.starts_with(MCP_PREFIX)
         || path.starts_with("/.well-known/")
+        || path.starts_with("/noiss/")
         || matches!(path, "/authorize" | "/token" | "/register" | "/revoke-all")
+}
+
+/// The authorization server metadata of the server at `issuer`; `iss` says whether it announces
+/// RFC 9207.
+fn server_metadata(issuer: &str, iss: bool) -> Value {
+    let mut metadata = json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/authorize"),
+        "token_endpoint": format!("{issuer}/token"),
+        "registration_endpoint": format!("{issuer}/register"),
+        "response_types_supported": ["code"],
+        "code_challenge_methods_supported": ["S256"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
+        "token_endpoint_auth_methods_supported": ["none", "client_secret_basic"],
+    });
+    if iss && let Some(fields) = metadata.as_object_mut() {
+        fields.insert(
+            "authorization_response_iss_parameter_supported".into(),
+            true.into(),
+        );
+    }
+    metadata
 }
 
 impl OAuth {
@@ -106,32 +134,31 @@ impl OAuth {
             ("POST", p) if p.starts_with(MCP_PREFIX) => self.mcp(request, &base),
             ("GET", p) if p.starts_with("/.well-known/oauth-protected-resource/") => {
                 let resource_path = &p["/.well-known/oauth-protected-resource".len()..];
+                let server = if resource_path.starts_with(NO_ISS_MCP_PREFIX) {
+                    format!("{base}{NO_ISS_SERVER}")
+                } else {
+                    base.clone()
+                };
                 Reply::json(
                     StatusCode::OK,
                     &json!({
                         "resource": format!("{base}{resource_path}"),
-                        "authorization_servers": [base],
+                        "authorization_servers": [server],
                         "scopes_supported": ["read"],
                     }),
                 )
             }
-            ("GET", "/.well-known/oauth-authorization-server") => Reply::json(
+            ("GET", "/.well-known/oauth-authorization-server") => {
+                Reply::json(StatusCode::OK, &server_metadata(&base, true))
+            }
+            ("GET", "/.well-known/oauth-authorization-server/noiss") => Reply::json(
                 StatusCode::OK,
-                &json!({
-                    "issuer": base,
-                    "authorization_endpoint": format!("{base}/authorize"),
-                    "token_endpoint": format!("{base}/token"),
-                    "registration_endpoint": format!("{base}/register"),
-                    "response_types_supported": ["code"],
-                    "code_challenge_methods_supported": ["S256"],
-                    "authorization_response_iss_parameter_supported": true,
-                    "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
-                    "token_endpoint_auth_methods_supported": ["none", "client_secret_basic"],
-                }),
+                &server_metadata(&format!("{base}{NO_ISS_SERVER}"), false),
             ),
-            ("POST", "/register") => self.register(request.body),
-            ("GET", "/authorize") => self.authorize(request.query, &base),
-            ("POST", "/token") => self.token(request),
+            ("POST", "/register" | "/noiss/register") => self.register(request.body),
+            ("GET", "/authorize") => self.authorize(request.query, Some(&base)),
+            ("GET", "/noiss/authorize") => self.authorize(request.query, None),
+            ("POST", "/token" | "/noiss/token") => self.token(request),
             ("POST", "/revoke-all") => {
                 self.state.lock().expect("lock").access.clear();
                 Reply::json(StatusCode::OK, &json!({ "revoked": true }))
@@ -191,8 +218,9 @@ impl OAuth {
         )
     }
 
-    /// Approves at once: redirects to `redirect_uri` with a code, the `state` and `iss`.
-    fn authorize(&self, query: &str, base: &str) -> Reply {
+    /// Approves at once: redirects to `redirect_uri` with a code, the `state` and, for a server
+    /// that announces RFC 9207, `iss` (the issuer `iss`).
+    fn authorize(&self, query: &str, iss: Option<&str>) -> Reply {
         let params: HashMap<String, String> = form_urlencoded::parse(query.as_bytes())
             .into_owned()
             .collect();
@@ -221,7 +249,10 @@ impl OAuth {
             },
         );
         let mut location = form_urlencoded::Serializer::new(String::new());
-        location.append_pair("code", &code).append_pair("iss", base);
+        location.append_pair("code", &code);
+        if let Some(iss) = iss {
+            location.append_pair("iss", iss);
+        }
         if let Some(state_param) = params.get("state") {
             location.append_pair("state", state_param);
         }

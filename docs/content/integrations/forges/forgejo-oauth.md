@@ -23,17 +23,22 @@ source, so both use the same access token of a credential.
   browsers of your board members resolve it too.
 - `INVALIDATE_REFRESH_TOKENS` in Forgejo's `[oauth2]` section left on (the default): Forgejo then
   accepts each refresh token once, and Dark Factory stores the new one after every refresh.
-- `publicUrl` in the instance configuration: the redirect URI is `<publicUrl>/oauth/callback`.
+- `publicUrl` in the instance configuration: the redirect URI is
+  `<publicUrl>/oauth/callback/<credential-id>`, one per credential reference.
 - A bot account that is **not a Forgejo administrator**. Forgejo limits the token to the
   requested scopes, but an administrator's token could still act with the rights of an administrator.
 - For `http://` URLs, `network.allowPlainHttp`.
 
 ## Create the application in Forgejo
 
-1. Log in to Forgejo as the **bot account**. **Settings → Applications → Manage OAuth2
-   applications → Create**.
-2. **Redirect URI**: the one the credential form shows, `<publicUrl>/oauth/callback`. The same URI
-   serves every OAuth credential.
+1. Open **Settings → Credentials → New credential reference** with the kind **Forgejo OAuth
+   application** and keep the form open: it shows the **Redirect URI** of the new credential reference,
+   `<publicUrl>/oauth/callback/<credential-id>`. Every credential reference has its own URI; the ID
+   is chosen when the form opens and the reference is stored with it.
+2. In another tab, log in to Forgejo as the **bot account**. **Settings → Applications → Manage
+   OAuth2 applications → Create**, with the **Redirect URI** from the form. To change the URI of an
+   existing application, edit the redirect URI in Forgejo's application settings page (the client ID and
+   the secret stay; a change through the API issues a new secret).
 3. Keep **Confidential client** on (the default) and copy the **client ID** and the **client secret**,
    or turn it off for a public client: Dark Factory then relies on PKCE alone.
 4. For a confidential client, store the client secret in a Secret in the instance namespace:
@@ -44,7 +49,7 @@ source, so both use the same access token of a credential.
 
 ## Create the credential and connect it
 
-1. **Settings → Credentials → New credential reference**, kind **Forgejo OAuth application**:
+1. Fill in the form from above and save it:
 
    | Field | Value |
    | --- | --- |
@@ -79,7 +84,7 @@ sequenceDiagram
   B->>D: Connect (credential page)
   D-->>B: redirect to /login/oauth/authorize (state, PKCE challenge)
   B->>F: log in as the bot, authorize
-  F-->>B: redirect to publicUrl/oauth/callback?code&state
+  F-->>B: redirect to publicUrl/oauth/callback/credential-id?code&state
   B->>D: callback (same browser session)
   D->>F: token request (code, PKCE verifier)
   D->>F: GET /api/v1/user with the new token
@@ -122,8 +127,9 @@ requested scopes: a call that needs another scope (for example notifications) is
 | The authorization took too long | more than 10 minutes between **Connect** and the answer |
 | The authorization state does not match | the link was not started by this session |
 | The answer came from another authorization server / did not identify itself | the callback names another authorization server than the credential's Forgejo |
+| This answer belongs to another credential reference. Start it again. | Forgejo sent its answer to the redirect URI of another credential reference than the one the connect started for (for example, the application registers another reference's URI); register the URI shown on this reference's page, then connect again |
 | The credential changed during the authorization | the credential was edited or disconnected between the start and the answer |
-| The authorization server refused the code (HTTP 400, `invalid_grant`) | the code was used or expired, or the redirect URI of the application differs from `<publicUrl>/oauth/callback` |
+| The authorization server refused the code (HTTP 400, `invalid_grant`) | the code was used or expired, or the redirect URI of the application differs from `<publicUrl>/oauth/callback/<credential-id>` (the one the credential's page shows) |
 | The authorization endpoint uses plain HTTP | the Forgejo URL is `http://`; set `network.allowPlainHttp` |
 | No Forgejo route has this URL any more | the route's `apiUrl` changed; edit the credential and choose the new URL (this deletes the grant) |
 

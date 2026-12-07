@@ -2,10 +2,12 @@
 //! "Connection state of OAuth credentials"; design D7). For an `oauth` reference it shows the
 //! connection and has the buttons that connect and disconnect it.
 
+use axum::Extension;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use df_core::{CredentialKind, CredentialRef};
 use df_db::catalog::OAuthState;
+use df_db::mcp_servers::Owner;
 use df_db::oauth_clients::{GrantType, TokenEndpointAuth};
 use jiff::Timestamp;
 use maud::{Markup, html};
@@ -13,24 +15,30 @@ use tower_sessions::Session;
 use uuid::Uuid;
 
 use super::credentials::{
-    MCP_OAUTH_KIND_LABEL, NO_PUBLIC_URL, OAUTH_KIND_LABEL, redirect_uri_copy,
+    NO_PUBLIC_URL, OAUTH_KIND_LABEL, UNOWNED_TEXT, UriDisplay, redirect_uri_copy,
 };
 use super::open_modal;
 use crate::WebState;
+use crate::auth::{ADMIN_ROLE, CurrentUser};
 use crate::components::{
-    ButtonKind, Confirm, DIALOG_TEXT_CLASS, DialogFrame, Tone, action_class, chip, confirm_dialog,
-    page_header_with_subtitle, status_dot,
+    ButtonKind, Confirm, DIALOG_TEXT_CLASS, DialogFrame, Icon, Tone, action_class, chip,
+    confirm_dialog, icon_label, status_dot,
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell, layout};
-use crate::oauth_connect::{SESSION_TOAST, redirect_uri};
+use crate::oauth_connect::{redirect_uri, take_toast};
 use crate::responses::{internal_error, not_found};
 
 const CARD: &str = "mb-4 rounded-xl border border-border bg-panel px-6 py-5";
+/// The label of an MCP server's OAuth credential reference on its page.
+const MCP_OAUTH_KIND_LABEL: &str = "MCP server OAuth";
+/// Where the refusal of "Delete MCP server" shows (the answer swaps its text in).
+const SERVER_DELETE_REFUSAL: &str = "server-delete-refusal";
 
 /// `GET /credentials/{id}`.
 pub(super) async fn credential_detail(
     State(state): State<WebState>,
+    Extension(user): Extension<CurrentUser>,
     mut shell: Shell,
     session: Session,
     Path(id): Path<Uuid>,
@@ -40,23 +48,40 @@ pub(super) async fn credential_detail(
         Ok(None) => return not_found("The credential reference"),
         Err(e) => return internal_error(&e),
     };
-    let states = match df_db::catalog::oauth_states(&state.pool).await {
-        Ok(states) => states,
+    let (states, owner) = match tokio::try_join!(
+        df_db::catalog::oauth_states(&state.pool),
+        df_db::mcp_servers::owner_of(&state.pool, id)
+    ) {
+        Ok(found) => found,
         Err(e) => return internal_error(&e),
     };
     let oauth = states.into_iter().find(|s| s.credential_id == id);
-    shell.toast = session.remove::<String>(SESSION_TOAST).await.ok().flatten();
-    let body = page(&state, &credential, oauth.as_ref());
+    let ownership = Ownership {
+        // An owned reference is an MCP one also without a client (the migration deleted it).
+        mcp: owner.is_some() || oauth.as_ref().is_some_and(OAuthState::is_mcp_server_oauth),
+        owner,
+        admin: user.has_role(ADMIN_ROLE),
+    };
+    shell.toast = take_toast(&session).await;
+    let body = page(&state, &credential, oauth.as_ref(), &ownership);
     layout(&credential.name, Nav::Credentials, &shell, body).into_response()
 }
 
-fn subtitle(credential: &CredentialRef, oauth: Option<&OAuthState>) -> &'static str {
+/// Who owns the page's credential reference and what the person may do about it.
+struct Ownership {
+    /// The MCP server that owns the reference; `None` for any other reference.
+    owner: Option<Owner>,
+    /// An MCP server OAuth reference: owned, or its client has a resource.
+    mcp: bool,
+    /// The signed-in user has the role `admin`: only admins edit and delete MCP servers.
+    admin: bool,
+}
+
+fn subtitle(credential: &CredentialRef, mcp: bool) -> &'static str {
     match credential.kind {
         CredentialKind::Token { .. } => "Token",
         CredentialKind::GitHubApp { .. } => "GitHub App",
-        CredentialKind::OAuth { .. } if oauth.is_some_and(OAuthState::is_mcp_server_oauth) => {
-            MCP_OAUTH_KIND_LABEL
-        }
+        CredentialKind::OAuth { .. } if mcp => MCP_OAUTH_KIND_LABEL,
         CredentialKind::OAuth { .. } => OAUTH_KIND_LABEL,
     }
 }
@@ -66,31 +91,100 @@ fn is_client_credentials(oauth: Option<&OAuthState>) -> bool {
     oauth.is_some_and(|s| s.grant_type == Some(GrantType::ClientCredentials))
 }
 
-fn page(state: &WebState, credential: &CredentialRef, oauth: Option<&OAuthState>) -> Markup {
-    let edit = open_modal(
-        &format!("/credentials/{}/edit?from=detail", credential.id),
-        "Edit credential reference",
-        action_class(ButtonKind::Secondary),
-        html! { "Edit" },
-    );
+/// A button that opens the server's form as a modal over this page; saving it returns here
+/// (`from=detail`).
+fn edit_server_modal(owner: &Owner, class: &str, content: Markup) -> Markup {
+    open_modal(
+        &format!("/mcp-servers/{}?from=detail", owner.id),
+        "Edit MCP server",
+        class,
+        content,
+    )
+}
+
+/// The owner's header button "Edit MCP server" with its pencil.
+fn edit_server_button(owner: &Owner, kind: ButtonKind) -> Markup {
+    edit_server_modal(
+        owner,
+        action_class(kind),
+        icon_label(Icon::Pencil, "Edit MCP server"),
+    )
+}
+
+/// The line below the subtitle of an MCP server OAuth reference: its owner, or that it has none.
+fn owner_line(ownership: &Ownership) -> Markup {
+    html! {
+        @if let Some(owner) = &ownership.owner {
+            p class="mt-1 text-sm text-muted" {
+                "Owned by MCP server "
+                @if ownership.admin {
+                    (edit_server_modal(owner, "font-mono font-medium underline", html! { (owner.name) }))
+                } @else {
+                    span class="font-mono font-medium" { (owner.name) }
+                }
+            }
+        } @else {
+            p class="mt-1 text-sm text-muted" { (UNOWNED_TEXT) }
+        }
+    }
+}
+
+/// The header buttons: "Edit" of a reference that is edited here, "Edit MCP server" and "Delete
+/// MCP server" (admins only) of an owned one, none for an unowned MCP reference.
+fn header_buttons(credential: &CredentialRef, ownership: &Ownership) -> Markup {
+    html! {
+        @if !ownership.mcp {
+            (open_modal(
+                &format!("/credentials/{}/edit?from=detail", credential.id),
+                "Edit credential reference",
+                action_class(ButtonKind::Secondary),
+                html! { "Edit" },
+            ))
+        } @else if let (Some(owner), true) = (&ownership.owner, ownership.admin) {
+            (edit_server_button(owner, ButtonKind::Secondary))
+            button type="button" hx-delete={"/mcp-servers/" (owner.id) "?from=credential"}
+                hx-target={"#" (SERVER_DELETE_REFUSAL)} hx-swap="innerHTML"
+                hx-confirm={"Delete MCP server " (owner.name) "? Its credential reference " (credential.name) " is deleted with it."}
+                class=(action_class(ButtonKind::Danger)) { (icon_label(Icon::Trash, "Delete MCP server")) }
+        }
+    }
+}
+
+fn page(
+    state: &WebState,
+    credential: &CredentialRef,
+    oauth: Option<&OAuthState>,
+    ownership: &Ownership,
+) -> Markup {
     html! {
         div id=(Region::ConfigList.id()) {
-            (page_header_with_subtitle(
-                &credential.name,
-                None,
-                Some(subtitle(credential, oauth)),
-                html! { div class="flex items-center gap-3" { (chip(credential.kind.kind_name().label())) (edit) } },
-            ))
-            @if credential.kind.is_connected_by_flow() {
-                (connection_card(credential, oauth))
+            // `flex-wrap`: two buttons wrap below the title instead of scrolling the page sideways.
+            header class="mb-5 flex flex-wrap items-center justify-between gap-4" {
+                div {
+                    h1 class="text-2xl font-semibold" { (credential.name) }
+                    p class="mt-1 text-sm text-muted" { (subtitle(credential, ownership.mcp)) }
+                    @if ownership.mcp { (owner_line(ownership)) }
+                }
+                div class="flex flex-wrap items-center gap-3" {
+                    (chip(credential.kind.kind_name().label()))
+                    div class="flex items-center gap-2" { (header_buttons(credential, ownership)) }
+                }
             }
-            (settings_card(state, credential, oauth))
+            p id=(SERVER_DELETE_REFUSAL) class="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-failed empty:hidden" {}
+            @if credential.kind.is_connected_by_flow() {
+                (connection_card(credential, oauth, ownership))
+            }
+            (settings_card(state, credential, oauth, ownership))
         }
     }
 }
 
 /// The state line and the buttons of an `oauth` reference.
-fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Markup {
+fn connection_card(
+    credential: &CredentialRef,
+    oauth: Option<&OAuthState>,
+    ownership: &Ownership,
+) -> Markup {
     let id = credential.id;
     let connect = |label: &str, kind: ButtonKind| {
         html! {
@@ -102,15 +196,11 @@ fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Ma
     let needs = oauth.and_then(|s| s.needs_authorization);
     let connected = oauth.is_some_and(|s| s.connected);
     let machine = is_client_credentials(oauth);
-    let can_connect = !machine && oauth.is_some_and(|s| s.client_id.is_some());
-    let mcp = oauth.is_some_and(OAuthState::is_mcp_server_oauth);
-    // A client credentials credential is repaired by saving it again (design D12).
-    let edit_next = open_modal(
-        &format!("/credentials/{id}/edit?from=detail"),
-        "Edit credential reference",
-        action_class(ButtonKind::Primary),
-        html! { "Edit" },
-    );
+    // An MCP credential no server owns has nothing to connect, and one that is not connected has
+    // nothing to disconnect.
+    let unowned = ownership.mcp && ownership.owner.is_none();
+    let can_connect = !machine && !unowned && oauth.is_some_and(|s| s.client_id.is_some());
+    let mcp = ownership.mcp;
     html! {
         section aria-labelledby="connection-heading" class=(CARD) x-data {
             h2 id="connection-heading" class="text-lead font-semibold" { "Connection" }
@@ -130,7 +220,7 @@ fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Ma
                             span class="font-mono" { (oauth.and_then(|s| s.account.as_deref()).unwrap_or("an unknown account")) }
                         }
                         @if let Some(until) = oauth.and_then(|s| s.token_expires_at) {
-                            span class="text-muted" { " · token valid until " (until.strftime("%H:%M")) }
+                            span class="text-muted" { " · token valid until " (day_time(until)) }
                         }
                     }
                 } @else {
@@ -138,9 +228,12 @@ fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Ma
                     span { "Not connected" }
                 }
             }
+            // A client credentials credential is repaired by saving its server again (design D12).
             @if machine && needs.is_some() {
-                p class="mt-2 text-sm" { "Edit and save to request a new token" }
-                div class="mt-3" { (edit_next) }
+                p class="mt-2 text-sm" { "Edit and save the MCP server to request a new token" }
+                @if let (Some(owner), true) = (&ownership.owner, ownership.admin) {
+                    div class="mt-3" { (edit_server_button(owner, ButtonKind::Primary)) }
+                }
             }
             div class="mt-4 flex flex-wrap items-center gap-2" {
                 @if can_connect {
@@ -152,14 +245,14 @@ fn connection_card(credential: &CredentialRef, oauth: Option<&OAuthState>) -> Ma
                         (connect("Connect", ButtonKind::Primary))
                     }
                 }
-                @if !machine && (connected || needs.is_some()) {
+                @if !machine && !unowned && (connected || needs.is_some()) {
                     button type="button" "x-on:click"="$refs.disconnectDialog.showModal()"
                         class=(action_class(ButtonKind::Secondary)) { "Disconnect" }
                 }
             }
             // Why a connect was refused, in place (a 409 answer swaps its text in).
             p id=(Region::ConnectRefusal.id()) class="mt-3 text-sm text-failed" {}
-            @if !machine && (connected || needs.is_some()) { (disconnect_dialog(credential, mcp)) }
+            @if !machine && !unowned && (connected || needs.is_some()) { (disconnect_dialog(credential, mcp)) }
         }
     }
 }
@@ -222,7 +315,9 @@ fn settings_card(
     state: &WebState,
     credential: &CredentialRef,
     oauth: Option<&OAuthState>,
+    ownership: &Ownership,
 ) -> Markup {
+    let id = credential.id.as_uuid();
     html! {
         section aria-labelledby="settings-heading" class=(CARD) {
             h2 id="settings-heading" class="text-lead font-semibold" { "Settings" }
@@ -237,8 +332,8 @@ fn settings_card(
                         (row("Installation ID", html! { (installation_id) }))
                         (row("API URL", html! { (api_url.as_str()) }))
                     }
-                    CredentialKind::OAuth { .. } if oauth.is_some_and(OAuthState::is_mcp_server_oauth) => {
-                        (mcp_rows(state, oauth))
+                    CredentialKind::OAuth { .. } if ownership.mcp => {
+                        (mcp_rows(state, id, oauth, ownership.owner.is_some()))
                     }
                     CredentialKind::OAuth { issuer, .. } => {
                         (row("Forgejo", html! { (issuer.as_deref().unwrap_or("none")) }))
@@ -248,7 +343,7 @@ fn settings_card(
                                 (reference)
                             } @else { span class="text-faint" { "none (public client)" } }
                         }))
-                        (row("Redirect URI", redirect_value(state)))
+                        (row("Redirect URI", redirect_value(state, id)))
                         (row("Scopes", html! { (oauth.map_or_default(|s| s.scopes.join(" "))) }))
                     }
                 }
@@ -257,8 +352,9 @@ fn settings_card(
     }
 }
 
-/// The settings of an MCP server OAuth credential reference.
-fn mcp_rows(state: &WebState, oauth: Option<&OAuthState>) -> Markup {
+/// The settings of an MCP server OAuth credential reference; `owned` is false for one no server
+/// owns, which has no "Private network" (that is the switch of the server).
+fn mcp_rows(state: &WebState, id: Uuid, oauth: Option<&OAuthState>, owned: bool) -> Markup {
     let Some(s) = oauth else {
         return html! {};
     };
@@ -276,7 +372,9 @@ fn mcp_rows(state: &WebState, oauth: Option<&OAuthState>) -> Markup {
         .map_or("none", |auth| auth.as_str());
     html! {
         (row("MCP server URL", html! { (s.resource.as_deref().unwrap_or_default()) }))
-        (row("Private network", html! { span class="font-sans" { (if s.private_network { "On" } else { "Off" }) } }))
+        @if owned {
+            (row("Private network", html! { span class="font-sans" { (if s.private_network { "On" } else { "Off" }) } }))
+        }
         (row("Authorization server", html! { (s.issuer.as_deref().unwrap_or("none")) }))
         (row("Client", html! { span class="font-sans" { (client) } }))
         (row("Client ID", html! { (s.client_id.as_deref().unwrap_or("none")) }))
@@ -287,16 +385,18 @@ fn mcp_rows(state: &WebState, oauth: Option<&OAuthState>) -> Markup {
                 span class="font-sans" { "stored encrypted" } " (" (auth) ")"
             } @else { span class="font-sans text-faint" { "none (public client)" } }
         }))
-        @if !machine { (row("Redirect URI", redirect_value(state))) }
+        @if !machine { (row("Redirect URI", redirect_value(state, id))) }
         (row("Scopes", html! { (s.scopes.join(" ")) }))
     }
 }
 
-/// The redirect URI with its copy button, where the browser has a secure clipboard.
-fn redirect_value(state: &WebState) -> Markup {
-    let uri = redirect_uri(state);
+/// The redirect URI of credential reference `id` with its copy button, where the browser has a
+/// secure clipboard; on one line.
+fn redirect_value(state: &WebState, id: Uuid) -> Markup {
+    let uri = redirect_uri(state, id);
     redirect_uri_copy(
         uri.as_deref(),
         html! { span class=[uri.is_none().then_some("text-faint")] { (uri.as_deref().unwrap_or(NO_PUBLIC_URL)) } },
+        UriDisplay::Text,
     )
 }

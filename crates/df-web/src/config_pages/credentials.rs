@@ -14,8 +14,8 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    conflict, create_button, form_footer, list_header_with_subtitle, list_page, modal, required,
-    saved,
+    Failed, conflict, create_button, form_footer, form_redirect_uri, list_header_with_subtitle,
+    list_page, modal, new_credential_id, required, saved, single,
 };
 use crate::WebState;
 use crate::auth::CurrentUser;
@@ -23,20 +23,20 @@ use crate::components::forms::{
     INPUT_CLASS, READONLY_INPUT_CLASS, described_by, field, field_label, invalid as invalid_attr,
 };
 use crate::components::{
-    Cell, FormErrors, Icon, Tone, chip, data_table, empty_panel, entry_button_with_chip, entry_tr,
-    form_error, icon, name_cell, separator, text_field, th, tone_badge,
+    Cell, FormErrors, ICON_BUTTON_CLASS, Icon, Tone, actions_cell, chip, data_table, empty_panel,
+    entry_button_with_chip, entry_tr, form_error, icon, name_cell, separator, text_field, th,
+    tone_badge,
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell};
 use crate::project_webhook::copy_button;
 use crate::responses::{htmx_location, internal_error, invalid, not_found};
 
-mod mcp_oauth;
-
-pub(super) use mcp_oauth::KIND_LABEL as MCP_OAUTH_KIND_LABEL;
-
 const WHOLE_NUMBER: &str = "Enter a whole number above 0.";
 const API_URL_CHOICE: &str = "Choose one of the offered API URLs.";
+/// The page text of an MCP server OAuth reference that no server owns.
+pub(super) const UNOWNED_TEXT: &str =
+    "Not owned by an MCP server; delete it, or create the MCP server with OAuth.";
 
 pub(super) fn routes() -> Router<WebState> {
     Router::new()
@@ -47,7 +47,9 @@ pub(super) fn routes() -> Router<WebState> {
         .route("/credentials/new", get(credential_new))
         .route(
             "/credentials/{id}",
-            get(super::credential_detail::credential_detail).post(credential_update),
+            get(super::credential_detail::credential_detail)
+                .post(credential_update)
+                .delete(credential_delete),
         )
         .route("/credentials/{id}/edit", get(credential_edit))
 }
@@ -73,19 +75,9 @@ pub(crate) struct CredentialForm {
     /// The secret reference after its scheme (for a Forgejo OAuth application the optional
     /// client secret).
     secret_ref_rest: String,
-    /// MCP server OAuth only: the URL, the "Private network" checkbox (a checked box posts
-    /// `on`), the client choice and its sub-fields, and the scopes.
-    mcp_url: String,
-    private_network: String,
-    client_choice: String,
-    authorization_server: String,
-    mcp_client_id: String,
-    client_auth: String,
-    mcp_scopes: String,
-    /// MCP server OAuth only: the scheme and the rest of the client secret reference, apart from
-    /// the secret reference of the other kinds, whose field is a different one.
-    mcp_secret_ref_scheme: String,
-    mcp_secret_ref_rest: String,
+    /// Forgejo OAuth application, new reference only: the ID the reference gets, chosen when the
+    /// form was rendered so its redirect URI can be registered before the save (ADR-0071).
+    credential_id: String,
     /// The stored reference of an edit whose scheme no secret store serves any more.
     #[serde(skip)]
     unserved_reference: Option<SecretRef>,
@@ -98,10 +90,6 @@ impl CredentialForm {
 
     fn is_oauth(&self) -> bool {
         CredentialKindName::from_name(&self.kind) == Some(CredentialKindName::OAuth)
-    }
-
-    fn is_mcp_oauth(&self) -> bool {
-        self.kind == mcp_oauth::KIND
     }
 }
 
@@ -136,11 +124,11 @@ fn client_id(errors: &mut FormErrors, value: &str) -> Option<String> {
 }
 
 /// An error was added at the field.
-struct Reported;
+pub(super) struct Reported;
 
-/// The optional client secret reference of a Forgejo OAuth application: `Ok(None)` for a public
-/// client.
-fn client_secret_ref(
+/// The optional client secret reference of a Forgejo OAuth application or of an MCP server's
+/// OAuth client: `Ok(None)` for a public client.
+pub(super) fn client_secret_ref(
     errors: &mut FormErrors,
     input: &SecretInput<'_>,
     stores: &df_core::SecretStores,
@@ -167,10 +155,10 @@ fn client_secret_ref(
 }
 
 /// A submitted secret reference: its field (also the key of its errors), the scheme and the rest.
-struct SecretInput<'a> {
-    field: &'static str,
-    scheme: &'a str,
-    rest: &'a str,
+pub(super) struct SecretInput<'a> {
+    pub(super) field: &'static str,
+    pub(super) scheme: &'a str,
+    pub(super) rest: &'a str,
 }
 
 impl CredentialForm {
@@ -180,15 +168,6 @@ impl CredentialForm {
             field: "secret_ref_rest",
             scheme: &self.secret_ref_scheme,
             rest: &self.secret_ref_rest,
-        }
-    }
-
-    /// The client secret reference of the kind MCP server OAuth.
-    fn mcp_secret_input(&self) -> SecretInput<'_> {
-        SecretInput {
-            field: "mcp_secret_ref_rest",
-            scheme: &self.mcp_secret_ref_scheme,
-            rest: &self.mcp_secret_ref_rest,
         }
     }
 }
@@ -214,6 +193,7 @@ fn validate_oauth(
     };
     let client = df_core::forge::forgejo_oauth_client(&issuer, secret.is_some());
     errors.into_result(OAuthCredentialInput {
+        new_id: None,
         name,
         issuer,
         client_id,
@@ -370,7 +350,7 @@ fn new_credential_values(stores: &df_core::SecretStores, offered: &Offered) -> C
         api_url: offered.github.first().map_or_default(ToString::to_string),
         forgejo_url: offered.forgejo.first().map_or_default(ToString::to_string),
         secret_ref_scheme: stores.default_scheme().to_owned(),
-        mcp_secret_ref_scheme: stores.default_scheme().to_owned(),
+        credential_id: Uuid::now_v7().to_string(),
         ..CredentialForm::default()
     }
 }
@@ -390,9 +370,6 @@ fn credential_values(
         ..new_credential_values(stores, offered)
     };
     if let CredentialKind::OAuth { issuer, .. } = &c.kind {
-        if let Some(state) = oauth.filter(|state| state.is_mcp_server_oauth()) {
-            values = mcp_oauth::stored_values(values, state);
-        }
         values.forgejo_url = issuer.clone().unwrap_or_default();
         values.client_id = oauth
             .and_then(|state| state.client_id.clone())
@@ -401,20 +378,9 @@ fn credential_values(
         let reference = oauth
             .and_then(|state| state.client_secret_ref.as_deref())
             .and_then(|text| SecretRef::parse(text).ok());
-        let values = match reference {
+        return match reference {
             Some(reference) => with_reference(values, &reference, stores),
             None => values,
-        };
-        // The client secret of an MCP server OAuth credential has fields of its own.
-        return if values.is_mcp_oauth() {
-            CredentialForm {
-                mcp_secret_ref_scheme: values.secret_ref_scheme.clone(),
-                mcp_secret_ref_rest: values.secret_ref_rest.clone(),
-                secret_ref_rest: String::new(),
-                ..values
-            }
-        } else {
-            values
         };
     }
     let Some(secret_ref) = c.secret_ref() else {
@@ -464,7 +430,11 @@ fn with_reference(
 
 /// The scheme part of the field "Secret reference": the fixed `k8s://` segment while only the
 /// Kubernetes store is served, else a `select` of the served schemes.
-fn scheme_part(name: &'static str, selected: &str, stores: &df_core::SecretStores) -> Markup {
+pub(super) fn scheme_part(
+    name: &'static str,
+    selected: &str,
+    stores: &df_core::SecretStores,
+) -> Markup {
     let segment_class = "flex shrink-0 select-none items-center border-r border-border-strong bg-sunk pl-3 pr-2.5 font-mono text-base text-muted";
     if let Some(only) = stores.only_scheme() {
         return html! { span class=(segment_class) { (only) "://" } };
@@ -530,19 +500,13 @@ fn secret_reference_field(
     };
     let current = if values.is_github_app() {
         "github-app"
-    } else if values.is_mcp_oauth() {
-        mcp_oauth::KIND
     } else if values.is_oauth() {
         "oauth"
     } else {
         "token"
     };
-    // The client secret of an MCP server OAuth credential has its own field, below its client
-    // choice (`mcp_oauth::fields`); this one is not submitted for that kind.
-    let mcp = values.is_mcp_oauth();
     html! {
-        div class="space-y-1" x-show={"kind !== '" (mcp_oauth::KIND) "'"}
-            style=[mcp.then_some("display: none")] {
+        div class="space-y-1" {
             (by_kind(
                 current,
                 [
@@ -554,7 +518,6 @@ fn secret_reference_field(
             div class={"flex min-h-11 items-stretch overflow-hidden rounded-lg border bg-panel lg:min-h-10 " (border)} {
                 (scheme_part("secret_ref_scheme", &values.secret_ref_scheme, stores))
                 input id="secret_ref_rest" name="secret_ref_rest" type="text" value=(values.secret_ref_rest)
-                    disabled[mcp] ":disabled"={"kind === '" (mcp_oauth::KIND) "'"}
                     aria-invalid=[invalid_attr("secret_ref_rest", errors)]
                     aria-describedby=[described_by]
                     class="min-w-0 flex-1 border-0 bg-transparent px-3 font-mono text-base text-text";
@@ -696,17 +659,34 @@ fn oauth_fields(values: &CredentialForm, errors: &FormErrors, forgejo: &[ApiUrl]
     }
 }
 
+/// What shows the redirect URI next to its copy button.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum UriDisplay {
+    /// A read-only field: the button is centred on the field, also when the value wraps and the
+    /// field grows.
+    Field,
+    /// A line of text in a key-value row: the button is centred on the line without growing the
+    /// row.
+    Text,
+}
+
 /// The redirect URI `uri` with its copy button (shown where the browser has a secure clipboard);
 /// `inner` is the part that shows the value. The `secretField` component only copies here.
-pub(super) fn redirect_uri_copy(uri: Option<&str>, inner: Markup) -> Markup {
+pub(super) fn redirect_uri_copy(uri: Option<&str>, inner: Markup, display: UriDisplay) -> Markup {
     let component = format!(
         "secretField('', {}, '')",
         serde_json::Value::from(uri.unwrap_or_default().to_owned())
     );
+    let button = html! { @if uri.is_some() { (copy_button("Copy redirect URI", "url")) } };
     html! {
-        div class="flex items-center gap-1" x-data=(component) {
-            (inner)
-            @if uri.is_some() { (copy_button("Copy redirect URI", "url")) }
+        @match display {
+            UriDisplay::Field => div class="flex items-center gap-1" x-data=(component) {
+                (inner) (button)
+            },
+            // A box as high as the text line, the button centred in it and overflowing it.
+            UriDisplay::Text => div class="flex items-start gap-1" x-data=(component) {
+                (inner) div class="flex h-5 shrink-0 items-center" { (button) }
+            },
         }
     }
 }
@@ -719,9 +699,11 @@ fn oauth_registration(values: &CredentialForm, redirect_uri: Option<&str>) -> Ma
         div x-show="kind === 'oauth'" style=[(!values.is_oauth()).then_some("display: none")] class="space-y-4" {
             div class="space-y-1" {
                 (field_label("redirect-uri", "Redirect URI"))
+                // The value wraps inside the field and the field grows; the copy button stays
+                // centred on the field.
                 (redirect_uri_copy(redirect_uri, html! {
-                    input id="redirect-uri" type="text" readonly value=(uri) class=(READONLY_INPUT_CLASS);
-                }))
+                    div id="redirect-uri" class={(READONLY_INPUT_CLASS) " break-all"} { (uri) }
+                }, UriDisplay::Field))
                 p class="text-xs text-faint" { "Register this URI in the Forgejo application." }
             }
             div class="space-y-1" {
@@ -745,14 +727,12 @@ fn credential_form(
         offered,
         redirect_uri,
         stored,
-        stored_mcp,
-        admin,
     } = context;
     // An `oauth` reference keeps its kind and others never turn into it: only a new reference
     // chooses the Forgejo OAuth application, and only where a Forgejo route exists.
     let editing = stored.is_some();
     let fixed_oauth = *stored == Some(CredentialKindName::OAuth);
-    let mut kinds: Vec<(String, String)> = CredentialKindName::ALL
+    let kinds: Vec<(String, String)> = CredentialKindName::ALL
         .into_iter()
         .filter(|kind| match kind {
             CredentialKindName::OAuth => !editing && !offered.forgejo.is_empty(),
@@ -767,33 +747,22 @@ fn credential_form(
             (kind.as_str().to_owned(), label.to_owned())
         })
         .collect();
-    if !editing {
-        kinds.push((mcp_oauth::KIND.to_owned(), MCP_OAUTH_KIND_LABEL.to_owned()));
-    }
-    let client = if values.client_choice.is_empty() {
-        "register"
-    } else {
-        &values.client_choice
-    };
-    let auth = if values.client_auth.is_empty() {
-        "client_secret_basic"
-    } else {
-        &values.client_auth
-    };
-    let state =
-        serde_json::json!({ "kind": values.kind, "client": client, "auth": auth }).to_string();
+    let state = serde_json::json!({ "kind": values.kind }).to_string();
     html! {
         form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" x-data=(state) {
             (form_error(errors))
             @if !values.return_to.is_empty() {
                 input type="hidden" name="return_to" value=(values.return_to);
             }
+            @if !editing {
+                input type="hidden" name="credential_id" value=(values.credential_id);
+            }
             (text_field("Name", "name", &values.name, errors, None))
             @if fixed_oauth {
-                input type="hidden" name="kind" value=(if *stored_mcp { mcp_oauth::KIND } else { "oauth" });
+                input type="hidden" name="kind" value="oauth";
                 div class="space-y-1" {
                     (field_label("kind-text", "Kind"))
-                    p id="kind-text" class="text-base text-text" { (if *stored_mcp { MCP_OAUTH_KIND_LABEL } else { OAUTH_KIND_LABEL }) }
+                    p id="kind-text" class="text-base text-text" { (OAUTH_KIND_LABEL) }
                     p class="text-xs text-faint" { "The kind of a reference cannot change." }
                     @if let Some(error) = errors.get("kind") {
                         p id="kind-error" class="text-sm text-failed" role="alert" { (error) }
@@ -804,17 +773,11 @@ fn credential_form(
             }
             (github_app_fields(values, errors, &offered.github))
             (oauth_fields(values, errors, &offered.forgejo))
-            (mcp_oauth::fields(values, errors, *admin, stores))
             (secret_reference_field(values, errors, stores))
             (oauth_registration(values, redirect_uri.as_deref()))
-            (mcp_oauth::scopes_and_redirect(values, errors, redirect_uri.as_deref()))
             @if fixed_oauth {
                 p class="text-xs text-faint" {
-                    @if *stored_mcp {
-                        "Saving another URL, client or scopes deletes the token; connect again afterwards."
-                    } @else {
-                        "Saving a new Forgejo instance or client ID deletes the token; connect again afterwards."
-                    }
+                    "Saving a new Forgejo instance or client ID deletes the token; connect again afterwards."
                 }
             }
             (form_footer(submit))
@@ -826,14 +789,10 @@ fn credential_form(
 struct FormContext<'a> {
     stores: &'a df_core::SecretStores,
     offered: &'a Offered,
-    /// `<publicUrl>/oauth/callback`; `None` without `publicUrl`.
+    /// `<publicUrl>/oauth/callback/<credential-id>`; `None` without `publicUrl`.
     redirect_uri: Option<String>,
     /// The kind of the stored reference the form edits; `None` for a new one.
     stored: Option<CredentialKindName>,
-    /// The stored reference is an MCP server OAuth credential.
-    stored_mcp: bool,
-    /// The signed-in user has the role `admin`.
-    admin: bool,
 }
 
 /// The host of an issuer URL, or the URL itself when it has none.
@@ -902,7 +861,33 @@ fn oauth_name(c: &CredentialRef) -> Markup {
     }
 }
 
-fn credentials_region(refs: &[CredentialRef], oauth: &[OAuthState]) -> Markup {
+/// The delete button of a row: an icon button that names the reference for a screen reader and
+/// asks before it deletes.
+fn delete_button(c: &CredentialRef) -> Markup {
+    html! {
+        button type="button" hx-delete={"/credentials/" (c.id)} hx-target=(Region::ConfigList.selector()) hx-swap="outerHTML"
+            hx-confirm={"Delete credential reference " (c.name) "?"}
+            aria-label={"Delete credential reference " (c.name)} title="Delete" class=(ICON_BUTTON_CLASS) {
+            (icon(Icon::Trash))
+        }
+    }
+}
+
+/// The refusal of a delete between the page header and the table (danger-soft alert).
+fn refusal_alert(text: &str) -> Markup {
+    html! {
+        p class="mb-4 flex items-center gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-failed" role="alert" {
+            (icon(Icon::CircleAlert))
+            span { (text) }
+        }
+    }
+}
+
+fn credentials_region(
+    refs: &[CredentialRef],
+    oauth: &[OAuthState],
+    notice: Option<&str>,
+) -> Markup {
     html! {
         div id=(Region::ConfigList.id()) {
             (list_header_with_subtitle(
@@ -912,6 +897,7 @@ fn credentials_region(refs: &[CredentialRef], oauth: &[OAuthState]) -> Markup {
                 create_button("/credentials/new", "New credential reference"),
                 None,
             ))
+            @if let Some(notice) = notice { (refusal_alert(notice)) }
             @if refs.is_empty() {
                 (empty_panel(
                     "No credential references yet",
@@ -920,7 +906,10 @@ fn credentials_region(refs: &[CredentialRef], oauth: &[OAuthState]) -> Markup {
                 ))
             } @else {
                 (data_table(
-                    html! { (th(Cell::First, html! { "Name" })) },
+                    html! {
+                        (th(Cell::First, html! { "Name" }))
+                        (th(Cell::Actions, html! { span class="sr-only" { "Actions" } }))
+                    },
                     html! {
                         @for c in refs {
                             @let entry = if c.kind.is_connected_by_flow() {
@@ -933,7 +922,10 @@ fn credentials_region(refs: &[CredentialRef], oauth: &[OAuthState]) -> Markup {
                                     chip(c.kind.kind_name().label()),
                                 )
                             };
-                            (entry_tr(html! { (name_cell(entry, details(c, oauth))) }))
+                            (entry_tr(html! {
+                                (name_cell(entry, details(c, oauth)))
+                                (actions_cell(delete_button(c)))
+                            }))
                         }
                     },
                 ))
@@ -942,18 +934,21 @@ fn credentials_region(refs: &[CredentialRef], oauth: &[OAuthState]) -> Markup {
     }
 }
 
-async fn credentials_markup(state: &WebState) -> Result<Markup, Box<Response>> {
+async fn credentials_markup(
+    state: &WebState,
+    notice: Option<&str>,
+) -> Result<Markup, Box<Response>> {
     let refs = df_db::catalog::list_credential_refs(&state.pool)
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
     let oauth = df_db::catalog::oauth_states(&state.pool)
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
-    Ok(credentials_region(&refs, &oauth))
+    Ok(credentials_region(&refs, &oauth, notice))
 }
 
 async fn credentials_list(State(state): State<WebState>, shell: Shell) -> Response {
-    match credentials_markup(&state).await {
+    match credentials_markup(&state, None).await {
         Ok(region) => list_page("Credentials", Nav::Credentials, &shell, region),
         Err(response) => *response,
     }
@@ -967,32 +962,56 @@ fn offered(state: &WebState) -> Offered {
     }
 }
 
-async fn credential_new(
-    State(state): State<WebState>,
-    Extension(user): Extension<CurrentUser>,
-    headers: HeaderMap,
-) -> Response {
+async fn credential_new(State(state): State<WebState>, headers: HeaderMap) -> Response {
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to("/credentials").into_response();
     }
     let offered = offered(&state);
+    let values = new_credential_values(&state.secrets, &offered);
     modal(
         "New credential reference",
         credential_form(
             "/credentials",
-            &new_credential_values(&state.secrets, &offered),
+            &values,
             &FormErrors::default(),
             "Create credential reference",
             &FormContext {
                 stores: &state.secrets,
                 offered: &offered,
-                redirect_uri: crate::oauth_connect::redirect_uri(&state),
+                redirect_uri: form_redirect_uri(&state, &values.credential_id),
                 stored: None,
-                stored_mcp: false,
-                admin: user.has_role(crate::auth::ADMIN_ROLE),
             },
         ),
     )
+}
+
+/// What a request to change an MCP server's OAuth credential reference gets: it is changed in the
+/// form of its server (`409`), or no server owns it.
+async fn mcp_reference_refusal(state: &WebState, id: Uuid) -> Result<Option<Response>, Response> {
+    let owner = df_db::mcp_servers::owner_of(&state.pool, id)
+        .await
+        .map_err(|e| internal_error(&e))?;
+    // An owned reference has no client after the migration deleted an automatic one.
+    if owner.is_none() {
+        let client = df_db::oauth_clients::get_by_credential(&state.pool, id)
+            .await
+            .map_err(|e| internal_error(&e))?;
+        if !client.is_some_and(|client| client.is_mcp_server_oauth()) {
+            return Ok(None);
+        }
+    }
+    let text = owner.map_or_else(
+        || UNOWNED_TEXT.to_owned(),
+        |owner| {
+            format!(
+                "Change this credential reference in the form of MCP server {}.",
+                owner.name
+            )
+        },
+    );
+    Ok(Some(
+        (axum::http::StatusCode::CONFLICT, text).into_response(),
+    ))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1004,13 +1023,16 @@ struct EditQuery {
 
 async fn credential_edit(
     State(state): State<WebState>,
-    Extension(user): Extension<CurrentUser>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
     Query(query): Query<EditQuery>,
 ) -> Response {
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to("/credentials").into_response();
+    }
+    match mcp_reference_refusal(&state, id).await {
+        Ok(None) => {}
+        Ok(Some(refusal)) | Err(refusal) => return refusal,
     }
     let offered = offered(&state);
     let found = df_db::catalog::get_credential_ref(&state.pool, id).await;
@@ -1032,10 +1054,8 @@ async fn credential_edit(
                     &FormContext {
                         stores: &state.secrets,
                         offered: &offered,
-                        redirect_uri: crate::oauth_connect::redirect_uri(&state),
+                        redirect_uri: crate::oauth_connect::redirect_uri(&state, id),
                         stored: Some(c.kind.kind_name()),
-                        stored_mcp: oauth.is_some_and(OAuthState::is_mcp_server_oauth),
-                        admin: user.has_role(crate::auth::ADMIN_ROLE),
                     },
                 ),
             )
@@ -1077,22 +1097,38 @@ async fn save_credential(
     } else {
         "Create credential reference"
     };
-    let offered = offered(&state);
-    let outcome = if form.is_mcp_oauth() {
-        mcp_oauth::save(&state, &user, id, &form).await
-    } else {
-        match validate_credential(&form, &state.secrets, &offered) {
-            Ok(input) => store_credential(&state, &user, id, input).await,
-            Err(errors) => Err(Failed::Errors(errors)),
+    if let Some(id) = id {
+        match mcp_reference_refusal(&state, id).await {
+            Ok(None) => {}
+            Ok(Some(refusal)) | Err(refusal) => return refusal,
         }
+    }
+    let offered = offered(&state);
+    let outcome = match validate_credential(&form, &state.secrets, &offered) {
+        // An edit never changes the kind to one the form does not offer (a forged kind value).
+        Err(_)
+            if id.is_some()
+                && !form.kind.is_empty()
+                && CredentialKindName::from_name(&form.kind).is_none() =>
+        {
+            Err(Failed::Errors(single(
+                "kind",
+                df_db::catalog::KIND_FIXED.to_owned(),
+            )))
+        }
+        Ok(input) => match new_id(&state, id, &form).await {
+            Ok(new_id) => store_credential(&state, &user, id, new_id, input).await,
+            Err(failed) => Err(failed),
+        },
+        Err(errors) => Err(Failed::Errors(errors)),
     };
     let errors = match outcome {
         Ok(saved_id) => {
             // An OAuth credential is connected on its page; a form opened there returns there.
-            if form.is_oauth() || form.is_mcp_oauth() || form.return_to == "detail" {
+            if form.is_oauth() || form.return_to == "detail" {
                 return htmx_location(&format!("/credentials/{saved_id}"));
             }
-            return match credentials_markup(&state).await {
+            return match credentials_markup(&state, None).await {
                 Ok(region) => saved(region),
                 Err(response) => *response,
             };
@@ -1100,9 +1136,13 @@ async fn save_credential(
         Err(Failed::Response(response)) => return *response,
         Err(Failed::Errors(errors)) => errors,
     };
-    let (stored, stored_mcp) = match stored_kinds(&state, id).await {
-        Ok(kinds) => kinds,
+    let stored = match stored_kind(&state, id).await {
+        Ok(kind) => kind,
         Err(response) => return *response,
+    };
+    let redirect_uri = match id {
+        Some(id) => crate::oauth_connect::redirect_uri(&state, id),
+        None => form_redirect_uri(&state, &form.credential_id),
     };
     invalid(credential_form(
         &action,
@@ -1112,38 +1152,63 @@ async fn save_credential(
         &FormContext {
             stores: &state.secrets,
             offered: &offered,
-            redirect_uri: crate::oauth_connect::redirect_uri(&state),
+            redirect_uri,
             stored,
-            stored_mcp,
-            admin: user.has_role(crate::auth::ADMIN_ROLE),
         },
     ))
 }
 
-/// The kind of the stored reference `id` and whether it is an MCP server OAuth credential
-/// reference, for the form that shows an error; `(None, false)` for a new one.
-async fn stored_kinds(
+/// The ID a new Forgejo OAuth application gets: the one its form showed in the redirect URI.
+/// `None` for any other save (an edit, a token, a GitHub App).
+async fn new_id(
     state: &WebState,
     id: Option<Uuid>,
-) -> Result<(Option<CredentialKindName>, bool), Box<Response>> {
-    let Some(id) = id else {
-        return Ok((None, false));
-    };
-    let kind = df_db::catalog::get_credential_ref(&state.pool, id)
+    form: &CredentialForm,
+) -> Result<Option<Uuid>, Failed> {
+    if id.is_some() || !form.is_oauth() {
+        return Ok(None);
+    }
+    new_credential_id(state, &form.credential_id)
         .await
-        .map_err(|e| Box::new(internal_error(&e)))?
-        .map(|c| c.kind.kind_name());
-    let mcp = df_db::oauth_clients::get_by_credential(&state.pool, id)
-        .await
-        .map_err(|e| Box::new(internal_error(&e)))?
-        .is_some_and(|client| client.is_mcp_server_oauth());
-    Ok((kind, mcp))
+        .map(Some)
 }
 
-/// Why a valid form was not stored.
-enum Failed {
-    Response(Box<Response>),
-    Errors(FormErrors),
+/// The kind of the stored reference `id`, for the form that shows an error; `None` for a new one.
+async fn stored_kind(
+    state: &WebState,
+    id: Option<Uuid>,
+) -> Result<Option<CredentialKindName>, Box<Response>> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    Ok(df_db::catalog::get_credential_ref(&state.pool, id)
+        .await
+        .map_err(|e| Box::new(internal_error(&e)))?
+        .map(|c| c.kind.kind_name()))
+}
+
+/// `DELETE /credentials/{id}`: deletes a reference nothing uses (DF-190); a refusal shows as an
+/// alert above the table.
+async fn credential_delete(
+    State(state): State<WebState>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+) -> Response {
+    let principal = user.principal();
+    let actor = Actor {
+        principal: &principal,
+        roles: &user.roles,
+    };
+    let notice = match df_db::catalog::delete_credential_ref(&state.pool, actor, id).await {
+        Ok(()) => None,
+        Err(DbError::CredentialInUse(text)) => Some(text),
+        Err(DbError::NotFound(_)) => return not_found("The credential reference"),
+        Err(e) => return internal_error(&e),
+    };
+    match credentials_markup(&state, notice.as_deref()).await {
+        Ok(markup) => markup.into_response(),
+        Err(response) => *response,
+    }
 }
 
 /// Stores the validated form; returns the ID of the reference.
@@ -1151,6 +1216,7 @@ async fn store_credential(
     state: &WebState,
     user: &CurrentUser,
     id: Option<Uuid>,
+    new_id: Option<Uuid>,
     input: Validated,
 ) -> Result<Uuid, Failed> {
     let principal = user.principal();
@@ -1163,6 +1229,7 @@ async fn store_credential(
             df_db::catalog::save_credential_ref(&state.pool, actor, id, &input).await
         }
         Validated::OAuth(input) => {
+            let input = OAuthCredentialInput { new_id, ..input };
             let kind = CredentialKind::OAuth {
                 issuer: Some(input.issuer.to_string()),
                 resource: None,
@@ -1189,10 +1256,4 @@ async fn store_credential(
             }
         }
     }
-}
-
-fn single(field: &'static str, message: String) -> FormErrors {
-    let mut errors = FormErrors::default();
-    errors.add(field, message);
-    errors
 }

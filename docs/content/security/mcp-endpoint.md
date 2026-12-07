@@ -130,8 +130,8 @@ reserved ranges or in `gateway.blockedCidrs` (Helm value), and connects to a che
 internal service later (DNS rebinding). A server **with** "Private network" skips this check: for
 servers you registered on an internal address on purpose. Use it only for names in DNS you control.
 `gateway.blockedCidrs` is also the list of the control plane: it refuses these ranges for its OAuth
-requests (metadata, registration, token) of an MCP server OAuth credential reference unless that
-credential's own "Private network" is on. The lifecycle event deliveries of projects do not use it. An
+requests (metadata, registration, token) of an MCP server's OAuth credential reference unless that
+server's "Private network" is on. The lifecycle event deliveries of projects do not use it. An
 invalid CIDR in the list stops the control plane at start-up.
 With it on, the name may also resolve to `localhost` and to the gateway's own ports. Redirects are
 never followed, `http://` URLs are only used while `network.allowPlainHttp` is on, and no `http-host`
@@ -180,17 +180,23 @@ an authorization server.
   reported: a missing scope is not fixed by a refresh.
 - **Requests of the control plane.** Requests to an authorization server (token, discovery) use no
   proxy and follow no redirect, give up after 10 seconds and read at most 64 KiB. Unless the
-  credential's "Private network" switch is on, they refuse a host that is, or resolves to any,
+  server's "Private network" switch is on, they refuse a host that is, or resolves to any,
   address that is not public (the same rule and ranges as the gateway's, including
-  `gateway.blockedCidrs`), checked on every request. The switch is admin-only: a board member who
-  could turn it on, or change the URL of a credential whose switch is on, could make the control
-  plane probe internal addresses and read from the errors what is reachable.
-- **Mix-up defense.** Every client of an MCP server OAuth credential shares one callback, and the
-  metadata of its authorization server comes from the MCP server. A malicious MCP server could
-  relay the browser, with Dark Factory's `state` and PKCE challenge, to an honest authorization
-  server and receive that server's code at the callback. The callback therefore requires the `iss`
-  parameter of RFC 9207 and compares it with the issuer stored at save; discovery refuses an
-  authorization server that does not announce `authorization_response_iss_parameter_supported`.
+  `gateway.blockedCidrs`), checked on every request. The switch is the server's own and so
+  admin-only: someone who could turn it on, or change the URL of a server whose switch is on,
+  could make the control plane probe internal addresses and read from the errors what is
+  reachable.
+- **Mix-up defense.** The metadata of an MCP server's authorization server comes from the MCP
+  server. A malicious MCP server could relay the browser, with Dark Factory's `state` and PKCE
+  challenge, to an honest authorization server and receive that server's code at the callback.
+  Every OAuth client therefore has its own redirect URI,
+  `<publicUrl>/oauth/callback/<credential-id>` (RFC 9700 §4.4.2): the honest server answers at the
+  URI of the credential it registered, and the callback accepts only the answer to the connect the
+  session started for the credential in its path. It refuses any other before a token request, so
+  neither the code nor the PKCE verifier reaches the malicious server's token endpoint. An `iss`
+  parameter (RFC 9207), when the answer has one, must equal the issuer stored at save; an answer
+  without it is accepted, so authorization servers that do not announce
+  `authorization_response_iss_parameter_supported` work.
 - **Client secrets go only to the typed server.** A client secret that a person provides (a
   registered client, client credentials) is sent only to the token endpoint named by the metadata
   of the authorization server the person typed, whose `issuer` equals the typed URL exactly and

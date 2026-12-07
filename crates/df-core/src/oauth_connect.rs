@@ -45,6 +45,18 @@ pub struct PendingConnect {
     /// `oauth_clients.generation` as read at the start.
     pub generation: i64,
     pub started_at: Timestamp,
+    /// The local path of the page the connect started from; the callback returns there after a
+    /// stored grant. `None` returns to the credential's page.
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+/// `value` when it is a local path: it starts with `/` and its second character is neither `/`
+/// nor `\` (both can make a browser leave the site).
+pub fn local_path(value: &str) -> Option<String> {
+    let mut chars = value.chars();
+    let local = chars.next() == Some('/') && !matches!(chars.next(), Some('/' | '\\'));
+    local.then(|| value.to_owned())
 }
 
 impl std::fmt::Debug for PendingConnect {
@@ -225,6 +237,7 @@ pub fn start(
         issuer: client.issuer.to_owned(),
         generation: client.generation,
         started_at: now,
+        return_to: None,
     };
     Ok((url, pending))
 }
@@ -354,6 +367,23 @@ mod tests {
         .unwrap();
 
         assert_eq!(pending.issuer, "https://tenant.idp.example/");
+    }
+
+    /// Scenario "Forged return path": only a local path is kept.
+    #[test]
+    fn only_a_local_path_is_kept_as_the_return_path() {
+        for kept in ["/mcp-servers", "/mcp-servers/7?x=1", "/"] {
+            assert_eq!(local_path(kept).as_deref(), Some(kept));
+        }
+        for dropped in [
+            "//evil.example/",
+            "/\\evil.example",
+            "https://evil.example/",
+            "mcp-servers",
+            "",
+        ] {
+            assert_eq!(local_path(dropped), None, "{dropped}");
+        }
     }
 
     #[test]

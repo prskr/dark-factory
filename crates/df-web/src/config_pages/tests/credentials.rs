@@ -26,6 +26,8 @@ async fn credential_form_has_no_value_field() {
     assert_eq!(
         controls,
         [
+            // The ID the new reference gets, which its redirect URI names.
+            "credential_id",
             "name",
             "kind",
             "app_id",
@@ -33,23 +35,7 @@ async fn credential_form_has_no_value_field() {
             "api_url",
             "forgejo_url",
             "client_id",
-            // MCP server OAuth: URL, "Private network", the client choices with their sub-fields
-            // (the sub-fields of the default choice sit below "Use a registered client").
-            "mcp_url",
-            "private_network",
-            "client_choice",
-            "client_choice",
-            "authorization_server",
-            "mcp_client_id",
-            "client_auth",
-            "mcp_secret_ref_rest",
-            "client_choice",
             "secret_ref_rest",
-            // The read-only redirect URI of a Forgejo OAuth application has no name.
-            "",
-            "mcp_scopes",
-            // The read-only redirect URI of an MCP server OAuth credential.
-            ""
         ],
         "{html}"
     );
