@@ -317,9 +317,9 @@ _Avoid_: Master key, encryption secret, DEK
 ### Tools
 
 **MCP server**:
-A third-party server of tools that an admin registers for the instance, together with the one credential reference Dark Factory uses for it. Agents use its tools only in projects that enable it.
+A third-party server of tools that an admin registers for the instance, together with the one credential reference Dark Factory uses for it: a token credential reference it may share with other servers, or an MCP server OAuth credential reference it owns. Agents use its tools only in projects that enable it.
 _Avoid_: MCP integration, tool server, upstream (alone)
 
 **MCP server OAuth credential reference**:
-A credential reference of kind `oauth` whose OAuth client was issued for one MCP server address, so that MCP servers at that address act with its one OAuth grant. It is either connected by a person signing in or uses client credentials.
+A credential reference of kind `oauth` that one MCP server owns: it is created, changed and deleted with that server, and its OAuth client was issued for the server's address, so the server acts with its one OAuth grant. It is either connected by a person signing in or uses client credentials.
 _Avoid_: MCP OAuth credential, MCP token, OAuth MCP server
