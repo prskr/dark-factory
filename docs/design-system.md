@@ -139,6 +139,7 @@ All in `df_web::components`; signatures abbreviated.
 - `action_class(kind)`: the classes, for elements that need their own attributes (`hx-*`, `x-*`).
 - `ICON_BUTTON_CLASS`: the one icon-only control (PenPot `Icon button`): ghost (no fill, `muted` icon, `sunk` fill and `text` icon on hover), square 44 px, 36 px from 1024 px, radius 8 px, 20 px icon; needs `aria-label`. Every square icon-only control uses it (dialog close, remove, delete, details, row menu); a color variant goes on top where the design keeps an accent icon (PR / issue links of the details strip: `text-accent-strong!`). Round icon controls (`ROUND_ACTION_CLASS`: Send, Create task; the composer's round "Task options" toggle) are their own control. A chip that is itself the link (the phone project filter) is not an icon button.
 - `ROUND_ACTION_CLASS` / `ROUND_PILL_CLASS`: the round accent action inside a message box or card: an icon in a 44 px circle (Send, Create task; needs `aria-label`) and the pill with a word (Save). Use them instead of repeating the classes.
+- **Labels name the action, not the object, when the context is clear.** A button that acts on the object the page or row shows says only the verb: "Edit", "Delete", "Connect". A button that acts on another object, or leads to another object's page, names that object: "Edit MCP server" on a credential's page. Icons go next to the label, never in place of it (Lucide `pencil` for edit, `trash` for delete). Icon-only buttons in lists still name the object in their `aria-label` ("Delete credential reference `old-key`"): a screen reader announces the button without its row. Existing pages follow with DF-195.
 
 Do: one primary action per view; give icon buttons an `aria-label`. Don't: use `Primary` for navigation or dismissal.
 
@@ -395,6 +396,7 @@ PenPot has no typography, radius, spacing or shadow token. The type and radius t
 - [ ] Looks right in light and dark (switch the system setting).
 - [ ] Usable at 390 px: no horizontal page scroll, targets of 44 px, nothing hover-only.
 - [ ] One primary action; icon-only controls have an `aria-label`.
+- [ ] Button labels follow the action-label rule ("Actions"): the verb alone on the page's own object, verb and object otherwise.
 - [ ] Keyboard: every action reachable, focus ring visible, dialogs close with Escape.
 - [ ] Text contrast of any new token pair is at least 4.5:1, listed above and added to `TEXT_PAIRS` in `crates/df-web/src/components/mod.rs`.
 - [ ] Forms re-render with values and errors on 422.
