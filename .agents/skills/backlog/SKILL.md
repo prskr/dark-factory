@@ -9,8 +9,8 @@ Work that is thought of but not implemented is a Kaneo task in project **Dark Fa
 
 ## Where
 
-- Kaneo MCP tools: `mcp__kaneo__*`. Load them with ToolSearch (`select:mcp__kaneo__search,mcp__kaneo__list_tasks,mcp__kaneo__create_task,mcp__kaneo__attach_label_to_task,mcp__kaneo__get_task_by_ticket_id`).
-- Workspace `Private`, project `Dark Factory` (`tmhz2ndabdxs7lfjyycsuxcn`).
+- Kaneo MCP tools: `mcp__kaneo__*`. Load them with ToolSearch (`select:mcp__kaneo__search,mcp__kaneo__list_tasks,mcp__kaneo__create_task,mcp__kaneo__create_label,mcp__kaneo__get_task_by_ticket_id`).
+- Workspace `Private` (`K9d3Dn818db2GwwFgl45nEDxQrp2b6mV`), project `Dark Factory` (`tmhz2ndabdxs7lfjyycsuxcn`). `search` needs `workspaceId`; without it Kaneo answers "Workspace ID could not be determined".
 - A task is named by its key `DF-<n>` in every artifact, doc and commit.
 
 ## States and labels
@@ -23,18 +23,18 @@ Work that is thought of but not implemented is a Kaneo task in project **Dark Fa
 
 Every `planned` task carries exactly one maturity label:
 
-| Label | Meaning | Label id |
+| Label | Meaning | Color |
 |---|---|---|
-| `idea` | direction only | `jfq1tctmnzxmpuj6o0c20y2v` |
-| `decided` | decision recorded (ADR or change), no design | `is1dhx9u8orzmesslulzl4mb` |
-| `designed` | design written | `kq27zfk84y9nj4ff2eu4kso9` |
-| `verification` | a manual check, not a feature (state `to-do`) | `cxwl1t89jjpfi2s0qd8u7eh5` |
+| `idea` | direction only | `#9ca3af` |
+| `decided` | decision recorded (ADR or change), no design | `#3b82f6` |
+| `designed` | design written | `#22c55e` |
+| `verification` | a manual check, not a feature (state `to-do`) | `#f59e0b` |
 
-Attach a label with `attach_label_to_task` and the label id above. `create_label` creates a second label of the same name; use it only to add a new kind of label, and only after the user agreed.
+In this Kaneo a label is a row bound to one task, not a shared definition. Label a task with `create_label` (`name` and `color` from the table, `workspaceId` above, `taskId` of the task). Never use `attach_label_to_task` with an existing label id: it moves that label off the task that had it. To change a maturity, delete the task's old label (`delete_label`) and create the new one.
 
 ## Finding a follow-up
 
-Before proposing a task, check that the backlog doesn't already have it: `search` with two or three key terms, then `list_tasks` of the project if the search is empty. A match means the artifact names that `DF-<n>`; a matching task without its label gets the label attached, not a second task; extend the task's description with a comment (`create_task_comment`) only when the change adds a real detail.
+Before proposing a task, check that the backlog doesn't already have it: `search` with two or three key terms, then `list_tasks` of the project if the search is empty. A match means the artifact names that `DF-<n>`; a matching task without its label gets the label created on it, not a second task; extend the task's description with a comment (`create_task_comment`) only when the change adds a real detail.
 
 ## Proposing follow-ups
 
@@ -43,7 +43,7 @@ A follow-up becomes a task only after the user approves it.
 1. Collect the follow-ups: out-of-scope items and non-goals marked as real follow-ups, features cut during review rounds.
 2. Drop the ones the backlog already has (see "Finding a follow-up"); note their `DF-<n>`.
 3. Show the user one table: title, label, description (one or two sentences), reference. Ask with `AskUserQuestion`: "Create all (Recommended)" / "Create some (say which)" / "Create none".
-4. For each approved item: `create_task` with `projectId` above, `priority: "no-priority"` and `status: "planned"` (`"to-do"` for a `verification` item), then attach its label. Keep the returned `DF-<n>` even if attaching the label fails, and report the label as pending. Description format:
+4. For each approved item: `create_task` with `projectId` above, `priority: "no-priority"` and `status: "planned"` (`"to-do"` for a `verification` item), then create its label on it. Keep the returned `DF-<n>` even if creating the label fails, and report the label as pending. Description format:
 
    ```markdown
    <what and why, the conditions or dependencies, identifiers in backticks>
