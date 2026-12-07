@@ -72,5 +72,6 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0066](0066-oauth-grants-encrypted-in-the-database.md) | OAuth grants encrypted in the database | Accepted |
 | [ADR-0067](0067-secret-store-plugins-routed-by-scheme.md) | Secret store plugins, routed by scheme | Accepted |
 | [ADR-0068](0068-forge-credentials-can-mint-short-lived-tokens.md) | Forge credentials can mint short-lived tokens | Accepted |
-| [ADR-0069](0069-one-oauth-callback-state-in-the-session.md) | One OAuth callback, state in the board member's session | Accepted (change `forgejo-oauth-app`) |
+| [ADR-0069](0069-one-oauth-callback-state-in-the-session.md) | One OAuth callback, state in the board member's session | Accepted (change `forgejo-oauth-app`; amended by ADR-0071) |
 | [ADR-0070](0070-mcp-servers-authorize-the-factory-not-a-user.md) | MCP servers authorize the factory, not a user | Proposed (change `mcp-oauth-servers`) |
+| [ADR-0071](0071-one-oauth-callback-per-credential-reference.md) | One OAuth callback per credential reference | Proposed (change `mcp-oauth-server-form`) |
