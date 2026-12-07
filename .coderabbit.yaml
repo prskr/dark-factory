@@ -8,3 +8,5 @@ reviews:
     path_filters:
       # generated sqlx query metadata (`cargo sqlx prepare`)
       - "!.sqlx/**"
+      # archived OpenSpec changes: reviewed when proposed, moved unchanged at archive
+      - "!openspec/changes/archive/**"
