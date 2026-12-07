@@ -5,7 +5,7 @@ The server form SHALL have the radio group "Authentication" with "Token" (defaul
 
 #### Scenario: Token fields
 - **WHEN** an admin opens the form to create a server
-- **THEN** "Authentication" has "Token" checked, and the form shows "Credential reference" and "Credential scheme" and no OAuth field
+- **THEN** "Authentication" with the radio buttons "Token" (checked) and "OAuth" side by side follows "URL", and the form shows "Credential reference" and "Credential scheme" and no OAuth field
 
 #### Scenario: OAuth fields
 - **WHEN** an admin chooses "OAuth" under "Authentication"
@@ -86,6 +86,10 @@ The "Private network" switch of a server with "OAuth" SHALL also cover every req
 - **WHEN** an admin saves the same server with "Private network" off
 - **THEN** the form shows the blocked address at the field "URL" and nothing is stored
 
+#### Scenario: Private network hint
+- **WHEN** an admin opens the server form
+- **THEN** "Private network" has the hint "Skips the check that refuses private, link-local and loopback addresses, for the gateway and for the control plane's OAuth requests (discovery, registration, tokens). Only for servers on internal names in DNS you control: it also allows localhost and the gateway's own ports."
+
 ### Requirement: OAuth server form on a phone
 Below 768 px the server form with "OAuth" SHALL open as a full-height sheet, like the other configuration forms, with the same fields in the same order, one per row.
 
@@ -149,7 +153,7 @@ The server form SHALL state that agents, in tasks and chats, get every tool the 
 - **THEN** the page shows "No MCP servers yet" and a "New MCP server" button
 
 ### Requirement: Connection state of OAuth servers
-The MCP server list and the server form SHALL show, for a server with "OAuth", its credential's connection state ("Connected", "Not connected", "Authorization needed"). "Connect" and "Connect again" SHALL start the connect and return to the page they were activated on; "Open credential" SHALL link to the credential's page.
+The MCP server list and the server form SHALL show, for a server with "OAuth", its credential's connection state ("Connected", "Not connected", "Authorization needed"). "Connect" and "Connect again" SHALL start the connect and return to the MCP server list, also when activated in the server form; "Open credential" SHALL link to the credential's page.
 
 #### Scenario: Authorization needed
 - **WHEN** the refresh token of `linear-oauth` was rejected

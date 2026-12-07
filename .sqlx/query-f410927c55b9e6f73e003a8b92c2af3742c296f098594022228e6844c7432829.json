@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT kind, name FROM credential_refs WHERE id = $1 FOR SHARE",
+  "query": "SELECT id, name FROM mcp_servers WHERE credential_ref_id = $1 AND owns_credential",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "kind",
-        "type_info": "Text",
+        "name": "id",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "credential_refs",
-            "name": "kind"
+            "table": "mcp_servers",
+            "name": "id"
           }
         }
       },
@@ -20,7 +20,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "credential_refs",
+            "table": "mcp_servers",
             "name": "name"
           }
         }
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "5bae3b2be563f4b1bc642556563093033a7a133b6ed6068c5b7a8e511bb2dfc9"
+  "hash": "f410927c55b9e6f73e003a8b92c2af3742c296f098594022228e6844c7432829"
 }

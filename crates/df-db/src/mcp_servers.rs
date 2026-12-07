@@ -14,7 +14,10 @@ use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::audit::{NewAuditEntry, write_audit_entry};
-use crate::catalog::{Actor, audit};
+use crate::catalog::{
+    Actor, OwnedOAuth, audit, changed_meanwhile, owned_credential_name, write_owned,
+};
+use crate::data_keys::DataKeys;
 use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 
@@ -27,18 +30,17 @@ pub use calls::{McpCallRecord, insert_mcp_call, list_mcp_calls_of_runs};
 pub enum McpServerConflict {
     /// The name is taken, or cannot change after creation.
     Name(String),
-    /// The credential reference is used by a project or a model provider, or is another
-    /// server's OAuth credential.
+    /// The credential reference is used by a project or a model provider.
     Credential(String),
-    /// The URL is not the one the server's OAuth credential was issued for.
-    Url(String),
+    /// The owned OAuth client changed while the save was decided and requested.
+    Changed(String),
 }
 
 impl McpServerConflict {
     /// The message naming what is in the way.
     pub fn message(&self) -> &str {
         match self {
-            Self::Name(message) | Self::Credential(message) | Self::Url(message) => message,
+            Self::Name(message) | Self::Credential(message) | Self::Changed(message) => message,
         }
     }
 }
@@ -74,6 +76,8 @@ impl fmt::Debug for McpServerInput {
 pub struct McpServerRecord {
     pub id: Uuid,
     pub input: McpServerInput,
+    /// The server created its credential reference with "OAuth" and deletes it with itself.
+    pub owns_credential: bool,
     /// Increases on every edit.
     pub config_version: i64,
     /// Keys of the projects that enable the server, sorted; empty where the record is loaded
@@ -91,6 +95,7 @@ struct ServerRow {
     credential_prefix: Option<String>,
     credential_query_param: Option<String>,
     private_network: bool,
+    owns_credential: bool,
     config_version: i64,
     projects: Vec<String>,
 }
@@ -129,6 +134,7 @@ impl TryFrom<ServerRow> for McpServerRecord {
                 scheme,
                 private_network: row.private_network,
             },
+            owns_credential: row.owns_credential,
             config_version: row.config_version,
             projects: row.projects,
         })
@@ -146,7 +152,7 @@ async fn load_servers(
         r#"
         SELECT s.id, s.name, s.url, s.credential_ref_id, s.credential_scheme,
                s.credential_header, s.credential_prefix, s.credential_query_param,
-               s.private_network, s.config_version,
+               s.private_network, s.owns_credential, s.config_version,
                COALESCE(array_agg(p.key ORDER BY p.key) FILTER (WHERE p.key IS NOT NULL),
                         '{}') AS "projects!"
         FROM mcp_servers s
@@ -253,52 +259,172 @@ pub async fn get_mcp_server(
     Ok(load_servers(executor, Some(&[id])).await?.pop())
 }
 
+/// The MCP server that owns credential reference `credential_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// The server that owns credential reference `credential_id`; `None` for a reference no server
+/// owns.
+pub async fn owner_of(
+    executor: impl PgExecutor<'_>,
+    credential_id: Uuid,
+) -> Result<Option<Owner>, DbError> {
+    Ok(sqlx::query_as!(
+        Owner,
+        "SELECT id, name FROM mcp_servers WHERE credential_ref_id = $1 AND owns_credential",
+        credential_id
+    )
+    .fetch_optional(executor)
+    .await?)
+}
+
 /// Creates (`id` is `None`) or updates a server and audits the change. An update increases
 /// `config_version`. The name cannot change ([`McpServerConflict::Name`]), and the credential
 /// reference cannot be one a project uses as its forge credential or a model provider uses
 /// ([`McpServerConflict::Credential`]).
+///
+/// This is the save of a server with "Token": `input.credential_ref_id` is a token reference.
+/// A server that owned its credential reference deletes it ([`save_oauth_mcp_server`] creates it).
 pub async fn save_mcp_server(
     pool: &PgPool,
     actor: Actor<'_>,
     id: Option<Uuid>,
     input: &McpServerInput,
 ) -> Result<McpServerRecord, DbError> {
+    save(pool, actor, id, input, None).await
+}
+
+/// Like [`save_mcp_server`] for a server with "OAuth" (design D3 step 4): writes the server's own
+/// credential reference `<name>-oauth` with its OAuth client and, for client credentials, the
+/// first token, in the same transaction. `input.credential_ref_id` is replaced by the owned
+/// reference. A client that changed since `owned.expected_generation` is a
+/// [`McpServerConflict::Changed`].
+pub async fn save_oauth_mcp_server(
+    pool: &PgPool,
+    keys: &DataKeys,
+    actor: Actor<'_>,
+    id: Option<Uuid>,
+    input: &McpServerInput,
+    owned: OwnedOAuth<'_>,
+) -> Result<McpServerRecord, DbError> {
+    save(pool, actor, id, input, Some((keys, owned))).await
+}
+
+/// What the audit entry of a server holds: its fields and the name of the credential reference
+/// it owns.
+#[derive(Serialize)]
+struct ServerAudit<'a> {
+    #[serde(flatten)]
+    input: &'a McpServerInput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owned_credential: Option<String>,
+}
+
+impl<'a> ServerAudit<'a> {
+    fn of(record: &'a McpServerRecord) -> Self {
+        Self {
+            input: &record.input,
+            owned_credential: record
+                .owns_credential
+                .then(|| owned_credential_name(&record.input.name)),
+        }
+    }
+}
+
+async fn save(
+    pool: &PgPool,
+    actor: Actor<'_>,
+    id: Option<Uuid>,
+    input: &McpServerInput,
+    owned: Option<(&DataKeys, OwnedOAuth<'_>)>,
+) -> Result<McpServerRecord, DbError> {
     let mut tx = pool.begin().await?;
-    crate::catalog::lock_mcp_credential(&mut tx, id, input).await?;
-    check_credential_free_of_factory_use(&mut tx, input.credential_ref_id).await?;
+    // The credential before the server, the order of a connect.
+    let owned_before = lock_owned_credential(&mut tx, id).await?;
+    if owned.is_none() {
+        crate::catalog::lock_token_credential(&mut tx, input.credential_ref_id).await?;
+        check_credential_free_of_factory_use(&mut tx, input.credential_ref_id).await?;
+    }
     let before = match id {
         Some(id) => Some(lock_server(&mut tx, id).await?),
         None => None,
     };
-    if let Some(before) = &before
-        && before.input.name != input.name
-    {
-        return Err(DbError::McpServer(McpServerConflict::Name(
-            "the name cannot change after creation".into(),
-        )));
+    if let Some(before) = &before {
+        if before.input.name != input.name {
+            return Err(DbError::McpServer(McpServerConflict::Name(
+                "the name cannot change after creation".into(),
+            )));
+        }
+        if before
+            .owns_credential
+            .then_some(before.input.credential_ref_id)
+            != owned_before
+        {
+            return Err(changed_meanwhile());
+        }
     }
     let saved_id = id.unwrap_or_else(Uuid::now_v7);
-    if before.is_some() {
-        update_server(&mut tx, saved_id, input).await?;
-    } else {
-        insert_server(&mut tx, saved_id, input).await?;
+    let owns_credential = owned.is_some();
+    let mut input = input.clone();
+    if let Some((keys, owned)) = owned {
+        let name = owned_credential_name(&input.name);
+        input.credential_ref_id = write_owned(&mut tx, keys, &name, owned_before, owned).await?;
     }
+    if before.is_some() {
+        update_server(&mut tx, saved_id, &input, owns_credential).await?;
+    } else {
+        insert_server(&mut tx, saved_id, &input, owns_credential).await?;
+    }
+    if let Some(old) = owned_before.filter(|old| *old != input.credential_ref_id) {
+        // Switched to "Token": the reference and with it the client and the grant go.
+        sqlx::query!("DELETE FROM credential_refs WHERE id = $1", old)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let record = get_mcp_server(&mut *tx, saved_id)
+        .await?
+        .ok_or_else(|| DbError::NotFound(format!("MCP server `{saved_id}`")))?;
     audit(
         &mut tx,
         actor,
         "mcp_server",
         &input.name,
         saved_id,
-        before.as_ref().map(|b| &b.input),
-        input,
+        before.as_ref().map(ServerAudit::of).as_ref(),
+        &ServerAudit::of(&record),
     )
     .await?;
     publish(&mut *tx, &Notification::EgressPolicy).await?;
-    let record = get_mcp_server(&mut *tx, saved_id)
-        .await?
-        .ok_or_else(|| DbError::NotFound(format!("MCP server `{saved_id}`")))?;
     tx.commit().await?;
     Ok(record)
+}
+
+/// The credential reference server `id` owns, locked for the rest of the transaction.
+async fn lock_owned_credential(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Option<Uuid>,
+) -> Result<Option<Uuid>, DbError> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let owned = sqlx::query_scalar!(
+        "SELECT credential_ref_id FROM mcp_servers WHERE id = $1 AND owns_credential",
+        id
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(credential) = owned {
+        sqlx::query!(
+            "SELECT id FROM credential_refs WHERE id = $1 FOR UPDATE",
+            credential
+        )
+        .fetch_optional(&mut **tx)
+        .await?;
+    }
+    Ok(owned)
 }
 
 /// Locks server `id` for the rest of the transaction and loads it; a missing one is
@@ -320,12 +446,14 @@ async fn insert_server(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     input: &McpServerInput,
+    owns_credential: bool,
 ) -> Result<(), DbError> {
     let (header, prefix, query_param) = scheme_columns(&input.scheme);
     sqlx::query!(
         "INSERT INTO mcp_servers (id, name, url, credential_ref_id, credential_scheme,
-             credential_header, credential_prefix, credential_query_param, private_network)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             credential_header, credential_prefix, credential_query_param, private_network,
+             owns_credential)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         id,
         input.name,
         input.url,
@@ -334,7 +462,8 @@ async fn insert_server(
         header,
         prefix,
         query_param,
-        input.private_network
+        input.private_network,
+        owns_credential
     )
     .execute(&mut **tx)
     .await
@@ -347,12 +476,14 @@ async fn update_server(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     input: &McpServerInput,
+    owns_credential: bool,
 ) -> Result<(), DbError> {
     let (header, prefix, query_param) = scheme_columns(&input.scheme);
     sqlx::query!(
         "UPDATE mcp_servers SET url = $3, credential_ref_id = $4, credential_scheme = $5,
              credential_header = $6, credential_prefix = $7, credential_query_param = $8,
-             private_network = $9, config_version = config_version + 1, updated_at = now()
+             private_network = $9, owns_credential = $10, config_version = config_version + 1,
+             updated_at = now()
          WHERE id = $1 AND name = $2",
         id,
         input.name,
@@ -362,7 +493,8 @@ async fn update_server(
         header,
         prefix,
         query_param,
-        input.private_network
+        input.private_network,
+        owns_credential
     )
     .execute(&mut **tx)
     .await
@@ -379,10 +511,12 @@ fn name_conflict(error: sqlx::Error) -> DbError {
     }
 }
 
-/// Deletes a server no project enables and audits it. A server in use is a
-/// [`DbError::Conflict`] naming the projects.
+/// Deletes a server no project enables and audits it; the credential reference it owns goes with
+/// it, with its OAuth client and grant. A server in use is a [`DbError::Conflict`] naming the
+/// projects.
 pub async fn delete_mcp_server(pool: &PgPool, actor: Actor<'_>, id: Uuid) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
+    let owned = lock_owned_credential(&mut tx, Some(id)).await?;
     let record = lock_server(&mut tx, id).await?;
     if !record.projects.is_empty() {
         return Err(DbError::Conflict(format!(
@@ -394,6 +528,11 @@ pub async fn delete_mcp_server(pool: &PgPool, actor: Actor<'_>, id: Uuid) -> Res
     sqlx::query!("DELETE FROM mcp_servers WHERE id = $1", id)
         .execute(&mut *tx)
         .await?;
+    if let Some(credential) = owned {
+        sqlx::query!("DELETE FROM credential_refs WHERE id = $1", credential)
+            .execute(&mut *tx)
+            .await?;
+    }
     let entry = NewAuditEntry::new(
         actor.principal.clone(),
         actor.roles.to_vec(),
@@ -401,7 +540,10 @@ pub async fn delete_mcp_server(pool: &PgPool, actor: Actor<'_>, id: Uuid) -> Res
         "mcp_server",
         &record.input.name,
     )
-    .with_details(&serde_json::json!({ "id": id }))?;
+    .with_details(&serde_json::json!({
+        "id": id,
+        "owned_credential": owned.map(|_| owned_credential_name(&record.input.name)),
+    }))?;
     write_audit_entry(&mut *tx, &entry).await?;
     publish(&mut *tx, &Notification::EgressPolicy).await?;
     tx.commit().await?;

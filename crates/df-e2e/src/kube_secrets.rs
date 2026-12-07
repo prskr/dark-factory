@@ -14,6 +14,27 @@ pub struct KubectlSecrets {
     pub namespace: String,
 }
 
+impl KubectlSecrets {
+    /// Creates the Secret `name` with the one key `key` in the release namespace (the e2e tests
+    /// use it for the client secret of an OAuth application they register). It fails when the
+    /// Secret exists.
+    pub async fn create(&self, name: &str, key: &str, value: &str) -> anyhow::Result<()> {
+        let output = tokio::process::Command::new("kubectl")
+            .args(["--context", &self.context, "-n", &self.namespace])
+            .args(["create", "secret", "generic", name])
+            .arg(format!("--from-literal={key}={value}"))
+            .output()
+            .await
+            .map_err(|error| anyhow::anyhow!("run kubectl: {error}"))?;
+        anyhow::ensure!(
+            output.status.success(),
+            "kubectl create secret {name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl SecretStore for KubectlSecrets {
     fn check(&self, r: &SecretRef) -> Result<(), SecretError> {

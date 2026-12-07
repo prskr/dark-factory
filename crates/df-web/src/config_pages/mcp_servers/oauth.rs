@@ -1,42 +1,44 @@
-//! The credential form kind "MCP server OAuth" (`specs/configuration-management`, design D4, D6
-//! and D12): the fields, the checks of a submitted form, discovery, registration and the save.
+//! The OAuth client of an MCP server form (`specs/mcp-servers`, "Authentication of a server",
+//! design D3): the fields, the checks of a submitted form, discovery, registration and the save.
+//! The server owns the credential reference that holds the client (D2).
 
 use std::collections::HashSet;
 
 use df_core::SecretRef;
-use df_core::mcp::{canonical_of, validate_url};
+use df_core::mcp::canonical_of;
 use df_core::oauth_connect::{
     DiscoverRequest, Discovered, DiscoveryFailure, DiscoveryField, FirstTokenRequest,
     RegisterRequest, SecretAuth,
 };
 use df_db::DbError;
 use df_db::catalog::{
-    ADMIN_ROLE, Actor, McpClientSecret, McpOAuthInput, McpOAuthRefusal, OAuthState,
-    save_mcp_oauth_credential, store_client_credentials_grant,
+    Actor, McpClientSecret, McpOAuthInput, OAuthState, OwnedOAuth, owned_credential_name,
 };
+use df_db::mcp_servers::{McpServerConflict, McpServerInput, McpServerRecord};
 use df_db::oauth_clients::{self, GrantType, TokenEndpointAuth};
 use maud::{Markup, html};
 use url::Url;
 use uuid::Uuid;
 
-use super::{
-    CredentialForm, Failed, client_secret_ref, conflict, redirect_uri_copy, required, single,
-};
+use super::ServerForm;
 use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::forms::{
     INPUT_CLASS, READONLY_INPUT_CLASS, described_by, field, field_label, invalid as invalid_attr,
 };
 use crate::components::{FormErrors, text_field};
+use crate::config_pages::credentials::{
+    NO_PUBLIC_URL, UriDisplay, client_secret_ref, redirect_uri_copy, scheme_part,
+};
+use crate::config_pages::{Failed, new_credential_id, single};
 use crate::oauth_connect::redirect_uri;
+use crate::responses::{internal_error, not_found};
 
-/// The form value of the kind; the stored kind is `oauth`.
-pub(super) const KIND: &str = "mcp-oauth";
-/// The label of the kind in the select and on the credential's page.
-pub(crate) const KIND_LABEL: &str = "MCP server OAuth";
-const KIND_FIXED: &str = "Create a new credential reference for another kind.";
 const NEEDS_REGISTERED_CLIENT: &str =
     "Choose “Use a registered client” and register the redirect URI";
+const REGISTER_HINT: &str = "For servers that offer dynamic client registration.";
+const REGISTERED_HINT: &str = "A client you registered at the authorization server.";
+const CLIENT_CREDENTIALS_HINT: &str = "For machine clients, such as an MCP gateway.";
 
 /// What the "Client" radio buttons offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +58,7 @@ impl ClientChoice {
     }
 
     /// An empty value is the default, "Register Dark Factory automatically".
-    fn from_form(value: &str) -> Option<Self> {
+    pub(super) fn from_form(value: &str) -> Option<Self> {
         match value {
             "" | "register" => Some(Self::Register),
             "registered" => Some(Self::Registered),
@@ -86,23 +88,44 @@ fn split_scopes(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The values of the form of a stored MCP server OAuth credential reference.
-pub(super) fn stored_values(values: CredentialForm, state: &OAuthState) -> CredentialForm {
+/// `form` with the OAuth values of the stored client of the server's owned credential reference.
+pub(super) fn stored_values(
+    form: ServerForm,
+    state: &OAuthState,
+    stores: &df_core::SecretStores,
+) -> ServerForm {
     let choice = ClientChoice::of_state(state);
-    CredentialForm {
-        kind: KIND.to_owned(),
-        mcp_url: state.resource.clone().unwrap_or_default(),
-        private_network: if state.private_network { "on" } else { "" }.to_owned(),
+    let with_client = choice != ClientChoice::Register;
+    let (secret_scheme, secret_rest) = state
+        .client_secret_ref
+        .as_deref()
+        .and_then(|text| SecretRef::parse(text).ok())
+        .filter(|reference| stores.schemes().iter().any(|s| s == reference.scheme()))
+        .map_or_else(
+            || (stores.default_scheme().to_owned(), String::new()),
+            |reference| {
+                let scheme = reference.scheme().to_owned();
+                let rest = reference
+                    .as_str()
+                    .strip_prefix(&format!("{scheme}://"))
+                    .unwrap_or_default()
+                    .to_owned();
+                (scheme, rest)
+            },
+        );
+    ServerForm {
+        auth: "oauth".to_owned(),
+        credential_id: state.credential_id.to_string(),
         client_choice: choice.as_str().to_owned(),
-        authorization_server: if choice == ClientChoice::Register {
-            String::new()
-        } else {
+        authorization_server: if with_client {
             state.issuer.clone().unwrap_or_default()
-        },
-        mcp_client_id: if choice == ClientChoice::Register {
-            String::new()
         } else {
+            String::new()
+        },
+        mcp_client_id: if with_client {
             state.client_id.clone().unwrap_or_default()
+        } else {
+            String::new()
         },
         client_auth: state
             .token_endpoint_auth
@@ -110,17 +133,13 @@ pub(super) fn stored_values(values: CredentialForm, state: &OAuthState) -> Crede
             .as_str()
             .to_owned(),
         mcp_scopes: state.scopes.join(" "),
-        ..values
+        mcp_secret_ref_scheme: secret_scheme,
+        mcp_secret_ref_rest: secret_rest,
+        ..form
     }
 }
 
-const REGISTER_HINT: &str = "For servers that offer dynamic client registration.";
-const REGISTERED_HINT: &str = "A client you registered at the authorization server.";
-const CLIENT_CREDENTIALS_HINT: &str = "For machine clients, such as an MCP gateway.";
-const PRIVATE_NETWORK_HINT: &str = "Allow the MCP server and its authorization server on private addresses. Only for servers in networks you control.";
-const PRIVATE_NETWORK_HINT_READONLY: &str = "Only admins change this. Allows the MCP server and its authorization server on private addresses.";
-
-fn radio(values: &CredentialForm, choice: ClientChoice, label: &str, hint: &str) -> Markup {
+fn radio(values: &ServerForm, choice: ClientChoice, label: &str, hint: &str) -> Markup {
     let checked = ClientChoice::from_form(&values.client_choice) == Some(choice);
     let id = format!("client-{}", choice.as_str());
     html! {
@@ -137,12 +156,8 @@ fn radio(values: &CredentialForm, choice: ClientChoice, label: &str, hint: &str)
 
 /// The sub-fields of the client choices "Use a registered client" and "Client credentials": the
 /// authorization server, the client ID, the client authentication and the client secret. Only the
-/// block of the chosen option is shown, below it and indented.
-fn sub_fields(
-    values: &CredentialForm,
-    errors: &FormErrors,
-    stores: &df_core::SecretStores,
-) -> Markup {
+/// block of the chosen option is shown, below it, indented.
+fn sub_fields(values: &ServerForm, errors: &FormErrors, stores: &df_core::SecretStores) -> Markup {
     let choice = ClientChoice::from_form(&values.client_choice).unwrap_or(ClientChoice::Register);
     let auth_options: [(&str, &str); 3] = [
         ("client_secret_basic", "Client secret (HTTP Basic)"),
@@ -156,7 +171,7 @@ fn sub_fields(
         "border-border-strong"
     };
     html! {
-        div id="mcp-sub-fields" x-data="mcpSubFields" class="space-y-4 pl-6"
+        div id="mcp-sub-fields" x-data="mcpSubFields" class="max-w-[25.5rem] space-y-4 pl-6"
             x-show="client !== 'register'"
             style=[(choice == ClientChoice::Register).then_some("display: none")] {
             (text_field("Authorization server", "authorization_server", &values.authorization_server, errors, None))
@@ -175,7 +190,7 @@ fn sub_fields(
                 style=[(!secret_shown).then_some("display: none")] {
                 (field_label("mcp_secret_ref_rest", "Client secret"))
                 div class={"flex min-h-11 items-stretch overflow-hidden rounded-lg border bg-panel lg:min-h-10 " (secret_border)} {
-                    (super::scheme_part("mcp_secret_ref_scheme", &values.mcp_secret_ref_scheme, stores))
+                    (scheme_part("mcp_secret_ref_scheme", &values.mcp_secret_ref_scheme, stores))
                     input id="mcp_secret_ref_rest" name="mcp_secret_ref_rest" type="text" value=(values.mcp_secret_ref_rest)
                         aria-invalid=[invalid_attr("mcp_secret_ref_rest", errors)]
                         aria-describedby="mcp_secret_ref_rest-hint"
@@ -190,45 +205,20 @@ fn sub_fields(
     }
 }
 
-/// The fields of the kind: URL, "Private network" and "Client" with its sub-fields.
+/// The OAuth fields of the server form, in the order of the spec: "Client" with its sub-fields,
+/// "Scopes (optional)" and the read-only "Redirect URI". Alpine shows the block with "OAuth".
 pub(super) fn fields(
-    values: &CredentialForm,
+    values: &ServerForm,
     errors: &FormErrors,
-    admin: bool,
     stores: &df_core::SecretStores,
+    redirect: Option<&str>,
 ) -> Markup {
-    let active = values.kind == KIND;
     let choice = ClientChoice::from_form(&values.client_choice).unwrap_or(ClientChoice::Register);
-    let private_on = !values.private_network.is_empty();
+    let uri = redirect.unwrap_or(NO_PUBLIC_URL);
     let sub = sub_fields(values, errors, stores);
     html! {
-        div x-show={"kind === '" (KIND) "'"} style=[(!active).then_some("display: none")] class="space-y-4" {
-            (field("MCP server URL", "mcp_url", errors,
-                Some("MCP Streamable HTTP endpoint. Saving discovers its authorization server."),
-                html! {
-                    input id="mcp_url" name="mcp_url" type="text" value=(values.mcp_url)
-                        placeholder="https://mcp.example.com/mcp"
-                        aria-invalid=[invalid_attr("mcp_url", errors)]
-                        aria-describedby=[described_by("mcp_url", true, errors)]
-                        class={(INPUT_CLASS) " font-mono"};
-                }))
-            div class="space-y-1" {
-                label class={"inline-flex min-h-11 items-center gap-2 text-sm font-medium " @if admin { "cursor-pointer" } @else { "opacity-60" }} for="private_network" {
-                    // A disabled checkbox is not submitted: the save keeps the stored value.
-                    input id="private_network" name="private_network" type="checkbox" value="on"
-                        checked[private_on] disabled[!admin]
-                        aria-invalid=[invalid_attr("private_network", errors)]
-                        aria-describedby="private_network-hint"
-                        class="size-4 accent-accent-strong";
-                    "Private network"
-                }
-                p id="private_network-hint" class={"text-xs text-faint" @if !admin { " opacity-60" }} {
-                    @if admin { (PRIVATE_NETWORK_HINT) } @else { (PRIVATE_NETWORK_HINT_READONLY) }
-                }
-                @if let Some(error) = errors.get("private_network") {
-                    p id="private_network-error" class="text-sm text-failed" role="alert" { (error) }
-                }
-            }
+        div x-show="oauth" style=[(!values.is_oauth()).then_some("display: none")] class="space-y-4 md:col-span-2" {
+            input type="hidden" name="credential_id" value=(values.credential_id);
             // The sub-fields sit below the chosen option: the server renders them in its slot and
             // Alpine moves them into the slot of the option chosen later.
             fieldset class="space-y-2" {
@@ -246,20 +236,6 @@ pub(super) fn fields(
                     p id="client_choice-error" class="text-sm text-failed" role="alert" { (error) }
                 }
             }
-        }
-    }
-}
-
-/// The scopes and the redirect URI to register, after the client secret.
-pub(super) fn scopes_and_redirect(
-    values: &CredentialForm,
-    errors: &FormErrors,
-    redirect: Option<&str>,
-) -> Markup {
-    let active = values.kind == KIND;
-    let uri = redirect.unwrap_or(super::NO_PUBLIC_URL);
-    html! {
-        div x-show={"kind === '" (KIND) "'"} style=[(!active).then_some("display: none")] class="space-y-4" {
             (field("Scopes (optional)", "mcp_scopes", errors,
                 Some("Leave empty to request what the server asks for."),
                 html! {
@@ -269,21 +245,21 @@ pub(super) fn scopes_and_redirect(
                         class={(INPUT_CLASS) " font-mono"};
                 }))
             div class="space-y-1" x-show="client !== 'client_credentials'"
-                style=[(values.client_choice == ClientChoice::ClientCredentials.as_str()).then_some("display: none")] {
+                style=[(choice == ClientChoice::ClientCredentials).then_some("display: none")] {
                 (field_label("redirect-uri-mcp", "Redirect URI"))
                 (redirect_uri_copy(redirect, html! {
                     input id="redirect-uri-mcp" type="text" readonly value=(uri) class=(READONLY_INPUT_CLASS);
-                }))
+                }, UriDisplay::Field))
                 p class="text-xs text-faint" { "Register this URI when you register a client yourself." }
             }
         }
     }
 }
 
-/// The fields of a submitted form, checked for their shape.
+/// The fields of a submitted OAuth form, checked for their shape.
 struct Entered {
-    name: String,
     url: Url,
+    name: String,
     choice: ClientChoice,
     private_network: bool,
     authorization_server: Option<String>,
@@ -293,17 +269,10 @@ struct Entered {
     scopes: Vec<String>,
 }
 
-/// Checks the shape of the submitted form; no request is made.
-fn entered(form: &CredentialForm, state: &WebState) -> Result<Entered, FormErrors> {
+/// Checks the shape of the OAuth fields of `form`; no request is made. `url` is the validated
+/// server URL.
+fn entered(form: &ServerForm, url: Url, state: &WebState) -> Result<Entered, FormErrors> {
     let mut errors = FormErrors::default();
-    let name = required(&mut errors, "name", &form.name, "Name");
-    let url = match validate_url(form.mcp_url.trim(), state.allow_plain_http) {
-        Ok(url) => Some(url),
-        Err(error) => {
-            errors.add("mcp_url", error.to_string());
-            None
-        }
-    };
     let choice = ClientChoice::from_form(&form.client_choice);
     if choice.is_none() {
         errors.add("client_choice", "Choose how the client is registered.");
@@ -342,10 +311,9 @@ fn entered(form: &CredentialForm, state: &WebState) -> Result<Entered, FormError
             "Enter the authorization server the client secret belongs to.",
         );
     }
-    let url = url.ok_or_else(|| errors.clone())?;
     errors.into_result(Entered {
-        name,
         url,
+        name: form.name.trim().to_owned(),
         choice,
         private_network: !form.private_network.is_empty(),
         authorization_server: (with_client && !authorization_server.is_empty())
@@ -357,13 +325,14 @@ fn entered(form: &CredentialForm, state: &WebState) -> Result<Entered, FormError
     })
 }
 
+/// The field of the server form a discovery failure shows at.
 fn failure_field(failure: &DiscoveryFailure, entered: &Entered) -> &'static str {
     match failure.field {
         DiscoveryField::AuthorizationServer if entered.authorization_server.is_some() => {
             "authorization_server"
         }
         // Without an entered server the person can only change the MCP server URL.
-        DiscoveryField::Url | DiscoveryField::AuthorizationServer => "mcp_url",
+        DiscoveryField::Url | DiscoveryField::AuthorizationServer => "url",
         DiscoveryField::Client => "client_choice",
     }
 }
@@ -373,13 +342,12 @@ fn secret_auth(auth: TokenEndpointAuth) -> SecretAuth {
     auth.with_secret().unwrap_or(SecretAuth::Basic)
 }
 
-/// The client of a saved credential that the form leaves as it is: the stored client with the
-/// new "Private network" and client secret reference.
+/// The client of a saved credential that the form leaves as it is: the stored client with the new
+/// "Private network" and client secret reference; `None` when discovery has to run again.
 fn unchanged(
     entered: &Entered,
     stored: &OAuthState,
     client: &oauth_clients::Client,
-    private_network: bool,
 ) -> Option<McpOAuthInput> {
     let same_choice = ClientChoice::of_state(stored) == entered.choice;
     let same_client = entered.choice == ClientChoice::Register
@@ -409,7 +377,6 @@ fn unchanged(
         ),
     };
     Some(McpOAuthInput {
-        name: entered.name.clone(),
         resource: client.resource.clone()?,
         issuer: client.issuer.clone(),
         authorization_endpoint: client.authorization_endpoint.clone(),
@@ -419,104 +386,119 @@ fn unchanged(
         grant_type: GrantType::AuthorizationCode,
         auth,
         secret,
-        block_private_addresses: !private_network,
+        block_private_addresses: !entered.private_network,
         registered_automatically: stored.registered_automatically,
     })
 }
 
-/// Saves the form: discovery, registration or the first token before the transaction.
+/// The state and client of the OAuth credential reference `owned` that the server owns.
+async fn stored_of(
+    state: &WebState,
+    owned: Option<Uuid>,
+) -> Result<Option<(OAuthState, oauth_clients::Client)>, Failed> {
+    let Some(owned) = owned else {
+        return Ok(None);
+    };
+    let internal =
+        |error: &dyn std::fmt::Display| Failed::Response(Box::new(internal_error(error)));
+    let states = df_db::catalog::oauth_states(&state.pool)
+        .await
+        .map_err(|e| internal(&e))?;
+    let client = oauth_clients::get_by_credential(&state.pool, owned)
+        .await
+        .map_err(|e| internal(&e))?;
+    Ok(states
+        .into_iter()
+        .find(|s| s.credential_id == owned)
+        .zip(client))
+}
+
+/// Saves the server `input` (URL and name validated) with "OAuth": steps 1 to 4 of design D3.
 pub(super) async fn save(
     state: &WebState,
     user: &CurrentUser,
     id: Option<Uuid>,
-    form: &CredentialForm,
-) -> Result<Uuid, Failed> {
-    let entered = entered(form, state).map_err(Failed::Errors)?;
-    // The form checks the role first, for its field messages and before any request to the
-    // servers; `df_db::catalog::save_mcp_oauth_credential` enforces the same rule on save.
-    let admin = user.has_role(ADMIN_ROLE);
-    let stored = stored_of(state, id).await?;
-    let private_network = effective_private_network(&entered, stored.as_ref(), admin)?;
-    let mut left_as_it_is = None;
-    if let Some((row, client)) = &stored {
-        let same_url =
-            canonical_of(entered.url.as_ref()) == client.resource.as_deref().and_then(canonical_of);
-        if !admin && row.private_network && !same_url {
+    record: Option<&McpServerRecord>,
+    form: &ServerForm,
+    input: &McpServerInput,
+    taken_names: &[&str],
+) -> Result<McpServerRecord, Failed> {
+    let url = Url::parse(&input.url)
+        .map_err(|_invalid| Failed::Errors(single("url", "Enter a valid URL.".to_owned())))?;
+    let entered = entered(form, url, state).map_err(Failed::Errors)?;
+    let owned_id = record
+        .filter(|record| record.owns_credential)
+        .map(|record| record.input.credential_ref_id);
+    let credential_id = if let Some(owned) = owned_id {
+        owned
+    } else {
+        let credential = owned_credential_name(&entered.name);
+        if taken_names.contains(&credential.as_str()) {
             return Err(Failed::Errors(single(
-                "mcp_url",
-                McpOAuthRefusal::UrlWhilePrivate.message(),
+                "name",
+                format!("A credential reference named `{credential}` already exists."),
             )));
         }
-        left_as_it_is = unchanged(&entered, row, client, private_network);
-    }
-    let input = match left_as_it_is {
-        Some(input) => input,
-        None => discover_and_register(state, &entered, private_network).await?,
+        new_credential_id(state, &form.credential_id).await?
     };
-    store(state, user, id, input, entered.choice).await
+    let stored = stored_of(state, owned_id).await?;
+    let client = if let Some(client) = stored
+        .as_ref()
+        .and_then(|(row, client)| unchanged(&entered, row, client))
+    {
+        client
+    } else {
+        discover_and_register(state, &entered, credential_id).await?
+    };
+    let tokens = if entered.choice == ClientChoice::ClientCredentials {
+        Some(first_token(state, &client).await?)
+    } else {
+        None
+    };
+    let principal = user.principal();
+    let actor = Actor {
+        principal: &principal,
+        roles: &user.roles,
+    };
+    let owned = OwnedOAuth {
+        new_credential_id: credential_id,
+        client,
+        expected_generation: stored.map(|(_, client)| client.generation),
+        tokens: tokens.as_ref(),
+    };
+    match df_db::mcp_servers::save_oauth_mcp_server(
+        &state.pool,
+        &state.data_keys,
+        actor,
+        id,
+        input,
+        owned,
+    )
+    .await
+    {
+        Ok(saved) => Ok(saved),
+        Err(DbError::NotFound(_)) => Err(Failed::Response(Box::new(not_found("The MCP server")))),
+        Err(DbError::McpServer(McpServerConflict::Name(message))) => {
+            Err(Failed::Errors(single("name", message)))
+        }
+        Err(DbError::McpServer(conflict)) => {
+            Err(Failed::Errors(single("", conflict.message().to_owned())))
+        }
+        Err(error) => Err(Failed::Response(Box::new(internal_error(&error)))),
+    }
 }
 
-/// The state and client of the stored reference an edit changes; an error for a reference that
-/// is not an MCP server OAuth credential.
-async fn stored_of(
-    state: &WebState,
-    id: Option<Uuid>,
-) -> Result<Option<(OAuthState, oauth_clients::Client)>, Failed> {
-    let Some(id) = id else {
-        return Ok(None);
-    };
-    let internal = |error: &dyn std::fmt::Display| {
-        Failed::Response(Box::new(crate::responses::internal_error(error)))
-    };
-    let states = df_db::catalog::oauth_states(&state.pool)
-        .await
-        .map_err(|e| internal(&e))?;
-    let client = oauth_clients::get_by_credential(&state.pool, id)
-        .await
-        .map_err(|e| internal(&e))?;
-    match (states.into_iter().find(|s| s.credential_id == id), client) {
-        (Some(row), Some(client)) if client.is_mcp_server_oauth() => Ok(Some((row, client))),
-        _ => match df_db::catalog::get_credential_ref(&state.pool, id).await {
-            Ok(Some(_)) => Err(Failed::Errors(single("kind", KIND_FIXED.to_owned()))),
-            Ok(None) => Err(Failed::Response(Box::new(crate::responses::not_found(
-                "The credential reference",
-            )))),
-            Err(e) => Err(internal(&e)),
-        },
-    }
-}
-
-/// The value of "Private network" a save stores: an admin's choice; for a board member the
-/// stored value (a new credential has it off), and a form that turns it on is refused.
-fn effective_private_network(
-    entered: &Entered,
-    stored: Option<&(OAuthState, oauth_clients::Client)>,
-    admin: bool,
-) -> Result<bool, Failed> {
-    if admin {
-        return Ok(entered.private_network);
-    }
-    let was_on = stored.is_some_and(|(row, _)| row.private_network);
-    if entered.private_network && !was_on {
-        return Err(Failed::Errors(single(
-            "private_network",
-            McpOAuthRefusal::PrivateNetwork.message(),
-        )));
-    }
-    Ok(was_on)
-}
-
-/// Steps 1 to 4 of design D4 (and the first token of D12) for a client the form changes.
+/// Steps 1 to 4 of design D4 of `mcp-oauth-servers` for a client the form changes.
 async fn discover_and_register(
     state: &WebState,
     entered: &Entered,
-    private_network: bool,
+    credential_id: Uuid,
 ) -> Result<McpOAuthInput, Failed> {
     let discovered = state
         .oauth
         .discover(&DiscoverRequest {
             url: entered.url.clone(),
-            private_network,
+            private_network: entered.private_network,
             authorization_server: entered.authorization_server.clone(),
             scopes: entered.scopes.clone(),
             client_credentials_auth: (entered.choice == ClientChoice::ClientCredentials)
@@ -527,7 +509,6 @@ async fn discover_and_register(
             Failed::Errors(single(failure_field(&failure, entered), failure.message))
         })?;
     let base = McpOAuthInput {
-        name: entered.name.clone(),
         resource: discovered.resource.clone(),
         issuer: discovered.issuer.clone(),
         authorization_endpoint: discovered.authorization_endpoint.clone(),
@@ -540,12 +521,12 @@ async fn discover_and_register(
             .secret_ref
             .clone()
             .map_or(McpClientSecret::None, McpClientSecret::Reference),
-        block_private_addresses: !private_network,
+        block_private_addresses: !entered.private_network,
         registered_automatically: false,
     };
     match entered.choice {
         ClientChoice::Registered => Ok(base),
-        ClientChoice::Register => register(state, discovered, base, private_network).await,
+        ClientChoice::Register => register(state, discovered, base, credential_id).await,
         ClientChoice::ClientCredentials => Ok(McpOAuthInput {
             authorization_endpoint: None,
             grant_type: GrantType::ClientCredentials,
@@ -554,27 +535,21 @@ async fn discover_and_register(
     }
 }
 
+/// Registers Dark Factory with the redirect URI of the credential reference being created.
 async fn register(
     state: &WebState,
     discovered: Discovered,
     base: McpOAuthInput,
-    private_network: bool,
+    credential_id: Uuid,
 ) -> Result<McpOAuthInput, Failed> {
-    let redirect = redirect_uri(state);
-    let no_registration = |redirect: &str| {
-        Failed::Errors(single(
-            "client_choice",
-            format!(
-                "The authorization server offers no client registration. {NEEDS_REGISTERED_CLIENT} {redirect} there."
-            ),
-        ))
+    let at_client = |message: String| Failed::Errors(single("client_choice", message));
+    let Some(redirect) = redirect_uri(state, credential_id) else {
+        return Err(at_client(NO_PUBLIC_URL.to_owned()));
     };
-    let (Some(endpoint), Some(redirect)) = (discovered.registration_endpoint.clone(), redirect)
-    else {
-        return Err(match redirect_uri(state) {
-            Some(redirect) => no_registration(&redirect),
-            None => Failed::Errors(single("client_choice", super::NO_PUBLIC_URL.to_owned())),
-        });
+    let Some(endpoint) = discovered.registration_endpoint.clone() else {
+        return Err(at_client(format!(
+            "The authorization server offers no client registration. {NEEDS_REGISTERED_CLIENT} {redirect} there."
+        )));
     };
     let registered = state
         .oauth
@@ -582,10 +557,10 @@ async fn register(
             endpoint,
             redirect_uri: redirect,
             scopes: discovered.scopes,
-            private_network,
+            private_network: !base.block_private_addresses,
         })
         .await
-        .map_err(|failure| Failed::Errors(single("client_choice", failure.message)))?;
+        .map_err(|failure| at_client(failure.message))?;
     let (secret, auth) = match registered.secret {
         Some((secret, method)) => (
             McpClientSecret::Registered(secret),
@@ -602,71 +577,34 @@ async fn register(
     })
 }
 
-/// Writes `input`; for client credentials the first token is requested before.
-async fn store(
+/// The first token of a client credentials save, requested before the transaction.
+async fn first_token(
     state: &WebState,
-    user: &CurrentUser,
-    id: Option<Uuid>,
-    input: McpOAuthInput,
-    choice: ClientChoice,
-) -> Result<Uuid, Failed> {
-    let principal = user.principal();
-    let actor = Actor {
-        principal: &principal,
-        roles: &user.roles,
+    input: &McpOAuthInput,
+) -> Result<df_db::oauth_grants::TokenSet, Failed> {
+    let McpClientSecret::Reference(secret_ref) = &input.secret else {
+        return Err(Failed::Errors(single(
+            "mcp_secret_ref_rest",
+            "Enter the client secret reference.".to_owned(),
+        )));
     };
-    let saved = if choice == ClientChoice::ClientCredentials {
-        let McpClientSecret::Reference(secret_ref) = &input.secret else {
-            return Err(Failed::Errors(single(
-                "mcp_secret_ref_rest",
-                "Enter the client secret reference.".to_owned(),
-            )));
-        };
-        let tokens = state
-            .oauth
-            .client_credentials_token(&FirstTokenRequest {
-                token_endpoint: input.token_endpoint.clone(),
-                client_id: input.client_id.clone(),
-                auth: secret_auth(input.auth),
-                secret_ref: secret_ref.clone(),
-                resource: input.resource.clone(),
-                scopes: input.scopes.clone(),
-                private_network: !input.block_private_addresses,
-            })
-            .await
-            .map_err(|error| {
-                // The text shows once below the client fields; the two fields get the border.
-                let mut errors = single("client_choice", error.to_string());
-                errors.add("mcp_client_id", "");
-                errors.add("mcp_secret_ref_rest", "");
-                Failed::Errors(errors)
-            })?;
-        store_client_credentials_grant(&state.pool, &state.data_keys, actor, id, input, &tokens)
-            .await
-    } else {
-        save_mcp_oauth_credential(&state.pool, &state.data_keys, actor, id, input).await
-    };
-    match saved {
-        Ok(saved) => Ok(saved.id.as_uuid()),
-        Err(DbError::NotFound(_)) => Err(Failed::Response(Box::new(crate::responses::not_found(
-            "The credential reference",
-        )))),
-        Err(DbError::CredentialKind(message)) => Err(Failed::Errors(single("kind", message))),
-        Err(DbError::McpOAuth(refusal)) => Err(Failed::Errors(single(
-            match refusal {
-                McpOAuthRefusal::PrivateNetwork => "private_network",
-                McpOAuthRefusal::UrlWhilePrivate | McpOAuthRefusal::UrlOfUsedCredential(_) => {
-                    "mcp_url"
-                }
-            },
-            refusal.message(),
-        ))),
-        Err(error) => {
-            let mut errors = FormErrors::default();
-            match conflict(&mut errors, "name", error) {
-                Some(response) => Err(Failed::Response(Box::new(response))),
-                None => Err(Failed::Errors(errors)),
-            }
-        }
-    }
+    state
+        .oauth
+        .client_credentials_token(&FirstTokenRequest {
+            token_endpoint: input.token_endpoint.clone(),
+            client_id: input.client_id.clone(),
+            auth: secret_auth(input.auth),
+            secret_ref: secret_ref.clone(),
+            resource: input.resource.clone(),
+            scopes: input.scopes.clone(),
+            private_network: !input.block_private_addresses,
+        })
+        .await
+        .map_err(|error| {
+            // The text shows once below the client fields; the two fields get the border.
+            let mut errors = single("client_choice", error.to_string());
+            errors.add("mcp_client_id", "");
+            errors.add("mcp_secret_ref_rest", "");
+            Failed::Errors(errors)
+        })
 }

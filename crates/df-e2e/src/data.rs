@@ -229,8 +229,9 @@ pub const FORGE_REVIEWER_PASSWORD: &str = "e2e-reviewer-password";
 /// Name of the access token `setup forgejo` creates for each user (and replaces on every run).
 pub const FORGE_TOKEN_NAME: &str = "e2e";
 
-/// The OAuth application of the bot that `setup forgejo` creates (and replaces on every run); its
-/// client secret is the Secret [`OAUTH_SECRET_NAME`], key `secret`, in the release namespace.
+/// The name of the OAuth applications of the bot that the Forgejo OAuth tests register (with
+/// [`World::unique`](crate::fixture::World::unique)); the client secret of each is a Secret named
+/// from [`OAUTH_SECRET_NAME`], key `secret`, in the release namespace.
 pub const OAUTH_APP_NAME: &str = "dark-factory-e2e";
 pub const OAUTH_SECRET_NAME: &str = "forgejo-oauth";
 

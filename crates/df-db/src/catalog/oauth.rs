@@ -30,6 +30,9 @@ pub const INSTANCE_SUBJECT: &str = "instance";
 /// Forgejo instance).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthCredentialInput {
+    /// The ID of a new reference, chosen before the save so the form can show its redirect URI;
+    /// `None` takes a new one. Ignored when a reference is edited.
+    pub new_id: Option<Uuid>,
     pub name: String,
     /// The authorization server: for a forge, the API URL of its route.
     pub issuer: ApiUrl,
@@ -175,7 +178,7 @@ pub async fn save_oauth_credential(
             }
             (id, before)
         }
-        None => (Uuid::now_v7(), None),
+        None => (input.new_id.unwrap_or_else(Uuid::now_v7), None),
     };
     if let Some(client) = &before {
         replace_client(&mut tx, credential_id, client, input, &project_fits).await?;

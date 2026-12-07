@@ -465,26 +465,6 @@ impl Forgejo {
         })
     }
 
-    /// Deletes the OAuth applications `name` of the authenticated user; none is fine.
-    pub async fn delete_oauth_applications(&self, name: &str) -> Result<()> {
-        let listed: Value = self
-            .call(reqwest::Method::GET, "user/applications/oauth2", None, &[])
-            .await?
-            .json()
-            .await
-            .context("decode GET user/applications/oauth2")?;
-        for app in listed.as_array().into_iter().flatten() {
-            if app.get("name").and_then(Value::as_str) == Some(name)
-                && let Some(id) = app.get("id").and_then(Value::as_i64)
-            {
-                let path = format!("user/applications/oauth2/{id}");
-                self.call(reqwest::Method::DELETE, &path, None, &[404])
-                    .await?;
-            }
-        }
-        Ok(())
-    }
-
     /// The HTTP status of `GET /api/v1/{path}` with `access_token` as Bearer token.
     pub async fn status_with_bearer(&self, path: &str, access_token: &str) -> Result<u16> {
         let url = format!("{}/api/v1/{path}", self.base_url);

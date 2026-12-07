@@ -66,10 +66,6 @@ pub enum DiscoveryError {
         "The authorization server does not support PKCE (S256); Dark Factory can't connect to it."
     )]
     NoPkce,
-    #[error(
-        "The authorization server does not name itself in its answers (RFC 9207); Dark Factory can't connect to it safely."
-    )]
-    NoIssuerParameter,
     #[error("The authorization server does not offer client credentials (grant_types_supported).")]
     NoClientCredentials,
     #[error("The authorization server does not offer {0} client authentication.")]
@@ -92,7 +88,6 @@ impl DiscoveryError {
             Self::ServerNotNamed(_)
             | Self::WrongIssuer { .. }
             | Self::NoPkce
-            | Self::NoIssuerParameter
             | Self::NoClientCredentials
             | Self::AuthMethodNotOffered(_) => Some(DiscoveryField::AuthorizationServer),
             Self::ResourceMismatch(_) | Self::NoOAuthNeeded => Some(DiscoveryField::Url),
@@ -532,7 +527,6 @@ struct ServerDocument {
     code_challenge_methods_supported: Vec<String>,
     #[serde(default)]
     response_types_supported: Vec<String>,
-    authorization_response_iss_parameter_supported: Option<bool>,
     grant_types_supported: Option<Vec<String>>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
 }
@@ -600,9 +594,6 @@ fn check_server(
                 .any(|m| m == "S256")
             {
                 return Err(DiscoveryError::NoPkce);
-            }
-            if document.authorization_response_iss_parameter_supported != Some(true) {
-                return Err(DiscoveryError::NoIssuerParameter);
             }
             if !document.response_types_supported.is_empty()
                 && !document

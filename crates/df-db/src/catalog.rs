@@ -3,7 +3,6 @@
 //! Every create or update writes an audit entry with the before/after values in the same
 //! transaction. Credential references hold a secret reference, never a value.
 
-use df_core::mcp::McpCredentialScheme;
 use df_core::webhooks::WebhookWake;
 use df_core::{
     ApiUrl, CredentialKind, CredentialKindName, CredentialRef, CredentialRefId, Principal,
@@ -16,7 +15,6 @@ use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::audit::{NewAuditEntry, write_audit_entry};
-use crate::mcp_servers::{McpServerConflict, McpServerInput};
 use crate::persona_keys::PublicSigningKey;
 use crate::pool::DbError;
 use crate::push_checks::{PushPolicy, save_push_policy};
@@ -24,10 +22,8 @@ use crate::push_checks::{PushPolicy, save_push_policy};
 mod mcp_oauth;
 mod oauth;
 
-pub use mcp_oauth::{
-    ADMIN_ROLE, McpClientSecret, McpOAuthInput, McpOAuthRefusal, save_mcp_oauth_credential,
-    store_client_credentials_grant,
-};
+pub use mcp_oauth::{McpClientSecret, McpOAuthInput, OwnedOAuth, owned_credential_name};
+pub(crate) use mcp_oauth::{changed_meanwhile, write_owned};
 pub(crate) use oauth::parse_reason;
 pub use oauth::{
     INSTANCE_SUBJECT, OAuthCredentialInput, OAuthState, authorization_needed,
@@ -630,7 +626,7 @@ pub async fn save_credential_ref(
 }
 
 /// The error of a kind change to or from `oauth`.
-pub(crate) const KIND_FIXED: &str = "Create a new credential reference for another kind.";
+pub const KIND_FIXED: &str = "Create a new credential reference for another kind.";
 
 /// Refuses a kind change of the stored reference `before` to or from a kind that a flow connects:
 /// a change from it would drop its OAuth client and grants, one to it would need a client from
@@ -682,76 +678,6 @@ pub(crate) async fn lock_token_credential(
         Some(_) => Err(DbError::CredentialKind(NOT_A_TOKEN.into())),
     }
 }
-/// Locks the credential reference of MCP server `input` against a change until the transaction
-/// ends and checks it (design D2): a token, or an MCP server OAuth credential (an `oauth`
-/// reference whose client has a resource) issued for the server's canonical URL, with scheme
-/// `bearer`. A missing reference passes; the foreign key refuses it.
-pub(crate) async fn lock_mcp_credential(
-    conn: &mut sqlx::PgConnection,
-    server: Option<Uuid>,
-    input: &McpServerInput,
-) -> Result<(), DbError> {
-    let id = input.credential_ref_id;
-    let row = sqlx::query!(
-        "SELECT kind, name FROM credential_refs WHERE id = $1 FOR SHARE",
-        id
-    )
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some(row) = row else {
-        return Ok(());
-    };
-    match CredentialKindName::from_name(&row.kind) {
-        Some(CredentialKindName::Token) => Ok(()),
-        Some(CredentialKindName::OAuth) => {
-            // A separate statement after the lock: a concurrent edit of the URL (which holds the
-            // lock until it commits) is visible to it.
-            let resource = sqlx::query_scalar!(
-                "SELECT resource FROM oauth_clients WHERE credential_ref_id = $1",
-                id
-            )
-            .fetch_optional(&mut *conn)
-            .await?
-            .flatten();
-            let Some(resource) = resource else {
-                return Err(DbError::CredentialKind(NOT_A_TOKEN.into()));
-            };
-            if df_core::mcp::canonical_of(&resource) != df_core::mcp::canonical_of(&input.url) {
-                // The server keeps its credential and its URL changed: the URL is at fault.
-                // Another credential for this server is a forged or stale submission.
-                let own = match server {
-                    Some(server) => {
-                        sqlx::query_scalar!(
-                            "SELECT credential_ref_id FROM mcp_servers WHERE id = $1",
-                            server
-                        )
-                        .fetch_optional(&mut *conn)
-                        .await?
-                    }
-                    None => None,
-                };
-                return Err(DbError::McpServer(if own == Some(id) {
-                    McpServerConflict::Url(format!(
-                        "The credential {} was issued for {}.",
-                        row.name,
-                        df_core::mcp::url_without_query(&resource)
-                    ))
-                } else {
-                    McpServerConflict::Credential(
-                        "This OAuth credential belongs to another MCP server URL.".into(),
-                    )
-                }));
-            }
-            if input.scheme != McpCredentialScheme::Bearer {
-                return Err(DbError::McpServer(McpServerConflict::Credential(
-                    "An MCP server OAuth credential reference is always sent as Bearer.".into(),
-                )));
-            }
-            Ok(())
-        }
-        _ => Err(DbError::CredentialKind(NOT_A_TOKEN.into())),
-    }
-}
 
 /// What uses a credential reference, as the guards of the MCP servers need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -788,6 +714,85 @@ pub(crate) async fn credential_users(
         model_providers: crate::model_providers::names_using_credential(&mut *conn, id).await?,
         mcp_servers: crate::mcp_servers::servers_using_credential(&mut *conn, id).await?,
     })
+}
+
+/// `project DF`, `projects DF, WEB`; empty for no `names`.
+fn named(singular: &str, plural: &str, names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => format!("{singular} {one}"),
+        several => format!("{plural} {}", several.join(", ")),
+    }
+}
+
+/// Deletes credential reference `id` that nothing uses and audits it (`credential_ref.delete`);
+/// an `oauth` reference takes its OAuth client and grant with it, without a request to the
+/// authorization server. The secret behind a reference stays in the secret store. A reference a
+/// project, model provider or MCP server uses, or an MCP server owns, is a
+/// [`DbError::CredentialInUse`] naming them.
+pub async fn delete_credential_ref(
+    pool: &PgPool,
+    actor: Actor<'_>,
+    id: Uuid,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query!(
+        "SELECT name, kind FROM credential_refs WHERE id = $1 FOR UPDATE",
+        id
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| DbError::NotFound(format!("credential reference `{id}`")))?;
+    let in_use = |text: String| DbError::CredentialInUse(text);
+    if let Some(owner) = crate::mcp_servers::owner_of(&mut *tx, id).await? {
+        return Err(in_use(format!(
+            "Credential reference {} belongs to MCP server {}. Delete the MCP server instead.",
+            row.name, owner.name
+        )));
+    }
+    let users = credential_users(&mut tx, id).await?;
+    if !users.mcp_servers.is_empty() {
+        return Err(in_use(format!(
+            "{} {} this credential reference.",
+            named("MCP server", "MCP servers", &users.mcp_servers),
+            if users.mcp_servers.len() == 1 {
+                "uses"
+            } else {
+                "use"
+            }
+        )));
+    }
+    let parts: Vec<String> = [
+        named("project", "projects", &users.projects),
+        named("model provider", "model providers", &users.model_providers),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect();
+    if !parts.is_empty() {
+        return Err(in_use(format!(
+            "Credential reference {} is used by {}.",
+            row.name,
+            parts.join(" and ")
+        )));
+    }
+    sqlx::query!("DELETE FROM credential_refs WHERE id = $1", id)
+        .execute(&mut *tx)
+        .await?;
+    // No foreign key can refuse here: the row lock above conflicts with the key share lock every
+    // new reference to the row takes, so a concurrent assignment either committed before the user
+    // check (and was seen) or waits and fails on its own foreign key after this commit.
+    let entry = NewAuditEntry::new(
+        actor.principal.clone(),
+        actor.roles.to_vec(),
+        "credential_ref.delete",
+        "credential_ref",
+        &row.name,
+    )
+    .with_details(&serde_json::json!({ "id": id, "name": row.name, "kind": row.kind }))?;
+    write_audit_entry(&mut *tx, &entry).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The key of project `id`, locking its row for the transaction; `None` if there is no such
@@ -1231,6 +1236,12 @@ mod credential_kind_tests;
 
 #[cfg(test)]
 mod kind_migration_tests;
+
+#[cfg(test)]
+mod mcp_owner_migration_tests;
+
+#[cfg(test)]
+mod credential_delete_tests;
 
 #[cfg(test)]
 mod identity_migration_tests;

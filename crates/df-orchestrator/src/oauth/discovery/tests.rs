@@ -324,7 +324,6 @@ fn server_document(issuer: &str) -> serde_json::Value {
         "token_endpoint": "https://auth.example.com/token",
         "registration_endpoint": "https://auth.example.com/register",
         "code_challenge_methods_supported": ["S256"],
-        "authorization_response_iss_parameter_supported": true,
     })
 }
 
@@ -432,18 +431,15 @@ async fn metadata_without_s256_is_refused_also_from_the_openid_document() {
 }
 
 #[tokio::test]
-async fn metadata_without_the_rfc_9207_flag_is_refused() {
-    let (base, _log) = auth_server("", "/.well-known/oauth-authorization-server", |document| {
-        document["authorization_response_iss_parameter_supported"] = false.into();
-    })
-    .await;
+async fn sign_in_metadata_without_the_rfc_9207_field_is_accepted() {
+    let (base, _log) = auth_server("", "/.well-known/oauth-authorization-server", |_| {}).await;
     let clients = open_clients();
 
-    let error = authorization_server(&dest(&clients), &base, Flow::SignIn)
+    let found = authorization_server(&dest(&clients), &base, Flow::SignIn)
         .await
-        .unwrap_err();
+        .unwrap();
 
-    assert_eq!(error, DiscoveryError::NoIssuerParameter);
+    assert!(found.authorization_endpoint.is_some());
 }
 
 /// "Field of an MCP server OAuth discovery error": an unreachable authorization server shows at
@@ -635,7 +631,6 @@ async fn client_credentials_need_no_sign_in_requirements() {
     let (base, _log) = auth_server("", "/.well-known/oauth-authorization-server", |document| {
         let fields = document.as_object_mut().unwrap();
         fields.remove("code_challenge_methods_supported");
-        fields.remove("authorization_response_iss_parameter_supported");
         fields.remove("authorization_endpoint");
     })
     .await;

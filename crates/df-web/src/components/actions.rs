@@ -3,6 +3,8 @@
 
 use maud::{Markup, html};
 
+use super::icons::{Icon, icon};
+
 /// Visual weight of an action: one primary action per view, the rest secondary or ghost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -62,6 +64,18 @@ pub fn round_toggle_state(open: &str) -> String {
 /// The pill variant of [`ROUND_ACTION_CLASS`] for an action with a word (Save).
 pub const ROUND_PILL_CLASS: &str = "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-semibold text-on-accent hover:brightness-95";
 
+/// The content of a button with a leading icon: a 14 px icon, 8 px before the label (the `gap-2`
+/// of [`action_class`]). Put it into an element that carries [`action_class`], or use
+/// [`button_with_icon`].
+pub fn icon_label(glyph: Icon, label: &str) -> Markup {
+    html! { span class="inline-flex items-center gap-2 [&_svg]:size-3.5" { (icon(glyph)) (label) } }
+}
+
+/// A `type=button` button with a leading icon.
+pub fn button_with_icon(kind: ButtonKind, glyph: Icon, label: &str) -> Markup {
+    html! { button type="button" class=(action_class(kind)) { (icon_label(glyph, label)) } }
+}
+
 /// A `type=button` button.
 pub fn button(kind: ButtonKind, label: &str) -> Markup {
     html! { button type="button" class=(action_class(kind)) { (label) } }
@@ -98,6 +112,24 @@ mod tests {
         assert_eq!(
             round_toggle_state("linking"),
             format!("linking ? '{ROUND_TOGGLE_OPEN}' : '{ROUND_TOGGLE_CLOSED}'")
+        );
+    }
+
+    #[test]
+    fn a_button_with_an_icon_has_a_14_px_icon_before_its_label() {
+        let html =
+            button_with_icon(ButtonKind::Danger, Icon::Trash, "Delete MCP server").into_string();
+
+        assert!(
+            html.contains("type=\"button\"") && html.contains(action_class(ButtonKind::Danger)),
+            "{html}"
+        );
+        let svg = html.find("<svg").expect("the icon");
+        let label = html.find("Delete MCP server").expect("the label");
+        assert!(svg < label, "{html}");
+        assert!(
+            html.contains("gap-2 [&amp;_svg]:size-3.5") && html.contains("aria-hidden=\"true\""),
+            "{html}"
         );
     }
 

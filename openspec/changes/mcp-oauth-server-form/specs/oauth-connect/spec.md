@@ -9,18 +9,22 @@ Dark Factory SHALL receive the authorization response of a credential reference 
 
 #### Scenario: Callback for another credential
 - **WHEN** the session started a connect for `evil-oauth` and the callback arrives at `/oauth/callback/<id of linear-oauth>` with that connect's state
-- **THEN** the page says "This answer belongs to another credential. Start it again." and no token request is made
+- **THEN** the page says "This answer belongs to another credential reference. Start it again." and no token request is made
 
 #### Scenario: Old callback route
 - **WHEN** a browser opens `/oauth/callback?code=x&state=y`
 - **THEN** the answer is 404 and no token request is made
 
 ### Requirement: Connect returns to where it started
-A connect SHALL keep the page it was started from with the started connect, and after a stored grant the browser SHALL return there: the MCP server list, the MCP server form or the credential's page. Only a local path SHALL be kept; any other value SHALL return to the credential's page.
+A connect SHALL keep the page it was started from with the started connect, and after a stored grant the browser SHALL return there: the MCP server list or the credential's page; a connect started in the MCP server form returns to the MCP server list. Only a local path SHALL be kept; any other value SHALL return to the credential's page.
 
 #### Scenario: Connect from the server list
 - **WHEN** an admin activates "Connect" in the row of server `sentry` and the connect of `sentry-oauth` succeeds
 - **THEN** the browser returns to the MCP servers page, which shows `sentry` as "Connected", and the toast says "Connected"
+
+#### Scenario: Connect from the server form
+- **WHEN** an admin activates "Connect" below "Authentication" in the form of server `sentry` and the connect succeeds
+- **THEN** the browser returns to the MCP servers page, which shows `sentry` as "Connected"
 
 #### Scenario: Connect from the credential page
 - **WHEN** a board member activates "Connect" on the page of `forgejo-app` and the connect succeeds
@@ -224,7 +228,7 @@ A client credentials credential that needs authorization SHALL show its reason a
 
 #### Scenario: Page after a refusal
 - **WHEN** a board member opens `agw-oauth`, which needs authorization since 4 Dec, 10:12, because the client credentials were refused
-- **THEN** the "Connection" section shows "Authorization needed since 4 Dec, 10:12: the authorization server refused the client credentials." in the failed tone, below it "Edit and save the MCP server to request a new token" and the primary button "Edit MCP server", and no "Connect" or "Disconnect"; the "Settings" section shows "Client credentials (no sign-in)" and no "Redirect URI"
+- **THEN** the "Connection" section shows "Authorization needed since 4 Dec, 10:12: the authorization server refused the client credentials." in the failed tone, below it "Edit and save the MCP server to request a new token" and, for an admin, the primary button "Edit MCP server" with a pencil icon, and no "Connect" or "Disconnect"; the "Settings" section shows "Client credentials (no sign-in)" and no "Redirect URI"
 
 #### Scenario: Alert link
 - **WHEN** `agw-oauth` is the only credential that needs authorization

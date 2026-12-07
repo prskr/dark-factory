@@ -164,6 +164,76 @@ fn the_metadata_names_the_resource_the_issuer_and_the_iss_support() {
     );
 }
 
+/// The variant `oauth-noiss-*` names an authorization server under `/noiss` that does not announce
+/// RFC 9207 and sends no `iss` in the redirect.
+#[test]
+fn a_noiss_server_names_an_authorization_server_without_rfc_9207() {
+    let oauth = OAuth::default();
+    let mcp = "/mcp/oauth-noiss-kaneo";
+
+    let resource = call(
+        &oauth,
+        &Method::GET,
+        &format!("/.well-known/oauth-protected-resource{mcp}"),
+        "",
+        None,
+        "",
+    );
+    let metadata = call(
+        &oauth,
+        &Method::GET,
+        "/.well-known/oauth-authorization-server/noiss",
+        "",
+        None,
+        "",
+    );
+    let registered = call(
+        &oauth,
+        &Method::POST,
+        "/noiss/register",
+        "",
+        None,
+        &json!({ "redirect_uris": [REDIRECT] }).to_string(),
+    );
+    let client = json_of(&registered)["client_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_, challenge) = verifier_and_challenge();
+    let redirect = call(
+        &oauth,
+        &Method::GET,
+        "/noiss/authorize",
+        &form(&[
+            ("response_type", "code"),
+            ("client_id", &client),
+            ("redirect_uri", REDIRECT),
+            ("state", "st"),
+            ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
+        ]),
+        None,
+        "",
+    );
+
+    let issuer = format!("http://{HOST}/noiss");
+    assert_eq!(json_of(&resource)["authorization_servers"][0], issuer);
+    let metadata = json_of(&metadata);
+    assert_eq!(metadata["issuer"], issuer);
+    assert_eq!(metadata["token_endpoint"], format!("{issuer}/token"));
+    assert!(
+        metadata
+            .get("authorization_response_iss_parameter_supported")
+            .is_none(),
+        "{metadata}"
+    );
+    let location = &redirect.headers[0].1;
+    assert!(
+        location.contains("code=") && location.contains("state=st") && !location.contains("iss="),
+        "{location}"
+    );
+}
+
 #[test]
 fn a_code_with_the_right_verifier_gives_tokens_and_a_wrong_one_does_not() {
     let oauth = OAuth::default();

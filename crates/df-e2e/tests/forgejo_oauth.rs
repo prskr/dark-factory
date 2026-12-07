@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use df_e2e::browser::button;
 use df_e2e::fixture::World;
 use df_e2e::forgejo::Forgejo;
+use df_e2e::kube_secrets::KubectlSecrets;
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT, eventually};
 use df_e2e::{data, db, fixture};
 use playwright_rs::expect;
@@ -46,14 +47,38 @@ async fn connect_new_credential(world: &World) -> Result<String> {
         .await?;
     let name = world.unique("forgejo-oauth");
     dialog.get_by_label("Name", true).fill(&name, None).await?;
-    // By id: the form of "MCP server OAuth" has a hidden field with the same label.
+    // The redirect URI names the ID of the new credential, so the bot's application for it is
+    // registered after the form was opened and before it is saved. (Forgejo's API generates a new
+    // client secret for every change of an application, so the test registers an application of
+    // its own with a Secret of its own instead of changing the one of the setup.)
+    let redirect_uri = dialog.locator("#redirect-uri").inner_text().await?;
+    let app = Forgejo::with_password(
+        &world.env.forgejo_url,
+        data::FORGE_OWNER,
+        data::FORGE_OWNER_PASSWORD,
+    )?
+    .create_oauth_application(
+        &world.unique(data::OAUTH_APP_NAME),
+        redirect_uri.trim(),
+        true,
+    )
+    .await
+    .context("register the application with the redirect URI of the form in Forgejo")?;
+    let secret = world.unique(data::OAUTH_SECRET_NAME);
+    KubectlSecrets {
+        context: world.env.kube_context.clone(),
+        namespace: world.env.namespace.clone(),
+    }
+    .create(&secret, "secret", &app.client_secret)
+    .await
+    .context("store the client secret of the application")?;
     dialog
-        .locator("#client_id")
-        .fill(&world.env.forgejo_oauth_client_id, None)
+        .get_by_label("Client ID", true)
+        .fill(&app.client_id, None)
         .await?;
     dialog
         .get_by_label("Client secret (optional)", true)
-        .fill(&format!("{}/secret", data::OAUTH_SECRET_NAME), None)
+        .fill(&format!("{secret}/secret"), None)
         .await?;
     button(page, "Create credential reference")
         .click(None)

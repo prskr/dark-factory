@@ -25,24 +25,32 @@ a flow are encrypted into the database.
 A [credential reference](../using/setup.md#credential-references) of kind **OAuth** has no secret
 reference. It owns at most one OAuth client (the registration at an authorization server: client ID,
 token endpoint, optional resource indicator, scopes and how the client authenticates) and the
-client's grants. Two kinds create one: **Forgejo OAuth application** (a board member connects it on
-the credential's page, [Connect Forgejo with an OAuth
+client's grants. Two kinds create one: **Forgejo OAuth application** (a board member creates it in
+the credential form and connects it on the credential's page, [Connect Forgejo with an OAuth
 application](../integrations/forges/forgejo-oauth.md)) and **MCP server OAuth** (the client has a
-resource, the URL of an MCP server; [Servers with OAuth](../using/mcp-servers.md#servers-with-oauth)).
+resource, the URL of an MCP server; an admin creates it with the MCP server, which owns it:
+[Servers with OAuth](../using/mcp-servers.md#servers-with-oauth)).
 Where this page says a grant is gone, connect the credential again, or for a client credentials
-client open it and save it. A reference without a grant is **not connected**: its token cannot be
-obtained, and the credentials list says "Not connected". Deleting the reference deletes its client
-and grants. Projects accept `oauth` references of their Forgejo; MCP servers accept those of kind
-MCP server OAuth issued for their URL; model providers accept neither. The token of an `oauth`
-credential is the access token of its grant for subject `instance`.
+client open its MCP server and save it. A reference without a grant is **not connected**: its token
+cannot be obtained, and the credentials list says "Not connected". Deleting the reference deletes
+its client and grants: an unused one from the credentials list, an MCP server's together with the
+server. Projects accept `oauth` references of their Forgejo; MCP servers accept their own MCP
+server OAuth reference; model providers accept neither. The token of an `oauth` credential is the
+access token of its grant for subject `instance`.
+
+**One redirect URI per credential reference.** Every client uses
+`<publicUrl>/oauth/callback/<credential-id>`, in its authorization request, its code exchange and
+its registration. The callback accepts only the answer to the connect the session started for the
+credential in the path (otherwise "This answer belongs to another credential reference. Start it again.", and
+no token request). The route `/oauth/callback` without an ID is gone. After a stored grant the
+browser returns to the page the connect started from (the MCP servers page, also when started in
+the server form, or the credential's page; only a local path is kept).
 
 **MCP clients next to Forgejo.** The connect flow is the same, with these differences for a client
 with a resource: no forge route is needed; no account is read (the credential shows **Connected**);
-the callback requires the `iss` parameter (RFC 9207) and compares it exactly with the issuer stored
-as the authorization server wrote it (a trailing `/` included), because the metadata of an MCP
-server's authorization server comes from a remote server; the token request carries
-`resource=<the resource as the server wrote it>`. A callback without `iss` is accepted only for a
-Forgejo client whose issuer is the API URL of a configured Forgejo route.
+the token request carries `resource=<the resource as the server wrote it>`. For every client, an
+`iss` parameter in the callback must equal the issuer stored as the authorization server wrote it
+(a trailing `/` included); a callback without `iss` is accepted.
 
 ## The encrypted format
 

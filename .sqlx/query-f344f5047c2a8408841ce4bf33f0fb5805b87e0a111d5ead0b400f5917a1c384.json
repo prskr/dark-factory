@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT credential_ref_id FROM mcp_servers WHERE id = $1",
+  "query": "SELECT credential_ref_id FROM mcp_servers WHERE id = $1 AND owns_credential",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "797377eeffccfa5454a5ed6c58287f8301ba38c325b4b22d6758785909b36798"
+  "hash": "f344f5047c2a8408841ce4bf33f0fb5805b87e0a111d5ead0b400f5917a1c384"
 }

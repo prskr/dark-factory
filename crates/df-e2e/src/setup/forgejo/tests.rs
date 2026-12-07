@@ -62,45 +62,6 @@ async fn mock_users(server: &MockServer, exist: bool, tokens: [&str; 2]) {
     mock_token(server, "reviewer", data::FORGE_REVIEWER_PASSWORD, tokens[1]).await;
 }
 
-const REDIRECT_URI: &str = "http://cp.example/oauth/callback";
-
-/// The bot's OAuth application: an old one with the name is deleted, a new one is created with the
-/// callback of the control plane and answers a client ID and a secret.
-async fn mock_oauth_application(server: &MockServer) {
-    Mock::given(method("GET"))
-        .and(path("/api/v1/user/applications/oauth2"))
-        .and(basic_auth("factory", data::FORGE_OWNER_PASSWORD))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-            { "id": 7, "name": data::OAUTH_APP_NAME },
-            { "id": 8, "name": "other" }
-        ])))
-        .expect(1)
-        .mount(server)
-        .await;
-    mock(
-        server,
-        "DELETE",
-        "/api/v1/user/applications/oauth2/7",
-        204,
-        1,
-    )
-    .await;
-    Mock::given(method("POST"))
-        .and(path("/api/v1/user/applications/oauth2"))
-        .and(body_partial_json(json!({
-            "name": data::OAUTH_APP_NAME,
-            "redirect_uris": [REDIRECT_URI],
-            "confidential_client": true,
-        })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
-            "client_id": "client-1",
-            "client_secret": "gto_secret",
-        })))
-        .expect(1)
-        .mount(server)
-        .await;
-}
-
 /// The repository part, which is the same on a fresh and on a kept Forgejo; `deletes` is what the
 /// delete of each repository of the suite answers.
 async fn mock_repositories(server: &MockServer, deletes: [u16; data::FORGE_REPOSITORIES.len()]) {
@@ -156,9 +117,8 @@ async fn a_fresh_forgejo_gets_users_tokens_and_repositories() {
     let server = MockServer::start().await;
     mock_users(&server, false, ["bot-token", "reviewer-token"]).await;
     mock_repositories(&server, [404, 404]).await;
-    mock_oauth_application(&server).await;
 
-    let tokens = run(&server.uri(), "admin", "pw", WEBHOOK_URL, REDIRECT_URI)
+    let tokens = run(&server.uri(), "admin", "pw", WEBHOOK_URL)
         .await
         .unwrap();
 
@@ -167,8 +127,6 @@ async fn a_fresh_forgejo_gets_users_tokens_and_repositories() {
         Tokens {
             forgejo_token: "bot-token".into(),
             reviewer_token: "reviewer-token".into(),
-            oauth_client_id: "client-1".into(),
-            oauth_client_secret: "gto_secret".into(),
         }
     );
 }
@@ -178,9 +136,8 @@ async fn a_second_run_keeps_the_users_and_replaces_their_tokens() {
     let server = MockServer::start().await;
     mock_users(&server, true, ["new-bot", "new-reviewer"]).await;
     mock_repositories(&server, [204, 204]).await;
-    mock_oauth_application(&server).await;
 
-    let tokens = run(&server.uri(), "admin", "pw", WEBHOOK_URL, REDIRECT_URI)
+    let tokens = run(&server.uri(), "admin", "pw", WEBHOOK_URL)
         .await
         .unwrap();
 
@@ -195,9 +152,8 @@ async fn a_missing_repository_does_not_stop_the_reset_and_both_are_created_again
     // `demo` is deleted, `existing-branch` is gone already; both are created again (the
     // expectation of two creations is checked when the server drops).
     mock_repositories(&server, [204, 404]).await;
-    mock_oauth_application(&server).await;
 
-    run(&server.uri(), "admin", "pw", WEBHOOK_URL, REDIRECT_URI)
+    run(&server.uri(), "admin", "pw", WEBHOOK_URL)
         .await
         .unwrap();
 }
@@ -207,7 +163,7 @@ async fn a_refused_request_fails_the_setup_without_tokens() {
     let server = MockServer::start().await;
     mock(&server, "GET", "/api/v1/users/factory", 500, 1).await;
 
-    let error = run(&server.uri(), "admin", "pw", WEBHOOK_URL, REDIRECT_URI)
+    let error = run(&server.uri(), "admin", "pw", WEBHOOK_URL)
         .await
         .unwrap_err();
 

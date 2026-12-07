@@ -133,52 +133,30 @@ pub async fn credential_id(pool: &PgPool, name: &str) -> Result<Uuid> {
         .with_context(|| format!("find credential reference {name}"))
 }
 
-/// Registers MCP server `name` for the OAuth credential reference `credential` (bearer, "Private
-/// network" because the fake runs on a cluster address) at the URL of the fake MCP server's OAuth
-/// path for `name`, and enables it for project `key`. `name` must start with `oauth-`, the path
-/// prefix of the fake's OAuth mode. Returns the id of the server.
-pub async fn register_oauth_mcp_server(
-    pool: &PgPool,
-    name: &str,
-    credential: &str,
-    key: &str,
-) -> Result<Uuid> {
-    anyhow::ensure!(
-        name.starts_with("oauth-"),
-        "the fake serves OAuth only under /mcp/oauth-*"
-    );
-    remove_mcp_servers(pool, &[name]).await?;
-    let credential = credential_id(pool, credential).await?;
-    let saved = df_db::mcp_servers::save_mcp_server(
-        pool,
-        admin(),
-        None,
-        &df_db::mcp_servers::McpServerInput {
-            name: name.to_owned(),
-            url: crate::data::fake_mcp_url(name),
-            credential_ref_id: credential,
-            scheme: df_core::mcp::McpCredentialScheme::Bearer,
-            private_network: true,
-        },
-    )
-    .await
-    .with_context(|| format!("register MCP server {name}"))?;
+/// Enables the MCP server `name`, which a test created in the server form, for project `key`.
+/// Returns the id of the server.
+pub async fn enable_mcp_server_by_name(pool: &PgPool, name: &str, key: &str) -> Result<Uuid> {
+    let server = df_db::mcp_servers::list_mcp_servers(pool)
+        .await?
+        .into_iter()
+        .find(|server| server.input.name == name)
+        .with_context(|| format!("MCP server {name}"))?;
     // Next to the servers that are already enabled (another test of the binary may hold some).
     let _one_writer = MCP_ENABLED.lock().await;
     let project = df_db::catalog::get_project_by_key(pool, key)
         .await?
         .with_context(|| format!("project {key}"))?;
     let mut enabled = df_db::mcp_servers::project_mcp_server_ids(pool, project.id).await?;
-    enabled.push(saved.id);
+    enabled.push(server.id);
     enable_mcp_servers(pool, key, &enabled).await?;
-    Ok(saved.id)
+    Ok(server.id)
 }
 
 /// Serializes the changes of the enabled servers of one project by the tests of a binary: each
 /// reads the set and writes it back.
 static MCP_ENABLED: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// [`remove_mcp_servers`] for the tests that use [`register_oauth_mcp_server`] in parallel.
+/// [`remove_mcp_servers`] for the tests that use [`enable_mcp_server_by_name`] in parallel.
 pub async fn remove_oauth_mcp_server(pool: &PgPool, name: &str) -> Result<()> {
     let _one_writer = MCP_ENABLED.lock().await;
     remove_mcp_servers(pool, &[name]).await

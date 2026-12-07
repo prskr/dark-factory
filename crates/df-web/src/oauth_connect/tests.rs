@@ -9,11 +9,14 @@ use uuid::Uuid;
 use super::AccountError;
 use crate::testkit::{
     TestApp, forge_with_api, forgejo_oauth_credential, header_str, mark_needs_authorization,
-    mcp_oauth_credential, text,
+    mcp_oauth_credential, owned_mcp_server, text,
 };
 
 const GIT: &str = "https://git.example.org";
-const CALLBACK: &str = "https://factory.test/oauth/callback";
+/// The redirect URI of credential reference `id` (ADR-0071).
+fn callback(id: Uuid) -> String {
+    format!("https://factory.test/oauth/callback/{id}")
+}
 
 async fn app() -> TestApp {
     TestApp::with_forges(forge_with_api("forgejo", "git.example.org", GIT)).await
@@ -32,15 +35,19 @@ async fn start_with_url(app: &TestApp, cookie: &str, id: Uuid) -> (url::Url, Str
     assert_eq!(response.status(), StatusCode::OK);
     let location = header_str(&response, "hx-redirect").to_owned();
     let url = url::Url::parse(&location).expect("an authorization URL");
-    let state = url
-        .query_pairs()
-        .find(|(k, _)| k == "state")
-        .map(|(_, v)| v.into_owned())
-        .expect("state");
+    let state = state_of(&url);
     (url, state)
 }
 
-fn callback_uri(query: &[(&str, &str)]) -> String {
+/// The `state` of an authorization URL.
+fn state_of(url: &url::Url) -> String {
+    url.query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned())
+        .expect("state")
+}
+
+fn callback_uri(id: Uuid, query: &[(&str, &str)]) -> String {
     let pairs: Vec<String> = query
         .iter()
         .map(|(k, v)| {
@@ -50,7 +57,7 @@ fn callback_uri(query: &[(&str, &str)]) -> String {
             )
         })
         .collect();
-    format!("/oauth/callback?{}", pairs.join("&"))
+    format!("/oauth/callback/{id}?{}", pairs.join("&"))
 }
 
 async fn has_grant(app: &TestApp, id: Uuid) -> bool {
@@ -97,7 +104,7 @@ async fn connect_sends_the_browser_to_the_authorization_endpoint_of_the_route() 
     );
     let q: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
     assert_eq!(q["client_id"], "abc");
-    assert_eq!(q["redirect_uri"], CALLBACK);
+    assert_eq!(q["redirect_uri"], callback(id));
     assert_eq!(q["scope"], "read:user write:repository write:issue");
     assert_eq!(q["state"], state);
 }
@@ -166,10 +173,11 @@ async fn connect_after_the_forgejo_route_was_removed_is_refused() {
 #[tokio::test]
 async fn a_callback_without_a_session_goes_to_the_login_and_makes_no_token_request() {
     let app = app().await;
+    let id = Uuid::now_v7();
 
     let response = app
         .send(
-            Request::get(callback_uri(&[("code", "x"), ("state", "y")]))
+            Request::get(callback_uri(id, &[("code", "x"), ("state", "y")]))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -191,7 +199,7 @@ async fn a_valid_callback_stores_the_grant_with_the_account_and_returns_to_the_c
 
     let response = app
         .get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
         .await;
@@ -206,7 +214,7 @@ async fn a_valid_callback_stores_the_grant_with_the_account_and_returns_to_the_c
     let call = &app.oauth.exchange_calls()[0];
     assert_eq!(
         (call.code.as_str(), call.redirect_uri.as_str()),
-        ("good", CALLBACK)
+        ("good", callback(id).as_str())
     );
     assert_eq!(
         app.oauth.account_calls(),
@@ -257,6 +265,48 @@ async fn a_valid_callback_stores_the_grant_with_the_account_and_returns_to_the_c
     );
 }
 
+/// Scenarios "Connect from the server list", "Connect from the credential page" and "Forged
+/// return path": the grant is stored and the browser returns to a local starting page only.
+#[tokio::test]
+async fn a_connect_returns_to_the_local_page_it_started_from() {
+    let app = app().await;
+    let cookie = app.login().await;
+    let id = mcp_oauth_credential(&app.pool, "sentry-oauth", MCP_AUTH, MCP).await;
+    for (return_to, expected) in [
+        ("return_to=%2Fmcp-servers", "/mcp-servers".to_owned()),
+        ("", format!("/credentials/{id}")),
+        (
+            "return_to=https%3A%2F%2Fevil.example%2F",
+            format!("/credentials/{id}"),
+        ),
+        (
+            "return_to=%2F%2Fevil.example%2F",
+            format!("/credentials/{id}"),
+        ),
+        ("return_to=%2F%5Cevil.example", format!("/credentials/{id}")),
+    ] {
+        let response = app
+            .post(&format!("/credentials/{id}/connect"), return_to, &cookie)
+            .await;
+        let url = url::Url::parse(header_str(&response, "hx-redirect")).unwrap();
+        let state = url
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.into_owned())
+            .unwrap();
+
+        let response = app
+            .get(
+                &callback_uri(id, &[("code", "good"), ("state", &state)]),
+                &cookie,
+            )
+            .await;
+
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{return_to}");
+        assert_eq!(header_str(&response, "location"), expected, "{return_to}");
+    }
+}
+
 /// Scenario "Forged callback".
 #[tokio::test]
 async fn a_callback_with_a_state_the_session_did_not_start_is_refused_without_a_token_request() {
@@ -267,7 +317,7 @@ async fn a_callback_with_a_state_the_session_did_not_start_is_refused_without_a_
 
     let (status, body) = page(
         app.get(
-            &callback_uri(&[("code", "x"), ("state", "forged")]),
+            &callback_uri(id, &[("code", "x"), ("state", "forged")]),
             &cookie,
         )
         .await,
@@ -292,7 +342,7 @@ async fn a_callback_used_twice_says_it_was_already_used_and_keeps_the_grant() {
     let cookie = app.login().await;
     let id = forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
     let state = start(&app, &cookie, id).await;
-    let uri = callback_uri(&[("code", "good"), ("state", &state)]);
+    let uri = callback_uri(id, &[("code", "good"), ("state", &state)]);
     app.get(&uri, &cookie).await;
 
     let (status, body) = page(app.get(&uri, &cookie).await).await;
@@ -313,7 +363,7 @@ async fn two_callbacks_at_once_make_one_token_request() {
     let cookie = app.login().await;
     let id = forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
     let state = start(&app, &cookie, id).await;
-    let uri = callback_uri(&[("code", "good"), ("state", &state)]);
+    let uri = callback_uri(id, &[("code", "good"), ("state", &state)]);
 
     let (first, second) = tokio::join!(app.get(&uri, &cookie), app.get(&uri, &cookie));
 
@@ -337,7 +387,7 @@ async fn a_callback_after_ten_minutes_is_refused_without_a_token_request() {
 
     let (status, body) = page(
         app.get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
         .await,
@@ -376,11 +426,14 @@ async fn an_error_callback_shows_fixed_text_and_no_part_of_the_description() {
 
         let (status, body) = page(
             app.get(
-                &callback_uri(&[
-                    ("error", error),
-                    ("error_description", "<script>alert(1)</script>"),
-                    ("state", &state),
-                ]),
+                &callback_uri(
+                    id,
+                    &[
+                        ("error", error),
+                        ("error_description", "<script>alert(1)</script>"),
+                        ("state", &state),
+                    ],
+                ),
                 &cookie,
             )
             .await,
@@ -407,11 +460,14 @@ async fn a_callback_with_another_issuer_is_refused_without_a_token_request() {
 
     let (_status, body) = page(
         app.get(
-            &callback_uri(&[
-                ("code", "good"),
-                ("state", &state),
-                ("iss", "https://evil.example.com"),
-            ]),
+            &callback_uri(
+                id,
+                &[
+                    ("code", "good"),
+                    ("state", &state),
+                    ("iss", "https://evil.example.com"),
+                ],
+            ),
             &cookie,
         )
         .await,
@@ -435,7 +491,7 @@ async fn a_callback_without_iss_from_a_configured_forge_is_exchanged() {
 
     let response = app
         .get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
         .await;
@@ -444,73 +500,69 @@ async fn a_callback_without_iss_from_a_configured_forge_is_exchanged() {
     assert_eq!(app.oauth.exchange_calls().len(), 1);
 }
 
-/// Scenario "No iss parameter from another server": an `oauth` reference whose issuer no route
-/// has, inserted through the fixture, after its connect started while the route existed.
+/// Scenario "No iss parameter from another server": an authorization server that does not send
+/// `iss` (Kaneo) is accepted; the per-credential redirect URI defends against the mix-up.
 #[tokio::test]
-async fn a_callback_without_iss_from_an_issuer_no_route_has_is_refused() {
+async fn a_callback_without_iss_from_another_server_is_exchanged() {
     let app = app().await;
     let cookie = app.login().await;
-    let id = forgejo_oauth_credential(&app.pool, "mcp-docs", "https://auth.example.com").await;
-    let state = {
-        // Started by hand: the start route only serves Forgejo routes.
-        let client = df_db::oauth_clients::get_by_credential(&app.pool, id)
-            .await
-            .unwrap()
-            .unwrap();
-        let (_url, pending) = start_pending(&client);
-        let state = pending.state.clone();
-        put_pending(&app, &cookie, &pending).await;
-        state
-    };
+    let id = mcp_oauth_credential(&app.pool, "kaneo-oauth", MCP_AUTH, MCP).await;
+    let state = start(&app, &cookie, id).await;
 
-    let (_status, body) = page(
+    let response = app
+        .get(
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(app.oauth.exchange_calls().len(), 1);
+    assert!(has_grant(&app, id).await);
+}
+
+/// Scenario "Callback for another credential": the answer arrives at the redirect URI of a
+/// credential whose connect the session did not start.
+#[tokio::test]
+async fn a_callback_at_another_credentials_uri_is_refused_without_a_token_request() {
+    let app = app().await;
+    let cookie = app.login().await;
+    let evil = mcp_oauth_credential(&app.pool, "evil-oauth", "https://evil.example", MCP).await;
+    let linear = mcp_oauth_credential(&app.pool, "linear-oauth", MCP_AUTH, MCP).await;
+    let state = start(&app, &cookie, evil).await;
+
+    let (status, body) = page(
         app.get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &callback_uri(linear, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
         .await,
     )
     .await;
 
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(
-        body.contains("The authorization server did not identify itself. Start it again."),
+        body.contains("This answer belongs to another credential reference. Start it again."),
         "{body}"
     );
     assert!(app.oauth.exchange_calls().is_empty());
+    assert!(!has_grant(&app, linear).await && !has_grant(&app, evil).await);
 }
 
-fn start_pending(
-    client: &df_db::oauth_clients::Client,
-) -> (url::Url, df_core::oauth_connect::PendingConnect) {
-    df_core::oauth_connect::start(
-        &client.start_request(),
-        CALLBACK,
-        false,
-        jiff::Timestamp::now(),
-    )
-    .unwrap()
-}
+/// Scenario "Old callback route".
+#[tokio::test]
+async fn the_old_callback_route_is_gone() {
+    let app = app().await;
+    let cookie = app.login().await;
+    let id = forgejo_oauth_credential(&app.pool, "forgejo-app", GIT).await;
+    let state = start(&app, &cookie, id).await;
 
-/// Writes `pending` into the session of `cookie`, as the start route does.
-async fn put_pending(
-    app: &TestApp,
-    cookie: &str,
-    pending: &df_core::oauth_connect::PendingConnect,
-) {
-    let session_id: tower_sessions::session::Id = cookie
-        .strip_prefix("df_session=")
-        .and_then(|value| value.split(';').next())
-        .and_then(|value| value.parse().ok())
-        .expect("a session cookie");
-    let store = crate::auth::PgSessionStore::new(app.pool.clone());
-    let (lock, _) = store
-        .lock(&session_id, "oauth_connect")
-        .await
-        .unwrap()
-        .unwrap();
-    lock.save("oauth_connect", &serde_json::to_value(pending).unwrap())
-        .await
-        .unwrap();
+    let response = app
+        .get(&format!("/oauth/callback?code=x&state={state}"), &cookie)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(app.oauth.exchange_calls().is_empty());
 }
 
 /// Scenario "Client ID changed meanwhile".
@@ -527,7 +579,7 @@ async fn a_callback_after_the_client_id_changed_is_refused_without_a_token_reque
 
     let (status, body) = page(
         app.get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
         .await,
@@ -553,7 +605,7 @@ async fn a_disconnect_during_the_exchange_stores_no_grant_and_shows_the_409_page
 
     let (status, body) = page(
         app.get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
         .await,
@@ -590,7 +642,10 @@ async fn an_mcp_credential_connects_without_route_or_account() {
 
     let response = app
         .get(
-            &callback_uri(&[("code", "good"), ("state", &state), ("iss", MCP_AUTH)]),
+            &callback_uri(
+                id,
+                &[("code", "good"), ("state", &state), ("iss", MCP_AUTH)],
+            ),
             &cookie,
         )
         .await;
@@ -622,7 +677,10 @@ async fn the_code_exchange_of_an_mcp_credential_carries_its_resource_and_the_toa
 
     let response = app
         .get(
-            &callback_uri(&[("code", "good"), ("state", &state), ("iss", MCP_AUTH)]),
+            &callback_uri(
+                id,
+                &[("code", "good"), ("state", &state), ("iss", MCP_AUTH)],
+            ),
             &cookie,
         )
         .await;
@@ -645,29 +703,18 @@ async fn the_code_exchange_of_an_mcp_credential_carries_its_resource_and_the_toa
 async fn connecting_again_raises_the_config_version_of_the_servers_using_the_credential() {
     let app = app().await;
     let cookie = app.login().await;
-    let id = mcp_oauth_credential(&app.pool, "linear-oauth", MCP_AUTH, MCP).await;
-    let (principal, roles) = crate::testkit::actor();
-    let server = df_db::mcp_servers::save_mcp_server(
-        &app.pool,
-        df_db::catalog::Actor {
-            principal: &principal,
-            roles: &roles,
-        },
-        None,
-        &df_db::mcp_servers::McpServerInput {
-            name: "linear".into(),
-            url: MCP.into(),
-            credential_ref_id: id,
-            scheme: df_core::mcp::McpCredentialScheme::Bearer,
-            private_network: false,
-        },
-    )
-    .await
-    .unwrap();
+    let (server_id, id) = owned_mcp_server(&app, "linear", MCP, MCP_AUTH).await;
+    let server = df_db::mcp_servers::get_mcp_server(&app.pool, server_id)
+        .await
+        .unwrap()
+        .unwrap();
     let (_url, state) = start_with_url(&app, &cookie, id).await;
 
     app.get(
-        &callback_uri(&[("code", "good"), ("state", &state), ("iss", MCP_AUTH)]),
+        &callback_uri(
+            id,
+            &[("code", "good"), ("state", &state), ("iss", MCP_AUTH)],
+        ),
         &cookie,
     )
     .await;
@@ -681,42 +728,40 @@ async fn connecting_again_raises_the_config_version_of_the_servers_using_the_cre
 
 /// Scenario "No iss parameter for an MCP credential on a forge host".
 #[tokio::test]
-async fn an_mcp_credential_without_iss_is_refused_even_at_a_forge_host() {
+async fn an_mcp_credential_without_iss_is_exchanged_at_a_forge_host() {
     let app = app().await;
     let cookie = app.login().await;
-    let id = mcp_oauth_credential(&app.pool, "linear-oauth", GIT, MCP).await;
+    let id = mcp_oauth_credential(&app.pool, "forgejo-mcp-oauth", GIT, MCP).await;
     let state = start(&app, &cookie, id).await;
 
-    let (status, body) = page(
-        app.get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+    let response = app
+        .get(
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
-        .await,
-    )
-    .await;
+        .await;
 
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body.contains("did not identify itself"), "{body}");
-    assert!(app.oauth.exchange_calls().is_empty());
-    assert!(!has_grant(&app, id).await);
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(app.oauth.exchange_calls().len(), 1);
+    assert!(has_grant(&app, id).await);
 }
 
-/// Scenario "Mix-up through a malicious MCP server": no token request is made.
+/// Scenario "Mix-up through a malicious MCP server": the honest server answers at the redirect URI
+/// of its own credential while the session's connect is `evil-oauth`'s.
 #[tokio::test]
-async fn a_callback_naming_another_issuer_makes_no_token_request() {
+async fn an_honest_servers_answer_at_its_own_credentials_uri_reaches_no_token_endpoint() {
     let app = app().await;
     let cookie = app.login().await;
-    let id = mcp_oauth_credential(&app.pool, "linear-oauth", MCP_AUTH, MCP).await;
-    let state = start(&app, &cookie, id).await;
+    let evil = mcp_oauth_credential(&app.pool, "evil-oauth", "https://evil.example", MCP).await;
+    let linear = mcp_oauth_credential(&app.pool, "linear-oauth", MCP_AUTH, MCP).await;
+    let state = start(&app, &cookie, evil).await;
 
     let (status, body) = page(
         app.get(
-            &callback_uri(&[
-                ("code", "good"),
-                ("state", &state),
-                ("iss", "https://honest.example"),
-            ]),
+            &callback_uri(
+                linear,
+                &[("code", "honest"), ("state", &state), ("iss", MCP_AUTH)],
+            ),
             &cookie,
         )
         .await,
@@ -724,8 +769,44 @@ async fn a_callback_naming_another_issuer_makes_no_token_request() {
     .await;
 
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body.contains("another authorization server"), "{body}");
-    assert!(app.oauth.exchange_calls().is_empty());
+    assert!(
+        body.contains("This answer belongs to another credential reference. Start it again."),
+        "{body}"
+    );
+    assert!(app.oauth.exchange_calls().is_empty(), "no token request");
+    assert!(!has_grant(&app, evil).await && !has_grant(&app, linear).await);
+}
+
+/// Scenario "Connect from the server list": the toast says "Connected" on the list the browser
+/// lands on, once, and a later credential page does not show it.
+#[tokio::test]
+async fn the_connected_toast_shows_on_the_server_list_and_not_on_a_later_credential_page() {
+    let app = app().await;
+    let cookie = app.login_admin().await;
+    let (_, id) = owned_mcp_server(&app, "sentry", MCP, MCP_AUTH).await;
+    let response = app
+        .post(
+            &format!("/credentials/{id}/connect"),
+            "return_to=%2Fmcp-servers",
+            &cookie,
+        )
+        .await;
+    let state = state_of(&url::Url::parse(header_str(&response, "hx-redirect")).unwrap());
+
+    let landed = app
+        .get(
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
+            &cookie,
+        )
+        .await;
+    assert_eq!(header_str(&landed, "location"), "/mcp-servers");
+
+    let list = text(app.get("/mcp-servers", &cookie).await).await;
+    let toasts = &list[list.find("id=\"toasts\"").expect("toast region")..];
+    assert!(toasts.contains("Connected"), "{toasts}");
+    let credential = text(app.get(&format!("/credentials/{id}"), &cookie).await).await;
+    let toasts = &credential[credential.find("id=\"toasts\"").expect("toast region")..];
+    assert!(!toasts.contains("Connected"), "{toasts}");
 }
 
 /// Scenario "Issuer with trailing slash" (callback part): `iss` is compared as stored.
@@ -739,7 +820,7 @@ async fn an_issuer_with_a_trailing_slash_passes_the_callback_as_written() {
 
     let response = app
         .get(
-            &callback_uri(&[("code", "good"), ("state", &state), ("iss", slashed)]),
+            &callback_uri(id, &[("code", "good"), ("state", &state), ("iss", slashed)]),
             &cookie,
         )
         .await;
@@ -761,7 +842,7 @@ async fn a_refused_code_names_the_status_and_the_error_code() {
 
     let (status, body) = page(
         app.get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
         .await,
@@ -787,7 +868,7 @@ async fn an_unusable_code_gets_its_page_text() {
 
     let (_status, body) = page(
         app.get(
-            &callback_uri(&[("code", &"x".repeat(5000)), ("state", &state)]),
+            &callback_uri(id, &[("code", &"x".repeat(5000)), ("state", &state)]),
             &cookie,
         )
         .await,
@@ -811,7 +892,7 @@ async fn an_unreadable_account_stores_no_grant_and_shows_the_status_without_forg
 
     let (status, body) = page(
         app.get(
-            &callback_uri(&[("code", "good"), ("state", &state)]),
+            &callback_uri(id, &[("code", "good"), ("state", &state)]),
             &cookie,
         )
         .await,
@@ -837,7 +918,7 @@ async fn disconnect_deletes_the_grant_and_ends_the_alert() {
     let id = forgejo_oauth_credential(&app.pool, "forgejo-old", GIT).await;
     let state = start(&app, &cookie, id).await;
     app.get(
-        &callback_uri(&[("code", "good"), ("state", &state)]),
+        &callback_uri(id, &[("code", "good"), ("state", &state)]),
         &cookie,
     )
     .await;

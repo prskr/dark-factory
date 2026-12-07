@@ -21,6 +21,7 @@ const GIT: &str = "https://git.example.org";
 
 fn input(name: &str, issuer: &str, client_id: &str, secret: Option<&str>) -> OAuthCredentialInput {
     OAuthCredentialInput {
+        new_id: None,
         name: name.into(),
         issuer: ApiUrl::parse(issuer).unwrap(),
         client_id: client_id.into(),
@@ -488,6 +489,7 @@ async fn pending(f: &Fixture, credential: Uuid) -> df_core::oauth_connect::Pendi
         issuer: client.issuer,
         generation: client.generation,
         started_at: Timestamp::now(),
+        return_to: None,
     }
 }
 

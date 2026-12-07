@@ -10,7 +10,7 @@ use super::discovery::{Destination, DiscoveryError, post_json};
 
 /// What Dark Factory asks to be registered as.
 pub struct RegistrationRequest<'a> {
-    /// `<publicUrl>/oauth/callback`.
+    /// `<publicUrl>/oauth/callback/<credential-id>` of the credential being created.
     pub redirect_uri: &'a str,
     /// The space-separated scopes, when there are any.
     pub scope: Option<&'a str>,

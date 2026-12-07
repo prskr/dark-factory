@@ -244,21 +244,34 @@ async fn register_oauth(pool: &PgPool, name: &str, url: &str, resource: &str) ->
         },
     )
     .await?;
-    // The save of the server needs the credential's resource to match its URL.
-    let server = save_mcp_server(
-        pool,
-        admin(),
-        None,
-        &McpServerInput {
-            name: name.into(),
-            url: url.into(),
-            credential_ref_id: credential.id.as_uuid(),
-            scheme: McpCredentialScheme::Bearer,
-            private_network: true,
-        },
+    insert_oauth_server(pool, name, url, credential.id.as_uuid(), true).await
+}
+
+/// Inserts server `name` at `url` that uses the OAuth credential `credential` (bearer, "Private
+/// network"); `owns` says whether it is the server that owns the credential. A server with
+/// "OAuth" is saved with its own credential through the server form; here the rows are set up
+/// directly, also for a second server on the same credential.
+async fn insert_oauth_server(
+    pool: &PgPool,
+    name: &str,
+    url: &str,
+    credential: Uuid,
+    owns: bool,
+) -> Result<Uuid> {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO mcp_servers (id, name, url, credential_ref_id, credential_scheme,
+             private_network, owns_credential)
+         VALUES ($1, $2, $3, $4, 'bearer', true, $5)",
     )
-    .await;
-    Ok(server?.id)
+    .bind(id)
+    .bind(name)
+    .bind(url)
+    .bind(credential)
+    .bind(owns)
+    .execute(pool)
+    .await?;
+    Ok(id)
 }
 
 /// The one `oauth` credential reference, with its client's resource.
@@ -437,20 +450,14 @@ async fn a_server_whose_url_differs_from_the_resource_gets_no_token_even_when_an
     )
     .await?;
     let credential = oauth_credential(&pool).await?;
-    let other = save_mcp_server(
+    let other = insert_oauth_server(
         &pool,
-        admin(),
-        None,
-        &McpServerInput {
-            name: "elsewhere".into(),
-            url: "https://mcp.linear.test/mcp".into(),
-            credential_ref_id: credential.id.as_uuid(),
-            scheme: McpCredentialScheme::Bearer,
-            private_network: true,
-        },
+        "elsewhere",
+        "https://mcp.linear.test/mcp",
+        credential.id.as_uuid(),
+        false,
     )
-    .await?
-    .id;
+    .await?;
     // The URL moves after the save (the database refuses it through the form).
     sqlx::query("UPDATE mcp_servers SET url = 'https://evil.test/mcp' WHERE id = $1")
         .bind(other)

@@ -4,7 +4,7 @@
 //! `project_tab` holds the tab "MCP servers" of the project settings page, which enables servers
 //! per project.
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get};
@@ -20,17 +20,17 @@ use maud::{Markup, html};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fmt;
+use tower_sessions::Session;
 use uuid::Uuid;
 
+use super::credentials::SecretInput;
 use super::{
-    create_button, form_footer, form_grid, full_row, list_header_with_subtitle, list_page, modal,
-    saved,
+    Failed, create_button, form_footer, form_grid, form_redirect_uri, full_row,
+    list_header_with_subtitle, list_page, modal, saved, single,
 };
 use crate::WebState;
 use crate::auth::{CurrentUser, require_admin};
-use crate::components::forms::{
-    INPUT_CLASS, READONLY_INPUT_CLASS, described_by, field, invalid as invalid_attr,
-};
+use crate::components::forms::{INPUT_CLASS, described_by, field, invalid as invalid_attr};
 use crate::components::{
     Cell, FormErrors, ICON_BUTTON_CLASS, Icon, Tone, actions_cell, data_table, empty_panel,
     entry_button, entry_tr, form_error, icon, name_cell, readonly_field, separator, td, text_field,
@@ -38,15 +38,16 @@ use crate::components::{
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell};
-use crate::responses::{internal_error, invalid, not_found};
+use crate::responses::{htmx_location, internal_error, invalid, not_found};
 
+mod oauth;
 pub(super) mod project_tab;
 
 /// The subtitle of the list.
 const SUBTITLE: &str = "Third-party MCP servers that agents reach through the gateway. The gateway adds the credential; it never enters the sandbox.";
 const NAME_HINT: &str = "Lowercase letters, digits and single hyphens, starting with a letter, at most 20 characters. Agents see the tools as <name>__<tool>. The name can't be changed later.";
 const URL_HINT: &str = "MCP Streamable HTTP endpoint; path and query parameters are kept. The URL is not secret: it is stored and shown here. A token belongs into the credential reference, not into the URL.";
-const PRIVATE_NETWORK_HINT: &str = "Skips the check that refuses private, link-local and loopback addresses. Only for servers on internal names in DNS you control: it also allows localhost and the gateway's own ports.";
+const PRIVATE_NETWORK_HINT: &str = "Skips the check that refuses private, link-local and loopback addresses, for the gateway and for the control plane's OAuth requests (discovery, registration, tokens). Only for servers on internal names in DNS you control: it also allows localhost and the gateway's own ports.";
 const WARNING_TITLE: &str = "Agents get every tool of this server, including tools that write";
 const WARNING_BODY: &str = "In tasks and chats, agents see every tool the server offers, with its unreviewed description. Writes bypass the Git proxy's push checks and the factory's approvals. The credential's scope is the effective permission: use a read-only token where possible, and never a forge token with write access.";
 const HEADER_NAME_HINT: &str = "Any header except hop-by-hop headers, Host, Content-Length, Content-Type, Accept, Mcp-Session-Id and Mcp-Protocol-Version.";
@@ -79,6 +80,23 @@ struct ServerForm {
     credential_query_param: String,
     /// A checked box posts `on`.
     private_network: String,
+    /// `token` (the default) or `oauth`.
+    auth: String,
+    /// "OAuth": the ID of the credential reference the server creates, chosen when the form was
+    /// rendered so its redirect URI can be registered before the save (ADR-0071). The ID of the
+    /// owned reference when the server has one.
+    credential_id: String,
+    /// `detail`: the form was opened on the owned credential's page; a save returns there.
+    return_to: String,
+    /// "OAuth": the client choice and its sub-fields, and the scopes.
+    client_choice: String,
+    authorization_server: String,
+    mcp_client_id: String,
+    client_auth: String,
+    mcp_scopes: String,
+    /// "OAuth": the scheme and the rest of the client secret reference.
+    mcp_secret_ref_scheme: String,
+    mcp_secret_ref_rest: String,
 }
 
 /// Without the URL's query, where a credential may sit.
@@ -93,20 +111,49 @@ impl fmt::Debug for ServerForm {
             .field("credential_prefix", &self.credential_prefix)
             .field("credential_query_param", &self.credential_query_param)
             .field("private_network", &self.private_network)
-            .finish()
+            .field("auth", &self.auth)
+            .field("client_choice", &self.client_choice)
+            .finish_non_exhaustive()
     }
 }
 
 impl ServerForm {
-    fn from_record(record: &McpServerRecord) -> Self {
+    /// The form of a new server: "Token", and the ID a credential reference would get.
+    fn new_server(stores: &df_core::SecretStores) -> Self {
+        Self {
+            auth: "token".to_owned(),
+            credential_id: Uuid::now_v7().to_string(),
+            mcp_secret_ref_scheme: stores.default_scheme().to_owned(),
+            ..Self::default()
+        }
+    }
+
+    fn is_oauth(&self) -> bool {
+        self.auth == "oauth"
+    }
+
+    /// The client secret reference of "OAuth".
+    fn mcp_secret_input(&self) -> SecretInput<'_> {
+        SecretInput {
+            field: "mcp_secret_ref_rest",
+            scheme: &self.mcp_secret_ref_scheme,
+            rest: &self.mcp_secret_ref_rest,
+        }
+    }
+
+    fn from_record(record: &McpServerRecord, stores: &df_core::SecretStores) -> Self {
         let input = &record.input;
         let mut form = Self {
             name: input.name.clone(),
             url: input.url.clone(),
-            credential_ref_id: input.credential_ref_id.to_string(),
+            credential_ref_id: if record.owns_credential {
+                String::new()
+            } else {
+                input.credential_ref_id.to_string()
+            },
             scheme: input.scheme.as_str().to_owned(),
             private_network: if input.private_network { "on" } else { "" }.to_owned(),
-            ..Self::default()
+            ..Self::new_server(stores)
         };
         match &input.scheme {
             McpCredentialScheme::Bearer => {}
@@ -153,12 +200,17 @@ fn validate(
     if !editing && let Err(error) = mcp::validate_name(&name) {
         errors.add(error_field(&error), error.to_string());
     }
-    let (credential_ref_id, oauth) = chosen_credential(credentials, &form.credential_ref_id)
-        .unwrap_or_else(|message| {
+    let oauth = form.is_oauth();
+    // "OAuth" has no picked reference: the server owns its own, which the save creates or keeps.
+    let credential_ref_id = if oauth {
+        Uuid::nil()
+    } else {
+        chosen_credential(credentials, &form.credential_ref_id).unwrap_or_else(|message| {
             errors.add("credential_ref_id", message);
-            (Uuid::nil(), false)
-        });
-    // An MCP server OAuth credential is always sent as Bearer.
+            Uuid::nil()
+        })
+    };
+    // An OAuth client is always sent as Bearer.
     let scheme = match form.effective_scheme() {
         _ if oauth => McpCredentialScheme::Bearer,
         McpSchemeKind::Header => McpCredentialScheme::Header {
@@ -192,64 +244,48 @@ fn validate(
 // Form
 // ---------------------------------------------------------------------------------------------
 
-/// The credential of the form: a token, or an MCP server OAuth credential reference (the
-/// database checks that it was issued for the URL). The second value tells which.
-fn chosen_credential(
-    credentials: &[CredentialRef],
-    raw: &str,
-) -> Result<(Uuid, bool), &'static str> {
+/// The token credential reference of the form; any other kind is refused (the database checks it
+/// again).
+fn chosen_credential(credentials: &[CredentialRef], raw: &str) -> Result<Uuid, &'static str> {
     let chosen = Uuid::parse_str(raw)
         .ok()
         .and_then(|id| credentials.iter().find(|c| c.id.as_uuid() == id));
     match chosen {
-        Some(c) if c.kind.is_token() => Ok((c.id.as_uuid(), false)),
-        Some(c) if mcp_resource(c).is_some() => Ok((c.id.as_uuid(), true)),
+        Some(c) if c.kind.is_token() => Ok(c.id.as_uuid()),
         Some(_) => Err("This credential reference is not a token."),
         None => Err("Choose a credential reference."),
     }
 }
 
-/// The resource of an MCP server OAuth credential reference.
-fn mcp_resource(credential: &CredentialRef) -> Option<&str> {
-    match &credential.kind {
-        df_core::CredentialKind::OAuth { resource, .. } => resource.as_deref(),
-        _ => None,
-    }
-}
-
-/// The picker: tokens, and the MCP server OAuth credentials issued for `url` (all of them while
-/// the URL is empty or invalid). Each option tells Alpine whether it is an OAuth credential.
-fn credential_options(credentials: &[CredentialRef], url: &str) -> Vec<(String, String, bool)> {
-    let wanted = mcp::canonical_of(url.trim());
+/// The picker of "Token": the token references.
+fn credential_options(credentials: &[CredentialRef]) -> Vec<(String, String)> {
     credentials
         .iter()
-        .filter_map(|c| {
-            if c.kind.is_token() {
-                return Some((c.id.to_string(), super::credential_label(c), false));
-            }
-            let resource = mcp_resource(c)?;
-            (wanted.is_none() || wanted == mcp::canonical_of(resource)).then(|| {
-                (
-                    c.id.to_string(),
-                    format!("{} ({OAUTH_OPTION_LABEL})", c.name),
-                    true,
-                )
-            })
-        })
+        .filter(|c| c.kind.is_token())
+        .map(|c| (c.id.to_string(), super::credential_label(c)))
         .collect()
 }
 
-const OAUTH_OPTION_LABEL: &str = "MCP server OAuth";
-
-/// The Alpine state of the form (plain data): the chosen scheme and what the preview needs.
-fn form_state(values: &ServerForm, credentials: &[CredentialRef]) -> String {
-    let oauth =
-        chosen_credential(credentials, &values.credential_ref_id).is_ok_and(|(_, oauth)| oauth);
+/// The Alpine state of the form (plain data): the chosen authentication, the scheme and what the
+/// preview needs; `client` and `auth` are the client choice and its authentication of "OAuth".
+fn form_state(values: &ServerForm) -> String {
+    let client = if values.client_choice.is_empty() {
+        "register"
+    } else {
+        &values.client_choice
+    };
+    let auth = if values.client_auth.is_empty() {
+        "client_secret_basic"
+    } else {
+        &values.client_auth
+    };
     serde_json::json!({
         "scheme": values.effective_scheme().as_str(),
         "url": values.url,
         "param": values.credential_query_param,
-        "oauth": oauth,
+        "oauth": values.is_oauth(),
+        "client": client,
+        "auth": auth,
     })
     .to_string()
 }
@@ -261,9 +297,20 @@ fn state_link(credential: Uuid, label: &str) -> Markup {
     }
 }
 
-/// The connection state of a server's OAuth credential with the link to its page (design D7):
-/// the list row and the server form show it the same way; the form also links a connected one.
-fn connection_state(connection: &ServerConnection, in_form: bool) -> Markup {
+/// The button that starts the connect and returns to `return_to` (design D5): it looks like the
+/// links around it.
+fn connect_button(credential: Uuid, label: &str, return_to: &str) -> Markup {
+    html! {
+        button type="button" hx-post={"/credentials/" (credential) "/connect"} hx-vals=(serde_json::json!({ "return_to": return_to }).to_string())
+            hx-target=(Region::ConnectRefusal.selector()) hx-swap="innerHTML"
+            class="relative z-10 font-medium underline" { (label) }
+    }
+}
+
+/// The connection state of a server's OAuth credential with its action (design D5 and D7): the
+/// list row and the server form show it the same way; the form also links a connected one.
+/// `return_to` is the page the "Connect" buttons return to.
+fn connection_state(connection: &ServerConnection, in_form: bool, return_to: &str) -> Markup {
     html! {
         @match connection.state {
             ConnectionState::Connected => {
@@ -273,15 +320,16 @@ fn connection_state(connection: &ServerConnection, in_form: bool) -> Markup {
             ConnectionState::NotConnected => {
                 span class="text-muted" { "Not connected" }
                 (separator("·"))
-                (state_link(connection.credential_id, "Connect"))
+                (connect_button(connection.credential_id, "Connect", return_to))
             }
             ConnectionState::AuthorizationNeeded(_) => {
                 (tone_badge(Tone::Failed, "Authorization needed"))
                 (separator("·"))
-                (state_link(
-                    connection.credential_id,
-                    if connection.client_credentials { "Open credential" } else { "Connect again" },
-                ))
+                @if connection.client_credentials {
+                    (state_link(connection.credential_id, "Open credential"))
+                } @else {
+                    (connect_button(connection.credential_id, "Connect again", return_to))
+                }
             }
         }
     }
@@ -304,7 +352,7 @@ fn scheme_fields(values: &ServerForm, errors: &FormErrors, oauth: bool) -> Marku
         (chosen != scheme || (oauth && scheme != McpSchemeKind::Bearer)).then_some("display: none")
     };
     html! {
-        div x-show="scheme === 'bearer' || oauth" style=[(chosen != McpSchemeKind::Bearer && !oauth).then_some("display: none")] class="md:col-span-2" {
+        div x-show="scheme === 'bearer' && !oauth" style=[(chosen != McpSchemeKind::Bearer || oauth).then_some("display: none")] class="md:col-span-2" {
             p class="text-xs text-faint" { "Sent as Authorization: Bearer " (EXAMPLE_TOKEN) "." }
         }
         div x-show="scheme === 'header' && !oauth" style=[hidden(McpSchemeKind::Header)] class="contents" {
@@ -355,24 +403,65 @@ fn preview(url: &str, parameter: &str) -> String {
     format!("{url}{separator}{name}={EXAMPLE_TOKEN}")
 }
 
+/// The radio group "Authentication" (design boards: horizontal, 24 px apart), and below it, when
+/// the server has an OAuth credential, its connection state.
+fn authentication(values: &ServerForm, connection: Option<(&ServerConnection, &str)>) -> Markup {
+    let radio = |value: &'static str, label: &'static str, oauth: bool| {
+        html! {
+            label class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium" for={"auth-" (value)} {
+                input id={"auth-" (value)} name="auth" type="radio" value=(value)
+                    x-on:change={"oauth = " (oauth)} checked[values.is_oauth() == oauth]
+                    class="size-4 accent-accent-strong";
+                (label)
+            }
+        }
+    };
+    html! {
+        fieldset class="space-y-1" {
+            legend class="text-sm font-medium" { "Authentication" }
+            div class="flex flex-wrap items-center gap-x-6" {
+                (radio("token", "Token", false))
+                (radio("oauth", "OAuth", true))
+            }
+            @if let Some((connection, return_to)) = connection {
+                p class="flex flex-wrap items-center gap-1 text-xs" id="credential-state" {
+                    (connection_state(connection, true, return_to))
+                }
+                // A refusal of "Connect" shows in the refusal line of the page behind the dialog.
+            }
+        }
+    }
+}
+
 fn server_form(
     action: &str,
     values: &ServerForm,
     errors: &FormErrors,
-    credentials: &[CredentialRef],
-    editing: bool,
-    connection: Option<&ServerConnection>,
+    context: &FormContext<'_>,
 ) -> Markup {
-    let submit = if editing { "Save" } else { "Create MCP server" };
+    let FormContext {
+        credentials,
+        stores,
+        redirect_uri,
+        editing,
+        connection,
+    } = context;
+    let submit = if *editing {
+        "Save"
+    } else {
+        "Create MCP server"
+    };
     let chosen = values.effective_scheme();
-    let oauth =
-        chosen_credential(credentials, &values.credential_ref_id).is_ok_and(|(_, oauth)| oauth);
-    let options = credential_options(credentials, &values.url);
+    let oauth = values.is_oauth();
+    let options = credential_options(credentials);
     html! {
-        form id="form" class="space-y-4" hx-post=(action) hx-target="#form" hx-swap="outerHTML" x-data=(form_state(values, credentials)) {
+        form id="form" class="space-y-4" hx-post=(action) hx-target="#form" hx-swap="outerHTML" x-data=(form_state(values)) {
             (form_error(errors))
+            @if !values.return_to.is_empty() {
+                input type="hidden" name="return_to" value=(values.return_to);
+            }
             (form_grid(html! {
-                @if editing {
+                @if *editing {
                     (readonly_field("Name", "name", &values.name, errors,
                         Some(&format!("The name can't be changed: it is part of every tool name agents see ({}__<tool>).", values.name))))
                 } @else {
@@ -384,33 +473,23 @@ fn server_form(
                         aria-invalid=[invalid_attr("url", errors)] aria-describedby=[described_by("url", true, errors)]
                         class={(INPUT_CLASS) " font-mono"};
                 })))
-                div class="space-y-1" {
+                (full_row(authentication(values, connection.map(|connection| (connection, "/mcp-servers")))))
+                // "Token": the credential reference picker (tokens only) and the scheme.
+                div x-show="!oauth" style=[oauth.then_some("display: none")] class="space-y-1" {
                     (field("Credential reference", "credential_ref_id", errors, None, html! {
                         select id="credential_ref_id" name="credential_ref_id" class=(INPUT_CLASS)
-                            "x-on:change"="oauth = $event.target.selectedOptions[0].dataset.oauth === '1'"
+                            disabled[oauth] ":disabled"="oauth"
                             aria-invalid=[invalid_attr("credential_ref_id", errors)]
                             aria-describedby=[described_by("credential_ref_id", false, errors)] {
                             option value="" selected[values.credential_ref_id.is_empty()] { "Choose…" }
-                            @for (id, label, is_oauth) in &options {
-                                option value=(id) selected[*id == values.credential_ref_id]
-                                    data-oauth=(if *is_oauth { "1" } else { "0" }) { (label) }
+                            @for (id, label) in &options {
+                                option value=(id) selected[*id == values.credential_ref_id] { (label) }
                             }
                         }
                     }))
-                    @if let Some(connection) = connection {
-                        p class="flex flex-wrap items-center gap-1 text-xs" id="credential-state" {
-                            (connection_state(connection, true))
-                        }
-                    }
                 }
-                (field("Credential scheme", "scheme", errors, None, html! {
-                    div x-show="oauth" style=[(!oauth).then_some("display: none")] {
-                        input id="scheme-oauth" type="text" value="Bearer" readonly aria-describedby="scheme-oauth-hint"
-                            class=(READONLY_INPUT_CLASS);
-                        input type="hidden" name="scheme" value="bearer" ":disabled"="!oauth" disabled[!oauth];
-                        p id="scheme-oauth-hint" class="mt-1 text-xs text-faint" { "Always Bearer for OAuth credentials." }
-                    }
-                    div x-show="!oauth" style=[oauth.then_some("display: none")] {
+                div x-show="!oauth" style=[oauth.then_some("display: none")] {
+                    (field("Credential scheme", "scheme", errors, None, html! {
                         select id="scheme" name="scheme" class=(INPUT_CLASS) x-model="scheme" ":disabled"="oauth"
                             disabled[oauth]
                             aria-invalid=[invalid_attr("scheme", errors)] {
@@ -418,10 +497,11 @@ fn server_form(
                                 option value=(kind.as_str()) selected[chosen == kind] { (label) }
                             }
                         }
-                    }
-                }))
-                (full_row(warning()))
+                    }))
+                }
                 (scheme_fields(values, errors, oauth))
+                (oauth::fields(values, errors, stores, redirect_uri.as_deref()))
+                (full_row(warning()))
                 (full_row(html! {
                     label class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium" for="private_network" {
                         input id="private_network" name="private_network" type="checkbox" value="on" checked[!values.private_network.is_empty()]
@@ -461,6 +541,8 @@ fn region(
             @if let Some(notice) = notice {
                 p class="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-failed" role="alert" { (notice) }
             }
+            // Why a connect was refused, in place (a 409 answer swaps its text in).
+            p id=(Region::ConnectRefusal.id()) class="mb-4 text-sm text-failed empty:hidden" {}
             @if servers.is_empty() {
                 (empty_panel(
                     "No MCP servers yet",
@@ -497,17 +579,24 @@ fn row(
                     (entry_button(&format!("/mcp-servers/{}", server.id), &format!("Edit MCP server {}", input.name), &input.name))
                     @if input.private_network { " " (tone_badge(Tone::Queued, "Private network")) }
                 },
+                // The URL part truncates, the connection state and its action stay whole.
                 html! {
-                    (input.url)
-                    (separator("·"))
-                    (scheme_text(&input.scheme))
-                    (separator("·"))
-                    span class="font-mono" {
-                        @if let Some(c) = credential { (super::credential_label(c)) } @else { "missing" }
-                    }
-                    @if let Some(connection) = connection {
-                        (separator("·"))
-                        (connection_state(connection, false))
+                    div class="flex min-w-0" {
+                        span class="min-w-0 truncate" {
+                            (input.url)
+                            (separator("·"))
+                            (scheme_text(&input.scheme))
+                            (separator("·"))
+                            span class="font-mono" {
+                                @if let Some(c) = credential { (super::credential_label(c)) } @else { "missing" }
+                            }
+                        }
+                        @if let Some(connection) = connection {
+                            span class="shrink-0 whitespace-nowrap" {
+                                (separator("·"))
+                                (connection_state(connection, false, "/mcp-servers"))
+                            }
+                        }
                     }
                 },
             ))
@@ -538,7 +627,9 @@ async fn list_markup(state: &WebState, notice: Option<&str>) -> Result<Markup, B
     Ok(region(&servers, &credentials, &connections, notice))
 }
 
-async fn list(State(state): State<WebState>, shell: Shell) -> Response {
+async fn list(State(state): State<WebState>, mut shell: Shell, session: Session) -> Response {
+    // The toast of a connect that started here ("Connected") shows once on the page it returns to.
+    shell.toast = crate::oauth_connect::take_toast(&session).await;
     match list_markup(&state, None).await {
         Ok(markup) => list_page("MCP servers", Nav::McpServers, &shell, markup),
         Err(response) => *response,
@@ -554,43 +645,96 @@ async fn new(State(state): State<WebState>, headers: HeaderMap) -> Response {
         return Redirect::to("/mcp-servers").into_response();
     }
     match df_db::catalog::list_credential_refs(&state.pool).await {
-        Ok(credentials) => modal(
-            "New MCP server",
-            server_form(
-                "/mcp-servers",
-                &ServerForm::default(),
-                &FormErrors::default(),
-                &credentials,
-                false,
-                None,
-            ),
-        ),
+        Ok(credentials) => {
+            let values = ServerForm::new_server(&state.secrets);
+            let redirect_uri = form_redirect_uri(&state, &values.credential_id);
+            modal(
+                "New MCP server",
+                server_form(
+                    "/mcp-servers",
+                    &values,
+                    &FormErrors::default(),
+                    &FormContext {
+                        credentials: &credentials,
+                        stores: &state.secrets,
+                        redirect_uri,
+                        editing: false,
+                        connection: None,
+                    },
+                ),
+            )
+        }
         Err(e) => internal_error(&e),
     }
 }
 
-async fn edit(State(state): State<WebState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Response {
+/// What the server form needs besides its values.
+struct FormContext<'a> {
+    credentials: &'a [CredentialRef],
+    stores: &'a df_core::SecretStores,
+    /// `<publicUrl>/oauth/callback/<credential-id>`; `None` without `publicUrl`.
+    redirect_uri: Option<String>,
+    editing: bool,
+    /// The connection of the owned credential, for the state below "Authentication".
+    connection: Option<&'a ServerConnection>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct EditQuery {
+    /// `detail`: opened on the owned credential's page.
+    from: String,
+}
+
+async fn edit(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Query(query): Query<EditQuery>,
+) -> Response {
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to("/mcp-servers").into_response();
     }
-    let (record, credentials, connections) = match tokio::try_join!(
+    let (record, credentials, connections, oauth) = match tokio::try_join!(
         df_db::mcp_servers::get_mcp_server(&state.pool, id),
         df_db::catalog::list_credential_refs(&state.pool),
-        df_db::mcp_servers::connection_states(&state.pool)
+        df_db::mcp_servers::connection_states(&state.pool),
+        df_db::catalog::oauth_states(&state.pool)
     ) {
-        Ok((Some(record), credentials, connections)) => (record, credentials, connections),
-        Ok((None, _, _)) => return not_found("The MCP server"),
+        Ok((Some(record), credentials, connections, oauth)) => {
+            (record, credentials, connections, oauth)
+        }
+        Ok((None, ..)) => return not_found("The MCP server"),
         Err(e) => return internal_error(&e),
     };
+    let mut values = ServerForm {
+        return_to: query.from,
+        ..ServerForm::from_record(&record, &state.secrets)
+    };
+    if record.owns_credential
+        && let Some(stored) = oauth
+            .iter()
+            .find(|s| s.credential_id == record.input.credential_ref_id)
+    {
+        values = oauth::stored_values(values, stored, &state.secrets);
+    }
+    let redirect_uri = form_redirect_uri(&state, &values.credential_id);
     modal(
         "Edit MCP server",
         server_form(
             &format!("/mcp-servers/{id}"),
-            &ServerForm::from_record(&record),
+            &values,
             &FormErrors::default(),
-            &credentials,
-            true,
-            connections.get(&id),
+            &FormContext {
+                credentials: &credentials,
+                stores: &state.secrets,
+                redirect_uri,
+                editing: true,
+                connection: record
+                    .owns_credential
+                    .then(|| connections.get(&id))
+                    .flatten(),
+            },
         ),
     )
 }
@@ -627,66 +771,109 @@ async fn save(
         |id| format!("/mcp-servers/{id}"),
     );
     // The name of a stored server is not an input: the stored one stays.
+    let mut stored = None;
     if let Some(id) = id {
         match df_db::mcp_servers::get_mcp_server(&state.pool, id).await {
-            Ok(Some(record)) => form.name = record.input.name,
+            Ok(Some(record)) => {
+                form.name.clone_from(&record.input.name);
+                stored = Some(record);
+            }
             Ok(None) => return not_found("The MCP server"),
             Err(e) => return internal_error(&e),
         }
     }
-    let errors = match validate(&form, &credentials, state.allow_plain_http, id.is_some()) {
-        Ok(input) => {
-            let principal = user.principal();
-            let actor = Actor {
-                principal: &principal,
-                roles: &user.roles,
-            };
-            match df_db::mcp_servers::save_mcp_server(&state.pool, actor, id, &input).await {
-                Ok(_) => {
-                    return match list_markup(&state, None).await {
-                        Ok(region) => saved(region),
-                        Err(response) => *response,
-                    };
-                }
-                Err(DbError::NotFound(_)) => return not_found("The MCP server"),
-                Err(DbError::CredentialKind(message)) => {
-                    let mut errors = FormErrors::default();
-                    errors.add("credential_ref_id", message);
-                    errors
-                }
-                Err(DbError::McpServer(conflict)) => {
-                    let field = match &conflict {
-                        McpServerConflict::Name(_) => "name",
-                        McpServerConflict::Credential(_) => "credential_ref_id",
-                        McpServerConflict::Url(_) => "url",
-                    };
-                    let mut errors = FormErrors::default();
-                    errors.add(field, conflict.message());
-                    errors
-                }
-                Err(e) => return internal_error(&e),
-            }
+    let outcome = match validate(&form, &credentials, state.allow_plain_http, id.is_some()) {
+        Ok(input) if form.is_oauth() => {
+            let taken: Vec<&str> = credentials.iter().map(|c| c.name.as_str()).collect();
+            oauth::save(&state, &user, id, stored.as_ref(), &form, &input, &taken).await
         }
-        Err(errors) => errors,
+        Ok(input) => save_token_server(&state, &user, id, &input).await,
+        Err(errors) => Err(Failed::Errors(errors)),
+    };
+    let errors = match outcome {
+        Ok(saved_server) => {
+            // A form opened on an owned credential's page returns there.
+            if form.return_to == "detail" && saved_server.owns_credential {
+                return htmx_location(&format!(
+                    "/credentials/{}",
+                    saved_server.input.credential_ref_id
+                ));
+            }
+            return match list_markup(&state, None).await {
+                Ok(region) => saved(region),
+                Err(response) => *response,
+            };
+        }
+        Err(Failed::Response(response)) => return *response,
+        Err(Failed::Errors(errors)) => errors,
     };
     let connections = match df_db::mcp_servers::connection_states(&state.pool).await {
         Ok(connections) => connections,
         Err(e) => return internal_error(&e),
     };
+    // The redirect URI of the credential reference the form creates or owns stays the same.
+    let owned = stored.as_ref().filter(|record| record.owns_credential);
+    if let Some(owned) = owned {
+        form.credential_id = owned.input.credential_ref_id.to_string();
+    }
+    let redirect_uri = form_redirect_uri(&state, &form.credential_id);
     invalid(server_form(
         &action,
         &form,
         &errors,
-        &credentials,
-        id.is_some(),
-        id.and_then(|id| connections.get(&id)),
+        &FormContext {
+            credentials: &credentials,
+            stores: &state.secrets,
+            redirect_uri,
+            editing: id.is_some(),
+            connection: owned.and_then(|record| connections.get(&record.id)),
+        },
     ))
+}
+
+/// Saves a server with "Token".
+async fn save_token_server(
+    state: &WebState,
+    user: &CurrentUser,
+    id: Option<Uuid>,
+    input: &McpServerInput,
+) -> Result<McpServerRecord, Failed> {
+    let principal = user.principal();
+    let actor = Actor {
+        principal: &principal,
+        roles: &user.roles,
+    };
+    match df_db::mcp_servers::save_mcp_server(&state.pool, actor, id, input).await {
+        Ok(saved) => Ok(saved),
+        Err(DbError::NotFound(_)) => Err(Failed::Response(Box::new(not_found("The MCP server")))),
+        Err(DbError::CredentialKind(message)) => {
+            Err(Failed::Errors(single("credential_ref_id", message)))
+        }
+        Err(DbError::McpServer(conflict)) => {
+            let field = match &conflict {
+                McpServerConflict::Name(_) => "name",
+                McpServerConflict::Credential(_) => "credential_ref_id",
+                McpServerConflict::Changed(_) => "",
+            };
+            Err(Failed::Errors(single(field, conflict.message().to_owned())))
+        }
+        Err(e) => Err(Failed::Response(Box::new(internal_error(&e)))),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct RemoveQuery {
+    /// `credential`: the delete button of an owned credential's page; a success goes to the
+    /// credentials list and a refusal shows in place.
+    from: String,
 }
 
 async fn remove(
     State(state): State<WebState>,
     Extension(user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
+    Query(query): Query<RemoveQuery>,
 ) -> Response {
     let principal = user.principal();
     let actor = Actor {
@@ -699,6 +886,15 @@ async fn remove(
         Err(DbError::NotFound(_)) => return not_found("The MCP server"),
         Err(e) => return internal_error(&e),
     };
+    if query.from == "credential" {
+        return match notice {
+            None => htmx_location("/credentials"),
+            Some(message) => {
+                let alert = html! { span role="alert" { (message) } };
+                (axum::http::StatusCode::CONFLICT, alert).into_response()
+            }
+        };
+    }
     match list_markup(&state, notice.as_deref()).await {
         Ok(markup) => markup.into_response(),
         Err(response) => *response,
