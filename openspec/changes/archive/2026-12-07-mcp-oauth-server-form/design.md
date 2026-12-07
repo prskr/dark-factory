@@ -20,7 +20,7 @@ Kaneo's MCP server, checked on 2026-12-07: `401` with `resource_metadata`, `auth
 - Unused credential references can be deleted.
 
 **Non-Goals:**
-- MCP servers without a credential ("None"): backlog (proposed at archive).
+- MCP servers without a credential ("None"): rejected at archive (no backlog task).
 - Revocation at the authorization server on disconnect or delete: backlog DF-192.
 - Re-registering an automatic client when `publicUrl` changes: rejected for now; saving the server with another client choice and back registers again.
 

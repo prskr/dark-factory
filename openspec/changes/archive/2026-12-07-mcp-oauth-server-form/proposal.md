@@ -30,7 +30,7 @@ None.
 - Revoking the grant at the authorization server when a credential is disconnected or deleted, and RFC 7592 registration management: backlog DF-192.
 - Client ID Metadata Documents: backlog DF-191. `private_key_jwt`: backlog DF-193. Grants per project or persona: backlog DF-115.
 - A switch that trusts an authorization server without `iss`: rejected; the per-credential redirect URI defends against the mix-up attack without it.
-- MCP servers without any credential ("None"): backlog (proposed at archive); every server has a credential today, and the gateway treats a missing one as an error.
+- MCP servers without any credential ("None"): rejected at archive (no backlog task); every server has a credential today, and the gateway treats a missing one as an error.
 - Token credential references created in the server form: rejected; a token reference is not tied to one server and is often shared.
 - Kaneo issues no refresh token, so its grant expires (about 7 days) and needs a new connect: known, not in this change.
 - An upgrade note for the new Forgejo redirect URI in `docs/content/operations/upgrades.md`: the user adds it.
