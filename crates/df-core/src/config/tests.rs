@@ -589,7 +589,7 @@ database:
     );
     assert_eq!(
         cfg.harness.claude_code.image,
-        "ghcr.io/prskr/dark-factory/claude-harness:0.113.0"
+        "ghcr.io/prskr/dark-factory/claude-harness:0.115.0"
     );
 
     let custom = format!(
