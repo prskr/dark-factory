@@ -1,7 +1,8 @@
 //! `setup playwright-versions`: the browser server and the test driver must run the same
 //! Playwright version: `playwright-core` in `deploy/images/playwright-server/package.json`, the
-//! base image tag in `MODULE.bazel` and the driver of the locked `playwright-rs`. Renovate groups
-//! all three (`renovate.json`); the check catches a `playwright-rs` release that lags.
+//! base image tag in `MODULE.bazel` and the driver of the locked `playwright-rs`. Renovate bumps
+//! `playwright-rs` and `cargo xtask sync-playwright` sets the other two; the check catches a
+//! manual edit that skipped the sync.
 
 use std::path::Path;
 use std::process::Command;

@@ -6,6 +6,8 @@
 //!   produce now. Set `GITHUB_TOKEN` to avoid API rate limits.
 //! - `update-opencode-checksums` sets the checksums of the `OpenCode` archives in `MODULE.bazel` for
 //!   `OPENCODE_VERSION` (see `update_opencode_checksums.rs`).
+//! - `sync-playwright` sets `playwright-core` and the `playwright_base` image to the driver version
+//!   of the locked `playwright-rs` (see `sync_playwright.rs`).
 //! - `next-version` prints the next release version `YYYY.M.N` (see `next_version.rs`).
 //! - `check-crates` fails when a workspace member escapes the lint, build or test setup (see
 //!   `check_crates.rs`).
@@ -28,6 +30,7 @@ mod common;
 mod next_version;
 mod npm_tool;
 mod outdated;
+mod sync_playwright;
 mod tech_debt;
 mod update_github_spec;
 mod update_opencode_checksums;
@@ -503,6 +506,7 @@ fn main() -> Result<()> {
         ["outdated"] => outdated::run(None)?,
         ["outdated", "--since", rev] => outdated::run(Some(rev))?,
         ["update-opencode-checksums"] => update_opencode_checksums::run(Path::new("."))?,
+        ["sync-playwright"] => sync_playwright::run(Path::new("."))?,
         ["next-version"] => next_version::run()?,
         ["check-crates"] => check_crates::run(Path::new("."))?,
         ["check-file-length", files @ ..] => check_file_length::run(Path::new("."), &owned(files))?,
@@ -514,7 +518,7 @@ fn main() -> Result<()> {
             update_github_spec::run(Path::new("."), Mode::Commit(commit))?;
         }
         _ => bail!(
-            "usage: cargo xtask update-tools [--check] | update-opencode-checksums | outdated [--since <rev>] | check-crates | next-version\n       | check-file-length [<file>...]\n       | check-test-names [<file>...]\n       | {}\n       | update-github-spec [--commit <sha> | --check]",
+            "usage: cargo xtask update-tools [--check] | update-opencode-checksums | sync-playwright | outdated [--since <rev>] | check-crates | next-version\n       | check-file-length [<file>...]\n       | check-test-names [<file>...]\n       | {}\n       | update-github-spec [--commit <sha> | --check]",
             tech_debt::USAGE
         ),
     }

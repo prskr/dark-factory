@@ -344,9 +344,17 @@ The test driver (`playwright-rs`) and the server image must run the same Playwri
 
 1. `playwright-core` in `deploy/images/playwright-server/package.json` (and its `pnpm-lock.yaml`: `pnpm install --lockfile-only` in that directory),
 2. the tag `v<version>-noble` and the digest of `playwright_base` in `MODULE.bazel`,
-3. `PLAYWRIGHT_VERSION` of the locked `playwright-rs` (a `cargo update -p playwright-rs` to a release that ships the version).
+3. `PLAYWRIGHT_VERSION` of the locked `playwright-rs` (pinned exactly in the root `Cargo.toml`, so `cargo update` does not move it).
 
-Renovate groups the three in one PR ("Playwright" in `renovate.json`). A `playwright-rs` release can lag behind; `just e2e-local` stops at the start when the versions differ and prints all three.
+`playwright-rs` leads: Renovate bumps only `playwright-rs` ("Playwright" in `renovate.json`) and then runs `cargo xtask sync-playwright`, which sets 1. and 2. to its driver version and looks up the image digest. To bump by hand, change the pin of `playwright-rs`, then run:
+
+```sh
+cargo xtask sync-playwright
+pnpm --dir deploy/images/playwright-server install --lockfile-only
+bazel --bazelrc=.bazelrc.agents mod tidy
+```
+
+`just e2e-local` stops at the start when the versions differ and prints all three.
 
 ## Rootless Podman
 

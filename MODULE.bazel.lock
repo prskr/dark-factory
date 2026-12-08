@@ -673,7 +673,7 @@
           "REPO_MAPPING:rules_rust+,rules_cc rules_cc+",
           "REPO_MAPPING:rules_rust+,rules_rust rules_rust+",
           "FILE:@@//Cargo.lock 466f4cca58e3f19f26bda97c24623436342dbb8c63dad2904f4d56906649dbe4",
-          "FILE:@@//Cargo.toml 3a0581587eef9cbac522af57b2f14f151448deb8cab539b4a653089e6298b995",
+          "FILE:@@//Cargo.toml d4b90d155efa116304242dbd737106ecf045f82b32c5427a2c7576a62009df7f",
           "FILE:@@//crates/dark-factory/Cargo.toml 1b83601b4ab6adab64cf9c4836536797aebfd4909dcded005eb08939acfc8e23",
           "FILE:@@//crates/df-agent-channel/Cargo.toml 5a0c95403a71f7a96ddbd785cbd4318fb28badb57d8b02269ebb8ba6e517de56",
           "FILE:@@//crates/df-artifact-types/Cargo.toml 37a2ac1850750ef0376323a99ebab3952b39126b487c85f96063ae13aec96f99",

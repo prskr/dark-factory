@@ -122,18 +122,6 @@
     },
     {
       "customType": "regex",
-      "description": "Playwright base image (tag and digest) of the e2e Playwright server image; playwright-core in deploy/images/playwright-server/package.json and playwright-rs move with it (group \"Playwright\")",
-      "managerFilePatterns": [
-        "/^MODULE\\.bazel$/"
-      ],
-      "matchStrings": [
-        "digest = \"(?<currentDigest>sha256:[a-f0-9]{64})\",[^)]*?repository = \"playwright\",\\s+tag = \"(?<currentValue>v[^\"]+)\""
-      ],
-      "depNameTemplate": "mcr.microsoft.com/playwright",
-      "datasourceTemplate": "docker"
-    },
-    {
-      "customType": "regex",
       "description": "Rust version of the Bazel toolchains; must equal `channel` in rust-toolchain.toml (rust-toolchain manager)",
       "managerFilePatterns": [
         "/^MODULE\\.bazel$/"
@@ -294,13 +282,32 @@
       "enabled": false
     },
     {
-      "description": "One PR for Playwright: the server package, the base image of the e2e Playwright server and the driver of the test host must share one version (e2e-local.sh checks)",
+      "description": "playwright-core of the e2e Playwright server follows the driver of playwright-rs (cargo xtask sync-playwright), never its own npm releases",
       "matchPackageNames": [
-        "playwright-core",
-        "mcr.microsoft.com/playwright",
+        "playwright-core"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Playwright: playwright-rs leads; the server package and the base image of the e2e Playwright server follow its driver version (e2e-local.sh checks). Replaces the global postUpgradeTasks, so it repeats `bazel mod tidy`",
+      "matchPackageNames": [
         "playwright-rs"
       ],
-      "groupName": "Playwright"
+      "groupName": "Playwright",
+      "postUpgradeTasks": {
+        "commands": [
+          "cargo xtask sync-playwright",
+          "pnpm --dir deploy/images/playwright-server install --lockfile-only",
+          "bazel mod tidy"
+        ],
+        "fileFilters": [
+          "MODULE.bazel",
+          "MODULE.bazel.lock",
+          "deploy/images/playwright-server/package.json",
+          "deploy/images/playwright-server/pnpm-lock.yaml"
+        ],
+        "executionMode": "update"
+      }
     },
     {
       "description": "One PR for the Rust toolchain: rust-toolchain.toml and RUST_VERSION in MODULE.bazel",
