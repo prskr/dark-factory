@@ -192,7 +192,7 @@ wasmtime-wasi-config = "51"
 wasmtime-wasi-http = { version = "51", default-features = false, features = ["p2", "default-send-request"] }
 webpki-roots = "1"
 wiremock = "0.6"
-wit-bindgen = "0.63"
+wit-bindgen = "0.64"
 wit-parser = { version = "0.264", default-features = false, features = ["std"] }
 x509-parser = "0.18"
 
