@@ -1,8 +1,9 @@
 # ADR-0039: Repository configuration file, activated by approval
 
-- **Status:** Accepted (not built yet, backlog DF-32)
+- **Status:** Accepted (not built yet, backlog DF-32; amended by change `sidecar-services`)
 - **Date:** 2026-10-19
 - **Related:** [ADR-0011](0011-authentication-authorization-personas.md), [ADR-0015](0015-webhook-filtering-and-routing.md), [ADR-0020](0020-configuration-in-database.md), [ADR-0022](0022-project-images-runtime-volume-no-warm-pools.md), [ADR-0029](0029-egress-gateway-and-generated-network-policies.md), [ADR-0034](0034-task-hierarchy-subtask-branches-and-merging.md), [ADR-0038](0038-agent-questions-and-approval-requests.md)
+- **Amended by:** `sidecar-services` (2026-12-08): a sidecar is defined in one place. Its resources (requests and limits) may come from the repository together with the rest of its definition, because splitting one sidecar across the UI and the file costs more than it protects: the namespace quota still bounds every pod. The agent container's resources stay out of the repository (sandbox profiles, DF-146).
 
 ## Context
 
@@ -27,7 +28,7 @@ The repository is not a trust anchor Dark Factory controls: agents write to it (
   - egress `http-host` entries;
   - cluster targets, by name only, from targets an admin defined (ADR-0029).
 - **Image allowlist** (instance setting): glob patterns over image references, e.g. `harbor.example.com/**` (registry), `harbor.example.com/dev/*` (path), `harbor.example.com/dev/rust:1.99` (single image). It applies to every project and sidecar image, whether it comes from the repository or the UI: UI entries are checked when saved, repository versions when validated, and every image again at run provisioning, so a tightened allowlist takes effect on the next run. An **empty allowlist allows every image** (implicitly open).
-- **Never from the repository** (UI or declarative import DF-144 only): credentials and Secret references, runtime class, security context, service account, node placement, resources, PVC size, budgets, branch rewrite policy, subtask settings, push checks, MCP servers and tool grants, persona settings and permissions, raw pod spec fragments.
+- **Never from the repository** (UI or declarative import DF-144 only): credentials and Secret references, runtime class, security context, service account, node placement, resources (except a sidecar's own, see the amendment), PVC size, budgets, branch rewrite policy, subtask settings, push checks, MCP servers and tool grants, persona settings and permissions, raw pod spec fragments.
 - **Layering:** instance (database) → project (database) → approved repository config → task. List entries (hooks, egress hosts, Git config entries) add up; for single values (image, an environment variable, a Git config key) the later layer wins; runtime-owned Git keys stay non-overridable. Hook commands run in the same order: instance, project, repository. Repository lifecycle hooks default to the `warn` failure policy. The UI shows the effective configuration with the source of every value.
 - **Execution:** everything the file triggers runs inside the sandbox as the harness user ("teardown" is the `run-end` hook). Nothing from the repository runs in the control plane or the gateway.
 - **Per-task setting `repo_config`:** `approved` (default), `ignore` (database settings only) or `ref` (testing). Resolved like the settings of ADR-0034: the task's own value, else the nearest ancestor's, else `approved`; subtasks inherit it. Humans set it at task creation without an extra permission; agents creating subtasks may only set `ignore`.
