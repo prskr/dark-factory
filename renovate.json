@@ -6,6 +6,10 @@
     ":prConcurrentLimit10",
     "customManagers:githubActionsVersions"
   ],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**"
+  ],
   "labels": [
     "dependencies"
   ],
