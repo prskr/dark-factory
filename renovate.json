@@ -31,7 +31,8 @@
         "/^crates/df-core/src/config\\.rs$/",
         "/^crates/df-core/src/config/tests\\.rs$/",
         "/^crates/df-k8s/README\\.md$/",
-        "/^crates/df-agent-channel/docs/configuration\\.md$/"
+        "/^crates/df-agent-channel/docs/configuration\\.md$/",
+        "/^deploy/helm/dark-factory/tests/__snapshot__/plugins_test\\.yaml\\.snap$/"
       ],
       "matchStrings": [
         "ghcr\\.io/prskr/dark-factory/claude-harness:(?<currentValue>\\d+\\.\\d+\\.\\d+)"
