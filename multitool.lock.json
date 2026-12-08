@@ -200,24 +200,24 @@
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "fafdf1a78bb49fcf477407e11cb5a4e746cb819aeb870e80253b9e3a6be3537f",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.1/hugo_0.171.1_linux-amd64.tar.gz"
+        "sha256": "00e1b0726d687284446337c5308d53a83e64758825a43248086a121124cf13a1",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.2/hugo_0.171.2_linux-amd64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "332a02cf1fb8c15717befab8d80b03d47041820c208f614c6c40e3c424067f6f",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.1/hugo_0.171.1_linux-arm64.tar.gz"
+        "sha256": "6cb6c15ee8580429345f576ccb2325524a60bddf9559cbb5c8455d5b2f9d8714",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.2/hugo_0.171.2_linux-arm64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "Payload/hugo",
         "kind": "pkg",
         "os": "macos",
-        "sha256": "b73248d5343272af5ba9b7b31910afcb5cee34352ef05a6e3b0a89217abdb6b6",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.1/hugo_0.171.1_darwin-universal.pkg"
+        "sha256": "0f3ac1f1ed8d12480947a76e55491d454ec3985a744864d0e9ba11b9b7da934d",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.171.2/hugo_0.171.2_darwin-universal.pkg"
       }
     ]
   },
@@ -278,24 +278,24 @@
         "file": "kingfisher",
         "kind": "archive",
         "os": "linux",
-        "sha256": "d77c200519152b43a1336094f03e3dd1a540765144fb712ca8318512d52502ed",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.21.0/kingfisher-linux-x64.tgz"
+        "sha256": "a2cbdddbff5d5e779ede609af477ddc517632f7cbc8dd9269b4bb4475f60e0f0",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.22.0/kingfisher-linux-x64.tgz"
       },
       {
         "cpu": "arm64",
         "file": "kingfisher",
         "kind": "archive",
         "os": "linux",
-        "sha256": "9c646b4c3c067b1f700ac8e214bc7e17b9b327dc4c65021db14f97491feed40b",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.21.0/kingfisher-linux-arm64.tgz"
+        "sha256": "a1f9fc8adeac15dfda9925f92335eba1844a74b7cf4200c07c4d758fd1284d66",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.22.0/kingfisher-linux-arm64.tgz"
       },
       {
         "cpu": "arm64",
         "file": "kingfisher",
         "kind": "archive",
         "os": "macos",
-        "sha256": "2ec550448e22b25cc16cd3142883f4f6d5d0eb43dc537f519db99a80b7d589d9",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.21.0/kingfisher-darwin-arm64.tgz"
+        "sha256": "4327402e4a8371ecef1c75436e7826f7f31ba03982c37a11e6f005ead5e7fde3",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.22.0/kingfisher-darwin-arm64.tgz"
       }
     ]
   },
@@ -358,22 +358,22 @@
         "cpu": "x86_64",
         "kind": "file",
         "os": "linux",
-        "sha256": "1e533535a5c66244be354d853c7bea61e2de741c71f72b929b3b1beddd3350ef",
-        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.1/lefthook_2.3.1_Linux_x86_64"
+        "sha256": "1e3fa8e82f7088a3a80811d32c2aeab3867b010c0fc184ef29cea8973a2caab4",
+        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_Linux_x86_64"
       },
       {
         "cpu": "arm64",
         "kind": "file",
         "os": "linux",
-        "sha256": "c09882b5859bdb9c277a2ef3471c86a32073f2ae0a06bf4537afb7bcb9ab60e0",
-        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.1/lefthook_2.3.1_Linux_arm64"
+        "sha256": "260f8579a3e616a748b480dc2af7730d0436a835fe657fb9e42c9bc34b252395",
+        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_Linux_arm64"
       },
       {
         "cpu": "arm64",
         "kind": "file",
         "os": "macos",
-        "sha256": "02241e2de60b2053076fc428cefcdaa9abb64351e6ec7c583f336c3f1b72c097",
-        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.1/lefthook_2.3.1_MacOS_arm64"
+        "sha256": "f76e07a5794decab594d5aa7f3b64b80228c2d5ff29e90dd341ab10a263c6ad0",
+        "url": "https://github.com/evilmartians/lefthook/releases/download/v2.3.2/lefthook_2.3.2_MacOS_arm64"
       }
     ]
   },
