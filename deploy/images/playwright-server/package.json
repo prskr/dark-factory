@@ -3,6 +3,6 @@
   "private": true,
   "packageManager": "pnpm@12.26.0",
   "dependencies": {
-    "playwright-core": "1.65.2"
+    "playwright-core": "1.65.1"
   }
 }
