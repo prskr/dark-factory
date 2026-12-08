@@ -82,7 +82,7 @@ renders the instance config the same way twice:
           dark: "base16-ocean.dark"
       harness:
         claudeCode:
-          image: "ghcr.io/prskr/dark-factory/claude-harness:0.113.0"
+          image: "ghcr.io/prskr/dark-factory/claude-harness:0.115.0"
         opencode:
           image: "ghcr.io/prskr/dark-factory/opencode-harness:2.4.6"
       clusterTargets:
