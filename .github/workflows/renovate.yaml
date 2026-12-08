@@ -1,7 +1,8 @@
 name: Renovate
 
 # Self-hosted Renovate on the runner (not the official action's container): the post-upgrade tasks
-# (renovate.json) need Bazel (`bazel mod tidy`) and cargo (`cargo xtask update-opencode-checksums`).
+# (renovate.json) need Bazel (`bazel mod tidy`), cargo (`cargo xtask update-opencode-checksums`,
+# `cargo xtask sync-playwright`) and pnpm.
 # Lockfiles are updated with the runner's tools
 # (binarySource=global): pnpm, cargo (rustup installs the toolchain of rust-toolchain.toml) and Bazel.
 on:
@@ -59,7 +60,7 @@ jobs:
           RENOVATE_ONBOARDING: "false"
           RENOVATE_REQUIRE_CONFIG: required
           RENOVATE_BINARY_SOURCE: global
-          RENOVATE_ALLOWED_COMMANDS: '["^bazel mod tidy$", "^cargo xtask update-opencode-checksums$"]'
+          RENOVATE_ALLOWED_COMMANDS: '["^bazel mod tidy$", "^cargo xtask update-opencode-checksums$", "^cargo xtask sync-playwright$", "^pnpm --dir deploy/images/playwright-server install --lockfile-only$"]'
           # No `bazelModDeps`: `bazel mod deps` fails on the lockfile-less crate extension of protobuf's
           # module; the `bazel mod tidy` post-upgrade task updates MODULE.bazel.lock instead.
           LOG_LEVEL: info
