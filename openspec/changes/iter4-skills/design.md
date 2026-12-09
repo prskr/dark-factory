@@ -38,7 +38,7 @@ Fields:
 
 Dark Factory renders `SKILL.md` as YAML frontmatter (`name`, `description`) followed by the body. The user never writes frontmatter, so it is always valid for every harness.
 
-Limits: one skill at most 256 KiB and 50 files; all skills of a run at most 4 MiB. Both count the encoded size of everything that goes into `Assign` for the skill (name, version, rendered `SKILL.md`, paths and contents of the supporting files), not only the contents, so long paths cannot push `Assign` past `MAX_MESSAGE_BYTES` (16 MiB); the remaining 12 MiB are headroom for the rest of `Assign`. `build_assign` checks the run limit when it first builds `Assign` for a run (at the first agent connect). Over the limit, the channel ends the run with outcome `FAILED` and a reason naming the limit through the run end handling (`df_orchestrator::runs::finish_run`, which also tears the sandbox down), and closes the stream with `FAILED_PRECONDITION`. It must not just return a `ChannelError`: that becomes `Status::internal`, the runtime reconnects, and because the connect timeout has already stopped, the run would hang until its budget ends with no reason shown. (The existing missing-model check in `persona_model` has the same gap; it is not fixed here.) A reconnect rebuilds `Assign` from the run's snapshot (D2), so a later edit cannot make a reconnect fail.
+Limits: one skill at most 256 KiB and 50 files; all skills of a run at most 4 MiB. Both count the encoded size of everything that goes into `Assign` for the skill (name, version, rendered `SKILL.md`, paths and contents of the supporting files), not only the contents, so long paths cannot push `Assign` past `MAX_MESSAGE_BYTES` (16 MiB); the remaining 12 MiB are headroom for the rest of `Assign`. `build_assign` checks the run limit when it first builds `Assign` for a run (at the first agent connect). Over the limit, the channel ends the run with outcome `FAILED` and a reason naming the limit through the run end handling (`df_orchestrator::runs::finish_run`, which also tears the sandbox down), and closes the stream with `FAILED_PRECONDITION`. It must not just return a `ChannelError`: that becomes `Status::internal`, the runtime reconnects, and because the connect timeout has already stopped, the run would hang until its budget ends with no reason shown. (The existing missing-model check in `persona_model` has the same gap; it is not fixed here.) A reconnect rebuilds `Assign` from the run's snapshot (D2), so a later edit cannot make a reconnect fail. `build_assign` runs in the agent's connect handler, not in the scheduler loop, so awaiting the teardown of `finish_run` there delays only the failing connect (D12).
 
 Alternative: store the user's `SKILL.md` verbatim. Rejected: users would have to write frontmatter, and a wrong one breaks the skill in one harness only.
 
@@ -50,7 +50,7 @@ Tables in `df-db`, module `skills`:
 - `persona_skills` (`persona_id`, `skill_id`), `project_skills` (`project_id`, `skill_id`), both `ON DELETE CASCADE`.
 - `run_skills` (`run_id` referencing `runs` with `ON DELETE CASCADE`, `name`, `version`, `files` JSONB with the rendered `SKILL.md` and the supporting files): a snapshot of every skill the run got, built-in and instance, written by the first `build_assign` of the run. Primary key `run_id, name`; no reference to `skills`. Two connects of the same run can build `Assign` at the same time and could select different skills if an assignment changes in between. So `build_assign` locks the run row (`SELECT … FOR UPDATE`) in one transaction, reads the snapshot, and only if there is none selects the skills and inserts them, then commits. A connect that waited for the lock finds the snapshot and returns it without selecting skills; both connects deliver the same content.
 
-Each save writes a new version. The first `build_assign` of a run (in `assign.rs`, not when the run context is loaded before provisioning) reads the current versions and the built-ins of the serving control plane and writes the snapshot; every later `build_assign` of the run (reconnects) reads only the snapshot. So `Assign` stays identical for the same `run_id`, as the contract requires: also when a reconnect reaches a control plane replica of a newer release during a rollout, and also when the skill was edited or deleted in between. A version saved after provisioning but before the first `Assign` is delivered. The run end handling in `df-orchestrator` deletes the snapshot when the run reaches a final state (`build_assign` is its only reader); the `skills.delivered` notice in the transcript keeps the names and versions. The skills page shows the version list (number, author, time) read-only.
+Each save writes a new version. The first `build_assign` of a run (in `assign.rs`, not when the run context is loaded before provisioning) reads the current versions and the built-ins of the serving control plane and writes the snapshot; every later `build_assign` of the run (reconnects) reads only the snapshot. So `Assign` stays identical for the same `run_id`, as the contract requires: also when a reconnect reaches a control plane replica of a newer release during a rollout, and also when the skill was edited or deleted in between. A version saved after provisioning but before the first `Assign` is delivered. The run end handling in `df-orchestrator` deletes the snapshot when the run reaches a final state (`build_assign` is its only reader); the `skills.delivered` notice in the transcript keeps the names and versions. The Versions tab of the skill page shows the version list (number, author, time) read-only.
 
 Built-in skills are not rows in `skills` (D3). Assignment tables reference instance skills only.
 
@@ -160,14 +160,28 @@ A harness without `skills_dir` gets no skill files. `Assign` still names its ski
 
 ### D10: UI
 
-- Settings area: a "Skills" entry. The list uses the two-line settings rows (name, description; "Built-in" label for built-ins). Rows open the form modal; built-ins open read-only.
-- Form: name (create only), description, body (the rich Markdown editor component of the change `markdown-editor`, reused, not a separate editor), supporting files (rows with path, content, executable checkbox; add and remove), the current version and the version list. Size shown against the limit; save rejected above it with a field error.
-- Persona form: a "Skills" field with a checkbox list of instance skills (built-ins with scope `always` are shown checked and disabled, with the hint "every run").
+Skills are edited on a settings page, like personas, not in a modal: the Markdown editor, the supporting files and the version list need the room (the persona modal moved to a page for the same reason).
+
+- Settings area: a "Skills" entry, `/skills`. The list uses the two-line settings rows (name, description; "Built-in" label for built-ins). A row opens the skill page.
+- "New skill" opens a modal with name and description, both required (the harness shows only these two to the model). Creating saves version 1 with an empty body and opens the skill page.
+- Skill page `/skills/<name>`, in the frame of the persona page: back link "Skills", the name as heading, a "Delete" action, and tabs named in the URL (`?tab=`): General (name read-only, description with the generate button of D11, size against the 256 KiB limit), Content (the body in the rich Markdown editor component of the change `markdown-editor`, reused, not a separate editor), Files (supporting file rows with path, content and an "Executable" checkbox; add and remove), Versions (number, author, time; read-only). One "Save skill" saves all tabs as one new version; a field error opens the tab that holds the field.
+- Built-ins open the same page read-only: no "Save skill", no "Delete", no generate button, no Versions tab (their version is the Dark Factory version, shown on General).
+- Persona page: a "Skills" tab (`/personas/<id>?tab=skills`) after Commits, with a checkbox list of instance skills (built-ins with scope `always` are shown checked and disabled, with the hint "every run"). "Save persona" saves it like the other tabs.
 - Project settings page: a "Skills" tab with the same list.
 - Every create, edit and delete is audited: `skill.create`, `skill.update` (before and after), `skill.delete`; assignment changes are part of `persona.update` and `project.update`.
 - Who: board members, like personas. `iter4-permissions` maps this to `admin`.
 
 PenPot boards first (tasks group 2).
+
+### D11: The factory minion writes a skill description
+
+The General tab of an instance skill has the generate button of the persona description ("Generate description from the skill content", wand icon). It runs a new minion job kind `skill-description` with the body currently in the form, saved or not, and replaces the text in the description box without saving. Button states, error text and the minion-off tooltip are those of the persona button; with an empty body the tooltip is "Write the skill content first: the description is made from it."
+
+`skill-description` is its own job kind, not `persona-description`: a skill description tells the model when to load the skill and may be 1024 characters, a persona description is 500. Input cap 32 KiB, output ceiling 4096 tokens, deadline 90 s, prompt `crates/df-minion/prompts/skill-description.md`. Output is sanitized like a title (one line, no control characters) and cut to 1024 characters. It is a foreground call only: no background job fills empty descriptions, because the description is required.
+
+### D12: Sandbox teardown off the scheduler loop (TD-8)
+
+`finish_run` awaits the provider's teardown. The scheduler calls it inside its `select!` loop for every overdue run (`enforce_timeouts`) and for `Gone` events, so a slow delete (Kubernetes API under load) holds back sandbox events, notifications and shutdown. This change fixes it ([TD-8](../../../docs/tech-debt/TD-8.md)): in the scheduler, the run is ended in the database inline (`end_overdue`, `end_run`), and the teardown runs in the scheduler's existing `background` `JoinSet`, bounded by a 60 s timeout; a timeout is logged like a failed teardown. `finish_run` and `finish_overdue` keep awaiting the teardown for callers outside the loop (provisioning failure, which already runs in `background`, the startup sweep and `build_assign`). The snapshot delete of D2 is part of ending the run, not of the teardown.
 
 ## Risks / Trade-offs
 
@@ -201,6 +215,12 @@ Decided on 2026-11-22 (Peter Kurfer), from the review of DF-15:
 
 - **Q8: Other global skill directories of a harness.** The runtime empties every global skill directory the profile lists (`other_home_skill_dirs`, for OpenCode `~/.claude/skills` and `~/.agents/skills`, to confirm in spike 1.2) and writes only into `skills_dir` (D5, D7). Alternative was to own only `skills_dir` and accept that planted or stale skills in the other directories survive between runs.
 - **Q9: `dark-factory-basics` in chats.** The chat instructions take precedence and say which sections of the skill do not apply (D9). Alternative was to mark task-only sections inside the skill, which puts chat knowledge into every task run's context.
+
+Decided on 2026-12-09 (Peter Kurfer), while preparing the design boards:
+
+- **Q10: Skill page instead of a form modal.** Skills are edited on a page with tabs; a modal only creates a skill (D10). Persona skills get their own "Skills" tab.
+- **Q11: Generated skill descriptions.** The factory minion writes a description from the skill content on request (D11). The description stays required, also in the new-skill modal.
+- **Q12: TD-8 in this change.** The scheduler stops awaiting teardowns in its loop (D12).
 
 The `AcpHarness` field number clash with `chat-emptydir-session-restore` needed no decision: this change uses placeholder numbers, and task 4.2 assigns the next free numbers when it is implemented.
 
