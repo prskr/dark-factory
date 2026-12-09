@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use df_proto::gateway::v1::gateway_log_server::{GatewayLog, GatewayLogServer};
 use df_proto::gateway::v1::{FlowEvent, TailRequest};
+use df_proto::inference::v1::inference_server::InferenceServer;
 use futures::{Stream, StreamExt, stream};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
@@ -12,6 +13,7 @@ use tonic::transport::Server;
 use tonic::{Request, Response, Status};
 
 use crate::flow::{FlowLog, matches};
+use crate::inference::complete::CompleteService;
 use crate::peer::require_dns_san;
 
 /// Serves `Tail` from the ring buffer.
@@ -53,12 +55,15 @@ impl GatewayLog for TailService {
     }
 }
 
-/// Serves `Tail` on `incoming` until `shutdown` resolves. With `client_name` only a peer whose
-/// certificate has that DNS name may call it.
+/// Serves `Tail` on `incoming` until `shutdown` resolves, and `Inference.Complete` next to it if
+/// `complete` is given. With `client_name` only a peer whose certificate has that DNS name may
+/// call them. `Complete` sends provider credentials upstream, so it fails closed: without a
+/// `client_name` it is not served at all (factory-minion design D1).
 pub async fn serve<I, IO>(
     flows: Arc<FlowLog>,
     incoming: I,
     client_name: Option<String>,
+    complete: Option<CompleteService>,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), tonic::transport::Error>
 where
@@ -70,15 +75,19 @@ where
         + Send
         + 'static,
 {
+    let complete = complete.filter(|_service| client_name.is_some());
     let guard = move |request: Request<()>| match &client_name {
         Some(name) => require_dns_san(&request, name).map(|()| request),
         None => Ok(request),
     };
-    Server::builder()
-        .add_service(GatewayLogServer::with_interceptor(
-            TailService::new(flows),
-            guard,
-        ))
+    let mut router = Server::builder().add_service(GatewayLogServer::with_interceptor(
+        TailService::new(flows),
+        guard.clone(),
+    ));
+    if let Some(complete) = complete {
+        router = router.add_service(InferenceServer::with_interceptor(complete, guard));
+    }
+    router
         .serve_with_incoming_shutdown(incoming, shutdown)
         .await
 }
@@ -116,6 +125,7 @@ mod tests {
         tokio::spawn(serve(
             flows,
             TcpListenerStream::new(listener),
+            None,
             None,
             std::future::pending(),
         ));

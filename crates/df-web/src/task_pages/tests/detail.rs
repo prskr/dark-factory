@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 use df_core::TITLE_MAX_CHARS;
 use serde_json::json;
+use uuid::Uuid;
 
 use super::set_status;
 use crate::task_pages::runs_region;
@@ -10,6 +11,7 @@ use crate::testkit::{
     TestApp, add_event, add_usage, chunk, form, header_str, insert_run, new_task, seed, tag_around,
     text,
 };
+use df_db::model_usage::MinionTaskUsage;
 
 #[tokio::test]
 async fn detail_lists_runs_with_outcome_retry_time_and_token_counts_per_model() {
@@ -46,6 +48,64 @@ async fn detail_lists_runs_with_outcome_retry_time_and_token_counts_per_model() 
     }
     assert_eq!(card.matches("<table").count(), 2, "{card}");
     assert!(card.contains("href=\"#run-1\""), "{card}");
+}
+
+async fn add_minion_usage(app: &TestApp, task: Uuid, known: bool) {
+    sqlx::query(
+        "INSERT INTO model_usage (request_id, caller_kind, minion_job, task_id, recorded_at, model, wire_api, input_tokens, output_tokens, usage_known)
+         VALUES ($1, 'minion', 'task-title', $2, now(), $3, 'anthropic-messages', $4, $5, $6)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(task)
+    .bind(known.then_some("claude-haiku-5-5"))
+    .bind(if known { 300_i64 } else { 0 })
+    .bind(if known { 12_i64 } else { 0 })
+    .bind(known)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_minions_usage_is_a_card_after_the_run_cards_and_not_part_of_a_run() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let task = new_task(&app.pool, &seed, "t").await;
+    let run = insert_run(&app.pool, task.id, 1, "failed").await;
+    add_usage(&app.pool, run, Some("opus"), [100, 7, 3, 1]).await;
+    add_minion_usage(&app, task.id.as_uuid(), true).await;
+
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+
+    let runs = &html[html.find("id=\"runs\"").unwrap()..];
+    let (cards, minion) = runs.split_once("id=\"minion-usage\"").unwrap();
+    assert!(
+        cards.contains(">#1<") && !cards.contains("claude-haiku-5-5"),
+        "{cards}"
+    );
+    for cell in ["Factory minion", ">claude-haiku-5-5<", ">300<", ">12<"] {
+        assert!(minion.contains(cell), "{cell}: {minion}");
+    }
+}
+
+#[tokio::test]
+async fn the_minion_card_shows_without_runs_counts_requests_without_usage_and_is_absent_without_records()
+ {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let task = new_task(&app.pool, &seed, "t").await;
+    let none = text(app.get("/tasks/DF-1", &cookie).await).await;
+    assert!(!none.contains("minion-usage"), "{none}");
+
+    add_minion_usage(&app, task.id.as_uuid(), false).await;
+
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+    let runs = &html[html.find("id=\"runs\"").unwrap()..];
+    assert!(runs.contains("Factory minion"), "{runs}");
+    assert!(runs.contains("1 request without usage"), "{runs}");
+    assert!(!runs.contains("#1"), "the task has no runs: {runs}");
 }
 
 #[tokio::test]
@@ -409,6 +469,32 @@ async fn rename_has_save_and_cancel() {
 }
 
 #[tokio::test]
+async fn on_a_phone_only_the_open_rename_wraps_with_save_and_cancel_on_a_row_of_their_own() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    new_task(&app.pool, &seed, "keep me").await;
+
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+
+    let head_at = html.find(r#"id="task-head""#).unwrap();
+    let row_at = head_at + html[head_at..].find("DF-1</span>").unwrap();
+    let row_tag = &html[html[..row_at].rfind("<div").unwrap()..row_at];
+    assert!(
+        row_tag.matches("flex-wrap").count() == 1 && row_tag.contains(r#":class="editing "#),
+        "the closed header keeps its title next to the key: {row_tag}"
+    );
+    let form_at = html.find("hx-post=\"/tasks/DF-1/title\"").unwrap();
+    let form = &html[form_at..html[form_at..].find("</form>").unwrap() + form_at];
+    assert!(form.contains(r#"class="contents md:flex"#), "{form}");
+    let save = &form[form.find(r#"type="submit""#).unwrap()..];
+    assert!(
+        save[..save.find('>').unwrap()].contains("max-md:ml-auto"),
+        "Save moves the Save and Cancel group to the right: {save}"
+    );
+}
+
+#[tokio::test]
 async fn a_failed_run_shows_one_line_of_the_error_and_the_full_text_in_a_disclosure() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
@@ -584,7 +670,7 @@ fn the_runs_fill_the_details_column_and_keep_room_for_two_cards() {
     );
     assert!(rule(".ws-runs:has(details[open]){").contains("min-height:17rem"));
     assert!(rule(".ws-runs details::details-content{").contains("flex:1;"));
-    let region = runs_region("DF-1", &[], None).into_string();
+    let region = runs_region("DF-1", &[], None, &MinionTaskUsage::default()).into_string();
     assert!(region.contains("ws-runs"), "{region}");
 }
 

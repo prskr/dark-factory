@@ -36,8 +36,8 @@ The caller of a usage record SHALL be either a run, or the minion with its job k
 - **THEN** it is stored with caller minion, job `persona-description`, persona "Reviewer" and no run, project or task
 
 ### Requirement: Minion usage per task
-The usage section of a task SHALL show one line "Factory minion" with the summed tokens per model of the task's minion records and the number of minion requests with unknown usage, below the run usage. Without minion records the line SHALL NOT be shown.
+The usage section of a task SHALL show one card titled "Factory minion" after the run cards, in the style of a run card, with the summed tokens per model of the task's minion records (model, then `in`, `out` and `cache`) and the number of minion requests with unknown usage. Without minion records the card SHALL NOT be shown; with minion records it SHALL be shown also when the task has no runs.
 
 #### Scenario: Generated title
 - **WHEN** task `DF-7` has one minion record of 300 input and 12 output tokens for `claude-haiku-5-5`
-- **THEN** the task's usage section shows "Factory minion" with `claude-haiku-5-5`, 300 input and 12 output tokens
+- **THEN** the task's usage section shows the card "Factory minion" after the run cards with `claude-haiku-5-5`, 300 input and 12 output tokens

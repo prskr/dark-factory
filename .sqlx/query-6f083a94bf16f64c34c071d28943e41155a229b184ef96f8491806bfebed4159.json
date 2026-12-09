@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT caller_kind, minion_job, run_id, project_id, task_id, persona_id FROM model_usage",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "caller_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_usage",
+            "name": "caller_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "minion_job",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_usage",
+            "name": "minion_job"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_usage",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_usage",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "task_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_usage",
+            "name": "task_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_usage",
+            "name": "persona_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "6f083a94bf16f64c34c071d28943e41155a229b184ef96f8491806bfebed4159"
+}

@@ -1,0 +1,30 @@
+[package]
+name = "df-minion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# `FakeModelCall`, for the tests of crates that use the minion.
+test-util = []
+
+[dependencies]
+async-trait.workspace = true
+df-core.workspace = true
+df-db.workspace = true
+getrandom.workspace = true
+opentelemetry.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+df-telemetry = { workspace = true, features = ["test-util"] }
+df-test-postgres.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -15,12 +15,14 @@ mod inference_routes;
 pub mod internal;
 pub mod mcp_calls;
 mod mcp_servers;
+pub mod model_call;
 pub mod policy_service;
 pub mod relay;
 pub mod snapshot;
 pub mod usage_records;
 
 pub use internal::serve_internal;
+pub use model_call::GatewayModelCall;
 pub use policy_service::PolicyService;
 pub use relay::{DnsDirectory, GatewayDirectory, Relay};
 pub use snapshot::PolicySources;

@@ -26,6 +26,7 @@ use super::{PolicyService, serve_internal};
 use df_gateway::link::{GrpcConnector, MtlsConnector};
 
 mod mcp;
+mod minion;
 mod read_cache;
 mod sources;
 
@@ -36,6 +37,8 @@ struct NoTokens;
 
 impl super::TokenCounter for NoTokens {
     fn record_tokens(&self, _model: &str, _counts: [(&'static str, u64); 4]) {}
+
+    fn record_minion_tokens(&self, _job: &str, _model: &str, _counts: [(&'static str, u64); 4]) {}
 }
 
 const CONTROL_PLANE: &str = "df-control-plane";

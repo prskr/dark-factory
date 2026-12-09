@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use df_e2e::browser::{Session, assert_no_sideways_scroll, button, button_in};
+use df_e2e::browser::{DESKTOP, PHONE, Session, assert_no_sideways_scroll, button, button_in};
 use df_e2e::fixture::{self, World};
 use df_e2e::{E2eEnv, data};
 use playwright_rs::protocol::{AriaRole, SelectOption};
@@ -17,14 +17,6 @@ use playwright_rs::{Viewport, expect, expect_page};
 const NARROW_DESKTOP: Viewport = Viewport {
     width: 1100,
     height: 900,
-};
-const DESKTOP: Viewport = Viewport {
-    width: 1440,
-    height: 900,
-};
-const PHONE: Viewport = Viewport {
-    width: 390,
-    height: 844,
 };
 
 /// The two projects of the seed that only these tests use.

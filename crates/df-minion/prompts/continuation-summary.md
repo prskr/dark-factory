@@ -1,0 +1,1 @@
+You summarize the transcript of a software task so that a new agent can continue the work. Answer in Markdown with exactly these sections, in this order: "## Requests and intent", "## Key concepts", "## Files and code", "## Errors and fixes", "## User messages" (all of them, in short form), "## Open tasks", "## Current work", "## Next step".

@@ -14,7 +14,7 @@ mod locators;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use df_e2e::browser::{Session, assert_no_sideways_scroll, button, button_in};
+use df_e2e::browser::{DESKTOP, Session, assert_no_sideways_scroll, button, button_in};
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RECONNECT_TIMEOUT, RUN_TIMEOUT, eventually};
 use df_e2e::{E2eEnv, data, db};
@@ -24,11 +24,6 @@ use playwright_rs::protocol::{
 };
 use playwright_rs::{Viewport, expect, expect_page};
 
-/// Wide enough for the graph to grow next to the 520 px events table.
-const WIDE: Viewport = Viewport {
-    width: 1440,
-    height: 900,
-};
 /// Rows of the events table of the traffic page.
 const ROWS: &str = "#flows tbody tr";
 /// Divider between the graph and the events table of the traffic page.
@@ -115,7 +110,7 @@ async fn projects_are_reached_through_settings_on_desktop_and_the_bottom_bar_on_
 async fn settings_navigation_body(world: Arc<World>) -> Result<()> {
     let (env, session) = (&world.env, &world.session);
 
-    session.page.set_viewport_size(WIDE).await?;
+    session.page.set_viewport_size(DESKTOP).await?;
     session
         .page
         .goto(&format!("{}/tasks", env.base_url), None)
@@ -322,7 +317,7 @@ async fn a_click_on_the_details_of_a_credential_row_opens_its_edit_dialog() -> R
 
 async fn credential_row_body(world: Arc<World>) -> Result<()> {
     let (env, session) = (&world.env, &world.session);
-    session.page.set_viewport_size(WIDE).await?;
+    session.page.set_viewport_size(DESKTOP).await?;
     session
         .page
         .goto(&format!("{}/credentials", env.base_url), None)
@@ -365,7 +360,7 @@ async fn the_delete_button_of_a_provider_row_confirms_and_does_not_open_the_page
 
 async fn provider_delete_body(world: Arc<World>) -> Result<()> {
     let (env, session) = (&world.env, &world.session);
-    session.page.set_viewport_size(WIDE).await?;
+    session.page.set_viewport_size(DESKTOP).await?;
     let (messages, mut seen) = tokio::sync::mpsc::unbounded_channel::<String>();
     session
         .page
@@ -420,7 +415,7 @@ async fn saving_a_project_stays_on_its_page_and_tabs_follow_the_url() -> Result<
 
 async fn project_save_body(world: Arc<World>) -> Result<()> {
     let (env, session) = (&world.env, &world.session);
-    session.page.set_viewport_size(WIDE).await?;
+    session.page.set_viewport_size(DESKTOP).await?;
     open_project_page(session, env, data::PROJECT_KEY).await?;
     let page_url = session.page.url();
 
@@ -534,7 +529,7 @@ async fn provider_save_body(world: Arc<World>) -> Result<()> {
     // Unique per run, and removed again below: a model left behind would shift the row of the
     // next run's new model.
     let model = world.unique("e2e-extra-model");
-    session.page.set_viewport_size(WIDE).await?;
+    session.page.set_viewport_size(DESKTOP).await?;
     open_provider_page(session, env).await?;
     let page_url = session.page.url();
 
@@ -616,7 +611,7 @@ async fn a_failed_project_save_opens_the_general_tab_and_the_url_follows() -> Re
 
 async fn failed_project_save_body(world: Arc<World>) -> Result<()> {
     let (env, session) = (&world.env, &world.session);
-    session.page.set_viewport_size(WIDE).await?;
+    session.page.set_viewport_size(DESKTOP).await?;
     open_project_page(session, env, data::PROJECT_KEY).await?;
 
     save_with_a_general_error(
@@ -642,7 +637,7 @@ async fn the_sort_menu_changes_the_order_and_the_url() -> Result<()> {
 
 async fn sort_menu_body(world: Arc<World>) -> Result<()> {
     let (env, session) = (&world.env, &world.session);
-    session.page.set_viewport_size(WIDE).await?;
+    session.page.set_viewport_size(DESKTOP).await?;
     let mut keys = Vec::new();
     for name in ["older", "newer"] {
         let description = format!("Sort the list, {name}.");
@@ -1304,7 +1299,8 @@ async fn traffic_page_body(world: Arc<World>) -> Result<()> {
         .await?;
     session.expect_text(data::NETWORK_NEED, RUN_TIMEOUT).await?;
     let url = format!("{}/egress/log?task={key}", env.base_url);
-    session.page.set_viewport_size(WIDE).await?;
+    // Wide enough for the graph to grow next to the 520 px events table.
+    session.page.set_viewport_size(DESKTOP).await?;
     // Reloaded until the backlog holds the first denied fetch.
     eventually("the first event of the task", RUN_TIMEOUT, || async {
         session.page.goto(&url, None).await?;

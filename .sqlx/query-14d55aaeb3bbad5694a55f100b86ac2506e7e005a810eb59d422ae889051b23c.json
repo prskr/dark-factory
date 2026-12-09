@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT u.run_id, COALESCE(u.model, 'unknown') AS \"model_id!\",\n               COALESCE(SUM(u.input_tokens), 0)::bigint AS \"input_tokens!\",\n               COALESCE(SUM(u.output_tokens), 0)::bigint AS \"output_tokens!\",\n               COALESCE(SUM(u.cache_read_tokens), 0)::bigint AS \"cache_read_tokens!\",\n               COALESCE(SUM(u.cache_write_tokens), 0)::bigint AS \"cache_write_tokens!\"\n        FROM model_usage u JOIN runs r ON r.id = u.run_id\n        WHERE r.task_id = $1 AND u.usage_known\n        GROUP BY u.run_id, u.model\n        ORDER BY u.run_id, 2\n        ",
+  "query": "\n        SELECT u.run_id AS \"run_id!\", COALESCE(u.model, 'unknown') AS \"model_id!\",\n               COALESCE(SUM(u.input_tokens), 0)::bigint AS \"input_tokens!\",\n               COALESCE(SUM(u.output_tokens), 0)::bigint AS \"output_tokens!\",\n               COALESCE(SUM(u.cache_read_tokens), 0)::bigint AS \"cache_read_tokens!\",\n               COALESCE(SUM(u.cache_write_tokens), 0)::bigint AS \"cache_write_tokens!\"\n        FROM model_usage u JOIN runs r ON r.id = u.run_id\n        WHERE r.task_id = $1 AND u.usage_known\n        GROUP BY u.run_id, u.model\n        ORDER BY u.run_id, 2\n        ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "run_id",
+        "name": "run_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -51,7 +51,7 @@
       ]
     },
     "nullable": [
-      false,
+      true,
       null,
       null,
       null,
@@ -59,5 +59,5 @@
       null
     ]
   },
-  "hash": "f1c67f5124103f4d0491c7cc95eeb0558baec99647bde204465d1c683f95ab88"
+  "hash": "14d55aaeb3bbad5694a55f100b86ac2506e7e005a810eb59d422ae889051b23c"
 }

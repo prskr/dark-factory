@@ -223,7 +223,7 @@ fn chat_columns(s: &Selected, show_hidden: bool) -> Markup {
                 (crate::artifacts::split_pane())
             }
         }
-        (view::details_column(task, &s.base_branch, &s.data.runs, &s.data.subtasks, &s.artifacts))
+        (view::details_column(task, &s.base_branch, &s.data.runs, &s.data.minion, s.data.minion_on, &s.data.subtasks, &s.artifacts))
     }
 }
 
@@ -329,7 +329,10 @@ async fn overview_answer(
         Err(e) => return internal_error(&e),
     };
     match df_db::base_branch(&state.pool, id).await {
-        Ok(base) => (status, overview_region(&detail, &base, error)).into_response(),
+        Ok(base) => {
+            let minion = crate::minion_pages::is_on(state).await;
+            (status, overview_region(&detail, &base, error, minion)).into_response()
+        }
         Err(e) => internal_error(&e),
     }
 }

@@ -613,3 +613,84 @@ async fn project_key_is_immutable_after_creation() {
         p.id
     );
 }
+
+async fn saved_persona(pool: &PgPool, handle: &str, description: &str, prompt: &str) -> Uuid {
+    let provider = crate::model_providers::tests::seed_provider(pool).await;
+    let (principal, roles) = actor();
+    let actor = Actor {
+        principal: &principal,
+        roles: &roles,
+    };
+    save_persona(
+        pool,
+        actor,
+        None,
+        &PersonaInput {
+            handle: handle.into(),
+            commit_email: format!("{handle}@example.org"),
+            description: description.into(),
+            ..persona(prompt, provider)
+        },
+    )
+    .await
+    .unwrap()
+    .id
+}
+
+async fn description_of(pool: &PgPool, id: Uuid) -> String {
+    get_persona(pool, id).await.unwrap().unwrap().description
+}
+
+#[tokio::test]
+async fn a_generated_description_is_written_while_the_description_is_empty_and_the_prompt_is_the_one_read()
+ {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let id = saved_persona(&pool, "linus", "", "Review kernel patches.").await;
+
+    let written =
+        fill_empty_persona_description(&pool, id, "Review kernel patches.", "Kernel reviewer")
+            .await
+            .unwrap();
+
+    assert!(written);
+    assert_eq!(description_of(&pool, id).await, "Kernel reviewer");
+}
+
+#[tokio::test]
+async fn a_generated_description_never_replaces_text() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let id = saved_persona(&pool, "linus", "Written by a human", "Review patches.").await;
+
+    let written = fill_empty_persona_description(&pool, id, "Review patches.", "Generated")
+        .await
+        .unwrap();
+
+    assert!(!written);
+    assert_eq!(description_of(&pool, id).await, "Written by a human");
+}
+
+#[tokio::test]
+async fn a_generated_description_of_an_old_prompt_is_dropped() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let id = saved_persona(&pool, "linus", "", "The new prompt.").await;
+
+    let written = fill_empty_persona_description(&pool, id, "The old prompt.", "Generated")
+        .await
+        .unwrap();
+
+    assert!(!written);
+    assert_eq!(description_of(&pool, id).await, "");
+}
+
+#[tokio::test]
+async fn personas_awaiting_a_description_have_a_prompt_and_no_description() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let waiting = saved_persona(&pool, "linus", "", "Review patches.").await;
+    saved_persona(&pool, "ada", "Has one", "Write code.").await;
+    saved_persona(&pool, "grace", "", "").await;
+
+    let mut conn = pool.acquire().await.unwrap();
+    let personas = personas_awaiting_description(&mut conn).await.unwrap();
+
+    assert_eq!(personas, vec![waiting]);
+}

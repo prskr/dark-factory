@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 
 use df_proto::gateway::v1::{
-    ForgeCredential, GitRoute, InferenceRoute, McpServer, PolicyUpdate, ProviderCredential,
-    PushPolicy, SandboxEntry,
+    ForgeCredential, GitRoute, InferenceRoute, McpServer, MinionRoute, PolicyUpdate,
+    ProviderCredential, PushPolicy, SandboxEntry,
 };
 
 /// Reason of a denied request, as shown in the egress log.
@@ -114,6 +114,7 @@ pub struct Policy {
     provider_credentials: HashMap<String, ProviderCredential>,
     mcp_servers: HashMap<String, McpServer>,
     mcp_server_ids: HashMap<IpAddr, Vec<String>>,
+    minion: Option<MinionRoute>,
 }
 
 impl Policy {
@@ -129,7 +130,21 @@ impl Policy {
             provider_credentials: HashMap::new(),
             mcp_servers: HashMap::new(),
             mcp_server_ids: HashMap::new(),
+            minion: None,
         }
+    }
+
+    /// Adds the route of the factory minion's calls; its credential is among the provider
+    /// credentials ([`Self::with_inference`]).
+    #[must_use]
+    pub fn with_minion(mut self, route: Option<MinionRoute>) -> Self {
+        self.minion = route;
+        self
+    }
+
+    /// The route of the factory minion's calls; `None` while the minion is off.
+    pub fn minion_route(&self) -> Option<&MinionRoute> {
+        self.minion.as_ref()
     }
 
     /// Adds the repositories of the sandboxes (by pod IP) and the forge credentials they refer to.
@@ -197,6 +212,7 @@ impl Policy {
             .with_push_checks(snapshot.push_policies, exceptions)
             .with_inference(inference, snapshot.provider_credentials)
             .with_mcp(snapshot.mcp_servers, mcp_ids)
+            .with_minion(snapshot.minion)
     }
 
     /// Adds the MCP servers (by server id) and the ids of the servers enabled for each sandbox

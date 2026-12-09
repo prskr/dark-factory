@@ -251,6 +251,11 @@ async fn replace_apis_and_models(
                 users.join(", ")
             )));
         }
+        if crate::minion::uses_model(tx, id, model_id).await? {
+            return Err(DbError::ModelConflict(format!(
+                "{model_id} cannot be removed: the factory minion uses it."
+            )));
+        }
     }
     sqlx::query!(
         "DELETE FROM model_provider_models WHERE provider_id = $1 AND model_id <> ALL($2)",
@@ -284,8 +289,17 @@ async fn replace_apis_and_models(
         .map(|m| m.model_id.as_str())
         .collect();
     if !blocking.is_empty() {
+        let mut by_minion = false;
+        for model_id in &blocking {
+            by_minion |= crate::minion::uses_model(tx, id, model_id).await?;
+        }
+        let note = if by_minion {
+            " The factory minion uses it."
+        } else {
+            ""
+        };
         return Err(DbError::ModelConflict(format!(
-            "an API cannot be removed: model {} uses it.",
+            "an API cannot be removed: model {} uses it.{note}",
             blocking.join(", ")
         )));
     }
@@ -345,6 +359,11 @@ pub async fn delete_model_provider(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| DbError::NotFound(format!("model provider `{id}`")))?;
+    if crate::minion::uses_provider(&mut tx, id).await? {
+        return Err(DbError::Conflict(format!(
+            "model provider `{name}` is used by the factory minion"
+        )));
+    }
     let users: Vec<String> = sqlx::query_scalar!(
         "SELECT display_name FROM personas WHERE model_provider_id = $1 ORDER BY display_name",
         id

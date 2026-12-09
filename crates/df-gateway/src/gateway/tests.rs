@@ -131,6 +131,7 @@ async fn start_gateway_with(control_plane: SocketAddr, metrics: Arc<Metrics>) ->
         dialer: Arc::new(RedirectDialer {
             to: "127.0.0.1:1".parse()?,
         }),
+        complete: None,
     };
     let (policy_tx, policy) = watch::channel(None);
     let task = tokio::spawn(run(
@@ -302,6 +303,7 @@ async fn gateway_rejects_bad_blocked_cidrs() -> Result<()> {
             dialer: Arc::new(RedirectDialer {
                 to: "127.0.0.1:1".parse()?,
             }),
+            complete: None,
         },
         health,
         proxy,

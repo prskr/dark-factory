@@ -42,7 +42,7 @@ pub(crate) use view::{
     head_region, interruptible, list_column, message_area, pending_region, runs_region,
     status_name,
 };
-use view::{composer_dialog, composer_form, details_column};
+use view::{RunsData, composer_dialog, composer_form, details_column};
 
 /// How many transcript rows the detail page renders at once.
 const PAGE_BATCH: i64 = 1000;
@@ -97,6 +97,10 @@ pub(crate) struct DetailData {
     pub task: TaskDetail,
     pub dependencies: Dependencies,
     pub runs: Vec<RunView>,
+    /// The usage of the factory minion's calls for the task.
+    pub minion: df_db::model_usage::MinionTaskUsage,
+    /// The factory minion is on.
+    pub minion_on: bool,
     pub pending: Vec<df_db::TaskMessageRow>,
     /// The direct subtasks, for the Subtasks tab.
     pub subtasks: Vec<df_db::task_views::SubtaskItem>,
@@ -107,8 +111,9 @@ pub(crate) async fn load_detail(
     task: TaskDetail,
 ) -> Result<DetailData, df_db::DbError> {
     let id = TaskId::from_uuid(task.id);
-    let (runs, pending, dependencies, subtasks) = tokio::try_join!(
+    let (runs, minion, pending, dependencies, subtasks) = tokio::try_join!(
         df_db::task_views::list_runs(&state.pool, id),
+        df_db::model_usage::minion_usage_of_task(&state.pool, id),
         df_db::list_undelivered_messages(&state.pool, id),
         df_db::task_views::list_dependencies(&state.pool, id),
         df_db::task_views::list_subtasks(&state.pool, id)
@@ -117,6 +122,8 @@ pub(crate) async fn load_detail(
         task,
         dependencies,
         runs,
+        minion,
+        minion_on: crate::minion_pages::is_on(state).await,
         pending,
         subtasks,
     })
@@ -139,6 +146,9 @@ struct Selected {
     detail: TaskDetail,
     dependencies: Dependencies,
     runs: Vec<RunView>,
+    minion: df_db::model_usage::MinionTaskUsage,
+    /// The factory minion is on (the state of the 🪄 button of the rename).
+    minion_on: bool,
     pending: Vec<df_db::TaskMessageRow>,
     folder: Folder,
     show_hidden: bool,
@@ -205,7 +215,7 @@ fn selected_columns(s: &Selected) -> Markup {
         // The scrim closes the details panel where it floats over the transcript.
         div x-show="details" x-cloak "x-on:click"="details = false" class="fixed inset-0 z-30 bg-black/40 xl:hidden" {}
         section class="ws-main" aria-label="Task" {
-            (head_region(&s.detail, None))
+            (head_region(&s.detail, None, s.minion_on))
             div class="flex min-h-0 flex-1" {
                 div class="flex min-w-0 flex-1 flex-col" {
                     (transcript_scroll(render_transcript(s.folder.items(), &timeline_cards(&s.requests))))
@@ -217,7 +227,10 @@ fn selected_columns(s: &Selected) -> Markup {
         (details_column(
             &s.detail,
             &s.dependencies,
-            &s.runs,
+            RunsData {
+                runs: &s.runs,
+                minion: &s.minion,
+            },
             &CancelNote::new(&s.runs, &s.pending),
             &ResumeNote::new(&s.detail, &s.runs, s.max_auto_resumes),
             &s.subtasks,
@@ -331,6 +344,8 @@ async fn task_detail(
         detail: data.task,
         dependencies: data.dependencies,
         runs: data.runs,
+        minion: data.minion,
+        minion_on: data.minion_on,
         pending: data.pending,
         folder,
         show_hidden: state.show_hidden_blocks,
@@ -596,13 +611,15 @@ async fn task_rename(
         Ok(task) => task,
         Err(response) => return *response,
     };
+    let minion = crate::minion_pages::is_on(&state).await;
     if sanitize_title(&form.title).is_none() {
-        return invalid(head_region(&task, Some("Enter a title.")));
+        return invalid(head_region(&task, Some("Enter a title."), minion));
     }
     if title_too_long(&form.title) {
         return invalid(head_region(
             &task,
             Some(&format!("At most {TITLE_MAX_CHARS} characters.")),
+            minion,
         ));
     }
     let id = TaskId::from_uuid(task.id);
@@ -614,7 +631,7 @@ async fn task_rename(
         Ok(None) => return not_found("The task"),
         Err(e) => return internal_error(&e),
     };
-    let mut response = head_region(&task, None).into_response();
+    let mut response = head_region(&task, None, minion).into_response();
     response
         .headers_mut()
         .insert("HX-Trigger", HeaderValue::from_static("title-saved"));

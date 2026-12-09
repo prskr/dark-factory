@@ -7,12 +7,12 @@
 
 use anyhow::{Context, Result};
 use df_core::mcp::McpCallOutcome;
-use df_e2e::browser::{assert_no_sideways_scroll, button, button_in};
+use df_e2e::browser::{DESKTOP, PHONE, assert_no_sideways_scroll, button, button_in};
 use df_e2e::fixture::World;
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT, eventually};
 use df_e2e::{data, db, fixture};
+use playwright_rs::expect;
 use playwright_rs::protocol::{AriaRole, Locator};
-use playwright_rs::{Viewport, expect};
 
 /// The tests of this binary share one board session, which holds one started connect.
 static CONNECT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -401,11 +401,7 @@ async fn an_oauth_mcp_server_form_on_a_phone_is_a_full_height_sheet() -> Result<
         "an_oauth_mcp_server_form_on_a_phone_is_a_full_height_sheet",
         |world| async move {
             let page = &world.session.page;
-            page.set_viewport_size(Viewport {
-                width: 390,
-                height: 844,
-            })
-            .await?;
+            page.set_viewport_size(PHONE).await?;
             let result = async {
                 let dialog = open_form(&world, &world.unique("oauth-phone")).await?;
                 dialog
@@ -442,11 +438,7 @@ async fn an_oauth_mcp_server_form_on_a_phone_is_a_full_height_sheet() -> Result<
                 assert_no_sideways_scroll(page, "at 390 px").await
             }
             .await;
-            page.set_viewport_size(Viewport {
-                width: 1440,
-                height: 900,
-            })
-            .await?;
+            page.set_viewport_size(DESKTOP).await?;
             result
         },
     )

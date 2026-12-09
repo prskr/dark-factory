@@ -9,7 +9,7 @@ use df_db::task_views::{RunView, SubtaskItem, TaskDetail};
 use maud::{Markup, html};
 
 use crate::artifacts::{ArtifactCard, chat_details_heading};
-use crate::components::forms::{INPUT_CLASS, MenuItem};
+use crate::components::forms::MenuItem;
 use crate::components::short_time;
 use crate::components::{
     ButtonKind, DialogStyle, DotSize, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon,
@@ -226,8 +226,21 @@ pub(crate) fn archived_notice(key: &str) -> Markup {
 
 /// Agent, now, status with the archive action, topic, project, persona, key and checkout; updated
 /// live. It also renders the strip the details collapse to.
-pub(crate) fn overview_region(task: &TaskDetail, base_branch: &str, error: Option<&str>) -> Markup {
+pub(crate) fn overview_region(
+    task: &TaskDetail,
+    base_branch: &str,
+    error: Option<&str>,
+    minion_on: bool,
+) -> Markup {
     let blocker = archive_blocker(task);
+    let url = format!("/minion/tasks/{}/title-suggestion", task.key);
+    let reason = if minion_on {
+        ""
+    } else {
+        crate::minion_pages::OFF_TOOLTIP
+    };
+    let suggest =
+        crate::minion_pages::Suggest::title(&url, crate::minion_pages::TOPIC_ERROR, reason);
     let rename = format!("/chats/{}/title", task.key);
     let status_name = status_name(task.status);
     let properties: Vec<(&str, Markup)> = vec![
@@ -249,25 +262,7 @@ pub(crate) fn overview_region(task: &TaskDetail, base_branch: &str, error: Optio
                 @if let Some(reason) = blocker { p class="mt-1 text-xs font-normal text-muted" { (reason) } }
             },
         ),
-        (
-            "Topic",
-            html! {
-                div x-data="{ editing: false }" {
-                    div x-show="!editing" class="flex items-center gap-1" {
-                        span class={"min-w-0 break-words" @if task.title_source == TitleSource::Placeholder { " italic text-muted" }} { (task.title) }
-                        button type="button" aria-label="Rename chat" "x-on:click"="editing = true; $nextTick(() => $refs.title.focus())" class=(ICON_BUTTON_CLASS) { (icon(Icon::Pencil)) }
-                    }
-                    form x-show="editing" x-cloak hx-post=(rename) hx-target=(Region::ChatOverview.selector()) hx-swap="outerMorph"
-                        "x-on:keydown.escape"="editing = false; $refs.title.value = $refs.title.defaultValue"
-                        class="flex flex-wrap items-center gap-2" {
-                        label class="sr-only" for="title" { "Topic" }
-                        input id="title" name="title" type="text" value=(task.title) maxlength=(TITLE_MAX_CHARS) required x-ref="title"
-                            class={(INPUT_CLASS) " min-w-0 flex-1"};
-                        button type="submit" class=(action_class(ButtonKind::Primary)) { "Save" }
-                    }
-                }
-            },
-        ),
+        ("Topic", topic_rename(task, &rename, &suggest)),
         (
             "Project",
             html! { a href={"/projects/" (task.project_key)} class="text-accent-strong underline" { (task.project_name) } },
@@ -318,12 +313,40 @@ pub(crate) fn overview_region(task: &TaskDetail, base_branch: &str, error: Optio
     }
 }
 
+/// The topic and its inline rename, with the 🪄 button that suggests a topic from the first
+/// message.
+fn topic_rename(
+    task: &TaskDetail,
+    rename: &str,
+    suggest: &crate::minion_pages::Suggest<'_>,
+) -> Markup {
+    html! {
+        div x-data=(suggest.x_data()) {
+            div x-show="!editing" class="flex items-center gap-1" {
+                span class={"min-w-0 break-words" @if task.title_source == TitleSource::Placeholder { " italic text-muted" }} { (task.title) }
+                button type="button" aria-label="Rename chat" "x-on:click"="editing = true; $nextTick(() => $refs.title.focus())" class=(ICON_BUTTON_CLASS) { (icon(Icon::Pencil)) }
+            }
+            form x-show="editing" x-cloak hx-post=(rename) hx-target=(Region::ChatOverview.selector()) hx-swap="outerMorph"
+                "x-on:keydown.escape"="editing = false; $refs.title.value = $refs.title.defaultValue"
+                class="flex flex-wrap items-center gap-2" {
+                label class="sr-only" for="title" { "Topic" }
+                div class="min-w-0 flex-1" {
+                    (suggest.title_input(&task.title, TITLE_MAX_CHARS, "Generate topic from the first message"))
+                }
+                button type="submit" class=(action_class(ButtonKind::Primary)) { "Save" }
+            }
+        }
+    }
+}
+
 /// The details panel: bottom sheet, slide-over or column depending on the width, with the tabs
 /// Overview, Subtasks and Artifacts.
 pub(super) fn details_column(
     task: &TaskDetail,
     base_branch: &str,
     runs: &[RunView],
+    minion: &df_db::model_usage::MinionTaskUsage,
+    minion_on: bool,
     subtasks: &[SubtaskItem],
     artifacts: &[ArtifactCard],
 ) -> Markup {
@@ -332,8 +355,8 @@ pub(super) fn details_column(
         chat_details_heading(subtasks.len(), artifacts.len(), false),
         html! {
             div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="ws-overview" {
-                (overview_region(task, base_branch, None))
-                (runs_region(&task.key, runs, task.persona_model.as_deref()))
+                (overview_region(task, base_branch, None, minion_on))
+                (runs_region(&task.key, runs, task.persona_model.as_deref(), minion))
             }
             (crate::task_pages::subtasks_panel(subtasks))
             (crate::artifacts::tab_panel(&task.key, artifacts))

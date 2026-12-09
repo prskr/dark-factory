@@ -16,20 +16,30 @@ use crate::lifecycle_events::Delivery;
 use crate::lifecycle_events::client::Clients;
 use crate::lifecycle_events::handler::DeliverHandler;
 
-/// The outbox dispatcher with the [`handlers`].
-pub(crate) fn dispatcher(
+/// The outbox dispatcher with the [`handlers`], and a second one with the minion's handlers. A
+/// model call takes up to 90 s and a batch waits for its slowest job, so the minion's jobs run
+/// apart from the pull request actions and the lifecycle events (factory-minion design D8). Each
+/// dispatcher knows the kinds of the other, so that `cleanup` does not warn about them.
+pub(crate) fn dispatchers(
     pool: &PgPool,
     notifier: &Arc<Notifier>,
     delivery: Delivery,
     forge: Arc<dyn ForgeClient>,
+    minion: Vec<Arc<dyn OutboxHandler>>,
     scheduling: &SchedulingConfig,
     meter: &Meter,
-) -> Result<Dispatcher, reqwest::Error> {
+) -> Result<[Dispatcher; 2], reqwest::Error> {
     let handlers = handlers(pool, delivery, forge, scheduling, meter)?;
-    Ok(
+    let kinds = |handlers: &[Arc<dyn OutboxHandler>]| -> Vec<&'static str> {
+        handlers.iter().map(|handler| handler.kind()).collect()
+    };
+    let known: Vec<&'static str> = [kinds(&handlers), kinds(&minion)].concat();
+    let dispatcher = |handlers| {
         Dispatcher::new(pool.clone(), notifier.clone(), handlers, meter)
-            .with_poll_interval(scheduling.tick()),
-    )
+            .with_poll_interval(scheduling.tick())
+            .with_known_kinds(known.clone())
+    };
+    Ok([dispatcher(handlers), dispatcher(minion)])
 }
 
 /// The pull request handlers always, the lifecycle event delivery handler only with a signing
@@ -106,6 +116,107 @@ mod tests {
                 DELIVER_KIND
             ]
         );
+    }
+
+    /// A minion handler that does not return until it is let go.
+    struct Blocked(Arc<tokio::sync::Notify>);
+
+    #[async_trait::async_trait]
+    impl OutboxHandler for Blocked {
+        fn kind(&self) -> &'static str {
+            df_db::minion::TASK_TITLE_KIND
+        }
+
+        fn retry_policy(&self) -> df_db::outbox::RetryPolicy {
+            df_db::outbox::RetryPolicy {
+                base: std::time::Duration::from_secs(30),
+                cap: std::time::Duration::from_secs(600),
+                give_up_after: std::time::Duration::from_hours(1),
+                lease: std::time::Duration::from_secs(120),
+            }
+        }
+
+        async fn handle(
+            &self,
+            _payload: &serde_json::Value,
+        ) -> Result<(), df_db::outbox::JobError> {
+            self.0.notified().await;
+            Ok(())
+        }
+    }
+
+    async fn job_is_done(pool: &PgPool, kind: &str) -> bool {
+        sqlx::query_scalar("SELECT bool_and(done_at IS NOT NULL) FROM outbox WHERE kind = $1")
+            .bind(kind)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_pr_job_runs_while_the_minion_dispatcher_waits_on_blocked_handlers() {
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let notifier = Arc::new(Notifier::start(&pool).await.unwrap());
+        let meter = opentelemetry::global::meter("test");
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let [main, minion] = dispatchers(
+            &pool,
+            &notifier,
+            Delivery::default(),
+            Arc::new(FakeForgeClient::new()),
+            vec![Arc::new(Blocked(gate.clone()))],
+            &SchedulingConfig::default(),
+            &meter,
+        )
+        .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        df_db::outbox::enqueue(
+            &mut tx,
+            df_db::minion::TASK_TITLE_KIND,
+            &serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+        df_db::outbox::enqueue(
+            &mut tx,
+            PR_SYNC_KIND,
+            &serde_json::json!({ "task_id": uuid::Uuid::now_v7(), "open": false }),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let minion = Arc::new(minion);
+        let blocked = tokio::spawn({
+            let minion = minion.clone();
+            async move { minion.run_due().await }
+        });
+        // The blocked handler runs once the minion dispatcher claimed its job.
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT bool_or(attempts > 0) FROM outbox WHERE kind = $1",
+            )
+            .bind(df_db::minion::TASK_TITLE_KIND)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the minion dispatcher claims its job within 10 seconds");
+
+        let claimed = tokio::time::timeout(std::time::Duration::from_secs(10), main.run_due())
+            .await
+            .expect("the PR dispatcher is not held up by the minion's jobs")
+            .unwrap();
+
+        assert_eq!(claimed, 1, "only the PR job is the dispatcher's");
+        assert!(job_is_done(&pool, PR_SYNC_KIND).await);
+        assert!(!job_is_done(&pool, df_db::minion::TASK_TITLE_KIND).await);
+        gate.notify_one();
+        blocked.await.unwrap().unwrap();
+        assert!(job_is_done(&pool, df_db::minion::TASK_TITLE_KIND).await);
     }
 
     #[tokio::test]

@@ -230,6 +230,8 @@ pub(crate) struct TestApp {
     pub clock: Arc<TestClock>,
     /// The connect protocol the handlers call; scripted and recording.
     pub oauth: FakeOAuthConnector,
+    /// The model call of the factory minion; answers "Generated text" until a test scripts it.
+    pub minion_call: Arc<df_minion::FakeModelCall>,
     _dir: tempfile::TempDir,
 }
 
@@ -569,7 +571,13 @@ impl TestApp {
         );
         let clock = Arc::new(TestClock::default());
         let oauth = FakeOAuthConnector::new(pool.clone());
+        let minion_call = Arc::new(df_minion::FakeModelCall::text("Generated text"));
         let state = WebState {
+            minion: Arc::new(df_minion::Minion::new(
+                minion_call.clone(),
+                pool.clone(),
+                df_minion::Metrics::default(),
+            )),
             clock: clock.clone(),
             forge: Arc::new(forge.clone()),
             provider: Arc::new(provider.clone()),
@@ -602,6 +610,7 @@ impl TestApp {
         };
         Self {
             oauth,
+            minion_call,
             router: router(state),
             pool,
             idp,

@@ -466,7 +466,11 @@
             "properties": { "name": { "type": "string", "minLength": 1 } }
           }
         },
-        "hostnames": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "hostnames": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "minionTimeout": {
+          "type": "string",
+          "pattern": "^([0-9]{1,5}(h|m|s|ms)){1,4}$"
+        }
       },
       "if": { "properties": { "enabled": { "const": true } } },
       "then": { "properties": { "parentRefs": { "minItems": 1 } } }

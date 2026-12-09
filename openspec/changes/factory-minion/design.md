@@ -22,8 +22,8 @@ See proposal.md (Why) and ADR-0064 (draft in this change). Relevant current stat
 
 **Non-Goals:**
 - The continuation strategy that uses the summary job, and the previous summary as further job input: change `better-continuation-summary` (DF-11).
-- The PR summary for a task marked done by a human: backlog (proposed at archive). See proposal for the reason.
-- A minion model per project: backlog (proposed at archive), see Decisions 1.
+- The PR summary for a task marked done by a human: backlog DF-199. See proposal for the reason.
+- A minion model per project: backlog DF-200, see Decisions 1.
 - Streaming, tool use, multi-turn calls: rejected.
 - Budgets for minion usage: backlog DF-119, "Token and cost budgets".
 
@@ -110,7 +110,7 @@ The setting lives in the minion setting, not on the provider model: agent runs a
 This is not protocol translation in the sense of ADR-0050: sandbox traffic stays a pass-through. The gateway is the client of its own `Complete` calls and speaks each wire API for them. ADR-0064 records this. The gateway already knows the response format of every wire API from usage measurement; the builders add about three small functions.
 
 ### D3: The minion route in the policy snapshot
-`Snapshot` gets `MinionRoute minion = <n1>;` (absent when the minion is off; the final field number is assigned when the change is implemented): the selected model's wire API, upstream URL, model ID and max output tokens (if set), the reasoning effort of the setting (if set), credential reference and scheme, and the provider's header templates unrendered, plus the provider credential in `provider_credentials`. Without a route, `Complete` answers `FAILED_PRECONDITION`.
+`Snapshot` gets `MinionRoute minion = 6;` (absent when the minion is off): the selected model's wire API, upstream URL, model ID and max output tokens (if set), the reasoning effort of the setting (if set), credential reference and scheme, and the provider's header templates unrendered, plus the provider credential in `provider_credentials`. Without a route, `Complete` answers `FAILED_PRECONDITION`.
 
 **Headers per call.** Provider header templates often carry a session ID (for example `x-opencode-session: {{ task_id | sha256 }}`). One fixed value for every minion call would put unrelated calls into one upstream session and could confuse the model. So the gateway renders the route's templates for each call with `df_core::header_template::render`, the same renderer the snapshot builder uses for runs (`sha256` filter only, fuel limit; the gateway already depends on `df-core`). Every run variable (`task_id`, `task_key`, `run_id`, `project_key`, `persona_id`) is `minion-<request ID>`: the UUIDv7 of the call's usage record (iter3-inference-gateway D4). For `Complete` it is made at the start of the call rather than when the response ends (D1). The rendered headers go through `headers.rs` like the headers of a run route, and the credential is injected last. Templates were validated when the provider was saved; a render error is `INTERNAL`.
 
@@ -166,7 +166,7 @@ Jobs are only enqueued while the minion is on. For tasks and chats, enqueueing t
 
 **Retry policy.** Base 30 s, cap 10 min, lease 120 s (the longest deadline of the dispatcher's kinds, 90 s, plus margin), `give_up_after` 1 h for titles (a title arriving later is of little use) and 24 h for descriptions. Handler results:
 - `Ok`: written, or nothing to do (task or persona deleted, title source `generated` or `user`, description empty for a title job, persona description no longer empty, system prompt empty). A title source `agent` is not "nothing to do": `generated` replaces it (Decisions 3), so an agent that calls `set_task_title` before the job runs does not win. The minion turned off since enqueueing also ends the job with `Ok` and outcome `skipped`.
-- `Retry`: no gateway pod, gRPC deadline, `UNAVAILABLE`, `RESOURCE_EXHAUSTED`, `DEADLINE_EXCEEDED`, `FAILED_PRECONDITION` (snapshot without minion route yet), `UNIMPLEMENTED` (a gateway pod of the previous version during a rolling upgrade, or one without a control-plane name; rejected before any provider request, so a retry costs no tokens, and the give-up age bounds it).
+- `Retry`: no gateway pod, gRPC deadline, `UNAVAILABLE`, `UNKNOWN` (a transport failure of the channel, such as a connection reset), `RESOURCE_EXHAUSTED`, `DEADLINE_EXCEEDED`, `FAILED_PRECONDITION` (snapshot without minion route yet), `UNIMPLEMENTED` (a gateway pod of the previous version during a rolling upgrade, or one without a control-plane name; rejected before any provider request, so a retry costs no tokens, and the give-up age bounds it).
 - `GiveUp`: `INVALID_ARGUMENT`, `INTERNAL`, `PERMISSION_DENIED`, empty or rejected output. Retrying the same input costs tokens and most likely fails again.
 
 `continuation-summary` has no outbox kind in this change: `df-minion` offers it as a function. `better-continuation-summary` owns the trigger, the input (cursor, previous summary) and the write, so it adds its own kind. Note for that change: a summary kind with a 300 s deadline on the minion dispatcher raises the lease of every minion kind to about 330 s, and title batches wait for summaries. A third dispatcher for summaries avoids both and costs nothing extra. Second note: a non-streaming summary call can be silent on the wire for minutes with a reasoning model, and proxies in front of OpenAI-compatible servers often close idle connections after about 100 s. That gives `UNAVAILABLE`, a retry and a second billed call. If that shows up, the gateway can ask upstream with `stream: true` for this job kind and collect the text; the SSE usage parsers already exist. Titles and descriptions are short enough not to need it.
@@ -178,17 +178,17 @@ Migration:
 ```sql
 ALTER TABLE model_usage
   ALTER COLUMN run_id DROP NOT NULL,
-  ADD COLUMN client TEXT NOT NULL DEFAULT 'run' CHECK (client IN ('run', 'minion')),
+  ADD COLUMN caller_kind TEXT NOT NULL DEFAULT 'run' CHECK (caller_kind IN ('run', 'minion')),
   ADD COLUMN minion_job TEXT,
   ADD COLUMN project_id UUID REFERENCES projects(id) ON DELETE SET NULL,
   ADD COLUMN task_id UUID REFERENCES tasks(id) ON DELETE SET NULL,
   ADD COLUMN persona_id UUID REFERENCES personas(id) ON DELETE SET NULL,
   ADD CONSTRAINT model_usage_caller_check CHECK (
-    (client = 'run' AND run_id IS NOT NULL AND minion_job IS NULL) OR
-    (client = 'minion' AND run_id IS NULL AND minion_job IS NOT NULL));
-CREATE INDEX model_usage_task_idx ON model_usage (task_id) WHERE client = 'minion';
+    (caller_kind = 'run' AND run_id IS NOT NULL AND minion_job IS NULL) OR
+    (caller_kind = 'minion' AND run_id IS NULL AND minion_job IS NOT NULL));
+CREATE INDEX model_usage_task_idx ON model_usage (task_id) WHERE caller_kind = 'minion';
 ```
-`UsageRecord` in `gateway.proto` gets one optional field `darkfactory.inference.v1.MinionCaller minion = <n2>;` (`gateway.proto` imports `darkfactory/inference/v1/inference.proto`). `run_id` stays as it is, so the generated Rust API of existing code does not change. A record has either a non-empty `run_id` or `minion`; the control plane refuses a record with both or neither as invalid. The number of `minion` is a placeholder; the final number is assigned when the change is implemented. The messages of the new package `darkfactory.inference.v1` (D1) keep their numbers. The control plane checks that the IDs exist and stores unknown ones as `NULL`. Run aggregates read `client = 'run'` only, and so does the `df.agent.tokens` metric (`usage_records.rs`); minion tokens are counted in `df.minion.tokens` instead. The task's usage section adds one line "Factory minion" with the sum of its minion records. Usage without a task (persona descriptions) is stored and counted, but this change shows it nowhere in the UI (Decisions 8).
+`UsageRecord` in `gateway.proto` gets one optional field `darkfactory.inference.v1.MinionCaller minion = 12;` (`gateway.proto` imports `darkfactory/inference/v1/inference.proto`). `run_id` stays as it is, so the generated Rust API of existing code does not change. A record has either a non-empty `run_id` or `minion`; the control plane refuses a record with both or neither as invalid. The messages of the new package `darkfactory.inference.v1` (D1) keep their numbers. The control plane checks that the IDs exist and stores unknown ones as `NULL`. Run aggregates read `caller_kind = 'run'` only, and so does the `df.agent.tokens` metric (`usage_records.rs`); minion tokens are counted in `df.minion.tokens` instead. The task's usage section adds one line "Factory minion" with the sum of its minion records. Usage without a task (persona descriptions) is stored and counted, but this change shows it nowhere in the UI (Decisions 8).
 
 ### D10: Persona descriptions: a 🪄 button plus filling empty ones
 There is no description source. The description stays one plain-text field, and whoever saves last wins. Two ways to get a generated description:
@@ -273,7 +273,7 @@ Rollback: restore the database backup from before `migrate`.
 
 All decided by Peter Kurfer on 2026-11-23.
 
-1. **Model scope:** one instance setting, provider and model, off by default (D11). A project override stays in the backlog (proposed at archive).
+1. **Model scope:** one instance setting, provider and model, off by default (D11). A project override stays in the backlog (DF-200).
 2. **Empty persona descriptions:** the outbox job fills descriptions that are still empty, next to the 🪄 button (D8, D10).
 3. **Generated title over an agent title:** kept. With the minion on, the minion makes the title, not the agent (D14).
 4. **Title request to the agent:** left out while the minion is on. A 🪄 button in the rename field generates a title on demand (D14).

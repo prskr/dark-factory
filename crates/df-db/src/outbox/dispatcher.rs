@@ -115,6 +115,8 @@ pub struct Dispatcher {
     /// The longest lease of the handlers; one claim covers every kind.
     lease: Duration,
     poll_interval: Duration,
+    /// Kinds that other dispatchers of the binary serve ([`Self::with_known_kinds`]).
+    known_kinds: Vec<&'static str>,
     jobs: Counter<u64>,
 }
 
@@ -136,11 +138,21 @@ impl Dispatcher {
             handlers: handlers.into_iter().map(|h| (h.kind(), h)).collect(),
             lease,
             poll_interval: POLL_INTERVAL,
+            known_kinds: Vec::new(),
             jobs: meter
                 .u64_counter("df.outbox.jobs")
                 .with_description("Outbox job attempts by result")
                 .build(),
         }
+    }
+
+    /// The kinds of all dispatchers of the binary. [`Self::cleanup`] warns only about waiting jobs
+    /// of kinds outside this list and outside its own handlers, so that two dispatchers do not
+    /// report each other's kinds.
+    #[must_use]
+    pub fn with_known_kinds(mut self, kinds: Vec<&'static str>) -> Self {
+        self.known_kinds = kinds;
+        self
     }
 
     /// Wakes up every `interval` without a notification instead of every [`POLL_INTERVAL`]
@@ -219,10 +231,12 @@ impl Dispatcher {
         for handler in self.handlers.values() {
             handler.cleanup(&self.pool).await?;
         }
+        let mut served = self.kinds();
+        served.extend(self.known_kinds.iter().map(|kind| (*kind).to_owned()));
         let unknown = sqlx::query_scalar!(
             "SELECT DISTINCT kind FROM outbox
              WHERE done_at IS NULL AND gave_up_at IS NULL AND kind <> ALL($1)",
-            &self.kinds(),
+            &served,
         )
         .fetch_all(&self.pool)
         .await?;

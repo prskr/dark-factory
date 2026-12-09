@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE minion_settings SET provider_id = $1, model_id = $2, reasoning_effort = $3, updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed079f22be911cbeb5038c380867e66872d1ad5ce130965a172e661007e9b40d"
+}

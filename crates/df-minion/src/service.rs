@@ -1,0 +1,153 @@
+//! The `Minion` service (factory-minion design D7): one call per job: frame the input, send it,
+//! sanitize the answer. A failed call changes nothing; it is logged without the text and counted.
+
+use std::sync::Arc;
+
+use df_db::PgPool;
+
+use crate::call::{About, Caller, CompleteCall, ModelCall, ModelCallError};
+use crate::jobs::JobKind;
+use crate::metrics::{JobOutcome, Metrics};
+use crate::{prompt, sanitize, summary};
+
+/// Why a job produced no text.
+#[derive(Debug, thiserror::Error)]
+pub enum MinionError {
+    /// No model is selected: nothing was called.
+    #[error("the factory minion is off")]
+    Off,
+    /// The call failed; the error says whether to try again.
+    #[error("{0}")]
+    Call(#[from] ModelCallError),
+    /// The model answered with nothing usable.
+    #[error("the model's answer is not usable: {0}")]
+    Rejected(&'static str),
+    /// The setting could not be read.
+    #[error(transparent)]
+    Db(#[from] df_db::DbError),
+}
+
+/// The factory minion.
+pub struct Minion {
+    call: Arc<dyn ModelCall>,
+    pool: PgPool,
+    metrics: Metrics,
+}
+
+impl Minion {
+    pub fn new(call: Arc<dyn ModelCall>, pool: PgPool, metrics: Metrics) -> Self {
+        Self {
+            call,
+            pool,
+            metrics,
+        }
+    }
+
+    /// Whether a model is selected.
+    pub async fn is_on(&self) -> Result<bool, df_db::DbError> {
+        Ok(df_db::minion::get_minion(&self.pool).await?.is_some())
+    }
+
+    /// A title for a task with `description`.
+    pub async fn task_title(&self, about: About, description: &str) -> Result<String, MinionError> {
+        self.run(JobKind::TaskTitle, about, description, sanitize::title)
+            .await
+    }
+
+    /// A description for a persona with `system_prompt`.
+    pub async fn persona_description(
+        &self,
+        about: About,
+        system_prompt: &str,
+    ) -> Result<String, MinionError> {
+        self.run(
+            JobKind::PersonaDescription,
+            about,
+            system_prompt,
+            sanitize::description,
+        )
+        .await
+    }
+
+    /// A summary of the transcript `entries` of a task. The entries are folded by the caller; the
+    /// oldest are dropped when they do not fit.
+    pub async fn continuation_summary(
+        &self,
+        about: About,
+        title: &str,
+        description: &str,
+        entries: &[String],
+    ) -> Result<String, MinionError> {
+        let input = summary::input(title, description, entries);
+        self.run(
+            JobKind::ContinuationSummary,
+            about,
+            &input,
+            sanitize::summary,
+        )
+        .await
+    }
+
+    async fn run(
+        &self,
+        kind: JobKind,
+        about: About,
+        input: &str,
+        sanitize: fn(&str) -> Option<String>,
+    ) -> Result<String, MinionError> {
+        let result = self.call_and_sanitize(kind, about, input, sanitize).await;
+        let outcome = match &result {
+            Ok(_) => JobOutcome::Ok,
+            Err(MinionError::Off) => JobOutcome::Skipped,
+            Err(MinionError::Rejected(_)) => JobOutcome::RejectedOutput,
+            Err(MinionError::Call(_) | MinionError::Db(_)) => JobOutcome::Failed,
+        };
+        self.metrics.record_job(kind, outcome);
+        if let Err(error) = &result
+            && !matches!(error, MinionError::Off)
+        {
+            // Never the input or the output text: both are the user's data.
+            tracing::warn!(
+                job = kind.name(),
+                task_id = ?about.task_id,
+                persona_id = ?about.persona_id,
+                reason = %error,
+                "factory minion job failed"
+            );
+        }
+        result
+    }
+
+    async fn call_and_sanitize(
+        &self,
+        kind: JobKind,
+        about: About,
+        input: &str,
+        sanitize: fn(&str) -> Option<String>,
+    ) -> Result<String, MinionError> {
+        if !self.is_on().await? {
+            return Err(MinionError::Off);
+        }
+        let framed = prompt::frame(kind, input, prompt::random_nonce);
+        let reply = self
+            .call
+            .complete(CompleteCall {
+                instructions: framed.instructions,
+                input: framed.input,
+                max_output_tokens: kind.max_output_tokens(),
+                deadline: kind.deadline(),
+                caller: Caller { job: kind, about },
+            })
+            .await?;
+        match sanitize(&reply.text) {
+            Some(text) => Ok(text),
+            None if reply.truncated => Err(MinionError::Rejected(
+                "the model used up the output limit before it answered",
+            )),
+            None => Err(MinionError::Rejected("empty or malformed text")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

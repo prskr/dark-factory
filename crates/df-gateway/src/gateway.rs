@@ -11,6 +11,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::flow::FlowLog;
+use crate::inference::complete::CompleteService;
 use crate::link::GrpcConnector;
 use crate::metrics::Metrics;
 use crate::policy::Policy;
@@ -44,6 +45,9 @@ pub struct Outside {
     pub connector: Arc<dyn GrpcConnector>,
     pub resolver: Arc<dyn Resolver>,
     pub dialer: Arc<dyn Dialer>,
+    /// `Inference.Complete`, served on the internal port next to `Tail`, and only with a
+    /// `control_plane_name` in the settings.
+    pub complete: Option<CompleteService>,
 }
 
 /// Why the gateway stopped.
@@ -115,6 +119,7 @@ where
             flows,
             tail_incoming,
             settings.control_plane_name,
+            outside.complete,
             stop.cancelled_owned(),
         )
         .await;

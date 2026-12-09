@@ -103,6 +103,7 @@ pub(super) async fn page(
         &providers,
         &signing,
         query.tab,
+        crate::minion_pages::is_on(&state).await,
     );
     let body = settings_page_frame(
         "persona-settings",
@@ -142,6 +143,7 @@ pub(super) async fn saved(
             providers,
             &signing,
             tab,
+            crate::minion_pages::is_on(state).await,
         ),
         "persona-heading",
         heading(&persona),
@@ -158,8 +160,9 @@ pub(super) async fn form_with_errors(
     providers: &[ModelProviderRecord],
 ) -> Result<Markup, Box<Response>> {
     let signing = SigningKeySection::load_or_error_page(state, Some(id), Rotation::None).await?;
+    let minion_on = crate::minion_pages::is_on(state).await;
     Ok(page_form(
-        id, values, errors, providers, &signing, values.tab,
+        id, values, errors, providers, &signing, values.tab, minion_on,
     ))
 }
 
@@ -190,7 +193,23 @@ fn page_form(
     providers: &[ModelProviderRecord],
     signing: &SigningKeySection,
     requested: PersonaTab,
+    minion_on: bool,
 ) -> Markup {
+    let persona_id = id.to_string();
+    let suggest = crate::minion_pages::Suggest {
+        url: "/minion/description-suggestion",
+        field: "description",
+        send: &["system_prompt"],
+        error: crate::minion_pages::DESCRIPTION_ERROR,
+        reason: if minion_on {
+            ""
+        } else {
+            crate::minion_pages::OFF_TOOLTIP
+        },
+        empty_field: "system_prompt",
+        empty_reason: crate::minion_pages::NO_PROMPT_TOOLTIP,
+        extra: &[("persona_id", &persona_id)],
+    };
     let tabs = [
         Tab {
             id: PersonaTab::General.id(),
@@ -198,7 +217,7 @@ fn page_form(
             saves: true,
             panel: html! {
                 div class="space-y-6" x-data={"personaAvatar(" (serde_json::json!(values.display_name)) ")"} "x-on:input"="track($event)" {
-                    (form_group("Identity", identity_fields(Some(id), values, errors)))
+                    (form_group("Identity", identity_fields(Some(id), values, errors, Some(&suggest))))
                     (form_group("Agent", agent_fields(values, errors, providers)))
                 }
             },

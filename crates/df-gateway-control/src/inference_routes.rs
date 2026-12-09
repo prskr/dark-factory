@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use df_core::header_template::{self, TemplateVars};
 use df_core::{CredentialKind, CredentialRef, SecretStore, harness};
 use df_db::ActiveRun;
-use df_db::model_providers::RunModelProvider;
+use df_db::model_providers::{self, RunModelProvider};
 use df_proto::gateway::v1 as pb;
 use secrecy::ExposeSecret;
 
@@ -63,6 +63,61 @@ pub(super) fn route(run: &ActiveRun, found: &RunModelProvider) -> Option<pb::Inf
         credential_prefix: input.credential_prefix.clone().unwrap_or_default(),
         headers,
     })
+}
+
+/// The route of the factory minion's calls and its credential, `None` while the minion is off.
+/// The header templates are not rendered: the gateway renders them for each call. A selected
+/// model that is gone, or whose provider no longer offers its wire API, gives no route (with a
+/// warning): the database refuses both, so this is a backstop.
+pub(super) async fn minion_route(
+    pool: &df_db::PgPool,
+    secrets: &dyn SecretStore,
+    references: &[CredentialRef],
+) -> Result<Option<(pb::MinionRoute, HashMap<String, pb::ProviderCredential>)>, df_db::DbError> {
+    let Some(setting) = df_db::minion::get_minion(pool).await? else {
+        return Ok(None);
+    };
+    let Some(provider) = model_providers::get_model_provider(pool, setting.provider_id).await?
+    else {
+        return Ok(None);
+    };
+    let input = &provider.input;
+    let found = provider.model(&setting.model_id).and_then(|model| {
+        let api = input
+            .apis
+            .iter()
+            .find(|api| api.wire_api == model.wire_api)?;
+        Some((model, api))
+    });
+    let Some((model, api)) = found else {
+        tracing::warn!(provider = %input.name, model = %setting.model_id, "no minion route: the model or its wire API is gone");
+        return Ok(None);
+    };
+    let route = pb::MinionRoute {
+        wire_api: wire_api_to_proto(model.wire_api).into(),
+        upstream_url: api.upstream_url.clone(),
+        model_id: model.model_id.clone(),
+        max_output_tokens: model
+            .limits
+            .and_then(|limits| u32::try_from(limits.max_output_tokens).ok())
+            .unwrap_or_default(),
+        reasoning_effort: setting.reasoning_effort.unwrap_or_default(),
+        credential_ref: input.credential_ref_id.to_string(),
+        scheme: scheme_to_proto(input.scheme).into(),
+        credential_header: input.credential_header.clone().unwrap_or_default(),
+        credential_prefix: input.credential_prefix.clone().unwrap_or_default(),
+        headers: input
+            .headers
+            .iter()
+            .map(|header| pb::Header {
+                name: header.name.clone(),
+                value: header.template.clone(),
+            })
+            .collect(),
+    };
+    let wanted = HashSet::from([route.credential_ref.as_str()]);
+    let credentials = credentials_for(secrets, &wanted, references).await;
+    Ok(Some((route, credentials)))
 }
 
 /// The credentials of the routes in `sandboxes`, read once per credential reference. A credential

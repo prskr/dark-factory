@@ -8,6 +8,7 @@ use std::time::Instant;
 use bytes::Bytes;
 use df_core::model_provider::WireApi;
 use df_proto::gateway::v1 as pb;
+use df_proto::inference::v1::MinionCaller;
 use http_body_util::BodyExt;
 use hyper::Response;
 use hyper::body::{Frame, Incoming};
@@ -21,11 +22,19 @@ use crate::convert::wire_api_to_proto;
 use crate::metrics::Metrics;
 use crate::upstream::{Body, BoxError, ConnectionTask, Guarded, LimitedBody};
 
+/// Who made a request: a run, by its ID, or the factory minion for a job.
+pub(super) enum Caller {
+    Run(String),
+    Minion(MinionCaller),
+}
+
 /// What is needed to report a request when its response ended.
 pub(super) struct Outcome {
     pub(super) sink: Arc<dyn UsageSink>,
     pub(super) metrics: Arc<Metrics>,
-    pub(super) run_id: String,
+    /// Made when the request starts: the headers of a minion call are rendered with it.
+    pub(super) request_id: uuid::Uuid,
+    pub(super) caller: Caller,
     pub(super) wire_api: WireApi,
     pub(super) started: Instant,
     /// Whether the request is one with usage (`/v1/messages`, chat completions, responses).
@@ -34,7 +43,7 @@ pub(super) struct Outcome {
 
 impl Outcome {
     /// The request ended with `status` (0 if there was no answer) and `measured`.
-    fn complete(self, status: u16, measured: Measured) {
+    pub(super) fn complete(self, status: u16, measured: Measured) {
         self.metrics.inference_finished(
             self.wire_api.as_str(),
             status_class(status),
@@ -44,9 +53,14 @@ impl Outcome {
             return;
         }
         let usage = measured.usage.unwrap_or_default();
+        let (run_id, minion) = match self.caller {
+            Caller::Run(run_id) => (run_id, None),
+            Caller::Minion(minion) => (String::new(), Some(minion)),
+        };
         self.sink.record(pb::UsageRecord {
-            request_id: uuid::Uuid::now_v7().to_string(),
-            run_id: self.run_id,
+            request_id: self.request_id.to_string(),
+            run_id,
+            minion,
             at: Some(crate::flow::timestamp_now()),
             model: measured.model.unwrap_or_default(),
             wire_api: wire_api_to_proto(self.wire_api).into(),

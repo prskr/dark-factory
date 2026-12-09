@@ -33,3 +33,23 @@ The topic of a chat SHALL be its task title. While the minion is off, the agent 
 #### Scenario: Renamed by a board member
 - **WHEN** a board member renames `DF-25-CHAT` to "CRD migration"
 - **THEN** the topic is "CRD migration" and a later `set_task_title` call does not change it
+
+## ADDED Requirements
+
+### Requirement: Generate a chat topic
+The inline topic rename of a chat SHALL have a button at the right end of the topic input, labeled "Generate topic from the first message" (wand icon), that runs a `task-title` minion call with the chat's first message. The answer SHALL replace the text in the topic input without storing it; the board member saves it with the rename controls (source `user`, audit entry `task.rename`) or leaves the rename. Only board members SHALL be able to call it.
+
+#### Scenario: Topic on demand
+- **WHEN** the minion is on and a board member opens the rename of the topic of `DF-25-CHAT` and presses the button
+- **THEN** the topic input shows a generated topic, and nothing is stored until the board member saves it
+
+### Requirement: Generate topic button states
+While its call runs, the generate topic button SHALL show progress and be disabled, and the topic input SHALL be read-only. A failed call SHALL show "The factory minion could not write a topic. Try again." under the input and keep the input unchanged. The button SHALL be disabled with an explanation as its tooltip while the minion is off.
+
+#### Scenario: Call fails
+- **WHEN** the minion's provider is down and a board member presses the button
+- **THEN** the error text is shown under the topic input and the input keeps its text
+
+#### Scenario: Minion off
+- **WHEN** the minion is off and a board member opens the rename of the topic
+- **THEN** the button is disabled and its tooltip is "The factory minion is off. Turn it on in Settings → Model providers."

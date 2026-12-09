@@ -103,6 +103,12 @@ pub async fn build(
         )
         .await;
         snapshot.provider_credentials.extend(mcp_credentials);
+        if let Some((route, credentials)) =
+            inference_routes::minion_route(pool, secrets.as_ref(), &references).await?
+        {
+            snapshot.minion = Some(route);
+            snapshot.provider_credentials.extend(credentials);
+        }
     }
     Ok(update)
 }
@@ -193,6 +199,7 @@ fn assemble(
             push_policies,
             provider_credentials: HashMap::new(),
             mcp_servers: mcp.servers(),
+            minion: None,
         }),
     }
 }

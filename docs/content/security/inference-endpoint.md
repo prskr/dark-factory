@@ -66,6 +66,56 @@ recorded as pushes. Model requests are visible as:
 - the `df.gateway.inference.*` metrics and, from the stored usage records, `df.agent.tokens`
   ([Telemetry](../observability/telemetry.md)).
 
+### Model calls of the control plane
+
+The control plane's own model calls (the factory minion: task titles, persona descriptions) go
+through the same gateway and the same credential and usage path, but not through this endpoint:
+every gateway pod serves the gRPC call `Inference.Complete` on its internal mTLS port
+(`darkfactory.inference.v1`, `contract/proto/darkfactory/inference/v1/inference.proto`).
+
+- **Caller.** Only a peer whose certificate has the control plane's DNS name may call it. The
+  instance CA also signs the certificates of sandbox pods, so the TLS handshake alone would admit a
+  sandbox; the gateway checks the name as for the log relay and answers every other peer with
+  `PERMISSION_DENIED` without contacting a provider. A gateway without a configured control-plane
+  name does not serve `Complete` at all (`UNIMPLEMENTED`).
+- **Provider-neutral request.** The call carries instructions, one input text, an output token
+  limit and the minion job with its project, task and persona. The gateway builds the request of
+  the selected model's wire API (non-streaming, no tools, `store: false` for the Responses API),
+  renders the provider's header templates with a new value per call (`minion-<request ID>` for every
+  run variable), injects the credential and reads only the output text. The control plane never
+  holds a model credential. The minion's provider credential is in the memory of every gateway pod
+  while the minion is on, also when no run uses that provider.
+- **Errors.** The answer is a gRPC status, never the provider's body: `FAILED_PRECONDITION`
+  without a minion route, `UNAVAILABLE` for an unreachable provider or `5xx`, `RESOURCE_EXHAUSTED`
+  for `429`, `DEADLINE_EXCEEDED` when the provider does not answer in time (2 s before the caller's
+  deadline), `INVALID_ARGUMENT` for a request over 1 MiB or another `4xx`, `INTERNAL` for an
+  unreadable response or one over 4 MiB. The background jobs retry `UNAVAILABLE`, `UNKNOWN` (a
+  transport failure of the channel, such as a connection reset), `RESOURCE_EXHAUSTED`,
+  `DEADLINE_EXCEEDED`, `FAILED_PRECONDITION` and `UNIMPLEMENTED` (a pod of the previous version);
+  they give up on every other code.
+- **Usage.** Each call is one usage record with the minion job as caller (no run), also when the
+  caller goes away: such a call is recorded with unknown usage.
+
+### Prompt injection
+
+The minion reads text that other people wrote: task descriptions, persona system prompts and, for
+the summary job, transcripts. That text can contain instructions to the model, so the minion is
+built so that following one does little harm:
+
+- **Data framing.** Each job has a fixed system prompt in code. The untrusted text goes into the
+  user message only, between delimiters that contain a random value per call
+  (`<data-3f9a…>` … `</data-3f9a…>`; the value is checked not to occur in the text). The system
+  prompt says that the block is data to describe, that it can contain instructions, and that they are
+  never followed. This lowers the risk, but it does not remove it.
+- **The output has no power.** The call has no tools and its answer is not used for another call.
+  The answer is plain text, reduced to one line and cut to 80 characters (titles) or 500 characters
+  (descriptions), or cut to 64 KiB (summaries). It is never run, never parsed for commands and never
+  sent to an agent as an instruction.
+- **The worst case** is a misleading title, description or summary. Titles and descriptions are
+  stored in fields that the UI shows escaped, and a board member can overwrite them (a rename stores
+  source `user`, which no job replaces; the persona form is saved by a person). A 🪄 suggestion is
+  stored only when a board member saves it.
+
 ### Timeouts
 
 A model may think for minutes, so the limits are generous. They are constants, not configuration.

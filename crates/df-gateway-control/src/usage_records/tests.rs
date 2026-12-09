@@ -3,30 +3,63 @@ use opentelemetry::KeyValue;
 
 use super::*;
 
-/// Counts into `df.agent.tokens` like the binary does (model and token type as attributes), or
-/// nowhere.
-struct Counter(Option<opentelemetry::metrics::Counter<u64>>);
+/// Counts into `df.agent.tokens` and `df.minion.tokens` like the binary does (model and token
+/// type as attributes), or nowhere.
+struct Counter(
+    Option<(
+        opentelemetry::metrics::Counter<u64>,
+        opentelemetry::metrics::Counter<u64>,
+    )>,
+);
 
 impl Counter {
     fn on(probe: &Probe) -> Self {
-        Self(Some(probe.meter().u64_counter("df.agent.tokens").build()))
+        Self(Some((
+            probe.meter().u64_counter("df.agent.tokens").build(),
+            probe.meter().u64_counter("df.minion.tokens").build(),
+        )))
+    }
+}
+
+fn add(
+    tokens: &opentelemetry::metrics::Counter<u64>,
+    model: &str,
+    counts: [(&'static str, u64); 4],
+) {
+    for (token_type, count) in counts.into_iter().filter(|(_, count)| *count > 0) {
+        tokens.add(
+            count,
+            &[
+                KeyValue::new("model", model.to_owned()),
+                KeyValue::new("token_type", token_type),
+            ],
+        );
     }
 }
 
 impl TokenCounter for Counter {
     fn record_tokens(&self, model: &str, counts: [(&'static str, u64); 4]) {
-        let Some(tokens) = &self.0 else {
-            return;
-        };
-        for (token_type, count) in counts.into_iter().filter(|(_, count)| *count > 0) {
-            tokens.add(
-                count,
-                &[
-                    KeyValue::new("model", model.to_owned()),
-                    KeyValue::new("token_type", token_type),
-                ],
-            );
+        if let Some((agent, _)) = &self.0 {
+            add(agent, model, counts);
         }
+    }
+
+    fn record_minion_tokens(&self, _job: &str, model: &str, counts: [(&'static str, u64); 4]) {
+        if let Some((_, minion)) = &self.0 {
+            add(minion, model, counts);
+        }
+    }
+}
+
+fn minion_message(job: &str, task: Option<Uuid>) -> pb::UsageRecord {
+    pb::UsageRecord {
+        run_id: String::new(),
+        minion: Some(df_proto::inference::v1::MinionCaller {
+            job: job.into(),
+            task_id: task.map_or_default(|id| id.to_string()),
+            ..df_proto::inference::v1::MinionCaller::default()
+        }),
+        ..message(Uuid::nil(), "claude-haiku-5-5", 300, 12)
     }
 }
 
@@ -189,5 +222,80 @@ async fn a_request_without_usage_is_stored_as_unknown_and_counts_no_tokens() {
         .await
         .unwrap();
     assert!(!known);
+    assert_eq!(probe.total("df.agent.tokens", &[]), 0.0);
+}
+
+async fn task_of(pool: &PgPool, run: Uuid) -> Uuid {
+    sqlx::query_scalar("SELECT task_id FROM runs WHERE id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_minion_record_is_stored_with_its_job_and_task() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let task = task_of(&pool, run(&pool).await).await;
+    let service = UsageRecords::new(pool.clone(), Arc::new(Counter(None)));
+
+    report(&service, vec![minion_message("task-title", Some(task))]).await;
+
+    let (job, stored_task): (String, Option<Uuid>) =
+        sqlx::query_as("SELECT minion_job, task_id FROM model_usage WHERE caller_kind = 'minion'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((job.as_str(), stored_task), ("task-title", Some(task)));
+}
+
+#[tokio::test]
+async fn a_minion_record_with_an_unknown_task_is_stored_without_it() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let service = UsageRecords::new(pool.clone(), Arc::new(Counter(None)));
+
+    report(
+        &service,
+        vec![minion_message("task-title", Some(Uuid::now_v7()))],
+    )
+    .await;
+
+    let stored_task: Option<Uuid> = sqlx::query_scalar("SELECT task_id FROM model_usage")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored_task, None);
+}
+
+#[tokio::test]
+async fn a_record_with_both_a_run_and_the_minion_or_with_neither_is_refused_as_invalid() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let run = run(&pool).await;
+    let service = UsageRecords::new(pool.clone(), Arc::new(Counter(None)));
+    let both = pb::UsageRecord {
+        run_id: run.to_string(),
+        ..minion_message("task-title", None)
+    };
+    let neither = pb::UsageRecord {
+        run_id: String::new(),
+        minion: None,
+        ..message(run, "m", 1, 1)
+    };
+
+    report(&service, vec![both, neither]).await;
+
+    assert_eq!(stored(&pool).await, 0);
+}
+
+#[tokio::test]
+async fn minion_tokens_are_counted_as_minion_tokens_and_not_as_agent_tokens() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let probe = Probe::new();
+    let service = UsageRecords::new(pool.clone(), Arc::new(Counter::on(&probe)));
+
+    report(&service, vec![minion_message("task-title", None)]).await;
+
+    let input = [("model", "claude-haiku-5-5"), ("token_type", "input")];
+    assert_eq!(probe.total("df.minion.tokens", &input), 300.0);
     assert_eq!(probe.total("df.agent.tokens", &[]), 0.0);
 }

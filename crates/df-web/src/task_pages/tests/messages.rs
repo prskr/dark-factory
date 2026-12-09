@@ -5,6 +5,7 @@ use df_core::Principal;
 
 use crate::task_pages::{details_region, head_region, pending_region, runs_region};
 use crate::testkit::{TestApp, form, header_str, insert_run, new_task, seed, tag_around, text};
+use df_db::model_usage::MinionTaskUsage;
 
 #[tokio::test]
 async fn follow_up_message_is_pending_and_requeues_the_task() {
@@ -135,14 +136,14 @@ async fn message_form_keeps_the_draft_outside_the_streamed_regions() {
         .unwrap()
         .unwrap();
     for region in [
-        head_region(&detail, None),
+        head_region(&detail, None, false),
         details_region(
             &detail,
             &crate::task_pages::CancelNote::default(),
             &crate::task_pages::ResumeNote::new(&detail, &[], 3),
             None,
         ),
-        runs_region("DF-1", &[], None),
+        runs_region("DF-1", &[], None, &MinionTaskUsage::default()),
         pending_region(
             "DF-1",
             "Linus",

@@ -1,0 +1,56 @@
+// Dark Factory inference API, v1 (factory-minion design D1, ADR-0064).
+//
+// Model calls of the control plane's features (the factory minion). Served by every gateway pod on
+// its internal mTLS port (9444), next to `GatewayLog`, and only to the control plane: the TLS layer
+// only proves a certificate of the instance CA, so the service checks the DNS name in the caller's
+// certificate and is not served at all without a configured control-plane name.
+//
+// The call is provider-neutral. The gateway builds the request of its minion route's wire API,
+// renders the provider's headers, injects the credential and reads the output text, so the control
+// plane knows no wire API, header or credential. Errors are gRPC status codes, never provider
+// statuses or bodies.
+//
+// The package imports nothing from `darkfactory.gateway.v1`. The gateway link uses `MinionCaller`
+// in its usage records.
+
+syntax = "proto3";
+
+package darkfactory.inference.v1;
+
+service Inference {
+  // One non-streaming, tool-less model call with the instance's minion model.
+  //
+  // Errors: UNAVAILABLE, RESOURCE_EXHAUSTED, DEADLINE_EXCEEDED, FAILED_PRECONDITION, UNIMPLEMENTED
+  // and UNKNOWN are worth a retry; any other code is not. INVALID_ARGUMENT whose status message
+  // ends with "check the minion's reasoning effort" means the provider rejected a request that had
+  // a reasoning effort: the caller points the board member at that setting. The suffix is part of
+  // this contract (the gateway's `REASONING_EFFORT_HINT`, the control plane's `error_of`).
+  rpc Complete(CompleteRequest) returns (CompleteResponse);
+}
+
+message CompleteRequest {
+  // The system prompt of the job.
+  string instructions = 1;
+  // The one user message. `instructions` and `input` together are at most 1 MiB.
+  string input = 2;
+  uint32 max_output_tokens = 3;
+  // Attribution of the usage record.
+  MinionCaller caller = 4;
+}
+
+// The minion job behind a call and what it belongs to.
+message MinionCaller {
+  // `task-title`, `persona-description` or `continuation-summary`.
+  string job = 1;
+  // Empty if none.
+  string project_id = 2;
+  string task_id = 3;
+  string persona_id = 4;
+}
+
+message CompleteResponse {
+  // The output text; reasoning and thinking blocks are left out.
+  string text = 1;
+  // The model stopped at `max_output_tokens`.
+  bool truncated = 2;
+}

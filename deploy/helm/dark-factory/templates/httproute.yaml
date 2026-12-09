@@ -18,4 +18,14 @@ spec:
     - backendRefs:
         - name: {{ include "dark-factory.fullname" . }}-control-plane
           port: {{ .Values.controlPlane.ports.http }}
+    # The 🪄 buttons hold one request open for up to 90 s while a model answers.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /minion/
+      timeouts:
+        request: {{ .Values.httpRoute.minionTimeout | quote }}
+      backendRefs:
+        - name: {{ include "dark-factory.fullname" . }}-control-plane
+          port: {{ .Values.controlPlane.ports.http }}
 {{- end }}

@@ -42,6 +42,19 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Factory minion
+
+- The migrations make `model_usage.run_id` nullable and add the columns that name the caller of a
+  usage record (a run, or a minion job with its project, task and persona), and add the table
+  `minion_settings` with its one row. Existing usage records stay run records. The minion is
+  **off** after the upgrade until a board member selects a model in the "Factory minion" section of
+  **Model providers**.
+- The control plane and the gateway come from the same chart version. A gateway pod of the previous
+  version does not serve `Inference.Complete`: during a rolling upgrade the minion's background
+  jobs fail with `UNIMPLEMENTED` and are retried (a retry costs no tokens, because the pod answers
+  before any provider request).
+- Rolling back needs the database backup taken before the upgrade, as always.
+
 ### Forge credential kinds
 
 A credential reference has a **kind**: `token` (a fixed token, what every reference was before) or

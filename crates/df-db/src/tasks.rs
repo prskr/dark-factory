@@ -199,6 +199,16 @@ impl TaskMessageRow {
 /// Formats the initial assignment prompt text. `title` is the title given by a person; without
 /// one the prompt asks the persona to set a title with `set_task_title`.
 pub fn format_assignment_prompt(title: Option<&str>, description: &str) -> Vec<ContentBlock> {
+    assignment_blocks(title, description, title.is_none())
+}
+
+/// [`format_assignment_prompt`] with the request for a title only if `ask_for_title`: not when
+/// the minion makes the title.
+fn assignment_blocks(
+    title: Option<&str>,
+    description: &str,
+    ask_for_title: bool,
+) -> Vec<ContentBlock> {
     let description = description.trim();
     let text = match title {
         Some(title) if description.is_empty() => format!("# {title}"),
@@ -209,8 +219,8 @@ pub fn format_assignment_prompt(title: Option<&str>, description: &str) -> Vec<C
     if !text.is_empty() {
         blocks.push(text_block(text, false));
     }
-    if title.is_none() {
-        blocks.push(text_block(ask_for_title(), true));
+    if ask_for_title {
+        blocks.push(text_block(self::ask_for_title(), true));
     }
     blocks
 }
@@ -585,7 +595,11 @@ async fn enqueue_assignment_prompt(
     description: &str,
 ) -> Result<TaskMessageRow, DbError> {
     let author = Principal::system(system_reason::TASK_ASSIGNED);
-    let content = format_assignment_prompt(user_title, description);
+    // The minion or the agent makes the title: exactly one of the two.
+    let by_minion =
+        crate::minion::enqueue_title_job(tx, task_id, user_title.is_some(), description).await?;
+    let ask = user_title.is_none() && !by_minion;
+    let content = assignment_blocks(user_title, description, ask);
     insert_message(tx, task_id, author, content, None).await
 }
 
@@ -1380,6 +1394,9 @@ pub use tree::{
     DelegationLimit, OpenSubtask, SubtaskToMerge, base_branch, lock_task_status, open_subtasks,
     subtask_to_merge,
 };
+
+#[cfg(test)]
+mod title_job_tests;
 
 #[cfg(test)]
 mod branch_tests;

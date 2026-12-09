@@ -23,6 +23,7 @@ pub mod git_pushes;
 pub mod lifecycle_events;
 pub mod mcp_servers;
 pub mod migrate;
+pub mod minion;
 pub mod model_providers;
 pub mod model_usage;
 pub mod network_access;

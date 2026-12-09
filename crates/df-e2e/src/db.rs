@@ -124,6 +124,57 @@ pub async fn oauth_access_token(env: &crate::E2eEnv, pool: &PgPool, name: &str) 
     Ok(grant.tokens.access_token.expose_secret().to_owned())
 }
 
+/// Creates the model provider `name` with one API (`wire_api`, `upstream_url`), the credential
+/// reference `credential` and one model `model`, bypassing the form (it requires HTTPS URLs).
+pub async fn create_model_provider(
+    pool: &PgPool,
+    name: &str,
+    credential: &str,
+    wire_api: &str,
+    upstream_url: &str,
+    model: &str,
+) -> Result<()> {
+    let id = Uuid::now_v7();
+    let credential = credential_id(pool, credential).await?;
+    let context = || format!("create model provider {name}");
+    sqlx::query("INSERT INTO model_providers (id, name, credential_ref_id, credential_scheme) VALUES ($1, $2, $3, 'x-api-key')")
+        .bind(id)
+        .bind(name)
+        .bind(credential)
+        .execute(pool)
+        .await
+        .with_context(context)?;
+    sqlx::query(
+        "INSERT INTO model_provider_apis (provider_id, wire_api, upstream_url) VALUES ($1, $2, $3)",
+    )
+    .bind(id)
+    .bind(wire_api)
+    .bind(upstream_url)
+    .execute(pool)
+    .await
+    .with_context(context)?;
+    sqlx::query(
+        "INSERT INTO model_provider_models (provider_id, model_id, wire_api) VALUES ($1, $2, $3)",
+    )
+    .bind(id)
+    .bind(model)
+    .bind(wire_api)
+    .execute(pool)
+    .await
+    .with_context(context)?;
+    Ok(())
+}
+
+/// Deletes the model provider `name` and, with it, its APIs and models.
+pub async fn delete_model_provider(pool: &PgPool, name: &str) -> Result<()> {
+    sqlx::query("DELETE FROM model_providers WHERE name = $1")
+        .bind(name)
+        .execute(pool)
+        .await
+        .with_context(|| format!("delete model provider {name}"))?;
+    Ok(())
+}
+
 /// The id of credential reference `name`.
 pub async fn credential_id(pool: &PgPool, name: &str) -> Result<Uuid> {
     sqlx::query_scalar("SELECT id FROM credential_refs WHERE name = $1")
@@ -195,6 +246,36 @@ pub async fn task_status(pool: &PgPool, key: &str) -> Result<TaskStatus> {
         .await
         .with_context(|| format!("status of task {key}"))?;
     Ok(status.parse()?)
+}
+
+/// The description of the persona with `handle`.
+pub async fn persona_description(pool: &PgPool, handle: &str) -> Result<String> {
+    sqlx::query_scalar("SELECT description FROM personas WHERE handle = $1")
+        .bind(handle)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("description of persona {handle}"))
+}
+
+/// Sets the description of the persona with `handle`, bypassing the UI: puts a seeded persona back
+/// the way the seed made it.
+pub async fn set_persona_description(pool: &PgPool, handle: &str, description: &str) -> Result<()> {
+    sqlx::query("UPDATE personas SET description = $2 WHERE handle = $1")
+        .bind(handle)
+        .bind(description)
+        .execute(pool)
+        .await
+        .with_context(|| format!("description of persona {handle}"))?;
+    Ok(())
+}
+
+/// Title and title source of task `key`.
+pub async fn task_title(pool: &PgPool, key: &str) -> Result<(String, String)> {
+    sqlx::query_as("SELECT title, title_source FROM tasks WHERE key = $1")
+        .bind(key)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("title of task {key}"))
 }
 
 /// Waits until task `key` has `status`; fails at once when the task ended in another final status

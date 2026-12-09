@@ -52,6 +52,53 @@ tests:
             - name: df-dark-factory-control-plane
               port: 8080
 
+  - it: gives the minion paths a request timeout of their own
+    template: httproute.yaml
+    release:
+      name: df
+      namespace: factory
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs:
+        - name: public
+    asserts:
+      - equal:
+          path: spec.rules[1].matches
+          value:
+            - path:
+                type: PathPrefix
+                value: /minion/
+      - equal:
+          path: spec.rules[1].timeouts.request
+          value: 120s
+      - equal:
+          path: spec.rules[1].backendRefs
+          value:
+            - name: df-dark-factory-control-plane
+              port: 8080
+
+  - it: takes the timeout of the minion paths from httpRoute.minionTimeout
+    template: httproute.yaml
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs:
+        - name: public
+      httpRoute.minionTimeout: 300s
+    asserts:
+      - equal:
+          path: spec.rules[1].timeouts.request
+          value: 300s
+
+  - it: rejects a minion timeout that is not a duration
+    template: httproute.yaml
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs:
+        - name: public
+      httpRoute.minionTimeout: soon
+    asserts:
+      - failedTemplate: {}
+
   - it: opens the UI port to every source when networkPolicy.ingressController.allowAll is set
     template: netpol.yaml
     set:

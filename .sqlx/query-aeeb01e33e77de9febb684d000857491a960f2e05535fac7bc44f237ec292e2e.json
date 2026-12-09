@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT u.run_id, count(*) AS \"count!\" FROM model_usage u JOIN runs r ON r.id = u.run_id\n        WHERE r.task_id = $1 AND NOT u.usage_known GROUP BY u.run_id\n        ",
+  "query": "\n        SELECT u.run_id AS \"run_id!\", count(*) AS \"count!\" FROM model_usage u JOIN runs r ON r.id = u.run_id\n        WHERE r.task_id = $1 AND NOT u.usage_known GROUP BY u.run_id\n        ",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "run_id",
+        "name": "run_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -27,9 +27,9 @@
       ]
     },
     "nullable": [
-      false,
+      true,
       null
     ]
   },
-  "hash": "a2bcfff7bd2bb464a33188cdd0cded2f5b614ea2fe989c04334fca224745b13a"
+  "hash": "aeeb01e33e77de9febb684d000857491a960f2e05535fac7bc44f237ec292e2e"
 }

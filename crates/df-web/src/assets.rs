@@ -260,10 +260,12 @@ mod tests {
         // scanning more than `src` (in a Bazel sandbox the working directory is the whole
         // execroot, ~90 KB of CSS): minified with `@source "../src"` only, it is about 25 KB, and
         // with the variants the pages use (row cover, Subtasks tab, tool call groups, persona
-        // avatar palette, Markdown field, ...) it stays under 60 KB. When a change exceeds it,
+        // avatar palette, Markdown field, ...) it stays under 61 KB. When a change exceeds it,
         // trim first (a shared class in `@layer components` instead of several variants, as
-        // `row-focus`); raise the budget only when nothing is left to trim.
-        const BUDGET: usize = 60_000;
+        // `row-focus`); raise the budget only when nothing is left to trim. It was raised from
+        // 60 KB to 61 KB for the board-faithful 🪄 buttons and the Factory minion panel, after
+        // nothing was left to trim.
+        const BUDGET: usize = 61_000;
         let css = app_css().expect("app.css is embedded");
         assert!(
             css.len() < BUDGET,

@@ -5,20 +5,12 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use df_e2e::browser::{DESKTOP, PHONE};
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT};
 use df_e2e::{data, db};
+use playwright_rs::expect;
 use playwright_rs::protocol::{AriaRole, GetByRoleOptions, Locator};
-use playwright_rs::{Viewport, expect};
-
-const DESKTOP: Viewport = Viewport {
-    width: 1440,
-    height: 900,
-};
-const PHONE: Viewport = Viewport {
-    width: 390,
-    height: 844,
-};
 
 /// What the first turn of the `[blocking-question]` script asks.
 const QUESTION: &str = "Which greeting should the file contain?";

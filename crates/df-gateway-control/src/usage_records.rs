@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use df_db::PgPool;
-use df_db::model_usage::{Inserted, UsageRecord, insert_usage};
+use df_db::model_usage::{Inserted, MinionCaller, UsageCaller, UsageRecord, insert_usage};
 use df_proto::gateway::v1 as pb;
 use df_proto::gateway::v1::gateway_usage_server::GatewayUsage;
 use df_proto::time;
@@ -12,11 +12,14 @@ use uuid::Uuid;
 
 use df_gateway::convert;
 
-/// Counts the tokens of stored usage records (`df.agent.tokens`). A trait, so the binary decides
-/// which metrics registry it records into.
+/// Counts the tokens of stored usage records (`df.agent.tokens` for runs, `df.minion.tokens` for
+/// the factory minion). A trait, so the binary decides which metrics registry it records into.
 pub trait TokenCounter: Send + Sync {
     /// `counts` pair a token type (`input`, `output`, `cache_read`, `cache_write`) with its count.
     fn record_tokens(&self, model: &str, counts: [(&'static str, u64); 4]);
+
+    /// Like [`Self::record_tokens`] for a request of the minion `job`.
+    fn record_minion_tokens(&self, job: &str, model: &str, counts: [(&'static str, u64); 4]);
 }
 
 /// Serves `Report` from the database.
@@ -47,21 +50,12 @@ impl GatewayUsage for UsageRecords {
                 Ok(Inserted::New) => {
                     // Only new rows count: a retried report must not count twice.
                     if record.usage_known {
-                        self.tokens.record_tokens(
-                            record.model.as_deref().unwrap_or_default(),
-                            [
-                                ("input", record.input_tokens),
-                                ("output", record.output_tokens),
-                                ("cache_read", record.cache_read_tokens),
-                                ("cache_write", record.cache_write_tokens),
-                            ]
-                            .map(|(kind, count)| (kind, u64::try_from(count).unwrap_or(0))),
-                        );
+                        self.count(&record);
                     }
                 }
                 Ok(Inserted::Duplicate) => {}
                 Ok(Inserted::UnknownRun) => {
-                    tracing::warn!(run_id = %record.run_id, request_id = %record.request_id, "usage record dropped: unknown run");
+                    tracing::warn!(request_id = %record.request_id, "usage record dropped: unknown run");
                 }
                 Err(error) => {
                     tracing::warn!(%error, "storing usage records failed");
@@ -73,6 +67,48 @@ impl GatewayUsage for UsageRecords {
     }
 }
 
+impl UsageRecords {
+    fn count(&self, record: &UsageRecord) {
+        let model = record.model.as_deref().unwrap_or_default();
+        let counts = [
+            ("input", record.input_tokens),
+            ("output", record.output_tokens),
+            ("cache_read", record.cache_read_tokens),
+            ("cache_write", record.cache_write_tokens),
+        ]
+        .map(|(kind, count)| (kind, u64::try_from(count).unwrap_or(0)));
+        match &record.caller {
+            UsageCaller::Run(_) => self.tokens.record_tokens(model, counts),
+            UsageCaller::Minion(minion) => {
+                self.tokens.record_minion_tokens(&minion.job, model, counts);
+            }
+        }
+    }
+}
+
+/// The caller of a record: the run, or the minion job. `None` if it has both or neither, or an id
+/// does not parse. An ID of a project, task or persona that is not a UUID is invalid too; one that
+/// is a UUID of nothing is stored as `NULL` by `df-db`.
+fn caller(message: &pb::UsageRecord) -> Option<UsageCaller> {
+    let optional = |id: &str| -> Option<Option<Uuid>> {
+        if id.is_empty() {
+            Some(None)
+        } else {
+            Uuid::parse_str(id).ok().map(Some)
+        }
+    };
+    match (&message.minion, message.run_id.is_empty()) {
+        (None, false) => Some(UsageCaller::Run(Uuid::parse_str(&message.run_id).ok()?)),
+        (Some(minion), true) if !minion.job.is_empty() => Some(UsageCaller::Minion(MinionCaller {
+            job: minion.job.clone(),
+            project_id: optional(&minion.project_id)?,
+            task_id: optional(&minion.task_id)?,
+            persona_id: optional(&minion.persona_id)?,
+        })),
+        _ => None,
+    }
+}
+
 /// The record to store; `None` if an id or the wire API does not parse.
 fn stored(message: &pb::UsageRecord) -> Option<UsageRecord> {
     let wire_api = convert::wire_api_from_proto(message.wire_api)?;
@@ -80,7 +116,7 @@ fn stored(message: &pb::UsageRecord) -> Option<UsageRecord> {
     let at = message.at.as_ref();
     Some(UsageRecord {
         request_id: Uuid::parse_str(&message.request_id).ok()?,
-        run_id: Uuid::parse_str(&message.run_id).ok()?,
+        caller: caller(message)?,
         recorded_at: at
             .and_then(time::from_proto)
             .unwrap_or_else(jiff::Timestamp::now),

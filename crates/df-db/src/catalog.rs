@@ -1103,8 +1103,43 @@ pub async fn save_persona(
         input,
     )
     .await?;
+    crate::minion::after_persona_save(&mut tx, &record).await?;
     tx.commit().await?;
     Ok(record)
+}
+
+/// Writes `description` of the persona `id` if it is still empty and the system prompt still is
+/// `system_prompt`, the one the generating job read. Returns whether it wrote. Never replaces
+/// text: a human who wrote a description, or changed the prompt, in the meantime wins.
+pub async fn fill_empty_persona_description(
+    pool: &PgPool,
+    id: Uuid,
+    system_prompt: &str,
+    description: &str,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query!(
+        "UPDATE personas SET description = $2, updated_at = now() \
+         WHERE id = $1 AND description = '' AND system_prompt = $3",
+        id,
+        description,
+        system_prompt
+    )
+    .execute(pool)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
+/// The personas with an empty description and a system prompt, in handle order: the ones the
+/// minion fills when it is turned on.
+pub async fn personas_awaiting_description(
+    conn: &mut sqlx::PgConnection,
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT id FROM personas WHERE description = '' AND system_prompt <> '' ORDER BY handle"
+    )
+    .fetch_all(&mut *conn)
+    .await?)
 }
 
 /// Validates `input` through `PersonaIdentity::new` and the description limit; returns it with the

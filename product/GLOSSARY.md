@@ -252,6 +252,18 @@ _Avoid_: Silencer, blocklist, blacklist, mute
 An upstream model service together with the one credential Dark Factory uses for it. Two accounts at the same service are two model providers. A persona uses exactly one.
 _Avoid_: Connection, provider account, LLM backend
 
+**Factory minion**:
+The control plane's own optional model call: no tools, one text answer, off until a board member selects one model of a model provider. It writes task titles and persona descriptions. Its calls go through the gateway and count as usage.
+_Avoid_: Assistant, helper agent, summarizer
+
+**Minion job**:
+One kind of work the factory minion does (`task-title`, `persona-description`, `continuation-summary`), with a fixed prompt, input cap and output rule. The usage records name the job.
+_Avoid_: Minion task, minion request
+
+**Reasoning effort**:
+The optional value of the minion setting that the gateway sends unchanged to the model to limit its thinking (`low`, `minimal`, ...). The accepted values depend on the model.
+_Avoid_: Thinking level, effort level
+
 ### Secrets
 
 **Secret store**:
