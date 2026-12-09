@@ -25,7 +25,7 @@ jobs:
       # renovate: datasource=npm depName=renovate
       RENOVATE_VERSION: 45.15.3
       # renovate: datasource=npm depName=pnpm
-      PNPM_VERSION: 12.26.0
+      PNPM_VERSION: 12.27.0
     steps:
       # only for the cache keys of setup-bazel; Renovate clones the repository itself
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
