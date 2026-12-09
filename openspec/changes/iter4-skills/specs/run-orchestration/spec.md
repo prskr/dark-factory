@@ -20,3 +20,10 @@
 #### Scenario: Chat run
 - **WHEN** a run of `DF-12-CHAT` by persona `linus` connects
 - **THEN** `Assign.harness.acp.skills` holds the same skills as a task run of `linus` in `DF`
+
+### Requirement: Teardown does not block the scheduler
+A sandbox teardown SHALL NOT delay the scheduler's handling of sandbox events, notifications, other timeouts or shutdown. A teardown that has not finished after 60 s SHALL be abandoned and logged.
+
+#### Scenario: Slow teardown
+- **WHEN** run 1 of `DF-4` doesn't connect within the connect timeout and the provider's delete of its sandbox hangs, while the sandbox of run 1 of `DF-5` reports `Started`
+- **THEN** run 1 of `DF-4` fails with `connect_timeout` at once, run 1 of `DF-5` becomes `connecting` without waiting for the delete, and the delete is abandoned with a log entry after 60 s

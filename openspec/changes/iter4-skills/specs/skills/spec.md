@@ -18,8 +18,12 @@ A skill SHALL have a name, a description, a body and zero or more supporting fil
 - **THEN** the form shows a field error naming the existing skill and nothing is saved
 
 #### Scenario: Name fixed after creation
-- **WHEN** a board member opens an existing skill
-- **THEN** the name is shown but cannot be edited
+- **WHEN** a board member opens the page of an existing skill
+- **THEN** the General tab shows the name, and it cannot be edited
+
+#### Scenario: Description required
+- **WHEN** a board member creates a skill `release-notes` in the "New skill" modal with an empty description
+- **THEN** the modal shows a field error for the description and nothing is saved
 
 ### Requirement: Supporting files
 A supporting file SHALL have a relative path of at most 255 bytes, without NUL bytes, and 1–8 normal components (no empty, `.` or `..` component), UTF-8 text content and an executable flag. Paths SHALL be unique within the skill, no path SHALL be an ancestor of another, and no path SHALL be `SKILL.md` or start with `SKILL.md/`.
@@ -71,7 +75,7 @@ Sizes SHALL count everything a skill adds to `Assign` (name, version, rendered `
 - **THEN** the reconnect gets the versions the run started with and the run continues
 
 ### Requirement: Skill versions
-Every save of an instance skill SHALL create a new version numbered from 1 and record its author and time. A run SHALL get the current version of each skill and the built-in skills when its `Assign` is first built, and SHALL keep this content for the whole run, also on reconnects and after the skill is deleted. The skill form SHALL list the versions read-only.
+Every save of an instance skill SHALL create a new version numbered from 1 and record its author and time. A run SHALL get the current version of each skill and the built-in skills when its `Assign` is first built, and SHALL keep this content for the whole run, also on reconnects and after the skill is deleted. The Versions tab of the skill page SHALL list the versions read-only.
 
 #### Scenario: Edit during a run
 - **WHEN** run 1 of `DF-3` started with version 2 of `release-notes` and a board member saves version 3 during the run
@@ -90,15 +94,15 @@ Every save of an instance skill SHALL create a new version numbered from 1 and r
 - **THEN** the reconnect's `Assign` carries the `dark-factory-basics` content and version run 1 started with
 
 #### Scenario: Version list
-- **WHEN** a board member opens a skill saved three times
-- **THEN** the form lists versions 1 to 3 with author and time
+- **WHEN** a board member opens the Versions tab of a skill saved three times
+- **THEN** the tab lists versions 1 to 3 with author and time
 
 ### Requirement: Built-in skills
 Dark Factory SHALL ship built-in skills with the release, versioned with the Dark Factory version. Built-in skills SHALL be shown on the skills page with a "Built-in" label and SHALL NOT be editable or deletable. Their names SHALL start with `dark-factory-`, and an instance skill name SHALL NOT start with `dark-factory-`. The built-in `dark-factory-basics` SHALL contain the principles of the agent playbook and SHALL be part of every run.
 
 #### Scenario: Built-in read-only
 - **WHEN** a board member opens `dark-factory-basics` on the skills page
-- **THEN** its content is shown without save or delete actions
+- **THEN** its page shows the description and content read-only, without "Save skill", "Delete", the generate button or a Versions tab
 
 #### Scenario: Reserved prefix
 - **WHEN** a board member creates an instance skill named `dark-factory-review`
@@ -124,19 +128,51 @@ Board members SHALL assign instance skills to personas and to projects. The skil
 - **THEN** the run gets the same skills as a task run of `linus` in `DF`
 
 ### Requirement: Skills page
-The settings area SHALL have a "Skills" page listing built-in and instance skills in two-line rows (name, description), built-ins labeled "Built-in". Board members SHALL create, edit and delete instance skills in a form modal with name, description, body, supporting files (path, content, executable) and the version list. Deleting a skill SHALL ask for confirmation, list the personas and projects that use it, and remove its versions and assignments.
+The settings area SHALL have a "Skills" page (`/skills`) listing built-in and instance skills in two-line rows (name, description), built-ins labeled "Built-in"; a row SHALL open the skill's page. "New skill" SHALL open a modal with name and description; creating SHALL save version 1 with an empty body and open the skill's page.
+
+#### Scenario: Empty list
+- **WHEN** no instance skill exists
+- **THEN** the page lists the built-in skills and offers to create a skill
+
+### Requirement: Skill page
+The skill page (`/skills/<name>`) SHALL have a back link "Skills", the name as heading, a "Delete" action and the tabs, named in the URL (`?tab=`): "General" (name read-only, description, size against the 256 KiB limit), "Content" (the body in the Markdown editor), "Files" (supporting files with path, content and an "Executable" checkbox; add and remove) and "Versions". One "Save skill" SHALL save all tabs as one new version; a field error SHALL open the tab that holds the field.
 
 #### Scenario: Create a skill
-- **WHEN** a board member creates skill `release-notes` with a supporting file `scripts/collect.sh` marked executable
-- **THEN** the list shows `release-notes` with its description and the skill has version 1
+- **WHEN** a board member creates skill `release-notes` with a description in the "New skill" modal, then adds `scripts/collect.sh` marked executable on the Files tab and saves
+- **THEN** the list shows `release-notes` with its description and the skill has versions 1 and 2
+
+#### Scenario: Error on another tab
+- **WHEN** a board member on the Content tab saves a skill whose Files tab holds the path `../x.sh`
+- **THEN** the page opens the Files tab with the field error at that path and nothing is saved
+
+### Requirement: Delete a skill
+The "Delete" action of an instance skill's page SHALL ask for confirmation, list the personas and projects that use the skill, and on confirmation remove its versions and assignments.
 
 #### Scenario: Delete a used skill
 - **WHEN** a board member deletes `release-notes`, which persona `linus` and project `DF` use
 - **THEN** the confirmation names `linus` and `DF`, and after confirming the skill and both assignments are gone
 
-#### Scenario: Empty list
-- **WHEN** no instance skill exists
-- **THEN** the page lists the built-in skills and offers to create a skill
+### Requirement: Generate a skill description
+The description box on the General tab of an instance skill's page SHALL have a button in its lower right corner, labeled "Generate description from the skill content" (wand icon), that runs a `skill-description` minion call with the body currently in the form, saved or not. The answer SHALL replace the text in the description box without saving the skill.
+
+#### Scenario: Description from unsaved content
+- **WHEN** the minion is on and a board member changes the body of `release-notes` on the Content tab and presses the button on the General tab
+- **THEN** the description box shows a description of the changed body, and the stored skill is unchanged until the board member saves
+
+### Requirement: Skill description button states
+While the call of the skill description button runs, the button SHALL show progress and be disabled, and the description box SHALL be read-only. A failed call SHALL show "The factory minion could not write a description. Try again." under the description box and keep the box unchanged. The button SHALL be disabled with an explanation as its tooltip while the minion is off or the body is empty.
+
+#### Scenario: Generate call fails
+- **WHEN** the minion's provider is down and a board member presses the button
+- **THEN** the error text is shown under the description box and the box keeps its text
+
+#### Scenario: Minion off for skills
+- **WHEN** the minion is off and a board member opens the page of `release-notes`
+- **THEN** the button is disabled and its tooltip is "The factory minion is off. Turn it on in Settings → Model providers."
+
+#### Scenario: Empty skill content
+- **WHEN** the minion is on and the body in the form is empty
+- **THEN** the button is disabled and its tooltip is "Write the skill content first: the description is made from it."
 
 ### Requirement: Skill changes are audited
 Every create, edit and delete of an instance skill SHALL write an audit entry (`skill.create`, `skill.update` with the old and new content, `skill.delete` with the last content). Assignment changes SHALL be part of the audit entry of the persona or project.
