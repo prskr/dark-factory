@@ -385,6 +385,29 @@ async fn a_job_of_an_unknown_kind_is_left_untouched() {
 }
 
 #[tokio::test]
+async fn cleanup_warns_only_about_kinds_no_dispatcher_of_the_binary_serves() {
+    let (pool, notifier) = setup().await;
+    let known = vec![KIND, OTHER_KIND];
+    let (first, _) = Fake::new(KIND);
+    let (second, _) = Fake::new(OTHER_KIND);
+    let first = dispatcher(&pool, &notifier, vec![Arc::new(first)]).with_known_kinds(known.clone());
+    let second = dispatcher(&pool, &notifier, vec![Arc::new(second)]).with_known_kinds(known);
+    enqueue_job(&pool, KIND, json!({})).await;
+    enqueue_job(&pool, OTHER_KIND, json!({})).await;
+    enqueue_job(&pool, "test.unknown", json!({})).await;
+    let (logs, _guard) = df_telemetry::testing::capture("warn");
+
+    first.cleanup().await.unwrap();
+    second.cleanup().await.unwrap();
+
+    let logged = logs.text();
+    assert_eq!(logged.matches("without a handler").count(), 2, "{logged}");
+    assert!(logged.contains("test.unknown"), "{logged}");
+    assert!(!logged.contains("test.a"), "{logged}");
+    assert!(!logged.contains("test.b"), "{logged}");
+}
+
+#[tokio::test]
 async fn one_failing_kind_does_not_block_another() {
     let (pool, notifier) = setup().await;
     let (failing, _seen_failing) = Fake::new(KIND);

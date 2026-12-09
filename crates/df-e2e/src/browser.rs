@@ -12,10 +12,21 @@ use playwright_rs::protocol::{
     AriaRole, BrowserContext, BrowserContextOptions, ColorScheme, EmulateMediaOptions,
     FetchOptions, GetByRoleOptions, Locator, Page, StorageState,
 };
-use playwright_rs::{Playwright, expect, expect_page};
+use playwright_rs::{Playwright, Viewport, expect, expect_page};
 
 use crate::env::E2eEnv;
 use crate::wait::{UI_TIMEOUT, eventually};
+
+/// The desktop viewport of the tests that switch to a phone and back.
+pub const DESKTOP: Viewport = Viewport {
+    width: 1440,
+    height: 900,
+};
+/// A phone (390 px wide, below every breakpoint).
+pub const PHONE: Viewport = Viewport {
+    width: 390,
+    height: 844,
+};
 
 /// How long taking the screenshot of a failed test may take.
 const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(60);
@@ -184,7 +195,7 @@ impl Session {
             }
             if let Some(Tablet { width, height }) = tablet {
                 options = options
-                    .viewport(playwright_rs::Viewport { width, height })
+                    .viewport(Viewport { width, height })
                     .has_touch(true)
                     .is_mobile(true);
             }

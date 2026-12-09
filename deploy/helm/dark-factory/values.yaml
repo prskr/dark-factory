@@ -475,6 +475,9 @@ httpRoute:
   parentRefs: []
   # Hostnames the route matches; empty: all hostnames of the listener.
   hostnames: []
+  # Request timeout of the paths under `/minion/`, which hold one request open while a model
+  # answers (the 🪄 buttons, up to 90 s). A Gateway API duration such as `120s`.
+  minionTimeout: 120s
 
 networkPolicy:
   enabled: true

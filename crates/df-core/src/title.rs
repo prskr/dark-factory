@@ -88,8 +88,15 @@ pub fn title_too_long(raw: &str) -> bool {
 /// whitespace is collapsed, the result is trimmed and cut to [`TITLE_MAX_CHARS`] characters.
 /// Returns `None` when nothing is left.
 pub fn sanitize_title(raw: &str) -> Option<String> {
+    sanitize_single_line(raw, TITLE_MAX_CHARS)
+}
+
+/// Makes `raw` one line of plain text of at most `max_chars` characters: control characters and
+/// line breaks become spaces, whitespace is collapsed and the result is trimmed. Returns `None`
+/// when nothing is left. [`sanitize_title`] is this with [`TITLE_MAX_CHARS`].
+pub fn sanitize_single_line(raw: &str, max_chars: usize) -> Option<String> {
     let flat = collapse(raw);
-    let cut: String = flat.chars().take(TITLE_MAX_CHARS).collect();
+    let cut: String = flat.chars().take(max_chars).collect();
     let cut = cut.trim_end();
     (!cut.is_empty()).then(|| cut.to_string())
 }
@@ -158,6 +165,20 @@ mod tests {
             "b".repeat(39)
         )));
         assert!(title_too_long(&"a".repeat(TITLE_MAX_CHARS + 1)));
+    }
+
+    #[test]
+    fn a_single_line_is_cut_to_the_given_length_on_a_character_boundary() {
+        assert_eq!(
+            sanitize_single_line("ä\nb  c", 3).as_deref(),
+            Some("ä b"),
+            "line break and double space become single spaces, cut at 3 characters"
+        );
+        assert_eq!(sanitize_single_line("  \n ", 10), None);
+        assert_eq!(
+            sanitize_single_line(&"x".repeat(600), 500).map(|s| s.chars().count()),
+            Some(500)
+        );
     }
 
     #[test]

@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT COALESCE(model, 'unknown') AS \"model_id!\",\n               COALESCE(SUM(input_tokens), 0)::bigint AS \"input_tokens!\",\n               COALESCE(SUM(output_tokens), 0)::bigint AS \"output_tokens!\",\n               COALESCE(SUM(cache_read_tokens), 0)::bigint AS \"cache_read_tokens!\",\n               COALESCE(SUM(cache_write_tokens), 0)::bigint AS \"cache_write_tokens!\"\n        FROM model_usage\n        WHERE caller_kind = 'minion' AND task_id = $1 AND usage_known\n        GROUP BY model ORDER BY 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "model_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "input_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "output_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "cache_read_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "cache_write_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "87de0c7a29719cad4041f28340d4afa2b3e014ef701798816a9c73bec84ed0ba"
+}

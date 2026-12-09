@@ -26,6 +26,7 @@ syntax = "proto3";
 
 package darkfactory.gateway.v1;
 
+import "darkfactory/inference/v1/inference.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -101,6 +102,29 @@ message Snapshot {
   map<string, ProviderCredential> provider_credentials = 4;
   // MCP servers enabled for at least one active run, keyed by server id.
   map<string, McpServer> mcp_servers = 5;
+  // The route of the factory minion's calls (`Inference.Complete`); unset while the minion is off
+  // (factory-minion design D3). Its credential is in `provider_credentials`.
+  MinionRoute minion = 6;
+}
+
+// The model the factory minion calls: the selected model of a provider with everything the gateway
+// needs to build a call. The header templates are not rendered: the gateway renders them per call.
+message MinionRoute {
+  WireApi wire_api = 1;
+  string upstream_url = 2;
+  string model_id = 3;
+  // The model's output limit; 0 if not set.
+  uint32 max_output_tokens = 4;
+  // Sent as given in the field of the wire API; empty if not set.
+  string reasoning_effort = 5;
+  // Key into `Snapshot.provider_credentials`.
+  string credential_ref = 6;
+  CredentialScheme scheme = 7;
+  // Header name and value prefix of `CREDENTIAL_SCHEME_HEADER`.
+  string credential_header = 8;
+  string credential_prefix = 9;
+  // The provider's header templates (`Header.value` is the template).
+  repeated Header headers = 10;
 }
 
 // An active sandbox: where its traffic comes from and what it may reach.
@@ -476,7 +500,10 @@ message UsageBatch {
 message UsageRecord {
   // UUIDv7 chosen by the gateway; idempotency key of the record.
   string request_id = 1;
+  // The caller is either a run (`run_id` not empty) or the factory minion (`minion` set); a
+  // record with both or neither is invalid.
   string run_id = 2;
+  darkfactory.inference.v1.MinionCaller minion = 12;
   // When the request ended.
   google.protobuf.Timestamp at = 3;
   // The model named in the response; empty if unknown.

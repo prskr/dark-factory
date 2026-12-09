@@ -277,6 +277,11 @@ pub const FAKE_UPSTREAM_PORT: u16 = 8080;
 /// The key the fake upstream expects, and the placeholder the sandbox must never get.
 pub const MODEL_API_KEY: &str = "e2e-model-api-key";
 
+/// The fake upstream holds a request for a model with this prefix until the next such request
+/// arrives (`fake-acp-agent`, `upstream.rs`, `SLOW_MODEL_PREFIX`: a binary crate, so the constant
+/// is repeated here).
+pub const SLOW_MODEL_PREFIX: &str = "slow-";
+
 /// Base URL of the fake upstream as the gateway addresses it.
 pub fn fake_upstream_url() -> String {
     format!("http://{FAKE_UPSTREAM_SERVICE}.{FAKE_UPSTREAM_NAMESPACE}.svc:{FAKE_UPSTREAM_PORT}")

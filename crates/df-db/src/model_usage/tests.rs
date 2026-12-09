@@ -1,6 +1,11 @@
 use super::*;
 
 async fn run(pool: &PgPool) -> Uuid {
+    seed(pool).await.3
+}
+
+/// Returns project, persona, task and run.
+async fn seed(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
     let provider = crate::model_providers::tests::seed_provider(pool).await;
     let (project, persona, task, run) = (
         Uuid::now_v7(),
@@ -32,13 +37,13 @@ async fn run(pool: &PgPool) -> Uuid {
         .execute(pool)
         .await
         .unwrap();
-    run
+    (project, persona, task, run)
 }
 
 fn record(run_id: Uuid) -> UsageRecord {
     UsageRecord {
         request_id: Uuid::now_v7(),
-        run_id,
+        caller: UsageCaller::Run(run_id),
         recorded_at: Timestamp::now(),
         model: Some("claude-sonnet-5-5".into()),
         wire_api: WireApi::AnthropicMessages,
@@ -115,4 +120,140 @@ async fn a_request_without_usage_is_stored_as_unknown() {
         .await
         .unwrap();
     assert!(!known);
+}
+
+fn minion_record(job: &str, project: Option<Uuid>, task: Option<Uuid>) -> UsageRecord {
+    UsageRecord {
+        caller: UsageCaller::Minion(MinionCaller {
+            job: job.into(),
+            project_id: project,
+            task_id: task,
+            persona_id: None,
+        }),
+        model: Some("claude-haiku-5-5".into()),
+        input_tokens: 300,
+        output_tokens: 12,
+        ..record(Uuid::nil())
+    }
+}
+
+#[tokio::test]
+async fn a_minion_record_without_a_run_is_stored() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (_, persona, _, _) = seed(&pool).await;
+    let minion = UsageRecord {
+        caller: UsageCaller::Minion(MinionCaller {
+            job: "persona-description".into(),
+            project_id: None,
+            task_id: None,
+            persona_id: Some(persona),
+        }),
+        ..minion_record("persona-description", None, None)
+    };
+
+    assert_eq!(insert_usage(&pool, &minion).await.unwrap(), Inserted::New);
+
+    let stored = sqlx::query!(
+        "SELECT caller_kind, minion_job, run_id, project_id, task_id, persona_id FROM model_usage"
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored.caller_kind, "minion");
+    assert_eq!(stored.minion_job.as_deref(), Some("persona-description"));
+    assert_eq!(stored.persona_id, Some(persona));
+    assert_eq!(
+        (stored.run_id, stored.project_id, stored.task_id),
+        (None, None, None)
+    );
+}
+
+#[tokio::test]
+async fn unknown_references_of_a_minion_record_are_stored_as_null() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let minion = minion_record("task-title", Some(Uuid::now_v7()), Some(Uuid::now_v7()));
+
+    assert_eq!(insert_usage(&pool, &minion).await.unwrap(), Inserted::New);
+
+    let stored = sqlx::query!("SELECT project_id, task_id FROM model_usage")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!((stored.project_id, stored.task_id), (None, None));
+}
+
+#[tokio::test]
+async fn the_database_refuses_a_minion_record_with_a_run_and_a_run_record_without_one() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let run = run(&pool).await;
+
+    let with_run = sqlx::query(
+        "INSERT INTO model_usage (request_id, run_id, caller_kind, minion_job, recorded_at, wire_api, usage_known) \
+         VALUES ($1, $2, 'minion', 'task-title', now(), 'anthropic-messages', true)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(run)
+    .execute(&pool)
+    .await;
+    let without_run = sqlx::query(
+        "INSERT INTO model_usage (request_id, caller_kind, recorded_at, wire_api, usage_known) \
+         VALUES ($1, 'run', now(), 'anthropic-messages', true)",
+    )
+    .bind(Uuid::now_v7())
+    .execute(&pool)
+    .await;
+
+    assert!(with_run.is_err());
+    assert!(without_run.is_err());
+}
+
+#[tokio::test]
+async fn run_aggregates_ignore_minion_records() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (project, _, task, run) = seed(&pool).await;
+    insert_usage(&pool, &record(run)).await.unwrap();
+    insert_usage(
+        &pool,
+        &minion_record("task-title", Some(project), Some(task)),
+    )
+    .await
+    .unwrap();
+
+    let runs = crate::task_views::list_runs(&pool, task.into())
+        .await
+        .unwrap();
+
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].usage.len(), 1);
+    assert_eq!(runs[0].usage[0].model_id, "claude-sonnet-5-5");
+    assert_eq!(runs[0].unknown_usage_requests, 0);
+}
+
+#[tokio::test]
+async fn minion_usage_of_a_task_is_summed_per_model() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (project, _, task, _) = seed(&pool).await;
+    for _ in 0..2 {
+        insert_usage(
+            &pool,
+            &minion_record("task-title", Some(project), Some(task)),
+        )
+        .await
+        .unwrap();
+    }
+    let unknown = UsageRecord {
+        usage_known: false,
+        input_tokens: 0,
+        output_tokens: 0,
+        ..minion_record("task-title", Some(project), Some(task))
+    };
+    insert_usage(&pool, &unknown).await.unwrap();
+
+    let usage = minion_usage_of_task(&pool, task.into()).await.unwrap();
+
+    assert_eq!(usage.unknown_usage_requests, 1);
+    assert_eq!(usage.usage.len(), 1);
+    assert_eq!(usage.usage[0].model_id, "claude-haiku-5-5");
+    assert_eq!(usage.usage[0].input_tokens, 600);
+    assert_eq!(usage.usage[0].output_tokens, 24);
 }

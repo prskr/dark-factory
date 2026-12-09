@@ -94,6 +94,8 @@ pub enum Icon {
     Webhook,
     /// A call in progress; spun by the caller (Lucide `loader-circle`).
     Loader,
+    /// Generate a text with the factory minion (Lucide `wand-sparkles`).
+    WandSparkles,
     /// The split view of a Markdown field (Lucide `columns-2`).
     Columns,
     /// A chosen option of a single-choice answer (Lucide `circle-check`).
@@ -158,6 +160,7 @@ impl Icon {
         Self::Brain,
         Self::Webhook,
         Self::Loader,
+        Self::WandSparkles,
         Self::Columns,
         Self::CircleCheck,
         Self::SquareCheck,
@@ -211,6 +214,7 @@ impl Icon {
             Self::Archive => include_str!("icons/archive.svg"),
             Self::ArrowLeft => include_str!("icons/arrow_left.svg"),
             Self::Loader => include_str!("icons/loader.svg"),
+            Self::WandSparkles => include_str!("icons/wand_sparkles.svg"),
             Self::Columns => include_str!("icons/columns.svg"),
             Self::CircleCheck => include_str!("icons/circle_check.svg"),
             Self::CircleAlert => include_str!("icons/circle_alert.svg"),

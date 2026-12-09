@@ -67,7 +67,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0061](0061-run-transitions-through-one-transition-function.md) | Run transitions through one transition function | Accepted |
 | [ADR-0062](0062-persona-identity.md) | Persona identity with a shared forge bot account | Accepted |
 | [ADR-0063](0063-generated-per-persona-signing-keys.md) | Generated per-persona signing keys | Accepted |
-| [ADR-0064](0064-model-calls-of-the-control-plane-go-through-the-gateway.md) | Model calls of the control plane go through the gateway | Proposed (change `factory-minion`) |
+| [ADR-0064](0064-model-calls-of-the-control-plane-go-through-the-gateway.md) | Model calls of the control plane go through the gateway | Accepted |
 | [ADR-0065](0065-secret-references-are-opaque-strings.md) | Secret references are opaque strings | Accepted (amended by ADR-0067) |
 | [ADR-0066](0066-oauth-grants-encrypted-in-the-database.md) | OAuth grants encrypted in the database | Accepted |
 | [ADR-0067](0067-secret-store-plugins-routed-by-scheme.md) | Secret store plugins, routed by scheme | Accepted |

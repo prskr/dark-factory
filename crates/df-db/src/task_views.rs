@@ -787,7 +787,7 @@ pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, D
     let usage = sqlx::query_as!(
         RunUsageRow,
         r#"
-        SELECT u.run_id, COALESCE(u.model, 'unknown') AS "model_id!",
+        SELECT u.run_id AS "run_id!", COALESCE(u.model, 'unknown') AS "model_id!",
                COALESCE(SUM(u.input_tokens), 0)::bigint AS "input_tokens!",
                COALESCE(SUM(u.output_tokens), 0)::bigint AS "output_tokens!",
                COALESCE(SUM(u.cache_read_tokens), 0)::bigint AS "cache_read_tokens!",
@@ -803,7 +803,7 @@ pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, D
     .await?;
     let unknown = sqlx::query!(
         r#"
-        SELECT u.run_id, count(*) AS "count!" FROM model_usage u JOIN runs r ON r.id = u.run_id
+        SELECT u.run_id AS "run_id!", count(*) AS "count!" FROM model_usage u JOIN runs r ON r.id = u.run_id
         WHERE r.task_id = $1 AND NOT u.usage_known GROUP BY u.run_id
         "#,
         task_id.as_uuid()

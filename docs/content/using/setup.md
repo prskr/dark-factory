@@ -185,6 +185,11 @@ error with all your input kept, including the system prompt.
 | System prompt | The role and the working rules of this agent, as Markdown. See [Write the system prompt](#write-the-system-prompt). |
 | Commits | The commit email and the signing key (see [Sign a persona's commits](#sign-a-personas-commits)). |
 
+The **Description** box of the **General** tab has a button **Generate description from the system
+prompt** (a wand, lower right corner) that writes a description from the prompt in the form into the
+box; it is stored when you save. While the [factory minion](factory-minion.md) is on, it also fills
+descriptions that are still empty. Both are described there.
+
 Every task is assigned to one persona; the persona's harness, model and prompt apply to all runs of
 the task. A run of a persona without a system prompt starts with the defaults of the harness: the
 instructions file holds only the sandbox section, or is not written when there is none.

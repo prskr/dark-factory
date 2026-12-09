@@ -106,7 +106,12 @@ async fn insert_first_message(
     author: &Principal,
     text: String,
 ) -> Result<TaskMessageRow, DbError> {
-    let content = vec![text_block(text, false), text_block(ask_for_title(), true)];
+    // The minion or the agent makes the topic: exactly one of the two.
+    let by_minion = crate::minion::enqueue_title_job(tx, chat.id, false, &text).await?;
+    let mut content = vec![text_block(text, false)];
+    if !by_minion {
+        content.push(text_block(ask_for_title(), true));
+    }
     insert_message(tx, chat.id, author.clone(), content, None).await
 }
 

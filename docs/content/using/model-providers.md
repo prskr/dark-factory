@@ -105,6 +105,37 @@ Presets prefill models too (context window and max output as in OpenCode's catal
 The lists age with the services; change them in the form before you save (remove a model, add
 `claude-opus-5-6`), and edit the provider later to add new ones.
 
+## Factory minion
+
+Below the providers table, the section **Factory minion** selects the model of the factory minion:
+one short model call that writes task titles and fills empty persona descriptions. It is **off** by
+default and instance-wide.
+
+- **Model:** `Off`, or one model of a provider as "Provider · model". A small, fast model is
+  enough. The provider's **Used by** column then ends with "Factory minion". While the minion uses a
+  model, the provider cannot be deleted, and the model and its wire API cannot be removed: the error
+  names the factory minion.
+- **Reasoning effort:** optional, shown while a model is selected. One lowercase word of at most 32
+  characters (`a-z`, digits, `-`, `_`), sent to the model as it is: `reasoning.effort` on OpenAI
+  Responses, `reasoning_effort` on OpenAI Chat Completions, `output_config.effort` on Anthropic
+  Messages. The accepted values depend on the model; the field suggests `low`, `medium`, `high`,
+  `xhigh` and `max` for Anthropic Messages and `none`, `minimal`, `low`, `medium` and `high` for the
+  OpenAI APIs. Reasoning models, Claude included, think by default and thinking tokens count
+  against the output limit, so a low effort makes the calls cheaper and faster. A value the model
+  rejects makes the calls fail with the hint "check the minion's reasoning effort". Leave it empty
+  to send no reasoning field.
+- The calls go through the gateway like the model traffic of runs ([Inference
+  endpoint](../security/inference-endpoint.md#model-calls-of-the-control-plane)): the control plane
+  holds no model credential, and the tokens count as usage. A task's usage section shows them as a
+  card **Factory minion** after the run cards, also for a task without runs.
+- Saving is audited as `minion.update`. Turning the minion on enqueues a job for every persona
+  with a system prompt and no description.
+- While the minion is on, a task or chat created without a title gets a title job, and the agent
+  is not asked to call `set_task_title`. A failed call changes nothing: the placeholder title and
+  the empty description stay. Jobs are retried with backoff (a title for an hour, a description for
+  a day). `df.minion.jobs` and `df.minion.tokens` count them
+  ([Telemetry](../observability/telemetry.md)).
+
 ## Persona and harness
 
 A persona uses exactly one model provider and one model of it. Each harness can use some wire APIs:

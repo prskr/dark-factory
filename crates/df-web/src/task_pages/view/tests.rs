@@ -404,6 +404,15 @@ fn a_run_detail_needs_a_disclosure_only_beyond_one_short_line() {
     );
 }
 
+/// The runs section of a task the minion made no calls for.
+fn runs_region_without_minion(
+    task_key: &str,
+    runs: &[RunView],
+    persona_model: Option<&str>,
+) -> Markup {
+    runs_region(task_key, runs, persona_model, &MinionTaskUsage::default())
+}
+
 fn run(number: i64) -> RunView {
     RunView {
         id: uuid::Uuid::now_v7(),
@@ -501,7 +510,7 @@ fn queued(n: usize) -> Vec<TaskMessageRow> {
 
 #[test]
 fn runs_are_closed_by_default_with_count_and_keep_the_given_order() {
-    let html = runs_region("DF-1", &[run(3), run(2), run(1)], None).into_string();
+    let html = runs_region_without_minion("DF-1", &[run(3), run(2), run(1)], None).into_string();
     assert!(
         html.contains("<details") && !html.contains("<details open"),
         "{html}"
@@ -513,7 +522,7 @@ fn runs_are_closed_by_default_with_count_and_keep_the_given_order() {
         "{html}"
     );
     assert!(
-        !runs_region("DF-1", &[], None)
+        !runs_region_without_minion("DF-1", &[], None)
             .into_string()
             .contains("<details")
     );
@@ -532,7 +541,7 @@ fn run_cards_keep_their_id_when_the_order_changes() {
     let by_number = |n: i64| runs.iter().find(|r| r.number == n).unwrap();
     for order in [[3, 2, 1].as_slice(), [4, 3, 2, 1].as_slice()] {
         let list: Vec<RunView> = order.iter().map(|n| by_number(*n).clone()).collect();
-        let html = runs_region("DF-1", &list, None).into_string();
+        let html = runs_region_without_minion("DF-1", &list, None).into_string();
         for r in &list {
             let id = format!("id=\"run-card-{}\"", r.id);
             assert_eq!(html.matches(&id).count(), 1, "{html}");
@@ -685,7 +694,7 @@ fn requests_without_usage_are_counted_below_the_token_table() {
 #[test]
 fn run_card_links_to_the_divider_and_lists_usage_in_three_columns() {
     let mut r = run(3);
-    r.usage = vec![df_db::task_views::ModelUsage {
+    r.usage = vec![ModelUsage {
         model_id: "anthropic/claude-sonnet-5-5-20261001".into(),
         input_tokens: 9437,
         output_tokens: 182_345,
@@ -823,7 +832,7 @@ fn composer_keeps_the_branch_as_a_json_string_and_shows_the_error_outside_the_po
 fn the_task_head_is_a_focus_target_named_by_a_screen_reader_only_heading() {
     let task = crate::testkit::task_detail("DF-21");
 
-    let html = head_region(&task, None).into_string();
+    let html = head_region(&task, None, false).into_string();
 
     // The frame is tested once, in `components::detail_head`.
     assert!(
@@ -907,7 +916,7 @@ fn a_run_with_calls_lists_them_oldest_first_with_outcome_badges_and_sizes() {
         call("wiki", "search", McpCallOutcome::Rejected, 4, 0, (200, 0)),
     ];
 
-    let html = runs_region("DF-1", &[with_calls], None).into_string();
+    let html = runs_region_without_minion("DF-1", &[with_calls], None).into_string();
 
     assert!(html.contains("Tool calls (MCP)"), "{html}");
     let section = &html[html.find("Tool calls (MCP)").unwrap()..];
@@ -941,7 +950,7 @@ fn a_run_with_calls_lists_them_oldest_first_with_outcome_badges_and_sizes() {
 
 #[test]
 fn a_run_without_calls_has_no_tool_call_section() {
-    let html = runs_region("DF-1", &[run(1)], None).into_string();
+    let html = runs_region_without_minion("DF-1", &[run(1)], None).into_string();
 
     assert!(!html.contains("Tool calls (MCP)"), "{html}");
 }
@@ -951,7 +960,7 @@ fn a_rejected_name_without_a_server_shows_as_the_agent_sent_it() {
     let mut with_calls = run(8);
     with_calls.mcp_calls = vec![call("", "plain", McpCallOutcome::Rejected, 1, 0, (10, 0))];
 
-    let html = runs_region("DF-1", &[with_calls], None).into_string();
+    let html = runs_region_without_minion("DF-1", &[with_calls], None).into_string();
 
     let section = &html[html.find("Tool calls (MCP)").unwrap()..];
     assert!(section.contains("plain"), "{section}");
@@ -970,7 +979,7 @@ fn a_rejected_tools_list_name_without_a_server_shows_without_a_server_prefix() {
         (10, 0),
     )];
 
-    let html = runs_region("DF-1", &[with_calls], None).into_string();
+    let html = runs_region_without_minion("DF-1", &[with_calls], None).into_string();
 
     let section = &html[html.find("Tool calls (MCP)").unwrap()..];
     assert!(section.contains("tools/list"), "{section}");
@@ -994,7 +1003,7 @@ fn a_server_that_needed_authorization_shows_the_not_authorized_badge_in_the_fail
         call("wiki", "search", McpCallOutcome::Rejected, 2, 0, (10, 0)),
     ];
 
-    let html = runs_region("DF-1", &[with_calls], None).into_string();
+    let html = runs_region_without_minion("DF-1", &[with_calls], None).into_string();
 
     let section = &html[html.find("Tool calls (MCP)").unwrap()..];
     assert!(section.contains("linear · tools/list"), "{section}");

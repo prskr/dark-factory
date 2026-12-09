@@ -30,6 +30,7 @@ pub mod layout;
 mod lifecycle_events;
 pub mod markdown;
 mod markdown_preview;
+mod minion_pages;
 pub mod oauth_connect;
 mod project_subscriptions;
 mod project_webhook;
@@ -69,6 +70,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Clone)]
 pub struct WebState {
     pub pool: PgPool,
+    /// The factory minion; the 🪄 buttons call it.
+    pub minion: Arc<df_minion::Minion>,
     pub notifier: Arc<Notifier>,
     pub oidc: Arc<auth::OidcClient>,
     /// The forge routing table with each plugin's availability; projects show their forge by icon
@@ -155,6 +158,7 @@ pub fn router(state: WebState) -> Router {
         .merge(config_pages::routes())
         .merge(oauth_connect::routes())
         .merge(markdown_preview::routes())
+        .merge(minion_pages::routes())
         .merge(project_subscriptions::routes())
         .merge(project_webhook::routes())
         .merge(egress::routes())

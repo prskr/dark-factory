@@ -1,7 +1,7 @@
 # ADR-0064: Model calls of the control plane go through the gateway
 
-- **Status:** Proposed (change `factory-minion`)
-- **Date:** 2026-11-21
+- **Status:** Accepted
+- **Date:** 2026-12-09
 - **Related:** extends [ADR-0050](0050-model-traffic-and-usage-only-through-the-gateway.md); [ADR-0010](0010-credentials-in-the-sandbox.md), [ADR-0020](0020-configuration-in-database.md), [ADR-0029](0029-egress-gateway-and-generated-network-policies.md)
 
 ## Context

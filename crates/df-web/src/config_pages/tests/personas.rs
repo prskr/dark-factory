@@ -310,6 +310,57 @@ async fn the_card_shows_the_description_in_place_of_the_start_of_the_system_prom
     );
 }
 
+async fn description_jobs(app: &TestApp) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM outbox WHERE kind = 'minion.persona_description'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn saving_a_persona_enqueues_one_description_job_only_with_the_minion_on_a_prompt_and_no_description()
+ {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let provider = seed_provider(&app.pool).await;
+    let save = |handle: &str, description: &str, prompt: &str| {
+        form(&[
+            ("display_name", handle),
+            ("handle", handle),
+            ("commit_email", &format!("{handle}@example.org")),
+            ("description", description),
+            ("system_prompt", prompt),
+            ("harness", "claude-code"),
+            ("model_provider_id", &provider.to_string()),
+            ("model", "claude-sonnet-5-5"),
+        ])
+    };
+    app.post("/personas", &save("off", "", "Prompt."), &cookie)
+        .await;
+    assert_eq!(description_jobs(&app).await, 0, "minion off");
+    sqlx::query("UPDATE minion_settings SET provider_id = $1, model_id = 'claude-sonnet-5-5'")
+        .bind(provider)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    app.post(
+        "/personas",
+        &save("with-text", "Has one", "Prompt."),
+        &cookie,
+    )
+    .await;
+    app.post("/personas", &save("no-prompt", "", ""), &cookie)
+        .await;
+    assert_eq!(description_jobs(&app).await, 0);
+    let created = app
+        .post("/personas", &save("waiting", "", "Prompt."), &cookie)
+        .await;
+
+    assert_eq!(created.status(), StatusCode::OK);
+    assert_eq!(description_jobs(&app).await, 1);
+}
+
 #[tokio::test]
 async fn a_description_over_500_characters_is_rejected_and_the_persona_is_unchanged() {
     let app = TestApp::new().await;

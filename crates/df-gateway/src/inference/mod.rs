@@ -4,6 +4,7 @@
 //!
 //! It shares the Git port, its TLS and its upstream client (design D1, D2).
 
+pub mod complete;
 mod forward;
 pub mod headers;
 pub mod report;
@@ -23,7 +24,7 @@ use http_body_util::BodyExt;
 use hyper::header::HOST;
 use hyper::{Request, StatusCode, Uri};
 
-use self::forward::{Outcome, relay};
+use self::forward::{Caller, Outcome, relay};
 use self::headers::upstream_headers;
 use self::report::UsageSink;
 use crate::convert;
@@ -139,7 +140,8 @@ impl Inference {
         let outcome = Outcome {
             sink: self.usage.clone(),
             metrics: self.metrics.clone(),
-            run_id: sandbox.run_id.clone(),
+            request_id: uuid::Uuid::now_v7(),
+            caller: Caller::Run(sandbox.run_id.clone()),
             wire_api: target.wire_api,
             started: Instant::now(),
             measures_usage: target.measures_usage,
@@ -176,7 +178,7 @@ impl Inference {
             Ok(Ok(response)) => relay(response, task, outcome),
             Ok(Err(_)) if upload_limit.get() == Some(&BodyLimit::TimedOut) => {
                 // The sandbox's own upload stalled; the provider did nothing wrong.
-                tracing::info!(run_id = %outcome.run_id, "request body from the sandbox stalled; upload ended");
+                tracing::info!(request_id = %outcome.request_id, "request body from the sandbox stalled; upload ended");
                 outcome.failed();
                 text(StatusCode::REQUEST_TIMEOUT, UPLOAD_TIMED_OUT)
             }

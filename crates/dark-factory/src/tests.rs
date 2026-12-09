@@ -320,6 +320,11 @@ fn fake_backends(pool: &PgPool) -> WebBackends {
             ),
             df_core::config::DataKeyConfig::default(),
         )),
+        minion: Arc::new(df_minion::Minion::new(
+            Arc::new(minion::NoGatewayService),
+            pool.clone(),
+            df_minion::Metrics::default(),
+        )),
     }
 }
 

@@ -272,7 +272,7 @@ fn create_form(
             x-data={"personaAvatar(" (serde_json::json!(values.display_name)) ")"} "x-on:input"="track($event)" {
             (form_error(errors))
             div class="space-y-5" {
-                (form_group("Identity", identity_fields(None, values, errors)))
+                (form_group("Identity", identity_fields(None, values, errors, None)))
                 (form_group("Agent", agent_fields(values, errors, providers)))
                 (commits_group(&values.commit_email, errors, &SigningKeySection::default()))
             }
@@ -313,6 +313,7 @@ pub(super) fn identity_fields(
     id: Option<Uuid>,
     values: &PersonaForm,
     errors: &FormErrors,
+    suggest: Option<&crate::minion_pages::Suggest<'_>>,
 ) -> Markup {
     html! {
         div class="space-y-4" {
@@ -324,7 +325,7 @@ pub(super) fn identity_fields(
                     (handle_field(&values.handle, errors))
                 }
             }
-            (description_field(&values.description, errors))
+            (description_field(&values.description, errors, suggest))
         }
     }
 }
@@ -350,7 +351,14 @@ fn handle_field(value: &str, errors: &FormErrors) -> Markup {
 }
 
 /// The description textarea with its `n / 500` counter, which follows what is typed.
-fn description_field(value: &str, errors: &FormErrors) -> Markup {
+///
+/// With `suggest` (a form that also holds the system prompt) the 🪄 button sits in the lower right
+/// corner of the box and the call's error under it.
+fn description_field(
+    value: &str,
+    errors: &FormErrors,
+    suggest: Option<&crate::minion_pages::Suggest<'_>>,
+) -> Markup {
     let count = value.chars().count();
     field(
         "Description",
@@ -359,11 +367,24 @@ fn description_field(value: &str, errors: &FormErrors) -> Markup {
         Some("Role and strengths. Agents read it when they choose whom to delegate to."),
         html! {
             div x-data={"{ n: " (count) " }"} {
-                textarea id="description" name="description" rows="3" class=(INPUT_CLASS)
-                    "x-on:input"="n = $event.target.value.length"
-                    aria-invalid=[errors.get("description").map(|_| "true")] { (value) }
-                p class="mt-1 text-right text-xs text-faint" {
-                    span x-text="n" { (count) } " / " (PERSONA_DESCRIPTION_MAX_CHARS)
+                div x-data=[suggest.map(crate::minion_pages::Suggest::x_data)] {
+                    // The button is inside the box, 4 px from its edges; the text wraps before it.
+                    div class="relative" {
+                        textarea id="description" name="description" rows="3"
+                            class={(INPUT_CLASS) @if suggest.is_some() { " pr-12 md:pr-10 read-only:border-strong read-only:bg-sunk" }}
+                            "x-on:input"="n = $event.target.value.length"
+                            aria-invalid=[errors.get("description").map(|_| "true")] { (value) }
+                        @if let Some(suggest) = suggest {
+                            (suggest.button("Generate description from the system prompt", "absolute bottom-1 right-1"))
+                        }
+                    }
+                    // The error of the call on the left, the counter on the right of the same line.
+                    div class="mt-1 flex items-start justify-between gap-3" {
+                        @if suggest.is_some() { (crate::minion_pages::Suggest::error_text()) }
+                        p class="ml-auto text-xs text-faint" {
+                            span x-text="n" { (count) } " / " (PERSONA_DESCRIPTION_MAX_CHARS)
+                        }
+                    }
                 }
             }
         },

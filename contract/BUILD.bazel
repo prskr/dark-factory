@@ -47,10 +47,17 @@ proto_library(
 )
 
 proto_library(
+    name = "inference_v1_proto",
+    srcs = ["proto/darkfactory/inference/v1/inference.proto"],
+    strip_import_prefix = "proto",
+)
+
+proto_library(
     name = "gateway_v1_proto",
     srcs = ["proto/darkfactory/gateway/v1/gateway.proto"],
     strip_import_prefix = "proto",
     deps = [
+        ":inference_v1_proto",
         "@protobuf//:duration_proto",
         "@protobuf//:timestamp_proto",
     ],
@@ -66,6 +73,7 @@ buf_lint_test(
     targets = [
         ":agent_v1_proto",
         ":gateway_v1_proto",
+        ":inference_v1_proto",
         ":transcript_v1_proto",
     ],
 )

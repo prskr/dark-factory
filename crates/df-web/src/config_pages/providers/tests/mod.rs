@@ -4,6 +4,7 @@
 use crate::testkit::{TestApp, form};
 
 mod lifecycle;
+mod minion;
 mod models;
 mod page;
 mod personas;

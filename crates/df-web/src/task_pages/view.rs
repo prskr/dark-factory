@@ -6,7 +6,8 @@ use df_core::mcp::McpCallOutcome;
 use df_core::{RunState, StatusSet, TITLE_MAX_CHARS, TaskKey, TaskSort, TaskStatus, TitleSource};
 use df_db::TaskMessageRow;
 use df_db::mcp_servers::McpCallRecord;
-use df_db::task_views::{ProjectFilterItem, RunView, TaskDetail};
+use df_db::model_usage::MinionTaskUsage;
+use df_db::task_views::{ModelUsage, ProjectFilterItem, RunView, TaskDetail};
 use jiff::Timestamp;
 use maud::{Markup, html};
 
@@ -14,7 +15,7 @@ use super::resume::{ResumeNote, clock_label};
 use super::tree::{TaskList, breadcrumb, task_rows};
 use crate::components::AvatarSize;
 use crate::components::QueuedState;
-use crate::components::forms::{INPUT_CLASS, MenuItem};
+use crate::components::forms::MenuItem;
 use crate::components::lists::SMALL_HEADING_CLASS;
 use crate::components::short_time;
 use crate::components::transcript::queued_message;
@@ -392,14 +393,28 @@ pub(crate) fn list_column(
 }
 
 /// Key, title with inline rename, status and the details button; updated live.
-pub(crate) fn head_region(task: &TaskDetail, error: Option<&str>) -> Markup {
+pub(crate) fn head_region(task: &TaskDetail, error: Option<&str>, minion_on: bool) -> Markup {
     let action = format!("/tasks/{}/title", task.key);
+    let url = format!("/minion/tasks/{}/title-suggestion", task.key);
+    // The button is disabled with the reason as its tooltip.
+    let reason = if !minion_on {
+        crate::minion_pages::OFF_TOOLTIP
+    } else if task.description.trim().is_empty() {
+        crate::minion_pages::NO_DESCRIPTION_TOOLTIP
+    } else {
+        ""
+    };
+    let suggest =
+        crate::minion_pages::Suggest::title(&url, crate::minion_pages::TITLE_ERROR, reason);
     html! {
         (detail_head(Region::TaskHead, &task.key, &task.title, html! {
             div class="flex items-center gap-1" {
                 a href="/tasks" aria-label="Back to tasks" class={(ICON_BUTTON_CLASS) " md:hidden"} { (icon(Icon::ChevronLeft)) }
-                div class="min-w-0 flex-1" x-data="{ editing: false }" {
-                    div class="flex items-center gap-2" {
+                div class="min-w-0 flex-1" x-data=(suggest.x_data()) {
+                    // Phone: only the open rename wraps. The form is `contents`, so key and input
+                    // share the first row and Save and Cancel wrap to a second row at the right;
+                    // the closed header truncates the title next to the key.
+                    div class="flex items-center gap-2 md:flex-nowrap" ":class"="editing && 'flex-wrap'" {
                         span class="shrink-0 font-mono text-sm text-faint" { (task.key) }
                         button type="button" x-show="!editing" "x-on:click"="editing = true; $nextTick(() => $refs.title.focus())"
                             aria-label="Rename task" class="group flex min-h-11 min-w-0 items-center gap-1 rounded-lg px-1 text-left text-base font-semibold hover:bg-sunk lg:min-h-9" {
@@ -409,11 +424,12 @@ pub(crate) fn head_region(task: &TaskDetail, error: Option<&str>) -> Markup {
                         form x-show="editing" x-cloak hx-post=(action) hx-target=(Region::TaskHead.selector()) hx-swap="outerMorph"
                             "x-on:keydown.escape"="editing = false; $refs.title.value = $refs.title.defaultValue"
                             "x-on:title-saved.window"="editing = false"
-                            class="flex min-w-0 flex-1 flex-wrap items-center gap-2" {
+                            class="contents md:flex md:min-w-0 md:flex-1 md:items-center md:gap-2" {
                             label class="sr-only" for="title" { "Title" }
-                            input id="title" name="title" type="text" value=(task.title) maxlength=(TITLE_MAX_CHARS) required x-ref="title"
-                                class={(INPUT_CLASS) " min-w-0 flex-1"};
-                            button type="submit" class=(action_class(ButtonKind::Primary)) { "Save" }
+                            div class="min-w-0 flex-1 max-md:basis-[calc(100%-5rem)]" {
+                                (suggest.title_input(&task.title, TITLE_MAX_CHARS, "Generate title from the description"))
+                            }
+                            button type="submit" class={(action_class(ButtonKind::Primary)) " max-md:ml-auto"} { "Save" }
                             button type="button" "x-on:click"="editing = false; $refs.title.value = $refs.title.defaultValue"
                                 class=(action_class(ButtonKind::Ghost)) { "Cancel" }
                         }
@@ -925,11 +941,18 @@ fn strip_link(url: &str, label: &str, glyph: Icon) -> Markup {
 }
 
 /// The runs of the task as cards (`#n`, status, start time, one line of detail and the token
-/// table per model); updated live.
-pub(crate) fn runs_region(task_key: &str, runs: &[RunView], persona_model: Option<&str>) -> Markup {
+/// table per model), then the card "Factory minion" with the usage of the minion's calls for the
+/// task, if there are any (also when the task has no runs yet); updated live.
+pub(crate) fn runs_region(
+    task_key: &str,
+    runs: &[RunView],
+    persona_model: Option<&str>,
+    minion: &MinionTaskUsage,
+) -> Markup {
+    let has_minion = !minion.usage.is_empty() || minion.unknown_usage_requests > 0;
     html! {
         div id=(Region::Runs.id()) class="ws-details-full ws-runs" {
-            @if !runs.is_empty() {
+            @if !runs.is_empty() || has_minion {
                 // Closed by default; `open` is in `morphIgnore`, so live updates keep the reader's choice.
                 details class="group space-y-2.5 px-5 py-4 md:flex md:min-h-0 md:flex-1 md:flex-col" {
                     summary class={"flex min-h-11 cursor-pointer list-none items-center gap-1 " (SMALL_HEADING_CLASS) " lg:min-h-8 [&::-webkit-details-marker]:hidden"} {
@@ -941,6 +964,13 @@ pub(crate) fn runs_region(task_key: &str, runs: &[RunView], persona_model: Optio
                     ul class="space-y-2 md:min-h-0 md:flex-1 md:overflow-y-auto" {
                         // The id keeps a card (and an open disclosure in it) with its run when morphing.
                         @for run in runs { li id={"run-card-" (run.id)} class="space-y-2 rounded-lg border border-border p-3 text-sm" { (run_card(task_key, run, persona_model)) } }
+                    }
+                    // Below the list, outside its scroll area, so it stays in view with many runs.
+                    @if has_minion {
+                        div id="minion-usage" class="space-y-2 rounded-lg border border-border p-3 text-sm" {
+                            p class="text-sm font-medium" { "Factory minion" }
+                            (usage_blocks(&minion.usage, minion.unknown_usage_requests))
+                        }
                     }
                 }
             }
@@ -973,9 +1003,16 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Marku
         @if run.usage.is_empty() && run.unknown_usage_requests == 0 {
             p class="text-xs text-muted" { (persona_model.unwrap_or("default model")) " · no token usage recorded" }
         }
-        // Per model: the name on its own line, then its counts under the column header; the
-        // exact values are the titles.
-        @for u in &run.usage {
+        (usage_blocks(&run.usage, run.unknown_usage_requests))
+        @if !run.mcp_calls.is_empty() { (mcp_calls(&run.mcp_calls)) }
+    }
+}
+
+/// Per model: the name on its own line, then its counts under the column header (the exact
+/// values are the titles), and the number of requests without usage.
+fn usage_blocks(usage: &[ModelUsage], unknown_usage_requests: i64) -> Markup {
+    html! {
+        @for u in usage {
             div {
                 p class="truncate pt-1 font-mono text-xs text-muted" title=(u.model_id) { (u.model_id) }
                 table class="w-full table-fixed border-collapse font-mono text-xs text-muted" {
@@ -994,13 +1031,12 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Marku
                 }
             }
         }
-        @if run.unknown_usage_requests > 0 {
+        @if unknown_usage_requests > 0 {
             p class="pt-1 text-xs text-muted" {
-                (run.unknown_usage_requests)
-                @if run.unknown_usage_requests == 1 { " request without usage" } @else { " requests without usage" }
+                (unknown_usage_requests)
+                @if unknown_usage_requests == 1 { " request without usage" } @else { " requests without usage" }
             }
         }
-        @if !run.mcp_calls.is_empty() { (mcp_calls(&run.mcp_calls)) }
     }
 }
 
@@ -1102,11 +1138,18 @@ fn run_detail(detail: &str) -> Markup {
     }
 }
 
+/// What the runs section shows: the runs and the usage of the minion's calls for the task.
+#[derive(Clone, Copy)]
+pub(super) struct RunsData<'a> {
+    pub(super) runs: &'a [RunView],
+    pub(super) minion: &'a MinionTaskUsage,
+}
+
 /// The details panel: bottom sheet, slide-over or column depending on the width.
 pub(super) fn details_column(
     task: &TaskDetail,
     deps: &df_db::task_views::Dependencies,
-    runs: &[RunView],
+    RunsData { runs, minion }: RunsData<'_>,
     cancel: &CancelNote,
     resume: &ResumeNote,
     subtasks: &[df_db::task_views::SubtaskItem],
@@ -1119,7 +1162,7 @@ pub(super) fn details_column(
         html! {
             // The stylesheet hides this panel while another tab is open.
             div id="panel-overview" role=[tabbed.then_some("tabpanel")] aria-labelledby=[tabbed.then_some("tab-overview")] class="ws-overview" {
-                (details_region(task, cancel, resume, None)) (super::dependencies::dependencies_region(deps, task.status)) (runs_region(&task.key, runs, task.persona_model.as_deref()))
+                (details_region(task, cancel, resume, None)) (super::dependencies::dependencies_region(deps, task.status)) (runs_region(&task.key, runs, task.persona_model.as_deref(), minion))
             }
             (super::subtasks::tab_panel(subtasks))
             (crate::artifacts::tab_panel(&task.key, artifacts))

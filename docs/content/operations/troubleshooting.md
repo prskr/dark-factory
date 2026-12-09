@@ -39,6 +39,15 @@ The task's details show the outcome of each run; the control plane log has the r
 | No pull request appears | The task branch has no commit ahead of the base branch yet, or the forge plugin failed. Pull request actions are outbox jobs, retried with backoff (`scheduling.forgeRetryBaseSeconds`, 30 s by default, doubling to 10 min) for an hour, also across control plane restarts; see `df.outbox.jobs{kind="pr.sync"}` and the control plane log. After the hour the next push ahead of the base branch or run end that pushed opens it. A run that never pushed the task branch opens none. |
 | Pull request stays a draft after completion | Same cause: marking it ready failed and is retried for an hour (`df.outbox.jobs{kind="pr.sync"}`, control plane log). A new message after the completion keeps the pull request a draft on purpose. After the hour, the next completed run or **Mark done** marks it ready. |
 
+## Requests under `/minion/` end after a minute
+
+The paths under `/minion/` hold one request open, without sending bytes, while the factory minion's
+model answers (up to 90 s). Gateway API implementations and ingress controllers often end such a
+request after 60 s or less. The chart's `HTTPRoute` has a rule for `PathPrefix /minion/` with the
+request timeout `httpRoute.minionTimeout` (`120s` by default). Behind another ingress, raise the
+equivalent setting for the path prefix `/minion/` to at least 120 s: for nginx the annotations
+`nginx.ingress.kubernetes.io/proxy-read-timeout` and `proxy-send-timeout` (in seconds).
+
 ## The control plane does not start
 
 | Symptom | Cause and fix |

@@ -45,6 +45,7 @@ mod credential_tokens;
 mod demo_flows;
 mod forge;
 mod lifecycle_events;
+mod minion;
 mod oauth_connect;
 mod outbox;
 mod policy_watch;
@@ -377,6 +378,7 @@ where
         .or_else(|| egress_log_relay(&cfg, tls_config));
     // One registry for the UI (deciding) and the agent channel (raising).
     let approval_types = df_db::requests::ApprovalTypes::builtin();
+    let minion = minion::service(&cfg, tls_config, &pool);
     let web = web_router(
         &cfg,
         &pool,
@@ -389,6 +391,7 @@ where
             secrets: secrets.clone(),
             oauth: oauth_connect::Connector::shared(oauth.grants, &forge, &cfg, &oauth.outbound),
             data_keys: oauth.data_keys,
+            minion: minion.clone(),
         },
         EgressDeps { flows, services },
         approval_types.clone(),
@@ -414,10 +417,7 @@ where
 
     log_listeners(&cfg, [&http_listener, &agent_listener, &internal_listener])?;
 
-    let shutdown = async move {
-        shutdown.await;
-        stop_tx.send_replace(true);
-    };
+    let shutdown = stop_after(shutdown, stop_tx);
 
     let mut listeners = JoinSet::new();
     listeners.spawn(until_stopped(stop_rx.clone(), serve_ui(http_listener, web)));
@@ -430,6 +430,7 @@ where
             &stop_rx,
             delivery,
             oauth.refresh_sweep,
+            minion,
         )?;
     }
     spawn_scheduler(&mut listeners, orch, stop_rx.clone());
@@ -444,6 +445,12 @@ where
     }
 
     supervise_listeners("control plane", listeners, shutdown, SHUTDOWN_GRACE).await
+}
+
+/// Waits for `shutdown`, then tells every listener to stop.
+async fn stop_after(shutdown: impl Future<Output = ()>, stop: watch::Sender<bool>) {
+    shutdown.await;
+    stop.send_replace(true);
 }
 
 /// Serves the mTLS agent port until `stop` is set.
@@ -566,18 +573,22 @@ fn spawn_leader_tasks(
     stop: &watch::Receiver<bool>,
     delivery: lifecycle_events::Delivery,
     refresh_sweep: df_orchestrator::oauth::RefreshSweep,
+    minion: Arc<df_minion::Minion>,
 ) -> anyhow::Result<()> {
     let meter = opentelemetry::global::meter("dark-factory");
-    let dispatcher = outbox::dispatcher(
+    let dispatchers = outbox::dispatchers(
         &ctx.pool,
         &ctx.notifier,
         delivery,
         ctx.forge.clone(),
+        df_minion::outbox::handlers(minion, ctx.pool.clone()),
         &ctx.config.scheduling,
         &meter,
     )?;
-    let (dispatcher_leader, dispatcher_stop) = (is_leader.clone(), stop.clone());
-    listeners.spawn(async move { dispatcher.run(dispatcher_leader, dispatcher_stop).await });
+    for dispatcher in dispatchers {
+        let (dispatcher_leader, dispatcher_stop) = (is_leader.clone(), stop.clone());
+        listeners.spawn(async move { dispatcher.run(dispatcher_leader, dispatcher_stop).await });
+    }
     let (sweep_leader, sweep_stop) = (is_leader.clone(), stop.clone());
     listeners.spawn(async move { refresh_sweep.run(sweep_leader, sweep_stop).await });
     let retention = df_orchestrator::Retention::new(ctx.clone());
@@ -610,10 +621,7 @@ async fn run_gateway_command(
     let proxy_listener = bind_listener(cfg.gateway.proxy_port).await?;
     let internal_listener = bind_listener(cfg.gateway.internal_grpc_port).await?;
     let git_listener = bind_listener(cfg.gateway.git_port).await?;
-    let git_tls =
-        df_gateway::git::server::ServerTls::new(tls.cert_file.clone(), tls.key_file.clone());
-    // Fails at startup instead of on the first connection.
-    git_tls.acceptor().await?;
+    let git_tls = git_server_tls(&tls).await?;
     let control_plane_name = cfg.gateway.control_plane_name(&cfg.instance_name);
     let mirror_dir = cfg.gateway.mirror_dir.clone();
     let max_push_size = cfg.gateway.max_push_size_bytes;
@@ -631,26 +639,21 @@ async fn run_gateway_command(
     );
 
     let settings = gateway_settings(&cfg, pod, &control_plane_name);
-    let outside = df_gateway::gateway::Outside {
+    let mut outside = df_gateway::gateway::Outside {
         connector: Arc::new(df_gateway::link::MtlsConnector::new(
             tls_paths(&tls),
             control_plane_name,
         )),
         resolver: Arc::new(df_gateway::resolve::SystemResolver::new()?),
         dialer: Arc::new(df_gateway::proxy::TcpDialer),
+        complete: None,
     };
     let tail = df_tls::mtls_incoming(
         internal_listener,
         TlsReloader::load(&tls_paths(&tls)).await?,
     );
 
-    let shutdown = tokio_util::sync::CancellationToken::new();
-    let signal = shutdown.clone();
-    let signals = tokio::spawn(async move {
-        wait_for_shutdown_signal(signalled).await;
-        info!("received shutdown signal; stopping the gateway");
-        signal.cancel();
-    });
+    let (shutdown, signals) = cancel_on_shutdown_signal(signalled);
     let (policy_tx, policy_rx) = watch::channel(None);
     let upstream_connector = gateway_upstream_connector(&cfg.network)?;
     let upstream = ForgeUpstream::from_connector(upstream_connector.clone());
@@ -666,7 +669,12 @@ async fn run_gateway_command(
     let push = df_gateway::git::push::Push::new(Arc::new(mirrors), &mirror_dir, max_push_size)
         .with_checks(checks)
         .with_recorder(recorder.clone());
-    let (inference, usage) = inference_endpoint(&outside, &settings, upstream_connector.clone());
+    let (inference, usage) = inference_endpoint(
+        &mut outside,
+        &settings,
+        upstream_connector.clone(),
+        &policy_rx,
+    );
     let (mcp, calls) = df_gateway::mcp::start(&outside, &settings, upstream_connector)
         .context("invalid `gateway.blockedCidrs`")?;
     let janitor = tokio::spawn(mcp.clone().run_janitor(policy_rx.clone(), shutdown.clone()));
@@ -704,6 +712,33 @@ async fn run_gateway_command(
     Ok(result?)
 }
 
+/// A token that is cancelled when the process is told to stop, and the task that waits for it.
+fn cancel_on_shutdown_signal(
+    signalled: Signalled,
+) -> (
+    tokio_util::sync::CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let signal = shutdown.clone();
+    let signals = tokio::spawn(async move {
+        wait_for_shutdown_signal(signalled).await;
+        info!("received shutdown signal; stopping the gateway");
+        signal.cancel();
+    });
+    (shutdown, signals)
+}
+
+/// The TLS settings of the Git port. Fails at startup instead of on the first connection.
+async fn git_server_tls(
+    tls: &df_core::config::AgentTlsConfig,
+) -> anyhow::Result<df_gateway::git::server::ServerTls> {
+    let git_tls =
+        df_gateway::git::server::ServerTls::new(tls.cert_file.clone(), tls.key_file.clone());
+    git_tls.acceptor().await?;
+    Ok(git_tls)
+}
+
 /// The settings of a gateway pod called `pod`.
 fn gateway_settings(
     cfg: &InstanceConfig,
@@ -722,11 +757,13 @@ fn gateway_settings(
     }
 }
 
-/// The inference endpoint of a gateway pod and the reporter that sends its usage records.
+/// The inference endpoint of a gateway pod and the reporter that sends its usage records. Also
+/// sets the `Inference.Complete` service of `outside`, which reports through the same reporter.
 fn inference_endpoint(
-    outside: &df_gateway::gateway::Outside,
+    outside: &mut df_gateway::gateway::Outside,
     settings: &df_gateway::gateway::Settings,
     connector: df_gateway::upstream::UpstreamConnector,
+    policy: &watch::Receiver<Option<Arc<df_gateway::policy::Policy>>>,
 ) -> (
     Arc<df_gateway::inference::Inference>,
     Arc<df_gateway::inference::report::UsageReporter>,
@@ -737,6 +774,12 @@ fn inference_endpoint(
         settings.pod.clone(),
         settings.metrics.clone(),
         df_gateway::inference::report::Timing::default(),
+    ));
+    outside.complete = Some(df_gateway::inference::complete::CompleteService::new(
+        connector.clone(),
+        usage.clone(),
+        settings.metrics.clone(),
+        policy.clone(),
     ));
     let inference = Arc::new(df_gateway::inference::Inference::new(
         connector,
@@ -849,6 +892,7 @@ fn web_router(
         secrets: backends.secrets,
         oauth: backends.oauth,
         data_keys: backends.data_keys,
+        minion: backends.minion,
     })
     .merge(webhooks))
 }
@@ -871,6 +915,8 @@ struct WebBackends {
     oauth: Arc<dyn df_web::oauth_connect::OAuthConnector>,
     /// Seals the grants a connect stores.
     data_keys: Arc<df_db::data_keys::DataKeys>,
+    /// The factory minion of the 🪄 buttons.
+    minion: Arc<df_minion::Minion>,
 }
 
 /// What the egress pages need from the outside.

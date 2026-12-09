@@ -75,5 +75,6 @@ pub use secret_ref::{SecretRef, SecretRefError};
 pub use secret_router::SecretStoreRouter;
 pub use secret_stores::{DefaultSecretStore, GeneratedSecrets, SecretStores};
 pub use title::{
-    FALLBACK_TITLE, TITLE_MAX_CHARS, TitleSource, placeholder_title, sanitize_title, title_too_long,
+    FALLBACK_TITLE, TITLE_MAX_CHARS, TitleSource, placeholder_title, sanitize_single_line,
+    sanitize_title, title_too_long,
 };

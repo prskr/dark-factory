@@ -197,6 +197,8 @@ DF_WEB_DEPS = [
     "//crates/df-sandbox-contract:df_sandbox_contract",
 ]
 
+# `df-minion` in its own variant for the same reason: the tests use its `FakeModelCall`.
+
 rust_library(
     name = "df_web",
     srcs = DF_WEB_SRCS,
@@ -208,6 +210,7 @@ rust_library(
     proc_macro_deps = all_crate_deps(proc_macro = True),
     deps = all_crate_deps(normal = True) + DF_WEB_DEPS + [
         "//crates/df-db:df_db",
+        "//crates/df-minion:df_minion",
     ],
 )
 
@@ -249,6 +252,7 @@ rust_test(
         normal_dev = True,
     ) + DF_WEB_DEPS + [
         "//crates/df-db:df_db_test_util",
+        "//crates/df-minion:df_minion_test_util",
         "//crates/df-telemetry:df_telemetry_test_util",
         "//crates/df-test-postgres:df_test_postgres",
     ],

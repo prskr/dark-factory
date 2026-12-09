@@ -38,12 +38,14 @@ use crate::htmx::Region;
 use crate::layout::{Nav, Shell};
 use crate::responses::{htmx_location, internal_error, invalid, not_found};
 
+mod minion;
 mod models;
 mod page;
 
 pub(super) fn routes() -> Router<WebState> {
     Router::new()
         .route("/model-providers", get(list).post(create))
+        .route("/model-providers/minion", post(minion::save))
         .route("/model-providers/new", get(new))
         .route("/model-providers/preset", get(preset_form))
         .route("/model-providers/refresh", post(refresh))
@@ -680,9 +682,25 @@ fn preset_select() -> Markup {
 struct ListEntry {
     record: ModelProviderRecord,
     personas: Vec<String>,
+    /// The factory minion uses a model of this provider.
+    minion: bool,
 }
 
-fn region(entries: &[ListEntry], credentials: &[CredentialRef], notice: Option<&str>) -> Markup {
+/// What the list page shows: the providers, their credentials and the minion setting.
+struct ListData {
+    entries: Vec<ListEntry>,
+    credentials: Vec<CredentialRef>,
+    minion: Option<df_db::minion::MinionSetting>,
+}
+
+fn region(data: &ListData, notice: Option<&str>) -> Markup {
+    let ListData {
+        entries,
+        credentials,
+        minion,
+    } = data;
+    let providers: Vec<ModelProviderRecord> =
+        entries.iter().map(|entry| entry.record.clone()).collect();
     html! {
         div id=(Region::ConfigList.id()) {
             (list_header("Model providers", entries.len(), create_button("/model-providers/new", "New model provider"), None))
@@ -707,6 +725,12 @@ fn region(entries: &[ListEntry], credentials: &[CredentialRef], notice: Option<&
                     },
                 ))
             }
+            (minion::panel(
+                &minion::choices(&providers),
+                &minion::Values::of(minion.as_ref()),
+                &FormErrors::default(),
+                false,
+            ))
         }
     }
 }
@@ -732,8 +756,8 @@ fn row(entry: &ListEntry, credentials: &[CredentialRef]) -> Markup {
             // name without spaces, too) instead of widening the table.
             (td(Cell::Text, html! {
                 span class="block w-max max-w-60 wrap-anywhere" {
-                    @if entry.personas.is_empty() { span class="text-faint" { "no persona" } }
-                    @else { (entry.personas.join(", ")) }
+                    @if entry.personas.is_empty() && !entry.minion { span class="text-faint" { "no persona" } }
+                    @else { (used_by(entry)) }
                 }
             }))
             (actions_cell(html! {
@@ -747,24 +771,45 @@ fn row(entry: &ListEntry, credentials: &[CredentialRef]) -> Markup {
     }
 }
 
-async fn entries(state: &WebState) -> Result<(Vec<ListEntry>, Vec<CredentialRef>), DbError> {
-    let (records, credentials) = tokio::try_join!(
+/// The personas that use the provider, then "Factory minion" if the minion does.
+fn used_by(entry: &ListEntry) -> String {
+    let mut users = entry.personas.clone();
+    if entry.minion {
+        users.push("Factory minion".to_owned());
+    }
+    users.join(", ")
+}
+
+async fn entries(state: &WebState) -> Result<ListData, DbError> {
+    let (records, credentials, minion) = tokio::try_join!(
         df_db::model_providers::list_model_providers(&state.pool),
-        df_db::catalog::list_credential_refs(&state.pool)
+        df_db::catalog::list_credential_refs(&state.pool),
+        df_db::minion::get_minion(&state.pool),
     )?;
     let mut entries = Vec::with_capacity(records.len());
     for record in records {
         let personas = df_db::model_providers::personas_using(&state.pool, record.id).await?;
-        entries.push(ListEntry { record, personas });
+        let uses = minion
+            .as_ref()
+            .is_some_and(|setting| setting.provider_id == record.id);
+        entries.push(ListEntry {
+            record,
+            personas,
+            minion: uses,
+        });
     }
-    Ok((entries, credentials))
+    Ok(ListData {
+        entries,
+        credentials,
+        minion,
+    })
 }
 
 async fn list_markup(state: &WebState, notice: Option<&str>) -> Result<Markup, Box<Response>> {
-    let (entries, credentials) = entries(state)
+    let data = entries(state)
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
-    Ok(region(&entries, &credentials, notice))
+    Ok(region(&data, notice))
 }
 
 async fn list(State(state): State<WebState>, shell: Shell) -> Response {

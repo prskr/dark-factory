@@ -12,7 +12,10 @@ agent opens a draft pull request with its first commit and you review it in your
 **New task** (the green button) opens the composer: pick the project, describe the work, pick the
 persona and send. The task gets the next key of the project (`DF-12`) and starts as soon as a run
 slot is free. Without a title, the first sentence of the description is used until the agent sets a
-better one; you can rename a task at any time.
+better one; you can rename a task at any time. While the [factory minion](factory-minion.md) is on,
+it writes the title from the description instead (source `generated`), and the agent is not asked
+for one. In the inline rename, the button **Generate title from the description** puts a suggestion
+into the field; it is stored only when you save it.
 
 The **+** button below the description opens the options: a **linked issue** (shown as an
 `Issue #7` chip) and an **existing branch** (shown as a `Branch renovate/serde-1.x` chip, with a

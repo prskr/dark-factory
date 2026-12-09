@@ -19,12 +19,20 @@ pub(crate) struct PolicyWatchContext {
     metrics: Arc<df_agent_channel::Metrics>,
 }
 
-/// Records the tokens of stored gateway usage records as `df.agent.tokens`.
-struct AgentTokens(Arc<df_agent_channel::Metrics>);
+/// Records the tokens of stored gateway usage records as `df.agent.tokens` (runs) and
+/// `df.minion.tokens` (the factory minion).
+struct UsageTokens {
+    agent: Arc<df_agent_channel::Metrics>,
+    minion: df_minion::Metrics,
+}
 
-impl df_gateway_control::TokenCounter for AgentTokens {
+impl df_gateway_control::TokenCounter for UsageTokens {
     fn record_tokens(&self, model: &str, counts: [(&'static str, u64); 4]) {
-        self.0.record_tokens(model, counts);
+        self.agent.record_tokens(model, counts);
+    }
+
+    fn record_minion_tokens(&self, job: &str, model: &str, counts: [(&'static str, u64); 4]) {
+        self.minion.record_tokens(job, model, counts);
     }
 }
 
@@ -69,7 +77,10 @@ pub(crate) async fn serve_policy_watch(
     let (served, ()) = tokio::join!(
         df_gateway_control::serve_internal(
             service,
-            Arc::new(AgentTokens(ctx.metrics)),
+            Arc::new(UsageTokens {
+                agent: ctx.metrics,
+                minion: df_minion::Metrics::default(),
+            }),
             incoming,
             Some(gateway),
             token

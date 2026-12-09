@@ -308,7 +308,12 @@ impl DetailStream {
         artifacts: usize,
     ) -> Result<Vec<(Region, Markup)>, df_db::DbError> {
         let task = &data.task;
-        let runs = runs_region(&task.key, &data.runs, task.persona_model.as_deref());
+        let runs = runs_region(
+            &task.key,
+            &data.runs,
+            task.persona_model.as_deref(),
+            &data.minion,
+        );
         let pending = pending_region(
             &task.key,
             &task.persona_display_name,
@@ -325,7 +330,7 @@ impl DetailStream {
                 (Region::ChatHead, crate::chat_pages::head_region(task)),
                 (
                     Region::ChatOverview,
-                    crate::chat_pages::overview_region(task, &base, None),
+                    crate::chat_pages::overview_region(task, &base, None, data.minion_on),
                 ),
                 (Region::Runs, runs),
                 (Region::Pending, pending),
@@ -338,7 +343,7 @@ impl DetailStream {
             ]);
         }
         Ok(vec![
-            (Region::TaskHead, head_region(task, None)),
+            (Region::TaskHead, head_region(task, None, data.minion_on)),
             (
                 Region::TaskDetails,
                 details_region(

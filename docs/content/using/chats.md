@@ -22,8 +22,13 @@ of chats, then the chats of the selected project.
 
 The first message is yours, unchanged. The persona sets the **topic** of the chat in its first reply
 (until then the list shows the start of your message in italics and
-`<persona> sets the topic when the run starts`). You can rename the topic in the details (**Overview**, **Topic**); a name you set
-is not replaced by the persona later.
+`<persona> sets the topic when the run starts`). While the [factory minion](factory-minion.md) is
+on, it writes the topic from your first message instead, and the persona is not asked for one. You
+can rename the topic in the details (**Overview**, **Topic**); a name you set is not replaced by
+the persona later. The rename has a button **Generate topic from the first message** inside the
+field, at its right end. It puts a suggestion into the field; it is stored only when you save it.
+The button is disabled while the minion is off, and a failed call shows "The factory minion could
+not write a topic. Try again." under the field.
 
 A persona can have any number of chats in a project; agents cannot start chats.
 

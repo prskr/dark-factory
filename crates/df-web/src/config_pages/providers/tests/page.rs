@@ -206,11 +206,15 @@ async fn a_provider_whose_credential_is_unknown_shows_missing() {
         .remove(0);
 
     let html = super::super::region(
-        &[super::super::ListEntry {
-            record,
-            personas: vec![],
-        }],
-        &[],
+        &super::super::ListData {
+            entries: vec![super::super::ListEntry {
+                record,
+                personas: vec![],
+                minion: false,
+            }],
+            credentials: vec![],
+            minion: None,
+        },
         None,
     )
     .into_string();

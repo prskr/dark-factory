@@ -1422,6 +1422,7 @@ dependencies = [
  "df-gateway",
  "df-gateway-control",
  "df-k8s",
+ "df-minion",
  "df-orchestrator",
  "df-plugins",
  "df-proto",
@@ -1839,6 +1840,7 @@ dependencies = [
  "df-core",
  "df-db",
  "df-gateway",
+ "df-minion",
  "df-orchestrator",
  "df-plugins",
  "df-proto",
@@ -1910,6 +1912,25 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower-test",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "df-minion"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "df-core",
+ "df-db",
+ "df-telemetry",
+ "df-test-postgres",
+ "getrandom 0.4.4",
+ "opentelemetry",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "uuid",
 ]
@@ -2069,6 +2090,7 @@ dependencies = [
  "comrak",
  "df-core",
  "df-db",
+ "df-minion",
  "df-proto",
  "df-sandbox-contract",
  "df-telemetry",
