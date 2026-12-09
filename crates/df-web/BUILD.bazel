@@ -220,6 +220,9 @@ alias(
 # variant of `df-db` (`task_events::set_status_for_test`) without the library linking it.
 rust_test(
     name = "df_web_test",
+    # 900 s: on the CI runner it shares the CPUs and the test PostgreSQL with the other
+    # container-backed tests and comes close to the 300 s of `medium` (~30 s alone locally).
+    size = "large",
     srcs = DF_WEB_SRCS,
     aliases = aliases(),
     compile_data = DF_WEB_COMPILE_DATA + [
