@@ -331,7 +331,7 @@ fn opencode_defaults_and_overrides_come_from_the_instance_config() {
     );
     assert_eq!(
         cfg.harness.opencode.image,
-        "ghcr.io/prskr/dark-factory/opencode-harness:2.4.6"
+        "ghcr.io/prskr/dark-factory/opencode-harness:2.5.0"
     );
     assert!(cfg.harness.opencode.env.is_empty());
     assert_eq!(cfg.harness.images().len(), 2);

@@ -84,7 +84,7 @@ renders the instance config the same way twice:
         claudeCode:
           image: "ghcr.io/prskr/dark-factory/claude-harness:0.115.1"
         opencode:
-          image: "ghcr.io/prskr/dark-factory/opencode-harness:2.4.6"
+          image: "ghcr.io/prskr/dark-factory/opencode-harness:2.5.0"
       clusterTargets:
         anyNamespace: false
         namespaces: []
