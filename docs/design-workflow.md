@@ -16,7 +16,7 @@ Draft. PenPot is the master of the UI design. Agents compare the running web UI 
 Run these before the first comparison of a session:
 
 1. `/mcp` lists `penpot` and one of `playwright` (local) or `playwright-container` as connected. A server missing here is not configured in any scope.
-2. PenPot: open the file in the browser, open the MCP plugin and connect it. Then run `penpot.currentFile.name` through `execute_code`; it must return `App Design` and `penpotUtils.getPages()` must list the pages of [The design file](#the-design-file). "Plugin tab appears to be suspended" means the tab is in the background: focus it and run `/mcp`.
+2. PenPot: open any file of the team in the browser, open the MCP plugin and connect it. Then run `penpot.currentFile.name` through `execute_code`; if it isn't `App Design`, open that file with `await penpotMgmt.openFile(<id>)` (the id from `(await penpotMgmt.listProjects())` → `project.listFiles()`). `penpot.currentFile.name` must then return `App Design` and `penpotUtils.getPages()` must list the pages of [The design file](#the-design-file). "Plugin tab appears to be suspended" means the tab is in the background: focus it and run `/mcp`.
 3. Playwright: `browser_resize` to 1440 x 1000, open `http://127.0.0.1:8080/` and check with `browser_evaluate` that `innerWidth` is 1440. An error about a missing browser means step 2 or 3 of the Fedora setup below is open.
 4. App: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/` returns `303` while `just serve-local` runs.
 

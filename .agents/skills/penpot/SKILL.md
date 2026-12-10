@@ -34,7 +34,7 @@ description: Drawing and changing boards in the PenPot file "App Design" through
 
 1. Run "Check the setup" from `docs/design-workflow.md`: `penpot.currentFile.name` is `App Design` and `penpotUtils.getPages()` lists the pages of the page table. Install the helpers.
 2. Open the page you will write to (`await penpot.openPage(page)`) and measure it with `storage.pageBudget()`. Keep the **page budget**: about 1,000 shapes per page. A heavy page makes the browser tab freeze, and calls then time out or writes fail half-way. One page with ~9,500 shapes froze on every export. A cloned 1440 px board costs 300–600 shapes.
-   - If the new boards would push the page past the budget, don't add to the full page. The plugin API can neither clone nor move a shape to another page, so ask the user to create a new page `<Section> - <Topic>` and paste a copy of the nearest board onto it (copy it in the PenPot UI on the full page, paste it on the new page). Add the page to the page table in `docs/design-workflow.md`, then draw on the new page, cloning from that copy.
+   - If the new boards would push the page past the budget, don't add to the full page. Create a new page `<Section> - <Topic>` (`penpot.createPage()`, then set `name`), copy the nearest board onto it ("Copying a board to another page"), add the page to the page table in `docs/design-workflow.md`, then draw on the new page, cloning from that copy.
 3. Plan the fewest boards that show every state the spec names. One board per visually different state. Show states that differ only in one control inside one board, or as a small partial board (the part that changes, not the whole screen; `storage.trimToOverlay` cuts a dialog or modal board down to it).
 
 ## Drawing a board
@@ -48,6 +48,16 @@ description: Drawing and changing boards in the PenPot file "App Design" through
 7. Read `await storage.comments()` on every touched page and work each thread in. Before removing or re-cutting a board, read its threads first: a thread on a removed board is gone.
 
 Done when every new board is exported in light and dark, no new board overlaps another, the theme is back on `Light`, every touched page is within the page budget, and every open comment thread is worked in or answered.
+
+## Copying a board to another page
+
+Writes work only on the open page: `clone()` and `appendChild` of a shape from another page fail with "Cannot modify a page that is not currently active". Carry the board through a temporary component (tested with a 253-shape board: shapes and token bindings arrive intact):
+
+1. On the source page: `const tmp = board.clone()`, `await penpot.waitForLayoutUpdate()`, `const comp = penpot.library.local.createComponent([tmp])`.
+2. `await penpot.openPage(target)`, `const copy = comp.instance()`, place it, `copy.detach()`, then find the board again by name and rename it.
+3. Back on the source page: `comp.remove()` deletes the component and `tmp`. The component stays in `library.local.deletedComponents` until PenPot purges it.
+
+`createComponent` fails ("Cannot create a component from the given shapes") for a board that holds main components (boards of the page `Components`). To another file: connect the source file as a library (it must be shared) and instance its component there; the plugin API cannot disconnect a library again.
 
 ## Binding colours
 
@@ -76,8 +86,8 @@ When you draw a new element, take its raw colour from the light value of its Pen
 For a page far over the page budget, with outdated boards or explicit dark boards:
 
 1. List the boards with their shape counts and the mapping rows of the page (`docs/design-workflow.md`). Group them by topic so each group stays within the page budget; propose the split, deletions and merges to the user. Explicit dark boards go: the theme previews dark.
-2. The user creates the pages `<Section> - <Topic>` and moves the boards (cut and paste in the PenPot UI). Check every page afterwards with `storage.checkPages`, giving it the planned boards per page: done when nothing is missing, extra or duplicated and no board overlaps.
-3. Save a version first (`await penpot.currentFile.saveVersion(label)`): the file history may hold no autosave, and the plugin can't undo. Then cut every board that changes only one part to a partial board with `storage.trimToOverlay`: dialog or modal, menu with its column, the changed column (`Details`, `Transcript`, `Main`) or a nested panel. Keep one full-screen board per page for context. Export the boards with an overlay: a menu clipped or hidden behind its base means a wrong `keep` order.
+2. Save a version first (`await penpot.currentFile.saveVersion(label)`): the file history may hold no autosave. `(await penpot.currentFile.findVersions()).find(v => v.label === label).restore()` rolls the whole file back; the workspace reloads, so reinstall the helpers afterwards.
+3. Create the pages `<Section> - <Topic>` and move the boards: copy each one ("Copying a board to another page"), then remove the original. Check every page afterwards with `storage.checkPages`, giving it the planned boards per page: done when nothing is missing, extra or duplicated and no board overlaps. Then cut every board that changes only one part to a partial board with `storage.trimToOverlay`: dialog or modal, menu with its column, the changed column (`Details`, `Transcript`, `Main`) or a nested panel. Keep one full-screen board per page for context. Export the boards with an overlay: a menu clipped or hidden behind its base means a wrong `keep` order.
 4. Bind the colours of every page with `storage.bindPage`, one page per call ("Binding colours").
 5. Update the page table and the page and board names in the mapping of `docs/design-workflow.md`; mark partial boards in the Data column.
 
@@ -87,12 +97,13 @@ For a page far over the page budget, with outdated boards or explicit dark board
 |---|---|---|
 | MCP calls time out; a proxy answers 502 | The PenPot tab froze (heartbeat lost) or the connection dropped | Ask the user to bring the tab to the foreground and reconnect the plugin. Keep calls small. Check what the last call wrote before you repeat it. |
 | `storage.tree` is missing | Plugin storage resets on reconnect, tab reload or browser switch | Install the helpers again. Find shapes again by name (`storage.board`), not by ids from earlier calls. |
-| `waitForLayoutUpdate` times out after a large clone | Layout of a big board takes longer | The write usually happened: query the result instead of repeating the call. |
+| `waitForLayoutUpdate` times out after a large clone | Layout of a big board takes longer | Query the result before repeating the call. |
+| An `execute_code` call fails or times out after writing; a later response starts with a rollback warning | A call succeeds only once PenPot saved its changes. A failed or timed-out save may be rolled back, then or later | Treat the write as not done: read the named pages and shapes again and redo what is missing. While saves fail, the workspace is read-only: wait instead of retrying in a loop; on "Changes could not be saved" the user reopens the file. |
 | Token binding of a board times out or binds a few shapes per minute | `waitForLayoutUpdate` after each `applyToken` stalls | Apply all, then wait once: `storage.bindColours`, `storage.applyTokenEach`. After a timeout, `storage.unboundColours` shows what is left. |
 | Some cloned shapes stay unbound after `token.applyToShapes([...])` | Batch token application skips shapes silently | `storage.applyTokenEach`. |
 | A token binding disappears after `applyToken`; the raw colour stays | Applying a token the shape already carries removes the binding (a toggle); `shape.tokens` shows a new binding only after a moment | The helpers skip bound shapes and wait 2.5 s before they check. Never re-apply "to be sure". |
 | Token bindings vanish | The page changed before PenPot applied them | Bind through `storage.bindPage` or `storage.applyTokenEach`, which wait before they return; in your own loops, wait before you switch the page. |
-| A call over several pages times out, though each page alone works | The call runs past the MCP time limit (about a minute) | Writes: one page per call. Reads: about ten pages per call. |
+| A call over several pages times out, though each page alone works | The call runs past the MCP tool timeout (`PENPOT_MCP_TOOL_TIMEOUT_S`, 120 s by default), which covers the code plus the automatic layout wait (30 s) and save wait (60 s) of every call | Writes: one page per call. Reads: about ten pages per call. |
 | `openPage` fails with "Expected a Page object or a page UUID string"; `page.root` is undefined | `penpotUtils.getPages()` returns descriptors, not pages, and only the open page has a `root` | `await penpot.openPage(descriptor.id)`, then read `penpot.currentPage.root`. |
 | A board's own fill stays unbound | `penpotUtils.findShapes(pred, board)` skips `board` itself | Check `[board, ...findShapes(...)]`, as `storage.unboundColours` does. |
 | `board.removeFlexLayout is not a function` | The flex layout is removed through its object | `board.flex.remove()`. |
@@ -110,4 +121,4 @@ For a page far over the page budget, with outdated boards or explicit dark board
 | The space between two text runs vanishes (`#` + `Release` renders `#Release`) | Spaces at the start or end of a run are dropped | Use a non-breaking space (` `) at the edges of runs. |
 | A new nested board clips its content (an error line under an input is missing) | `addFlexLayout()` keeps the fixed height of the new board | Set `flex.verticalSizing = "auto"` on the board and `layoutChild.verticalSizing = "auto"` on its nested boards. |
 | A helper rebuilt with `eval(fn.toString())` throws on `storage` | `eval` runs outside the scope that holds `storage` | Define helpers in full in one `execute_code` call. |
-| Library tokens don't apply | Tokens of a connected library can't be applied in a consuming file | Keep components and tokens in `App Design`. |
+| Tokens of a connected library don't apply | The file takes its tokens from `penpot.library.tokensSource`, by default the local library | Assign the connected library to `penpot.library.tokensSource`; toggle sets and themes through `penpot.library.local.tokens`, the source's own catalog is read-only. |
