@@ -6,7 +6,7 @@
 # It contains no Node.js and no adapter: the control plane mounts the harness image at /opt/harness/claude-code.
 
 # Rust toolchain source. Keep the version in sync with `channel` in rust-toolchain.toml (Renovate updates both).
-FROM rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS rust
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS rust
 
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
