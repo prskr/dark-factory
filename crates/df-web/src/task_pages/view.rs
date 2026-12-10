@@ -21,10 +21,10 @@ use crate::components::short_time;
 use crate::components::transcript::queued_message;
 use crate::components::{
     ButtonKind, DialogStyle, DotSize, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon,
-    StatusDot, Tone, action_class, attached_badge, chip, definition_list,
-    details_panel_with_heading, dialog_close, dialog_with, field_error, filter_chip, form_error,
-    icon, icon_menu, persona_avatar, phone_profile_menu, search_menu, section, status_badge,
-    status_dot, tone_badge,
+    ResizeSide, StatusDot, Tone, action_class, attached_badge, chip, column_resize,
+    definition_list, details_panel_with_heading, dialog_close, dialog_with, field_error,
+    filter_chip, form_error, icon, icon_menu, persona_avatar, phone_profile_menu, search_menu,
+    section, status_badge, status_dot, tone_badge,
 };
 use crate::components::{
     Confirm, DIALOG_TEXT_CLASS, DialogFrame, MESSAGE_TEXTAREA_CLASS, ROUND_ACTION_CLASS,
@@ -349,6 +349,7 @@ pub(crate) fn list_column(
     let events = format!("/tasks/events{}", filters.query());
     html! {
         section id=(Region::TaskList.id()) class="ws-list" aria-label="Tasks" {
+            (column_resize(ResizeSide::List))
             // From 768 px the list collapses to this strip (`listCollapsed` of the workspace).
             div class="ws-list-strip flex-col items-center py-3" {
                 button type="button" aria-label="Expand task list" "x-on:click"="setListCollapsed(false)" class=(ICON_BUTTON_CLASS) { (icon(Icon::PanelLeft)) }

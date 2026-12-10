@@ -81,6 +81,48 @@ pub fn dialog_close() -> Markup {
     }
 }
 
+/// Which side column of the workspace a [`column_resize`] handle resizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeSide {
+    /// The task or chat list: the handle sits on its right edge.
+    List,
+    /// The details column: the handle sits on its left edge.
+    Details,
+}
+
+/// The handle on the edge of a side column that resizes it (`scripts/columnResize.ts`). It goes
+/// first inside the column (`ws-list` or `ws-details`), which is positioned. The stylesheet hides
+/// it where the column cannot be resized (phones, the collapsed strip).
+pub fn column_resize(side: ResizeSide) -> Markup {
+    let (name, label, edge, key, min) = match side {
+        ResizeSide::List => (
+            "list",
+            "Resize list column",
+            "right-0",
+            "df.list.width",
+            256,
+        ),
+        ResizeSide::Details => (
+            "details",
+            "Resize details column",
+            "left-0",
+            "df.details.width",
+            300,
+        ),
+    };
+    let config = serde_json::json!({ "side": name, "key": key, "min": min, "minMain": 360 });
+    let class = format!(
+        "ws-resize absolute inset-y-0 {edge} z-10 w-1 cursor-col-resize touch-none hover:bg-border-strong focus-visible:bg-accent"
+    );
+    html! {
+        div role="separator" aria-orientation="vertical" aria-label=(label) tabindex="0"
+            x-data={"columnResize(" (config) ")"} ":aria-valuenow"="w" aria-valuemin=(min)
+            "x-on:resize.window"="fit()" "x-on:pointerdown"="dragStart($event)" "x-on:pointermove"="dragMove($event)"
+            "x-on:pointerup"="dragEnd()" "x-on:pointercancel"="dragEnd()"
+            "x-on:keydown"="keyDown($event)" "x-on:dblclick"="reset()" class=(class) {}
+    }
+}
+
 /// The tab of the details column that is open first (`overview` or `artifacts`).
 pub const INITIAL_DETAILS_TAB: &str = "overview";
 
@@ -104,6 +146,7 @@ pub fn details_panel(title: &str, body: Markup) -> Markup {
 pub fn details_panel_with_heading(title: &str, heading: Markup, body: Markup) -> Markup {
     html! {
         aside id="ws-details" class="ws-details" aria-label=(title) ":data-open"="details" ":data-size"="sheet" ":data-dragging"="dragging" ":data-tab"="tab" x-data={"tabs('" (INITIAL_DETAILS_TAB) "')"} {
+            (column_resize(ResizeSide::Details))
             // Phones: the grey handle resizes the sheet (drag, or tap / keyboard to toggle).
             button type="button" aria-label="Resize details" ":aria-expanded"="sheet === 'full'"
                 "x-on:click"="sheetToggle()" "x-on:pointerdown"="sheetDragStart($event)" "x-on:pointermove"="sheetDragMove($event)"
@@ -142,6 +185,39 @@ mod tests {
         assert!(
             html.contains("fixed inset-x-0 bottom-0"),
             "bottom sheet on phones"
+        );
+    }
+
+    #[test]
+    fn a_column_handle_is_a_keyboard_operable_separator_on_the_edge_of_its_column() {
+        let list = column_resize(ResizeSide::List).into_string();
+        let details = column_resize(ResizeSide::Details).into_string();
+
+        for html in [&list, &details] {
+            assert!(
+                html.contains("role=\"separator\"")
+                    && html.contains("aria-orientation=\"vertical\"")
+                    && html.contains("tabindex=\"0\"")
+                    && html.contains("x-on:keydown=\"keyDown($event)\"")
+                    && html.contains("x-on:dblclick=\"reset()\"")
+                    && html.contains("ws-resize"),
+                "{html}"
+            );
+        }
+        assert!(
+            list.contains("&quot;side&quot;:&quot;list&quot;") && list.contains(" right-0 "),
+            "{list}"
+        );
+        assert!(
+            details.contains("&quot;side&quot;:&quot;details&quot;")
+                && details.contains(" left-0 "),
+            "{details}"
+        );
+        assert!(
+            details_panel("Details", html! { "x" })
+                .into_string()
+                .contains("aria-label=\"Resize details column\""),
+            "the details column carries its handle"
         );
     }
 

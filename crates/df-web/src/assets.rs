@@ -264,8 +264,8 @@ mod tests {
         // trim first (a shared class in `@layer components` instead of several variants, as
         // `row-focus`); raise the budget only when nothing is left to trim. It was raised from
         // 60 KB to 61 KB for the board-faithful 🪄 buttons and the Factory minion panel, after
-        // nothing was left to trim.
-        const BUDGET: usize = 61_000;
+        // nothing was left to trim, and to 61.5 KB for the resizable list and details columns.
+        const BUDGET: usize = 61_500;
         let css = app_css().expect("app.css is embedded");
         assert!(
             css.len() < BUDGET,

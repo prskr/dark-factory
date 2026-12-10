@@ -311,6 +311,28 @@ At 1280 px and more, the details column SHALL have a control that collapses it t
 - **WHEN** a board member collapses the details at 1440 px width and reloads the page
 - **THEN** the details are still collapsed and the transcript uses the freed width
 
+### Requirement: Resizable side columns
+From 768 px, the task or chat list SHALL have a handle on its right edge and, while it is a column or a slide-over and not collapsed, the details column SHALL have a handle on its left edge. Dragging a handle, its arrow keys (Shift for bigger steps), Home and End SHALL resize the column, and a double click SHALL restore the default width.
+
+#### Scenario: Widen the details
+- **WHEN** a board member drags the left edge of the details column at 1440 px width 80 px to the left
+- **THEN** the details column is 80 px wider than by default and the transcript column is narrower by as much
+
+#### Scenario: Reset
+- **WHEN** a board member double-clicks the handle of a resized column
+- **THEN** the column has its default width again and the browser forgets the width
+
+### Requirement: Side column width limits and memory
+A resized column SHALL stay at least 16 rem (list) or 300 px (details) wide, and the transcript column SHALL keep at least 360 px. The browser SHALL remember each width, and a window too small for it SHALL shrink the column without forgetting the width.
+
+#### Scenario: Width survives a reload
+- **WHEN** a board member widens the details column at 1440 px width by 80 px and reloads the page
+- **THEN** the details column is still 80 px wider than by default
+
+#### Scenario: Narrow window
+- **WHEN** a board member who widened the list column narrows the window until the transcript column would drop below 360 px, then widens it again
+- **THEN** the list column shrinks so the transcript keeps 360 px, and returns to the chosen width once there is room
+
 ### Requirement: Empty task list and workspace
 When the task list has no entries for the current filters, it SHALL say so and offer to show all tasks. When no task is selected on a screen that shows the transcript column, that column SHALL say that no task is selected and offer the new-task action.
 
