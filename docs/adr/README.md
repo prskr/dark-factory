@@ -75,3 +75,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0069](0069-one-oauth-callback-state-in-the-session.md) | One OAuth callback, state in the board member's session | Accepted (change `forgejo-oauth-app`; amended by ADR-0071) |
 | [ADR-0070](0070-mcp-servers-authorize-the-factory-not-a-user.md) | MCP servers authorize the factory, not a user | Proposed (change `mcp-oauth-servers`) |
 | [ADR-0071](0071-one-oauth-callback-per-credential-reference.md) | One OAuth callback per credential reference | Proposed (change `mcp-oauth-server-form`) |
+| [ADR-0072](0072-health-probes-on-a-private-http-port.md) | Health probes on a private HTTP port | Proposed (change `private-health-port`) |
