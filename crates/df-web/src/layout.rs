@@ -300,9 +300,10 @@ fn document(
                 script src=(asset_url("vendor/htmx.min.js")) defer {}
                 script src=(asset_url(SSE_CLEANUP_SCRIPT)) defer {}
                 script src=(asset_url("vendor/hx-sse.min.js")) defer {}
-                // Deferred scripts run in document order, so the components register first.
+                // Modules run deferred, in document order with the `defer` scripts, so the
+                // components register first; each has its own scope (no clashing top-level names).
                 @for script in COMPONENT_SCRIPTS {
-                    script src=(asset_url(script)) defer {}
+                    script type="module" src=(asset_url(script)) {}
                 }
                 script src=(asset_url("vendor/alpine.min.js")) defer {}
             }
@@ -746,12 +747,16 @@ mod tests {
         not(all(df_web_scripts, df_web_vendor)),
         ignore = "needs compiled scripts and the third-party scripts: swc on PATH, pnpm install --frozen-lockfile in crates/df-web"
     )]
-    fn component_scripts_load_before_alpine_starts() {
+    fn component_scripts_load_as_modules_before_alpine_starts() {
         let page = layout("T", Nav::Tasks, &Shell::default(), html! {}).into_string();
         let alpine = page.find("/assets/vendor/alpine.min.js?v=").unwrap();
         for script in COMPONENT_SCRIPTS {
             let component = page.find(&format!("/assets/{script}?v=")).expect(script);
             assert!(component < alpine, "{script}");
+            // A module has its own scope: top-level names of two scripts cannot collide.
+            let tag_start = page[..component].rfind("<script").unwrap();
+            let tag = &page[tag_start..component + page[component..].find('>').unwrap()];
+            assert!(tag.contains("type=\"module\""), "{tag}");
         }
     }
 

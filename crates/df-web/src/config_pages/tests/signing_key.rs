@@ -391,27 +391,6 @@ async fn a_failed_rotation_keeps_the_confirmation_open_with_the_error_above_the_
     assert!(audit(&app, "persona.signing_key.rotate").await.is_empty());
 }
 
-/// The component scripts are classic scripts that share one global scope: a top-level `const` of
-/// the same name in two of them is a syntax error that stops the later script.
-#[test]
-fn component_scripts_declare_no_top_level_name_twice() {
-    let mut seen = std::collections::HashMap::new();
-    for script in crate::layout::COMPONENT_SCRIPTS {
-        let file = script.replace(".js", ".ts");
-        for line in crate::assets::script_source(&file).lines() {
-            let name = ["const ", "let ", "var "]
-                .iter()
-                .find_map(|keyword| line.strip_prefix(keyword))
-                .and_then(|rest| rest.split([' ', ':', '=']).next());
-            if let Some(name) = name
-                && let Some(other) = seen.insert(name.to_owned(), file.clone())
-            {
-                panic!("`{name}` is declared at the top level of {other} and {file}");
-            }
-        }
-    }
-}
-
 #[tokio::test]
 async fn only_board_members_rotate_keys_and_an_unknown_persona_is_not_found() {
     let app = TestApp::new().await;

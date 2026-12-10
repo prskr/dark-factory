@@ -7,7 +7,6 @@
 // or a loopback host; the buttons are hidden without it).
 //
 // `copy(what, value)`: copies `value` and remembers `what` for the "Copied" status.
-// Classic scripts share one global scope: the name must differ from the ones of the other components.
 const COPY_STATUS_MS = 2000;
 
 document.addEventListener('alpine:init', () => {
