@@ -85,9 +85,9 @@ async fn tab(State(state): State<WebState>, section: Section, Path(key): Path<St
         Err(e) => return internal_error(&e),
     };
     let heading = if df_core::is_chat_key(&task.key) {
-        chat_details_heading(subtasks.len(), artifacts.len(), true)
+        chat_details_heading(&subtasks, artifacts.len(), true)
     } else {
-        details_heading(subtasks.len(), artifacts.len(), true)
+        details_heading(&subtasks, artifacts.len(), true)
     };
     html! {
         (cards(&task.key, &artifacts))

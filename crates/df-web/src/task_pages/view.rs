@@ -1158,7 +1158,7 @@ pub(super) fn details_column(
     let tabbed = !artifacts.is_empty() || !subtasks.is_empty();
     details_panel_with_heading(
         "Details",
-        crate::artifacts::details_heading(subtasks.len(), artifacts.len(), false),
+        crate::artifacts::details_heading(subtasks, artifacts.len(), false),
         html! {
             // The stylesheet hides this panel while another tab is open.
             div id="panel-overview" role=[tabbed.then_some("tabpanel")] aria-labelledby=[tabbed.then_some("tab-overview")] class="ws-overview" {
@@ -1334,11 +1334,11 @@ fn external_link(url: &str, label: &str, subtitle: Option<&str>, glyph: Icon) ->
     // Forge URLs are rendered as links only for http(s); anything else stays inert text.
     if url.starts_with("https://") || url.starts_with("http://") {
         html! {
-            a href=(url) class="flex min-h-11 items-center gap-2.5 rounded-lg border border-border px-3 text-text hover:bg-sunk" rel="noopener noreferrer" target="_blank" {
+            a href=(url) class="flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg border border-border px-3 text-text hover:bg-sunk" rel="noopener noreferrer" target="_blank" {
                 (icon(glyph))
                 span class="flex min-w-0 flex-col" {
                     span class="font-medium" { (label) }
-                    @if let Some(subtitle) = subtitle { span class="truncate text-xs text-muted" { (subtitle) } }
+                    @if let Some(subtitle) = subtitle { span class="break-words text-xs text-muted" { (subtitle) } }
                 }
             }
         }

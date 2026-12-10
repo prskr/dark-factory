@@ -5,12 +5,11 @@
 
 use maud::{Markup, html};
 
-use super::badges::count_label;
+use super::badges::{count_label, count_pill};
 
 /// Classes every underline tab shares. The caller adds its height, padding and text size. The tab
 /// also needs `aria-selected`, which the classes below react to, and holds a [`tab_marker`].
-pub const TAB_CLASS: &str =
-    "group relative min-h-11 text-muted aria-selected:font-medium aria-selected:text-text";
+pub const TAB_CLASS: &str = "group relative min-h-11 whitespace-nowrap text-muted aria-selected:font-medium aria-selected:text-text";
 
 /// How far the accent line is inset from the sides of its tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +49,15 @@ pub enum TabsStyle {
     Folder,
 }
 
+/// The count after the label of a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabCount {
+    /// A plain number ([`count_label`]).
+    Plain(usize),
+    /// `done/total` of the subtasks, the pill of the task list ([`count_pill`]).
+    Progress { done: i64, total: i64 },
+}
+
 /// One tab of [`tabs`].
 #[derive(Debug, Clone, Copy)]
 pub struct TabItem<'a> {
@@ -59,7 +67,7 @@ pub struct TabItem<'a> {
     pub panel_id: &'a str,
     pub label: &'a str,
     /// A count after the label.
-    pub count: Option<usize>,
+    pub count: Option<TabCount>,
     /// The panel has no fields to save (`data-nosave`).
     pub no_save: bool,
 }
@@ -76,7 +84,7 @@ pub fn tab_class(style: TabsStyle) -> String {
         TabsStyle::Side => format!(
             "{TAB_CLASS} flex shrink-0 items-center rounded-lg px-3 text-sm hover:bg-sunk aria-selected:bg-sunk md:min-h-9"
         ),
-        TabsStyle::Inline => format!("{TAB_CLASS} px-2 lg:min-h-8"),
+        TabsStyle::Inline => format!("{TAB_CLASS} flex shrink-0 items-center px-2 lg:min-h-8"),
         TabsStyle::Folder => "-mb-px min-h-9 rounded-t-md border border-transparent px-3 text-sm text-muted hover:text-text aria-selected:border-border aria-selected:border-b-panel aria-selected:bg-panel aria-selected:font-medium aria-selected:text-text".to_owned(),
     }
 }
@@ -89,7 +97,7 @@ fn list_class(style: TabsStyle) -> &'static str {
         TabsStyle::Side => {
             "flex shrink-0 gap-1 overflow-x-auto scroll-px-3 border-b border-border px-3 py-2 md:w-42 md:flex-col md:overflow-visible md:border-r md:border-b-0 md:py-4"
         }
-        TabsStyle::Inline => "flex items-center gap-4 text-sm",
+        TabsStyle::Inline => "flex items-center gap-2 overflow-x-auto text-sm",
         TabsStyle::Folder => "flex shrink-0",
     }
 }
@@ -121,8 +129,14 @@ pub fn tabs(label: &str, style: TabsStyle, items: &[TabItem<'_>], selected: &str
                     "x-on:click"={"tab = '" (item.id) "'"} class=(tab_class(style)) {
                     (marker(style))
                     (item.label)
-                    @if let Some(n) = item.count {
-                        " " (count_label(&n.to_string()))
+                    @match item.count {
+                        Some(TabCount::Plain(n)) => { " " (count_label(&n.to_string())) }
+                        Some(TabCount::Progress { done, total }) => {
+                            span class="ml-1.5 inline-flex align-middle" title={(done) " of " (total) " subtasks done"} {
+                                (count_pill(&format!("{done}/{total}")))
+                            }
+                        }
+                        None => {}
                     }
                 }
             }
@@ -146,7 +160,7 @@ mod tests {
             id: "subtasks",
             panel_id: "panel-subtasks",
             label: "Subtasks",
-            count: Some(3),
+            count: Some(TabCount::Plain(3)),
             no_save: true,
         },
     ];

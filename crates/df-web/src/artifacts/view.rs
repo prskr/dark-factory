@@ -1,12 +1,13 @@
 //! Markup of artifacts: cards, the artifact view with its header and the details tab heading.
 
 use df_db::artifacts::ArtifactMeta;
+use df_db::task_views::{SubtaskItem, SubtaskProgress};
 use df_proto::transcript::v1::{ArtifactKind, ArtifactWritten};
 use jiff::Timestamp;
 use maud::{Markup, html};
 
 use crate::components::{
-    ICON_BUTTON_CLASS, INITIAL_DETAILS_TAB, Icon, TabItem, TabsStyle, icon, tabs,
+    ICON_BUTTON_CLASS, INITIAL_DETAILS_TAB, Icon, TabCount, TabItem, TabsStyle, icon, tabs,
 };
 use crate::htmx::Region;
 use crate::markdown::{ImageArtifacts, highlight_by_extension, render_with_images};
@@ -167,14 +168,14 @@ fn card_body(task_key: &str, card: &ArtifactCard) -> Markup {
 /// The heading of the details column: "Details" while the task has neither subtasks nor an
 /// artifact, else the tab bar (Overview, Subtasks, Artifacts: the last two when there are any).
 /// `oob` makes it replace the heading in the page (response of the tab fragment).
-pub(crate) fn details_heading(subtasks: usize, artifacts: usize, oob: bool) -> Markup {
+pub(crate) fn details_heading(subtasks: &[SubtaskItem], artifacts: usize, oob: bool) -> Markup {
     html! {
         div id=(Region::WsDetailsHeading.id()) hx-swap-oob=[oob.then_some("outerHTML")] class="min-w-0" {
-            @if subtasks == 0 && artifacts == 0 {
+            @if subtasks.is_empty() && artifacts == 0 {
                 h2 class="text-base font-semibold" { "Details" }
             } @else {
                 // The `tabs` component sits on the details panel (`details_panel_with_heading`).
-                (details_tabs((subtasks > 0).then_some(subtasks), (artifacts > 0).then_some(artifacts)))
+                (details_tabs((!subtasks.is_empty()).then_some(subtasks), (artifacts > 0).then_some(artifacts)))
             }
         }
     }
@@ -182,7 +183,11 @@ pub(crate) fn details_heading(subtasks: usize, artifacts: usize, oob: bool) -> M
 
 /// The heading of the details column of a chat: always the tab bar with the three tabs, the last
 /// two with their counts.
-pub(crate) fn chat_details_heading(subtasks: usize, artifacts: usize, oob: bool) -> Markup {
+pub(crate) fn chat_details_heading(
+    subtasks: &[SubtaskItem],
+    artifacts: usize,
+    oob: bool,
+) -> Markup {
     html! {
         div id=(Region::WsDetailsHeading.id()) hx-swap-oob=[oob.then_some("outerHTML")] class="min-w-0" {
             (details_tabs(Some(subtasks), Some(artifacts)))
@@ -193,7 +198,7 @@ pub(crate) fn chat_details_heading(subtasks: usize, artifacts: usize, oob: bool)
 /// The tab bar of the details column for the `tabs` component (`scripts/tabs.ts`): Overview, and
 /// Subtasks and Artifacts with their counts where shown. The first tab is open until Alpine takes
 /// over.
-fn details_tabs(subtasks: Option<usize>, artifacts: Option<usize>) -> Markup {
+fn details_tabs(subtasks: Option<&[SubtaskItem]>, artifacts: Option<usize>) -> Markup {
     let item = |id, panel_id, label, count| TabItem {
         id,
         panel_id,
@@ -202,11 +207,18 @@ fn details_tabs(subtasks: Option<usize>, artifacts: Option<usize>) -> Markup {
         no_save: false,
     };
     let mut items = vec![item("overview", "panel-overview", "Overview", None)];
-    if subtasks.is_some() {
-        items.push(item("subtasks", "panel-subtasks", "Subtasks", subtasks));
+    if let Some(subtasks) = subtasks {
+        // The same `done/total` as the chip of the task list.
+        let progress = SubtaskProgress::of(subtasks.iter().map(|s| s.status));
+        let count = TabCount::Progress {
+            done: progress.done,
+            total: progress.total,
+        };
+        items.push(item("subtasks", "panel-subtasks", "Subtasks", Some(count)));
     }
-    if artifacts.is_some() {
-        items.push(item("artifacts", "panel-artifacts", "Artifacts", artifacts));
+    if let Some(n) = artifacts {
+        let count = Some(TabCount::Plain(n));
+        items.push(item("artifacts", "panel-artifacts", "Artifacts", count));
     }
     tabs("Details", TabsStyle::Inline, &items, INITIAL_DETAILS_TAB)
 }

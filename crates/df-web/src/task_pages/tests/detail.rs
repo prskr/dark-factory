@@ -565,6 +565,11 @@ async fn links_show_when_the_task_has_them_and_nothing_when_it_has_none() {
         links.contains("PR #9") && links.contains("Fix login") && links.contains("Issue #4"),
         "{links}"
     );
+    // A long PR title wraps inside the sidebar instead of widening it.
+    assert!(
+        links.contains("min-w-0 items-center") && links.contains("break-words text-xs"),
+        "{links}"
+    );
 }
 
 #[tokio::test]
