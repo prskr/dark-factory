@@ -337,7 +337,7 @@ impl DetailStream {
                 (Region::ComposerAction, composer),
                 (
                     Region::WsDetailsHeading,
-                    crate::artifacts::chat_details_heading(data.subtasks.len(), artifacts, false),
+                    crate::artifacts::chat_details_heading(&data.subtasks, artifacts, false),
                 ),
                 (Region::PanelSubtasks, subtasks),
             ]);
@@ -362,7 +362,7 @@ impl DetailStream {
             (Region::ComposerAction, composer),
             (
                 Region::WsDetailsHeading,
-                details_heading(data.subtasks.len(), artifacts, false),
+                details_heading(&data.subtasks, artifacts, false),
             ),
             (Region::PanelSubtasks, subtasks),
         ])

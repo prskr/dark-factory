@@ -352,7 +352,7 @@ pub(super) fn details_column(
 ) -> Markup {
     details_panel_with_heading(
         "Details",
-        chat_details_heading(subtasks.len(), artifacts.len(), false),
+        chat_details_heading(subtasks, artifacts.len(), false),
         html! {
             div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="ws-overview" {
                 (overview_region(task, base_branch, None, minion_on))

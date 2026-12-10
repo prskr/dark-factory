@@ -99,9 +99,18 @@ async fn card_previews_stop_after_eight_lines() {
 
 #[test]
 fn the_selected_details_tab_has_the_accent_marker_and_medium_weight_and_counts_are_plain() {
+    use df_core::TaskStatus;
+    let subtask = |status| df_db::task_views::SubtaskItem {
+        key: "DF-2".to_owned(),
+        title: "Part".to_owned(),
+        title_source: df_core::TitleSource::Agent,
+        status,
+        subtasks: df_db::task_views::SubtaskProgress::default(),
+    };
+    let subtasks = [subtask(TaskStatus::Completed), subtask(TaskStatus::Running)];
     for html in [
-        super::view::details_heading(2, 3, false).into_string(),
-        super::view::chat_details_heading(2, 3, false).into_string(),
+        super::view::details_heading(&subtasks, 3, false).into_string(),
+        super::view::chat_details_heading(&subtasks, 3, false).into_string(),
     ] {
         let tablist = &html[html.find("role=\"tablist\"").unwrap()..];
         let tablist_tag = &tablist[..tablist.find('>').unwrap()];
@@ -124,6 +133,17 @@ fn the_selected_details_tab_has_the_accent_marker_and_medium_weight_and_counts_a
             );
         }
         assert!(!html.contains("bg-sunk"), "no pill behind a count: {html}");
+        // The subtasks tab shows the same `done/total` pill as the task list; no tab wraps it.
+        assert!(
+            html.contains("font-mono text-2xs text-muted\">1/2</span>"),
+            "{html}"
+        );
+        assert!(
+            html.split("<button")
+                .skip(1)
+                .all(|tab| tab.contains("whitespace-nowrap")),
+            "{html}"
+        );
         assert!(
             html.contains("<span class=\"ml-1.5 text-meta font-normal text-faint\">3</span>"),
             "{html}"
