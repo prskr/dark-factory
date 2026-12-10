@@ -97,7 +97,7 @@ fn list_class(style: TabsStyle) -> &'static str {
         TabsStyle::Side => {
             "flex shrink-0 gap-1 overflow-x-auto scroll-px-3 border-b border-border px-3 py-2 md:w-42 md:flex-col md:overflow-visible md:border-r md:border-b-0 md:py-4"
         }
-        TabsStyle::Inline => "flex flex-wrap items-center gap-x-4 text-sm",
+        TabsStyle::Inline => "flex flex-wrap items-center gap-x-1 text-sm",
         TabsStyle::Folder => "flex shrink-0",
     }
 }
