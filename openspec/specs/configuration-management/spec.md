@@ -510,7 +510,7 @@ The "New persona" modal SHALL hold the groups of "Grouped persona form" and no s
 - **THEN** the modal closes and the settings page of "Linus" opens on the System prompt tab
 
 ### Requirement: Optional system prompt
-A persona's system prompt SHALL be optional: saving a persona with an empty system prompt SHALL succeed, on create and on the settings page. A run of such a persona SHALL start without a system prompt file of the persona, so its harness runs with its defaults (the sandbox section of the instructions file still applies where there is one).
+A persona's system prompt SHALL be optional: saving a persona with an empty system prompt SHALL succeed, on create and on the settings page. A run of such a persona SHALL start without a system prompt file of the persona, so its harness runs with its defaults (the Skills section and the sandbox section of the instructions file still apply where there is one).
 
 #### Scenario: Create without a prompt
 - **WHEN** a board member creates persona `linus` in the "New persona" modal with display name, handle, commit email, harness, model provider and model only
@@ -909,3 +909,21 @@ The Factory minion section SHALL have an optional "Reasoning effort" text field,
 #### Scenario: Effort for a Claude model
 - **WHEN** a board member selects "Anthropic work · claude-haiku-5-5"
 - **THEN** the "Reasoning effort" field appears with the hint "Reasoning effort is optional. Accepted values depend on the model.", it suggests `low`, `medium`, `high`, `xhigh` and `max`, and saving `low` stores the setting with reasoning effort `low`
+
+### Requirement: Persona skills
+The persona page SHALL have a "Skills" tab (`?tab=skills`, after "Commits") listing every instance skill as a checkbox and every built-in skill that applies to every run as checked and disabled with the hint "every run". "Save persona" SHALL store the checked instance skills as the persona's skills.
+
+#### Scenario: Assign a skill to a persona
+- **WHEN** a board member checks `release-notes` in the "Skills" tab of persona `linus` and saves
+- **THEN** `linus` has skill `release-notes` and the next run of `linus` gets it
+
+#### Scenario: Basics cannot be removed
+- **WHEN** a board member opens the "Skills" tab of a persona
+- **THEN** the tab says "Every run of this persona gets the checked skills, together with the skills of the task's project.", and `dark-factory-basics` is shown checked with the hint "every run" and cannot be unchecked
+
+### Requirement: Project skills
+The project settings page SHALL have a "Skills" tab (`?tab=skills`, after "MCP servers") listing every instance skill as a checkbox with its description, below the text "Every run of a task in this project gets the checked skills, whatever its persona. Built-in skills reach every run." Saving the page SHALL store the checked skills as the project's skills.
+
+#### Scenario: Assign a skill to a project
+- **WHEN** a board member checks `deploy-checks` in the "Skills" tab of project `DF` and saves
+- **THEN** every following run of a `DF` task, whatever its persona, gets `deploy-checks`
