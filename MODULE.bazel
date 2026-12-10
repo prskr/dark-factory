@@ -378,21 +378,21 @@ http_archive(
 
 # The OpenCode release the opencode-harness image ships; `deploy/images/check_versions.sh` compares
 # it with the other copies of the version.
-OPENCODE_VERSION = "2.5.0"
+OPENCODE_VERSION = "2.5.1"
 
 OPENCODE_BUILD = 'exports_files(["opencode"], visibility = ["//visibility:public"])'
 
 http_archive(
     name = "opencode_linux_amd64_musl",
     build_file_content = OPENCODE_BUILD,
-    sha256 = "0040672eb894b35f2e159c52122f746c97474787358dee30114029b78f4ede4b",
+    sha256 = "f63eb18f629813fa5a79585c054964bbb85d28423a70ca2602d1949b43c16ed2",
     url = "https://github.com/anomalyco/opencode/releases/download/v{0}/opencode-linux-x64-musl.tar.gz".format(OPENCODE_VERSION),
 )
 
 http_archive(
     name = "opencode_linux_arm64_musl",
     build_file_content = OPENCODE_BUILD,
-    sha256 = "9c45bca60defc295fa9dc7c3a63870ca2e64b72e49c3d9682e242a1356637603",
+    sha256 = "befa94dd732dbb13cfc10c01bb5c84cba25885ee82b4fa8edf656d6958ff96d7",
     url = "https://github.com/anomalyco/opencode/releases/download/v{0}/opencode-linux-arm64-musl.tar.gz".format(OPENCODE_VERSION),
 )
 
