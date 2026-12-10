@@ -1,0 +1,93 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# Reference Claude Code project image for Dark Factory sandboxes (openspec change harness-images, design D8).
+# Debian Trixie (13) with git, bash, curl, CA certificates and the OpenSSH client, UID 1000 and /workspace.
+# Also ships the OpenSpec CLI and the Rust toolchain of rust-toolchain.toml. Bazel is deliberately left out (sandbox too small for now).
+# Also ships jq, python3 (the Bash hook .claude/hooks/no_shell_edits.py runs with `python3 -I`), helm and helm-unittest (DF-36 retro).
+# It contains no Node.js and no adapter: the control plane mounts the harness image at /opt/harness/claude-code.
+
+# Rust toolchain source. Keep the version in sync with `channel` in rust-toolchain.toml (Renovate updates both).
+FROM rust:1.100.1-trixie@sha256:6dcfb310c01d394058c01a3ab1ce8aea6a6c2b837ec4a8d0ce388251d7abcfc5 AS rust
+
+FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+
+ARG TARGETARCH
+ARG OPENSPEC_VERSION=2.1.1
+# Keep these two in sync with multitool.lock.json (the Helm tests of the repo run with the same versions).
+# renovate: datasource=github-releases depName=helm/helm
+ARG HELM_VERSION=v4.3.3
+# renovate: datasource=github-releases depName=helm-unittest/helm-unittest
+ARG HELM_UNITTEST_VERSION=v1.3.0
+# helm-unittest publishes no checksum file: SHA-256 of the two archives, update with the version.
+ARG HELM_UNITTEST_SHA256_AMD64=086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
+ARG HELM_UNITTEST_SHA256_ARM64=166bb056a03bd3d06bd7621157c01a3d386b17461a0a0f776311fe2670346e52
+
+# Keep downloaded packages and lists in cache mounts (the default docker-clean hook would delete them).
+RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+        bash \
+        ca-certificates \
+        curl \
+        gcc \
+        git \
+        jq \
+        libc6-dev \
+        openssh-client \
+        python3
+
+# OpenSpec release assets use x64/arm64 naming.
+RUN case "${TARGETARCH}" in \
+        amd64) arch=x64 ;; \
+        arm64) arch=arm64 ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL "https://github.com/Fission-AI/OpenSpec/releases/download/v${OPENSPEC_VERSION}/openspec-linux-${arch}.tar.gz" \
+        | tar -xzC /usr/local/bin openspec
+
+# Helm: get.helm.sh publishes a .sha256sum file next to every archive; sha256sum -c fails the build on a mismatch.
+RUN case "${TARGETARCH}" in \
+        amd64|arm64) ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && cd /tmp \
+    && archive="helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz" \
+    && curl -fsSLO "https://get.helm.sh/${archive}" \
+    && curl -fsSLO "https://get.helm.sh/${archive}.sha256sum" \
+    && sha256sum -c "${archive}.sha256sum" \
+    && tar -xzf "${archive}" -C /usr/local/bin --strip-components=1 "linux-${TARGETARCH}/helm" \
+    && rm -f "${archive}" "${archive}.sha256sum"
+
+# helm-unittest: the standalone `untt` binary of the release, installed as `helm-unittest` like the repo's
+# own tooling does (multitool.lock.json); it needs no Helm plugin machinery, so no plugin signature check applies.
+RUN case "${TARGETARCH}" in \
+        amd64) sha="${HELM_UNITTEST_SHA256_AMD64}" ;; \
+        arm64) sha="${HELM_UNITTEST_SHA256_ARM64}" ;; \
+        *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && cd /tmp \
+    && archive="helm-unittest-linux-${TARGETARCH}-${HELM_UNITTEST_VERSION#v}.tgz" \
+    && curl -fsSLO "https://github.com/helm-unittest/helm-unittest/releases/download/${HELM_UNITTEST_VERSION}/${archive}" \
+    && echo "${sha}  ${archive}" | sha256sum -c - \
+    && tar -xzf "${archive}" -C /usr/local/bin --transform "s|.*|helm-unittest|" "untt-linux-${TARGETARCH}" \
+    && rm -f "${archive}"
+
+# Rust toolchain from the official image, plus the components and targets of rust-toolchain.toml.
+# Owned by the dev user (chown below) so cargo can write its registry.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:${PATH}
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+RUN rustup component add rustfmt clippy llvm-tools-preview \
+    && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl wasm32-wasip2
+
+RUN useradd --uid 1000 --create-home --shell /bin/bash dev \
+    && mkdir -p /workspace \
+    && chown 1000:1000 /workspace \
+    && chown -R 1000:1000 /usr/local/rustup /usr/local/cargo
+
+USER 1000:1000
+WORKDIR /workspace
