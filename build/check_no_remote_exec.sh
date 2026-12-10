@@ -8,10 +8,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 read -ra bazel <<<"${BAZEL:-bazel}"
 
 missing="$("${bazel[@]}" query --noshow_progress --ui_event_filters=-info \
-	"kind(test, rdeps(//..., //crates/df-test-postgres:df_test_postgres)) except attr(tags, 'no-remote-exec', //...)")"
+  "kind(test, rdeps(//..., //crates/df-test-postgres:df_test_postgres)) except attr(tags, 'no-remote-exec', //...)")"
 
 if [[ -n "$missing" ]]; then
-	echo "These tests depend on //crates/df-test-postgres but lack the tag \"no-remote-exec\":" >&2
-	echo "$missing" >&2
-	exit 1
+  echo "These tests depend on //crates/df-test-postgres but lack the tag \"no-remote-exec\":" >&2
+  echo "$missing" >&2
+  exit 1
 fi

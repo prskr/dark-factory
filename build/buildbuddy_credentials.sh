@@ -6,7 +6,7 @@ set -eu
 cat >/dev/null # request JSON ({"uri": ...}) is not needed: the helper is scoped to one host
 
 if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
-	printf '{"headers":{"x-buildbuddy-api-key":["%s"]}}\n' "$BUILDBUDDY_API_KEY"
+  printf '{"headers":{"x-buildbuddy-api-key":["%s"]}}\n' "$BUILDBUDDY_API_KEY"
 else
-	printf '{}\n'
+  printf '{}\n'
 fi

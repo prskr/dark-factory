@@ -379,7 +379,7 @@
       transition: none;
     }
   }
- 
+
   /* Phones show no bottom bar while a transcript is open (its message input takes the place):
      the `[body[data-view=task]_&]:hidden` variant on the bar itself, because a rule in this layer
      would lose against the bar's `flex` utility. */

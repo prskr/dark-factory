@@ -264,7 +264,7 @@ On macOS use a case-sensitive APFS volume for the output base (`bazel --output_u
 
 ## Pinned linters (`bazel_env` + `rules_multitool`)
 
-`buf`, `buildifier`, `cargo`, `cargo-clippy`, `cargo-deny`, `cargo-machete`, `cargo-nextest`, `helm`, `helm-unittest`, `hugo`, `kind`, `kingfisher`, `kube-linter`, `kubeconform`, `lefthook`, `rustc`, `shellcheck`, `jq`, `swc`, `tailwindcss`, `esbuild`, `wasm-tools` (the image test validates the shipped plugin components with it) and `yq` come from Bazel, so the
+`buf`, `buildifier`, `cargo`, `cargo-clippy`, `cargo-deny`, `cargo-machete`, `cargo-nextest`, `editorconfig-checker`, `helm`, `helm-unittest`, `hugo`, `kind`, `kingfisher`, `kube-linter`, `kubeconform`, `lefthook`, `rustc`, `shellcheck`, `jq`, `swc`, `tailwindcss`, `esbuild`, `wasm-tools` (the image test validates the shipped plugin components with it) and `yq` come from Bazel, so the
 lefthook hooks use the same versions on every machine. The exceptions run through `npx` and need Node.js and, on first use, network access: the `openspec-validate` hook runs `npx @fission-ai/openspec@<version>` with the version pinned in `.github/workflows/openspec.yaml`, and the `web-typecheck` hook runs `tsc` from `typescript@<version>`, pinned in `lefthook.yml` and `.github/workflows/ci.yaml`. A Renovate regex manager updates both copies of each version in one PR.
 
 | Task | Command |

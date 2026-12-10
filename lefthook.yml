@@ -31,6 +31,11 @@ pre-commit:
     typos:
       run: build/with_tools.sh typos --force-exclude {staged_files}
 
+    # Whitespace, final newline and indent style from .editorconfig; line length and indent size are
+    # off (.editorconfig-checker.json): rustfmt owns Rust, prose wrapping is a review rule.
+    editorconfig:
+      run: build/with_tools.sh editorconfig-checker {staged_files}
+
     cargo-machete:
       glob: ['Cargo.toml', '*.rs']
       run: build/with_tools.sh cargo-machete
