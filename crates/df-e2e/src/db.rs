@@ -269,6 +269,14 @@ pub async fn set_persona_description(pool: &PgPool, handle: &str, description: &
     Ok(())
 }
 
+/// Creates the instance skill `skill` as the suite's admin.
+pub async fn create_skill(pool: &PgPool, skill: &df_core::skill::Skill) -> Result<()> {
+    df_db::skills::create_skill(pool, admin(), skill)
+        .await
+        .with_context(|| format!("create skill {}", skill.name))?;
+    Ok(())
+}
+
 /// Title and title source of task `key`.
 pub async fn task_title(pool: &PgPool, key: &str) -> Result<(String, String)> {
     sqlx::query_as("SELECT title, title_source FROM tasks WHERE key = $1")

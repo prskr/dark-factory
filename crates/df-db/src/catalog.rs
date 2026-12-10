@@ -143,6 +143,21 @@ pub struct PersonaRecord {
     pub signing_key: Option<PublicSigningKey>,
 }
 
+impl From<&PersonaRecord> for PersonaInput {
+    fn from(p: &PersonaRecord) -> Self {
+        Self {
+            handle: p.handle.clone(),
+            display_name: p.display_name.clone(),
+            commit_email: p.commit_email.clone(),
+            description: p.description.clone(),
+            system_prompt: p.system_prompt.clone(),
+            harness: p.harness.clone(),
+            model: p.model.clone(),
+            model_provider_id: p.model_provider_id,
+        }
+    }
+}
+
 /// The columns of a persona row: the signing key is two nullable columns.
 struct PersonaRow {
     id: Uuid,
@@ -831,35 +846,30 @@ pub async fn save_project_checked(
     fits: &CredentialFit<'_>,
 ) -> Result<ProjectRecord, DbError> {
     let mut tx = pool.begin().await?;
-    let record = save_project_in(&mut tx, actor, id, input, fits).await?;
+    let record = save_project_in(&mut tx, actor, id, input, fits, None).await?;
     tx.commit().await?;
     Ok(record)
 }
 
-/// Updates project `id` like [`save_project`] and stores its push policy in the same transaction
-/// ([`push_checks::save_push_policy`](crate::push_checks)).
-pub async fn update_project_with_push_policy(
+/// Updates project `id` like [`save_project_checked`]; the push policy
+/// ([`push_checks::save_push_policy`](crate::push_checks)) and the skills are stored only when
+/// given. `skills` become the skills of the project in the same
+/// transaction, and the one audit entry holds the skill list before and after next to the fields.
+/// An unknown skill is a [`DbError::NotFound`] and nothing is saved.
+pub async fn update_project_checked(
     pool: &PgPool,
     actor: Actor<'_>,
     id: Uuid,
     input: &ProjectInput,
-    push_policy: &PushPolicy,
-) -> Result<ProjectRecord, DbError> {
-    update_project_with_push_policy_checked(pool, actor, id, input, push_policy, &|_, _| true).await
-}
-
-/// [`update_project_with_push_policy`] with the credential check of [`save_project_checked`].
-pub async fn update_project_with_push_policy_checked(
-    pool: &PgPool,
-    actor: Actor<'_>,
-    id: Uuid,
-    input: &ProjectInput,
-    push_policy: &PushPolicy,
+    push_policy: Option<&PushPolicy>,
+    skills: Option<&[Uuid]>,
     fits: &CredentialFit<'_>,
 ) -> Result<ProjectRecord, DbError> {
     let mut tx = pool.begin().await?;
-    let record = save_project_in(&mut tx, actor, Some(id), input, fits).await?;
-    save_push_policy(&mut tx, actor, record.id, &record.key, push_policy).await?;
+    let record = save_project_in(&mut tx, actor, Some(id), input, fits, skills).await?;
+    if let Some(policy) = push_policy {
+        save_push_policy(&mut tx, actor, record.id, &record.key, policy).await?;
+    }
     tx.commit().await?;
     Ok(record)
 }
@@ -898,6 +908,7 @@ async fn save_project_in(
     id: Option<Uuid>,
     input: &ProjectInput,
     fits: &CredentialFit<'_>,
+    skills: Option<&[Uuid]>,
 ) -> Result<ProjectRecord, DbError> {
     check_forge_credential_fits(tx, input, fits).await?;
     let before: Option<ProjectRecord> = match id {
@@ -988,16 +999,8 @@ async fn save_project_in(
         .await?
         .ok_or_else(|| DbError::NotFound(format!("project `{row_id}`")))?;
     let before_input = before.as_ref().map(project_input);
-    audit(
-        tx,
-        actor,
-        "project",
-        &record.key,
-        record.id,
-        before_input.as_ref(),
-        input,
-    )
-    .await?;
+    let owner = (SkillOwner::Project, record.key.as_str(), record.id);
+    audit_with_skills(tx, actor, owner, before_input.as_ref(), input, skills).await?;
     Ok(record)
 }
 
@@ -1007,6 +1010,19 @@ pub async fn save_persona(
     actor: Actor<'_>,
     id: Option<Uuid>,
     input: &PersonaInput,
+) -> Result<PersonaRecord, DbError> {
+    save_persona_with_skills(pool, actor, id, input, None).await
+}
+
+/// [`save_persona`] that also makes `skills` the skills of the persona in the same transaction;
+/// the one audit entry then holds the skill list before and after next to the fields. An unknown
+/// skill is a [`DbError::NotFound`] and nothing is saved.
+pub async fn save_persona_with_skills(
+    pool: &PgPool,
+    actor: Actor<'_>,
+    id: Option<Uuid>,
+    input: &PersonaInput,
+    skills: Option<&[Uuid]>,
 ) -> Result<PersonaRecord, DbError> {
     let input = &validated(input)?;
     check_persona_model(pool, input).await?;
@@ -1083,26 +1099,9 @@ pub async fn save_persona(
         .await?
         .ok_or_else(|| DbError::NotFound(format!("persona `{record_id}`")))?;
 
-    let before_input = before.map(|b| PersonaInput {
-        handle: b.handle,
-        display_name: b.display_name,
-        commit_email: b.commit_email,
-        description: b.description,
-        system_prompt: b.system_prompt,
-        harness: b.harness,
-        model: b.model,
-        model_provider_id: b.model_provider_id,
-    });
-    audit(
-        &mut tx,
-        actor,
-        "persona",
-        &record.handle,
-        record.id,
-        before_input.as_ref(),
-        input,
-    )
-    .await?;
+    let before_input = before.as_ref().map(PersonaInput::from);
+    let owner = (SkillOwner::Persona, record.handle.as_str(), record.id);
+    audit_with_skills(&mut tx, actor, owner, before_input.as_ref(), input, skills).await?;
     crate::minion::after_persona_save(&mut tx, &record).await?;
     tx.commit().await?;
     Ok(record)
@@ -1212,7 +1211,7 @@ async fn check_persona_model(pool: &PgPool, input: &PersonaInput) -> Result<(), 
         .map_err(|e| DbError::ModelConflict(e.to_string()))
 }
 
-fn project_input(p: &ProjectRecord) -> ProjectInput {
+pub(crate) fn project_input(p: &ProjectRecord) -> ProjectInput {
     ProjectInput {
         key: p.key.clone(),
         name: p.name.clone(),
@@ -1230,7 +1229,7 @@ fn project_input(p: &ProjectRecord) -> ProjectInput {
 }
 
 /// Maps a unique-constraint violation to [`DbError::Conflict`].
-fn conflict_or(err: sqlx::Error, message: &str) -> DbError {
+pub(crate) fn conflict_or(err: sqlx::Error, message: &str) -> DbError {
     match &err {
         sqlx::Error::Database(db) if db.is_unique_violation() => DbError::Conflict(message.into()),
         _ => DbError::Sqlx(err),
@@ -1247,10 +1246,77 @@ pub(crate) async fn audit<T: Serialize>(
     before: Option<&T>,
     after: &T,
 ) -> Result<(), DbError> {
+    write_audit(tx, actor, (resource, label, id), before, after, None).await
+}
+
+/// The kind of owner whose skills an audited save replaces; it also names the audited resource.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SkillOwner {
+    Persona,
+    Project,
+}
+
+impl SkillOwner {
+    fn resource(self) -> &'static str {
+        match self {
+            Self::Persona => "persona",
+            Self::Project => "project",
+        }
+    }
+}
+
+/// [`audit`] of the owner `(owner, label, id)`. With `skills` it first makes them the skills of
+/// the owner and puts the skill list before and after into both sides of the entry: one
+/// transaction, one entry.
+pub(crate) async fn audit_with_skills<T: Serialize>(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Actor<'_>,
+    (owner, label, id): (SkillOwner, &str, Uuid),
+    before: Option<&T>,
+    after: &T,
+    skills: Option<&[Uuid]>,
+) -> Result<(), DbError> {
+    let change = match (skills, owner) {
+        (Some(ids), SkillOwner::Persona) => {
+            Some(crate::skills::replace_persona_skills(tx, id, ids).await?)
+        }
+        (Some(ids), SkillOwner::Project) => {
+            Some(crate::skills::replace_project_skills(tx, id, ids).await?)
+        }
+        (None, _) => None,
+    };
+    write_audit(
+        tx,
+        actor,
+        (owner.resource(), label, id),
+        before,
+        after,
+        change,
+    )
+    .await
+}
+
+async fn write_audit<T: Serialize>(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Actor<'_>,
+    (resource, label, id): (&str, &str, Uuid),
+    before: Option<&T>,
+    after: &T,
+    skills: Option<crate::skills::SkillsChange>,
+) -> Result<(), DbError> {
     let action = format!(
         "{resource}.{}",
         if before.is_some() { "update" } else { "create" }
     );
+    let mut before = serde_json::to_value(before)?;
+    let mut after = serde_json::to_value(after)?;
+    if let Some(change) = skills {
+        for (side, names) in [(&mut before, &change.before), (&mut after, &change.after)] {
+            if let Some(object) = side.as_object_mut() {
+                object.insert("skills".into(), serde_json::json!(names));
+            }
+        }
+    }
     let entry = NewAuditEntry::new(
         actor.principal.clone(),
         actor.roles.to_vec(),

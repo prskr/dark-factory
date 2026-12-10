@@ -45,6 +45,10 @@ mod project_page;
 mod providers;
 mod push_policy;
 mod signing_key;
+mod skill_choice;
+mod skill_files;
+mod skill_page;
+mod skills;
 
 use push_policy::PushPolicyForm;
 
@@ -66,6 +70,7 @@ pub(crate) fn routes() -> Router<WebState> {
             get(project_page::page).post(project_update),
         )
         .merge(personas::routes())
+        .merge(skills::routes())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -97,6 +102,10 @@ pub(crate) struct ProjectForm {
     /// The push policy of the "Security" tab of the edit form.
     #[serde(flatten)]
     push: PushPolicyForm,
+    /// The checkboxes of the Skills tab (`skills_tab`, `skill_<id>`); keep it after `push`, which
+    /// takes its fields first.
+    #[serde(flatten)]
+    skills: std::collections::HashMap<String, String>,
 }
 
 fn required(errors: &mut FormErrors, field: &'static str, value: &str, label: &str) -> String {
@@ -509,6 +518,30 @@ pub(crate) fn tabbed_form(
     submit: &str,
     style: TabsStyle,
 ) -> Markup {
+    render_tabbed_form(action, errors, tabs, open, (submit, style), None)
+}
+
+/// [`tabbed_form`] of a page whose phone footer is `phone_footer` instead of the full-width save
+/// button: the page's own buttons (`type="submit"` saves the form).
+pub(crate) fn tabbed_page_form(
+    action: &str,
+    errors: &FormErrors,
+    tabs: &[Tab],
+    open: &str,
+    phone_footer: Markup,
+) -> Markup {
+    let style = TabsStyle::Underline;
+    render_tabbed_form(action, errors, tabs, open, ("", style), Some(phone_footer))
+}
+
+fn render_tabbed_form(
+    action: &str,
+    errors: &FormErrors,
+    tabs: &[Tab],
+    open: &str,
+    (submit, style): (&str, TabsStyle),
+    phone_footer: Option<Markup>,
+) -> Markup {
     let page = style == TabsStyle::Underline;
     let (form_class, content_class) = if page {
         (
@@ -544,7 +577,9 @@ pub(crate) fn tabbed_form(
                     }
                 }
             }
-            @if page {
+            @if let Some(footer) = phone_footer {
+                (footer)
+            } @else if page {
                 div class="pt-2 pb-5 md:hidden" {
                     button type="submit" class={(action_class(ButtonKind::Primary)) " w-full " (HIDE_SAVE)} { (submit) }
                 }
@@ -583,6 +618,7 @@ fn project_values(p: &ProjectRecord, push_policy: &PushPolicy) -> ProjectForm {
         agent_branch_globs: Some(p.agent_branch_globs.join("\n")),
         tab: String::new(),
         push: PushPolicyForm::from_policy(push_policy),
+        skills: std::collections::HashMap::new(),
     }
 }
 
@@ -765,6 +801,8 @@ struct FormContext<'a> {
     /// The tab to open (the URL's or the posted one); a re-rendered form with errors opens the tab
     /// of its first error instead.
     tab: &'a str,
+    /// The skills and the checked ones of the Skills tab; none for a new project.
+    skills: Option<&'a skill_choice::SkillChoice>,
 }
 
 /// The project form: untabbed for a new project, the tabs of the settings page otherwise.
@@ -780,6 +818,7 @@ fn project_form(
         editing,
         project,
         tab: requested_tab,
+        skills,
     } = context;
     let general = general_groups(values, errors, credentials, state, editing);
     if editing == Editing::No {
@@ -838,6 +877,17 @@ fn project_form(
             label: "MCP servers",
             saves: false,
             panel: mcp_servers::project_tab::panel(&project.key),
+        });
+    }
+    if let Some(skills) = skills {
+        tabs.push(Tab {
+            id: "skills",
+            label: "Skills",
+            saves: true,
+            panel: skills.panel(
+                "Every run of a task in this project gets the checked skills, whatever its persona. Built-in skills reach every run.",
+                false,
+            ),
         });
     }
     let open = if errors.is_empty() {
@@ -1135,6 +1185,7 @@ async fn project_new(State(state): State<WebState>, headers: HeaderMap) -> Respo
                 editing: Editing::No,
                 project: None,
                 tab: "",
+                skills: None,
             },
         ),
     )
@@ -1176,6 +1227,24 @@ fn keep_stored_branch_settings(form: &mut ProjectForm, stored: &ProjectRecord) {
     }
 }
 
+/// The skills of the stored project with the boxes as posted; none for a new project.
+async fn skill_choice_of(
+    state: &WebState,
+    existing: Option<&ProjectRecord>,
+    form: &ProjectForm,
+) -> Result<Option<skill_choice::SkillChoice>, DbError> {
+    match existing {
+        Some(project) => skill_choice::SkillChoice::of_project(
+            &state.pool,
+            project.id,
+            skill_choice::posted_ids(&form.skills),
+        )
+        .await
+        .map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Saves the project. A credential of another forge never serves this repository
 /// (`credential_fits`); the database checks it under the lock of the credential reference.
 async fn store_project(
@@ -1184,26 +1253,29 @@ async fn store_project(
     id: Option<Uuid>,
     input: &ProjectInput,
     push_policy: Option<&PushPolicy>,
+    posted_skills: &std::collections::HashMap<String, String>,
 ) -> Result<ProjectRecord, DbError> {
+    let skills = skill_choice::posted_known(&state.pool, posted_skills).await?;
     let principal = user.principal();
     let actor = Actor {
         principal: &principal,
         roles: &user.roles,
     };
     let fits = |kind: &df_core::CredentialKind, url: &str| state.forges.fits(url, kind);
-    match (id, push_policy) {
-        (Some(id), Some(policy)) => {
-            df_db::catalog::update_project_with_push_policy_checked(
+    match id {
+        Some(id) => {
+            df_db::catalog::update_project_checked(
                 &state.pool,
                 actor,
                 id,
                 input,
-                policy,
+                push_policy,
+                skills.as_deref(),
                 &fits,
             )
             .await
         }
-        _ => df_db::catalog::save_project_checked(&state.pool, actor, id, input, &fits).await,
+        None => df_db::catalog::save_project_checked(&state.pool, actor, id, input, &fits).await,
     }
 }
 
@@ -1271,6 +1343,7 @@ async fn save_project(
             existing.as_ref().map(|p| p.id),
             &input,
             push_policy.as_ref(),
+            &form.skills,
         )
         .await;
         match stored {
@@ -1292,6 +1365,10 @@ async fn save_project(
     let action = existing_key
         .as_ref()
         .map_or_else(|| "/projects".to_string(), |k| format!("/projects/{k}"));
+    let choice = match skill_choice_of(&state, existing.as_ref(), &form).await {
+        Ok(choice) => choice,
+        Err(e) => return internal_error(&e),
+    };
     invalid(project_form(
         &action,
         &form,
@@ -1302,6 +1379,7 @@ async fn save_project(
             editing: Editing::of(existing.is_some(), &user),
             project: existing.as_ref(),
             tab: &form.tab,
+            skills: choice.as_ref(),
         },
     ))
 }

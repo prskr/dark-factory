@@ -106,7 +106,7 @@ After delivering the skills, the runtime SHALL emit one `skills.repository_skill
 
 #### Scenario: Clash in Claude Code
 - **WHEN** the repository contains `.claude/skills/release-notes/SKILL.md` and a `claude-code` run gets the instance skill `release-notes`
-- **THEN** the transcript shows a warning that `.claude/skills/release-notes` clashes with the factory skill `release-notes`, and Claude Code uses the factory skill because it prefers personal skills (harness behavior, verified by spike 1.1, not by a unit test)
+- **THEN** the transcript shows a notice (level `WARNING`) that `.claude/skills/release-notes` clashes with the factory skill `release-notes`, and Claude Code uses the factory skill because it prefers personal skills (harness behavior, verified by spike 1.1, not by a unit test)
 
 #### Scenario: Repository skill kept
 - **WHEN** the repository contains `.claude/skills/release-notes/SKILL.md` and the run gets `release-notes`
@@ -114,7 +114,7 @@ After delivering the skills, the runtime SHALL emit one `skills.repository_skill
 
 #### Scenario: Other repository skill
 - **WHEN** the repository contains `.claude/skills/bazel/SKILL.md` and no factory skill is named `bazel`
-- **THEN** no warning is emitted and the harness can use the repository skill
+- **THEN** no notice is emitted and the harness can use the repository skill
 
 ### Requirement: Skills pointer in the system prompt
 When the harness has a skill directory and a run's skills include `dark-factory-basics`, the system prompt SHALL contain a fixed section that tells the agent to load `dark-factory-basics` before its first action and states that the skill directory is managed by Dark Factory and changes to it are discarded. Otherwise the section SHALL be absent.
@@ -135,4 +135,4 @@ When `Assign.harness.acp.skills_dir` is empty, the runtime SHALL write no skill 
 
 #### Scenario: Generic harness without skill support
 - **WHEN** a run of a harness without a skill directory starts for a persona with skill `release-notes`
-- **THEN** the system prompt contains the text of `dark-factory-basics`, no skill directory is written, and a `skills.unsupported` warning names `dark-factory-basics` and `release-notes`
+- **THEN** the system prompt contains the text of `dark-factory-basics`, no skill directory is written, and a `skills.unsupported` notice (level `WARNING`) names `dark-factory-basics` and `release-notes`

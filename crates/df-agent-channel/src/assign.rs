@@ -6,18 +6,25 @@ use std::sync::LazyLock;
 use df_core::harness::{self, ConfigInput, HarnessProfile, INFERENCE_PATH, PLACEHOLDER_KEY};
 use df_core::mcp::MCP_PATH;
 use df_core::model_provider::ProviderModel;
-use df_core::{Principal, RewritePolicy, TaskId};
+use df_core::run_transition::RunEnd;
+use df_core::skill::{
+    BASICS_SKILL, DARK_FACTORY_VERSION, MAX_RUN_SKILLS_BYTES, SkillScope, always_builtin_skills,
+    builtin_skill, split_frontmatter,
+};
+use df_core::{Principal, RewritePolicy, RunOutcome, TaskId};
 use df_db::mcp_servers::project_mcp_server_ids;
 use df_db::model_providers::ModelProviderRecord;
 use df_db::push_checks::push_policy;
 use df_db::runs::previous_harness_session_id;
+use df_db::skills::{RunSkill, RunSkills, snapshot_run_skills};
 use df_db::{TaskMessageRow, claim_held_back_messages, list_undelivered_messages};
 use df_orchestrator::OrchestratorError;
 use df_orchestrator::run_context::RunContext;
+use df_orchestrator::runs::finish_run;
 use df_proto::agent::v1::{
     AcpHarness, Assign, Budgets, CommitIdentity, Continuation, Harness, HarnessFile, Prompt,
-    RewritePolicy as RewritePolicyProto, TaskRef, ToolAnnotations, ToolDescriptor, Workspace,
-    harness as harness_kind,
+    RewritePolicy as RewritePolicyProto, Skill as SkillProto, SkillFile as SkillFileProto, TaskRef,
+    ToolAnnotations, ToolDescriptor, Workspace, harness as harness_kind,
 };
 use df_proto::pbjson_types::Duration;
 use df_proto::time::to_proto;
@@ -31,6 +38,8 @@ use crate::error::ChannelError;
 use crate::{ChannelContext, GitProxy};
 
 const FACTORY_TOOLS_JSON: &str = include_str!("../../../contract/mcp/factory-tools.v2.json");
+
+const MIB: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ToolsFile {
@@ -88,7 +97,9 @@ Work that needs a branch or a pull request goes into tasks: create them with `cr
 Results that should outlive the chat belong in artifacts or tasks. \
 Set a short topic for the chat with `set_task_title` in your first reply. \
 Ask a choice, or a decision the board member should see in the inbox, with `ask_question`; answer conversation in plain replies. \
-A chat is never completed: there is no `complete_task`, you just answer and wait for the next message.";
+A chat is never completed: there is no `complete_task`, you just answer and wait for the next message. \
+These chat instructions take precedence over `dark-factory-basics`: its sections about branches, commits, pushes, \
+pull requests and `complete_task` do not apply in a chat.";
 
 /// The tools a chat run is offered. A call to any other tool is rejected.
 pub const CHAT_TOOLS: &[&str] = &[
@@ -172,6 +183,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
     let has_mcp_servers = !project_mcp_server_ids(&ctx.pool, rc.project.id.as_uuid())
         .await?
         .is_empty();
+    let skills = run_skills(ctx, rc).await?;
     if rc.project.mounts_harness() {
         // Paths into the harness image: absent with the project's own adapter.
         env.extend(
@@ -216,12 +228,16 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
                 command,
                 env,
                 model: Some(rc.persona.model.clone()),
-                files: harness_files(ctx, rc, profile, &hidden_paths),
+                files: harness_files(ctx, rc, profile, &hidden_paths, &skills),
                 mcp_endpoint: if has_mcp_servers {
                     mcp_endpoint_url(&config.git_proxy)
                 } else {
                     String::new()
                 },
+                skills_dir: profile.skills_dir.unwrap_or_default().to_string(),
+                repository_skill_dirs: strings(profile.repository_skill_dirs),
+                skills: proto_skills(profile, &skills),
+                other_home_skill_dirs: strings(profile.other_home_skill_dirs),
             })),
         }),
         tools: tool_descriptors_for(rc.kind()),
@@ -237,20 +253,117 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
     })
 }
 
-/// The files below `HOME` of the harness: the persona's system prompt at the profile's path and,
-/// for Claude Code, the configured `settings.json`.
+/// The skills of the run: the snapshot of its first `Assign`, or, for the first one, the built-in
+/// skills that apply to every run plus the instance skills of the persona and the project, stored
+/// as the snapshot (design D2). Skills over [`MAX_RUN_SKILLS_BYTES`] end the run (design D1).
+async fn run_skills(ctx: &ChannelContext, rc: &RunContext) -> Result<Vec<RunSkill>, ChannelError> {
+    let builtins = always_builtin_skills()
+        .map(|builtin| RunSkill::of(&builtin.skill, DARK_FACTORY_VERSION))
+        .collect();
+    let outcome = snapshot_run_skills(
+        &ctx.pool,
+        rc.run.id,
+        rc.persona.id.as_uuid(),
+        rc.project.id.as_uuid(),
+        builtins,
+        MAX_RUN_SKILLS_BYTES,
+    )
+    .await?;
+    match outcome {
+        RunSkills::Snapshot(skills) => Ok(skills),
+        RunSkills::OverLimit { bytes } => {
+            let reason = format!(
+                "The skills of this run need {} MiB, over the limit of {} MiB. Remove skills \
+                 from the persona or the project.",
+                bytes.div_ceil(MIB),
+                MAX_RUN_SKILLS_BYTES / MIB
+            );
+            // The runtime would reconnect forever on an internal error: end the run here.
+            let end = RunEnd::failure(rc.run.id, RunOutcome::Failed, reason.clone());
+            finish_run(&ctx.orch, &end).await?;
+            Err(ChannelError::SkillsOverLimit(reason))
+        }
+    }
+}
+
+fn strings(paths: &[&str]) -> Vec<String> {
+    paths.iter().map(ToString::to_string).collect()
+}
+
+/// The skills as `Assign` carries them. A harness without a skill directory gets them without
+/// files: the runtime only names them in a notice.
+fn proto_skills(profile: &HarnessProfile, skills: &[RunSkill]) -> Vec<SkillProto> {
+    skills
+        .iter()
+        .map(|skill| SkillProto {
+            name: skill.name.clone(),
+            version: skill.version.clone(),
+            files: if profile.skills_dir.is_some() {
+                skill
+                    .files
+                    .iter()
+                    .map(|file| SkillFileProto {
+                        path: file.path.clone(),
+                        content: file.content.clone(),
+                        executable: file.executable,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        })
+        .collect()
+}
+
+/// The "Skills" section of the system prompt (design D9). With a skill directory it points to
+/// `dark-factory-basics`, which the harness loads on demand. Without one, the harness cannot load
+/// skills: the text of every skill that applies to every run goes into the prompt instead.
+fn skills_section(profile: &HarnessProfile, skills: &[RunSkill]) -> Option<String> {
+    if let Some(dir) = profile.skills_dir {
+        return skills
+            .iter()
+            .any(|skill| skill.name == BASICS_SKILL)
+            .then(|| {
+                format!(
+                    "## Skills\n\nLoad the skill `{BASICS_SKILL}` before your first action and \
+                     follow it. The skill directory `~/{dir}` is managed by Dark Factory; changes \
+                     to it are discarded."
+                )
+            });
+    }
+    let sections: Vec<String> = skills
+        .iter()
+        .filter(|skill| builtin_skill(&skill.name).is_some_and(|b| b.scope == SkillScope::Always))
+        .filter_map(|skill| {
+            let rendered = &skill.files.first()?.content;
+            let body = split_frontmatter(rendered).map_or(rendered.as_str(), |(_, b)| b);
+            Some(format!("## Skill: {}\n\n{}", skill.name, body.trim()))
+        })
+        .collect();
+    (!sections.is_empty()).then(|| sections.join("\n\n"))
+}
+
+/// The files below `HOME` of the harness: the system prompt at the profile's path (persona
+/// prompt, skills section, chat instructions) and, for Claude Code, the configured
+/// `settings.json`.
 fn harness_files(
     ctx: &ChannelContext,
     rc: &RunContext,
     profile: &HarnessProfile,
     hidden_paths: &[String],
+    skills: &[RunSkill],
 ) -> Vec<HarnessFile> {
     let mut files = Vec::new();
-    let persona_prompt = if rc.is_chat() {
-        format!("{}\n\n{CHAT_INSTRUCTIONS}", rc.persona.system_prompt)
-    } else {
-        rc.persona.system_prompt.clone()
-    };
+    let persona_prompt = [
+        Some(rc.persona.system_prompt.clone()),
+        skills_section(profile, skills),
+        rc.is_chat().then(|| CHAT_INSTRUCTIONS.to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
     let prompt = system_prompt(&persona_prompt, hidden_paths, ctx.config.landlock);
     if !prompt.is_empty() {
         files.push(HarnessFile {

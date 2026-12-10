@@ -131,7 +131,11 @@ below them the read-only instance rules under **Also applies (instance)**. It sa
 dialogs, so **Save project** is not shown on it. Rules of the same host in several projects get the
 hint **Also allowed for project …** with **Make global**.
 
-Users with the role `admin` also see the last tab, **Integrations**, with two groups:
+The **Skills** tab (`?tab=skills`, the last one) lists every [skill](skills.md) as a checkbox with its
+description. Every run of a task in the project gets the checked skills, whatever its persona;
+built-in skills reach every run and are not listed. **Save project** stores the checked skills.
+
+Users with the role `admin` also see the tab **Integrations**, with two groups:
 
 - **Lifecycle events**: the instance public key and the project's
   [lifecycle event subscriptions](../integrations/lifecycle-events.md#subscriptions). Subscriptions
@@ -174,9 +178,9 @@ command; a project can set one ([Projects](#projects)).
 ### Edit a persona
 
 Choose a persona's name or edit action on **Personas** to open its **settings page**
-(`/personas/<id>`). It has three tabs and one **Save persona** button for all of them; saving keeps
+(`/personas/<id>`). It has four tabs and one **Save persona** button for all of them; saving keeps
 the open tab and says "Persona saved". The open tab is part of the URL (`?tab=system-prompt`,
-`?tab=commits`), so a link opens it. If a field is rejected, the page shows the tab of the first
+`?tab=commits`, `?tab=skills`), so a link opens it. If a field is rejected, the page shows the tab of the first
 error with all your input kept, including the system prompt.
 
 | Tab | Holds |
@@ -184,6 +188,7 @@ error with all your input kept, including the system prompt.
 | General | The groups **Identity** and **Agent** of the table above. |
 | System prompt | The role and the working rules of this agent, as Markdown. See [Write the system prompt](#write-the-system-prompt). |
 | Commits | The commit email and the signing key (see [Sign a persona's commits](#sign-a-personas-commits)). |
+| Skills | The [skills](skills.md) every run of the persona gets, as checkboxes. `dark-factory-basics` is checked and disabled: every run gets it. |
 
 The **Description** box of the **General** tab has a button **Generate description from the system
 prompt** (a wand, lower right corner) that writes a description from the prompt in the form into the

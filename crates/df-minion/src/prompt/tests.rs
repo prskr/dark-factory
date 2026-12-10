@@ -55,6 +55,20 @@ fn the_input_is_cut_to_the_cap_of_the_kind_on_a_character_boundary() {
 }
 
 #[test]
+fn a_long_skill_body_is_cut_to_32_kib() {
+    let long = "x".repeat(200 * 1024);
+
+    let framed = frame(JobKind::SkillDescription, &long, fixed(&["aa11"]));
+
+    let data = framed
+        .input
+        .strip_prefix("<data-aa11>\n")
+        .and_then(|rest| rest.strip_suffix("\n</data-aa11>"))
+        .unwrap();
+    assert_eq!(data.len(), 32 * 1024);
+}
+
+#[test]
 fn random_nonces_are_16_hex_characters_and_differ() {
     let (first, second) = (random_nonce(), random_nonce());
 

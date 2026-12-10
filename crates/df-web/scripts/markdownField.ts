@@ -48,25 +48,6 @@
   const DIAGRAM = 'pre[x-data="mermaidDiagram"]';
   const PLAIN_KEY = 'df.editor.plain';
 
-  let editorLoading: Promise<void> | null = null;
-
-  // Loads the editor bundle on first use; a failed load can be retried by the next field.
-  function loadEditor(src: string): Promise<void> {
-    if (window.DfMarkdownEditor) return Promise.resolve();
-    editorLoading ??= new Promise<void>((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = src;
-      script.onload = () => resolve();
-      script.onerror = () => {
-        editorLoading = null;
-        script.remove();
-        reject(new Error('The editor bundle did not load'));
-      };
-      document.head.append(script);
-    });
-    return editorLoading;
-  }
-
   // `localStorage` can throw (private windows, blocked site data): the choice then lasts as long
   // as the page.
   function storedPlain(): boolean {
@@ -168,7 +149,7 @@
       async attach(textarea: HTMLTextAreaElement, src: string | undefined): Promise<void> {
         if (this.editor || !src) return;
         try {
-          await loadEditor(src);
+          await window.dfLoadEditor(src);
         } catch {
           // The textarea stays the field and the switch goes away.
           this.canEdit = false;

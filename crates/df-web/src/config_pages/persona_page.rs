@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::personas::{PersonaForm, agent_fields, identity_fields, persona_values};
 use super::signing_key::{Rotation, SigningKeySection, commits_group};
+use super::skill_choice::SkillChoice;
 use super::{SettingsBack, Tab, saved_response, settings_page_frame, tabbed_form};
 use crate::WebState;
 use crate::components::TabsStyle;
@@ -34,6 +35,7 @@ pub(super) enum PersonaTab {
     General,
     SystemPrompt,
     Commits,
+    Skills,
 }
 
 impl From<String> for PersonaTab {
@@ -46,13 +48,19 @@ impl From<String> for PersonaTab {
 }
 
 impl PersonaTab {
-    const ALL: [Self; 3] = [Self::General, Self::SystemPrompt, Self::Commits];
+    const ALL: [Self; 4] = [
+        Self::General,
+        Self::SystemPrompt,
+        Self::Commits,
+        Self::Skills,
+    ];
 
     fn id(self) -> &'static str {
         match self {
             Self::General => "general",
             Self::SystemPrompt => "system-prompt",
             Self::Commits => "commits",
+            Self::Skills => "skills",
         }
     }
 
@@ -61,6 +69,7 @@ impl PersonaTab {
             Self::General => "General",
             Self::SystemPrompt => "System prompt",
             Self::Commits => "Commits",
+            Self::Skills => "Skills",
         }
     }
 
@@ -96,14 +105,21 @@ pub(super) async fn page(
             Ok(signing) => signing,
             Err(response) => return *response,
         };
+    let choice = match SkillChoice::of_persona(&state.pool, id, None).await {
+        Ok(choice) => choice,
+        Err(e) => return internal_error(&e),
+    };
     let form = page_form(
-        id,
-        &persona_values(&persona),
-        &FormErrors::default(),
-        &providers,
-        &signing,
+        &PageForm {
+            id,
+            values: &persona_values(&persona),
+            errors: &FormErrors::default(),
+            providers: &providers,
+            signing: &signing,
+            choice: &choice,
+            minion_on: crate::minion_pages::is_on(&state).await,
+        },
         query.tab,
-        crate::minion_pages::is_on(&state).await,
     );
     let body = settings_page_frame(
         "persona-settings",
@@ -135,15 +151,22 @@ pub(super) async fn saved(
         Ok(signing) => signing,
         Err(response) => return *response,
     };
+    let choice = match SkillChoice::of_persona(&state.pool, id, None).await {
+        Ok(choice) => choice,
+        Err(e) => return internal_error(&e),
+    };
     saved_response(
         page_form(
-            id,
-            &persona_values(&persona),
-            &FormErrors::default(),
-            providers,
-            &signing,
+            &PageForm {
+                id,
+                values: &persona_values(&persona),
+                errors: &FormErrors::default(),
+                providers,
+                signing: &signing,
+                choice: &choice,
+                minion_on: crate::minion_pages::is_on(state).await,
+            },
             tab,
-            crate::minion_pages::is_on(state).await,
         ),
         "persona-heading",
         heading(&persona),
@@ -161,8 +184,24 @@ pub(super) async fn form_with_errors(
 ) -> Result<Markup, Box<Response>> {
     let signing = SigningKeySection::load_or_error_page(state, Some(id), Rotation::None).await?;
     let minion_on = crate::minion_pages::is_on(state).await;
+    let choice = SkillChoice::of_persona(
+        &state.pool,
+        id,
+        super::skill_choice::posted_ids(&values.skills),
+    )
+    .await
+    .map_err(|e| Box::new(internal_error(&e)))?;
     Ok(page_form(
-        id, values, errors, providers, &signing, values.tab, minion_on,
+        &PageForm {
+            id,
+            values,
+            errors,
+            providers,
+            signing: &signing,
+            choice: &choice,
+            minion_on,
+        },
+        values.tab,
     ))
 }
 
@@ -184,17 +223,30 @@ async fn load(
     Ok((load_persona(state, id).await?, providers))
 }
 
-/// The form with its three tabs. `requested` is the tab to open (the URL's or the posted one); a
-/// form with errors opens the tab of its first error instead.
-fn page_form(
+/// What the form of the page is rendered from.
+#[derive(Clone, Copy)]
+struct PageForm<'a> {
     id: Uuid,
-    values: &PersonaForm,
-    errors: &FormErrors,
-    providers: &[ModelProviderRecord],
-    signing: &SigningKeySection,
-    requested: PersonaTab,
+    values: &'a PersonaForm,
+    errors: &'a FormErrors,
+    providers: &'a [ModelProviderRecord],
+    signing: &'a SigningKeySection,
+    choice: &'a SkillChoice,
     minion_on: bool,
-) -> Markup {
+}
+
+/// The form with its four tabs. `requested` is the tab to open (the URL's or the posted one); a
+/// form with errors opens the tab of its first error instead.
+fn page_form(parts: &PageForm<'_>, requested: PersonaTab) -> Markup {
+    let PageForm {
+        id,
+        values,
+        errors,
+        providers,
+        signing,
+        choice,
+        minion_on,
+    } = *parts;
     let persona_id = id.to_string();
     let suggest = crate::minion_pages::Suggest {
         url: "/minion/description-suggestion",
@@ -245,6 +297,15 @@ fn page_form(
             label: PersonaTab::Commits.label(),
             saves: true,
             panel: commits_group(&values.commit_email, errors, signing),
+        },
+        Tab {
+            id: PersonaTab::Skills.id(),
+            label: PersonaTab::Skills.label(),
+            saves: true,
+            panel: choice.panel(
+                "Every run of this persona gets the checked skills, together with the skills of the task's project.",
+                true,
+            ),
         },
     ];
     let open = errors

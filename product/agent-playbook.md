@@ -11,6 +11,10 @@
 
 ## 1. Principles
 
+> **Source of `dark-factory-basics`.** This section is the source of the built-in skill
+> `crates/df-core/skills/dark-factory-basics/SKILL.md`. Edit both together: the skill is the
+> runtime form (without ADR references), this text is where the principles are discussed.
+
 ### Tasks and branches
 - One task, one branch. Work only on the task branch; never push to other branches. Work on another branch belongs to another task — create one (if permitted) or ask for it.
 - Commit early and in meaningful steps. The runtime pushes after every turn with new commits; uncommitted work is snapshotted for safety, but it isn't a deliverable.

@@ -17,6 +17,7 @@ pub(crate) enum Gate {
     Provision,
     DeleteTaskVolume,
     SandboxExists,
+    Teardown,
 }
 
 /// Forwards every call to the fake; the gated call signals `entered` after the fake recorded it
@@ -69,7 +70,9 @@ impl SandboxProvider for GatedProvider {
     }
 
     async fn teardown(&self, run_id: RunId) -> Result<(), ProviderError> {
-        self.inner.teardown(run_id).await
+        let result = self.inner.teardown(run_id).await;
+        self.hold(Gate::Teardown).await;
+        result
     }
 
     async fn sandbox_exists(&self, run_id: RunId) -> Result<bool, ProviderError> {

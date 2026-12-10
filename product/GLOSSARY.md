@@ -208,6 +208,24 @@ _Avoid_: Persona name, username, slug
 The key Dark Factory signs a persona's commits with. Each persona has its own, and it never enters a sandbox.
 _Avoid_: GPG key, commit key, bot key
 
+### Skills
+
+**Skill**:
+Markdown instructions with a name and a description that an agent loads when it needs them, plus optional supporting text files. A board member creates and edits instance skills, every save makes a new version, and a persona or a project gets them by assignment. Skills in the repository are not skills of Dark Factory.
+_Avoid_: Prompt, playbook entry, plugin
+
+**Built-in skill**:
+A skill that ships with Dark Factory, versioned with the release and read-only. `dark-factory-basics` is one and reaches every run.
+_Avoid_: Default skill, system skill
+
+**Skill snapshot**:
+The skills a run got, stored when its first `Assign` is built and repeated on every reconnect, so editing or deleting a skill changes nothing for a run that has started. It is deleted when the run ends.
+_Avoid_: Skill cache, skill copy
+
+**Skill directory**:
+The directory below the harness's `HOME` that the runtime owns and rewrites at the start of every run with the skills of the run. Each harness reads skills from its own directory.
+_Avoid_: Skill folder, skills path
+
 ### Authors
 
 **System principal**:
@@ -253,11 +271,11 @@ An upstream model service together with the one credential Dark Factory uses for
 _Avoid_: Connection, provider account, LLM backend
 
 **Factory minion**:
-The control plane's own optional model call: no tools, one text answer, off until a board member selects one model of a model provider. It writes task titles and persona descriptions. Its calls go through the gateway and count as usage.
+The control plane's own optional model call: no tools, one text answer, off until a board member selects one model of a model provider. It writes task titles, persona descriptions and skill descriptions. Its calls go through the gateway and count as usage.
 _Avoid_: Assistant, helper agent, summarizer
 
 **Minion job**:
-One kind of work the factory minion does (`task-title`, `persona-description`, `continuation-summary`), with a fixed prompt, input cap and output rule. The usage records name the job.
+One kind of work the factory minion does (`task-title`, `persona-description`, `skill-description`, `continuation-summary`), with a fixed prompt, input cap and output rule. The usage records name the job.
 _Avoid_: Minion task, minion request
 
 **Reasoning effort**:

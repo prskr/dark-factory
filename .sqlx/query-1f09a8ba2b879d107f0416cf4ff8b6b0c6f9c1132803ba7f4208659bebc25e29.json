@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ps.skill_id FROM project_skills ps JOIN skills s ON s.id = ps.skill_id\n         WHERE ps.project_id = $1 ORDER BY s.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "skill_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "project_skills",
+            "name": "skill_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1f09a8ba2b879d107f0416cf4ff8b6b0c6f9c1132803ba7f4208659bebc25e29"
+}

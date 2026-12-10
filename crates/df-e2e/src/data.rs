@@ -210,6 +210,9 @@ pub const PERSONA_EMAIL: &str = "e2e@example.org";
 /// The model of the fake provider that the persona selects.
 pub const PERSONA_MODEL: &str = "claude-sonnet-5-5";
 
+/// The instance skill of the seed (`seed::ensure_skill`).
+pub const SKILL_NAME: &str = "release-notes";
+
 /// Forgejo owner and repository the projects are linked to.
 pub const FORGE_OWNER: &str = "factory";
 pub const FORGE_REPO: &str = "demo";

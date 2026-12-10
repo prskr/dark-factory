@@ -1254,9 +1254,7 @@ async fn snapshot_has_the_stored_push_policy_and_the_exceptions_of_the_task() ->
 #[tokio::test]
 async fn a_saved_push_policy_reaches_the_snapshot_and_the_next_push_check() -> Result<()> {
     use df_core::{Principal, UserId};
-    use df_db::catalog::{
-        Actor, ProjectInput, get_project_by_key, update_project_with_push_policy,
-    };
+    use df_db::catalog::{Actor, ProjectInput, get_project_by_key, update_project_checked};
     use df_db::push_checks::PushPolicy;
 
     use df_gateway::git::checks::{
@@ -1320,7 +1318,16 @@ async fn a_saved_push_policy_reaches_the_snapshot_and_the_next_push_check() -> R
         roles: &roles,
     };
 
-    update_project_with_push_policy(&pool, actor, seed.project, &input, &policy).await?;
+    update_project_checked(
+        &pool,
+        actor,
+        seed.project,
+        &input,
+        Some(&policy),
+        None,
+        &|_, _| true,
+    )
+    .await?;
 
     tokio::time::timeout(Duration::from_secs(1), received.wait_for(protects_deploy)).await??;
     let snapshot = received.borrow().clone();

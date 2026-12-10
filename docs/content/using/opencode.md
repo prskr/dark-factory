@@ -36,6 +36,11 @@ so it ranks above the user's and the repository's OpenCode configuration:
   [Repository configuration](#repository-configuration)).
 - The persona's system prompt is OpenCode's global `AGENTS.md`. The repository's own `AGENTS.md`
   still applies: project configuration stays enabled, so the model sees both.
+- [Skills](skills.md) are written to `~/.config/opencode/skills` before OpenCode starts. OpenCode
+  also reads `~/.claude/skills` and `~/.agents/skills`; the runtime empties both on every run so no
+  stale or planted skill survives there. A repository skill in `.opencode/skills` with the name of
+  one of the run's skills wins over it; one in `.claude/skills` or `.agents/skills` does not. A
+  clash shows as a notice (level WARNING) in the transcript.
 
 ## Repository configuration
 

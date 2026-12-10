@@ -75,6 +75,38 @@ async fn a_title_call_carries_the_job_its_references_the_limit_and_the_framed_in
 }
 
 #[tokio::test]
+async fn a_skill_description_call_has_its_own_limits_and_enqueues_no_outbox_job() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await;
+    turn_on(&pool, &seed).await;
+    let (call, probe) = (
+        Arc::new(FakeModelCall::new([reply(
+            "Write release notes.\nLoad it for releases.",
+        )])),
+        Probe::new(),
+    );
+
+    let described = minion(&call, &pool, &probe)
+        .skill_description(About::default(), "Explain how to write release notes.")
+        .await
+        .unwrap();
+
+    assert_eq!(described, "Write release notes. Load it for releases.");
+    let calls = call.calls();
+    assert_eq!(calls[0].caller.job, JobKind::SkillDescription);
+    assert_eq!(calls[0].max_output_tokens, 4096);
+    assert_eq!(calls[0].deadline, std::time::Duration::from_secs(90));
+    assert!(calls[0].input.contains("release notes"));
+    let attrs = [("job", "skill-description"), ("outcome", "ok")];
+    assert_eq!(probe.total("df.minion.jobs", &attrs), 1.0);
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox WHERE kind LIKE '%skill%'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 0);
+}
+
+#[tokio::test]
 async fn a_failed_call_is_logged_at_warn_without_input_or_output_and_counted_as_failed() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let seed = seed(&pool).await;

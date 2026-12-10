@@ -192,6 +192,22 @@ The setting is instance-wide; there is no per-project switch. With `disabled`:
 The control plane passes the value to every sandbox pod as `DF_LANDLOCK`
 (see the [runtime reference](../reference/sandbox-runtime/configuration.md)).
 
+## Skills
+
+[Skills](../using/skills.md) the control plane delivers are written by board members (or ship with
+Dark Factory) and are trusted. Skills in the repository are untrusted input like `AGENTS.md`: the
+runtime never hides or removes them and only warns when one has the name of a delivered skill.
+
+The runtime owns the harness's skill directories below `HOME`. Before it starts the harness it
+checks that `HOME` is a real directory without a symlink in its path (also with Landlock disabled),
+and removes and writes the skill directories with operations relative to a directory descriptor that
+open every component without following links. A link the agent planted at a skill directory or at
+one of its parents is removed as a link; its target stays unchanged. Modes change only on
+directories the runtime opened that way, never on files or links, so a planted link or hard link
+cannot make the runtime change another file. Skill files and directories are written read-only; the
+harness runs as the same user and can change the modes, so this is a signal and not a barrier, and
+the next run replaces the directory anyway.
+
 ## Limits
 
 - The runtime process is unrestricted: it needs the rotated TLS key, the outbox and the workspace.

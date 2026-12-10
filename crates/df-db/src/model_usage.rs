@@ -23,7 +23,7 @@ pub enum UsageCaller {
 /// longer exists is stored as `NULL`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MinionCaller {
-    /// `task-title`, `persona-description` or `continuation-summary`.
+    /// `task-title`, `persona-description`, `skill-description` or `continuation-summary`.
     pub job: String,
     pub project_id: Option<Uuid>,
     pub task_id: Option<Uuid>,

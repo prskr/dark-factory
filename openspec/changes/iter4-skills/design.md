@@ -11,6 +11,21 @@
 - Claude Code reads personal skills from `~/.claude/skills/<name>/SKILL.md` and project skills from `<repo>/.claude/skills/<name>/SKILL.md`. A skill is loaded on demand: only name and description sit in the context until the model decides to use the skill.
 - Iteration 4 decisions taken: 4 (skills are files the runtime writes on every run), 11 (database rows with versions and a size limit), 12 (factory skills win, warning for a shadowed repository skill).
 
+### Spike results (2026-12-09)
+
+**1.1 Claude Code** through `@agentclientprotocol/claude-agent-acp` 0.115.1 (the version pinned in `deploy/images/claude-harness/package.json`), real model calls (`claude-haiku-5-5`), a scratch `HOME` whose `.claude/skills` had directories `0555` and files `0444` (as the runtime writes them) and a Git repository with its own `.claude/skills`. A small ACP client (`initialize`, `session/new`, `session/prompt`) printed the tool calls and the answer.
+- Skill listing: personal skills (`dark-factory-basics`, `personal-only`) and the repository skill (`repo-only`) were all listed. Read-only files and directories load without problems.
+- Clash: with `clash` in both `~/.claude/skills` and `<repo>/.claude/skills`, the model called the skill `clash` and received the body of the personal copy (`CLASH-FROM-HOME`). Personal wins, as D8 assumes.
+- Pointer: with `~/.claude/CLAUDE.md` holding the persona line and the D9 "Skills" section, 3 of 3 runs of the task "Create the file hello.txt" called "Load skill" first (it printed `BASICS-LOADED`, the marker of the test skill's body) and used the terminal afterwards. Without the pointer 2 of 2 runs did the same, because the test skill's description says "Load before every task, before your first action"; the sample is small, so the pointer stays (decision Q4). Q4 needs no new decision.
+- Not checked: a long run in which the model could forget the skill later.
+
+**1.2 OpenCode** 2.4.6 (the release pinned in `MODULE.bazel`; the arm64 musl archive matches its checksum), run as `opencode acp` in an Alpine container (with `libstdc++`), as root and as the unprivileged user `nobody`, with a skill `SKILL.md` in each candidate directory and an ACP client that sent `initialize` and `session/new`. OpenCode lists its skills as `available_commands_update` (name and description). Observed together with its documentation ("Skills", V2):
+- It read all of these: `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` (global) and `<repo>/.opencode/skills`, `<repo>/.claude/skills`, `<repo>/.agents/skills` (project; the documentation says it also reads these directories of every ancestor of the working directory up to `/`).
+- Precedence of a name clash (the later source wins; sources from lowest to highest: built-in, `.claude/skills`, `.agents/skills`, `~/.config/opencode/skills`, project `.opencode/skills`, `skills` entries of `opencode.json`): a skill in `~/.config/opencode/skills` beat the same name in `<repo>/.claude/skills` and `<repo>/.agents/skills` (the description of the home copy was listed); a skill in `<repo>/.opencode/skills` beat the home copy.
+- Read-only: files `0444` in directories `0555`, read as `nobody`, were listed.
+- Not checked: loading a skill body with the `skill` tool (needs a model call; OpenCode has no credentials here), `opencode.json` `skills` entries.
+- Consequence: only a repository skill in `.opencode/skills` replaces a factory skill in OpenCode; clashes with `.claude/skills` and `.agents/skills` keep the factory skill. All three produce the shadow notice (D8).
+
 ## Goals / Non-Goals
 
 **Goals:**
@@ -22,7 +37,7 @@
 - Agent instance operations on skills → backlog DF-29, "Full permission model (ADR-0011)".
 - Memory instructions → `openspec/changes/iter6-agent-memory` (ADR-0040).
 - Per-persona tool permissions → backlog DF-29, "Full permission model (ADR-0011)", separate change.
-- Pattern skills from playbook §2 as built-ins, import from Git or archives, version pinning and rollback, project exclusions of persona skills, filtering of non-colliding repository skills → backlog (proposed at archive).
+- Pattern skills from playbook §2 as built-ins, import from Git or archives, version pinning and rollback, project exclusions of persona skills, filtering of non-colliding repository skills → backlog DF-201, DF-202, DF-203, DF-204, DF-205.
 - Binary supporting files → rejected.
 - Skill support in full-harness mode (built-in loop): not needed here. Its profile has no `skills_dir`, so it gets the D9 fallback (`dark-factory-basics` in the system prompt, `skills.unsupported` for the rest). Reading a skill directory is up to the `full-harness-mode` change.
 
@@ -38,7 +53,7 @@ Fields:
 
 Dark Factory renders `SKILL.md` as YAML frontmatter (`name`, `description`) followed by the body. The user never writes frontmatter, so it is always valid for every harness.
 
-Limits: one skill at most 256 KiB and 50 files; all skills of a run at most 4 MiB. Both count the encoded size of everything that goes into `Assign` for the skill (name, version, rendered `SKILL.md`, paths and contents of the supporting files), not only the contents, so long paths cannot push `Assign` past `MAX_MESSAGE_BYTES` (16 MiB); the remaining 12 MiB are headroom for the rest of `Assign`. `build_assign` checks the run limit when it first builds `Assign` for a run (at the first agent connect). Over the limit, the channel ends the run with outcome `FAILED` and a reason naming the limit through the run end handling (`df_orchestrator::runs::finish_run`, which also tears the sandbox down), and closes the stream with `FAILED_PRECONDITION`. It must not just return a `ChannelError`: that becomes `Status::internal`, the runtime reconnects, and because the connect timeout has already stopped, the run would hang until its budget ends with no reason shown. (The existing missing-model check in `persona_model` has the same gap; it is not fixed here.) A reconnect rebuilds `Assign` from the run's snapshot (D2), so a later edit cannot make a reconnect fail. `build_assign` runs in the agent's connect handler, not in the scheduler loop, so awaiting the teardown of `finish_run` there delays only the failing connect (D12).
+Limits: one skill at most 256 KiB and 50 files; all skills of a run at most 4 MiB. Both count the encoded size of everything that goes into `Assign` for the skill (name, version, rendered `SKILL.md`, paths and contents of the supporting files), not only the contents, so long paths cannot push `Assign` past `MAX_MESSAGE_BYTES` (16 MiB); the remaining 12 MiB are headroom for the rest of `Assign`. `build_assign` checks the run limit when it first builds `Assign` for a run (at the first agent connect). Over the limit, the channel ends the run with outcome `FAILED` and a reason naming the limit through the run end handling (`df_orchestrator::runs::finish_run`, which also tears the sandbox down), and closes the stream with `FAILED_PRECONDITION`. It must not just return a `ChannelError`: that becomes `Status::internal`, the runtime reconnects, and because the connect timeout has already stopped, the run would hang until its budget ends with no reason shown. (The existing missing-model check in `persona_model` has the same gap; it is not fixed here: [TD-141](../../../docs/tech-debt/TD-141.md).) A reconnect rebuilds `Assign` from the run's snapshot (D2), so a later edit cannot make a reconnect fail. `build_assign` runs in the agent's connect handler, not in the scheduler loop, so awaiting the teardown of `finish_run` there delays only the failing connect (D12).
 
 Alternative: store the user's `SKILL.md` verbatim. Rejected: users would have to write frontmatter, and a wrong one breaks the skill in one harness only.
 
@@ -80,7 +95,9 @@ Skills of a run = `always` built-ins ∪ skills of the persona ∪ skills of the
 | Harness | `skills_dir` | `other_home_skill_dirs` | `repository_skill_dirs` |
 |---|---|---|---|
 | `claude-code` | `.claude/skills` | none | `.claude/skills` |
-| `opencode` | `.config/opencode/skills` (spike 1.2) | `.claude/skills`, `.agents/skills` (spike 1.2) | `.opencode/skills`, `.claude/skills`, `.agents/skills` (spike 1.2) |
+| `opencode` | `.config/opencode/skills` | `.claude/skills`, `.agents/skills` | `.opencode/skills`, `.claude/skills`, `.agents/skills` |
+
+The `opencode` row is the observed behavior of OpenCode 2.4.6 (spike 1.2, Context).
 
 The harness registry (DF-27) turns these into three settings of a harness registry entry (and of "Generic ACP"), next to the session state directories of `chat-emptydir-session-restore`. The control plane passes them in `Assign`; the runtime has no harness names in its code. A harness without `skills_dir` gets no skill directory (D9).
 
@@ -94,16 +111,15 @@ Path rules, checked by a `df-core` test for every profile, by the harness regist
 ```proto
 message AcpHarness {
   // ...
-  // Placeholder numbers <n1>…<n4>: the final field numbers are assigned when the change is
-  // implemented (task 4.2), as the next free numbers of AcpHarness at that time.
+  // Field numbers 7 to 10: the next free numbers of AcpHarness at implementation (task 4.2).
   // Skill directory relative to HOME. Empty: the harness reads no skills.
-  string skills_dir = <n1>;
+  string skills_dir = 7;
   // Directories relative to the workspace root that the harness reads project skills from.
-  repeated string repository_skill_dirs = <n2>;
-  repeated Skill skills = <n3>;
+  repeated string repository_skill_dirs = 8;
+  repeated Skill skills = 9;
   // Further directories relative to HOME the harness reads global skills from; the runtime
   // empties them and writes nothing there.
-  repeated string other_home_skill_dirs = <n4>;
+  repeated string other_home_skill_dirs = 10;
 }
 
 message Skill {
@@ -144,7 +160,7 @@ Alternative: write only delivered skills and keep others. Rejected: a skill remo
 
 Trust: skill text from the factory is written by board members (or ships with Dark Factory) and is trusted. Skills in the repository are untrusted input, like `AGENTS.md` and every other file the agent reads. They stay enabled: the agent reads the repository anyway, and many projects keep useful skills there.
 
-On a name clash the runtime does not hide, rename or remove the repository skill (decision Q2). Which copy the harness uses follows the harness's own lookup order. This keeps the behavior predictable: the workspace is always the repository's content, and the user resolves a clash by renaming one of the two skills. For Claude Code, personal skills take precedence over project skills, so the factory skill wins there, as iteration 4 decision 12 intends (spike 1.1 confirms this through the ACP adapter). Spike 1.2 records OpenCode's order; the docs state the order per harness.
+On a name clash the runtime does not hide, rename or remove the repository skill (decision Q2). Which copy the harness uses follows the harness's own lookup order. This keeps the behavior predictable: the workspace is always the repository's content, and the user resolves a clash by renaming one of the two skills. For Claude Code, personal skills take precedence over project skills, so the factory skill wins there, as iteration 4 decision 12 intends (spike 1.1 confirms this through the ACP adapter). In OpenCode a repository skill in `.opencode/skills` wins over the factory skill, while `.claude/skills` and `.agents/skills` of the repository lose to it (spike 1.2). The docs state the order per harness.
 
 After writing the skill directory the runtime checks, for each delivered name and each entry of `repository_skill_dirs`, whether `<workspace>/<dir>/<name>/SKILL.md` exists. Each hit gives a `skills.repository_skill_shadowed` notice (level `WARNING`) naming the repository path and the skill. The notice shows in the transcript, so the user sees the clash and can resolve it.
 
@@ -164,8 +180,8 @@ Skills are edited on a settings page, like personas, not in a modal: the Markdow
 
 - Settings area: a "Skills" entry, `/skills`. The list uses the two-line settings rows (name, description; "Built-in" label for built-ins). A row opens the skill page.
 - "New skill" opens a modal with name and description, both required (the harness shows only these two to the model). Creating saves version 1 with an empty body and opens the skill page.
-- Skill page `/skills/<name>`, in the frame of the persona page: back link "Skills", the name as heading, a "Delete" action, and tabs named in the URL (`?tab=`): General (name read-only, description with the generate button of D11, size against the 256 KiB limit), Content (the body in the rich Markdown editor component of the change `markdown-editor`, reused, not a separate editor), Files (supporting file rows with path, content and an "Executable" checkbox; add and remove), Versions (number, author, time; read-only). One "Save skill" saves all tabs as one new version; a field error opens the tab that holds the field.
-- Built-ins open the same page read-only: no "Save skill", no "Delete", no generate button, no Versions tab (their version is the Dark Factory version, shown on General).
+- Skill page `/skills/<name>`, in the frame of the persona page: back link "Skills", the name as heading, a "Delete" action, and tabs named in the URL (`?tab=`): General (name read-only, description with the generate button of D11, size against the 256 KiB limit), Content (the body in the rich Markdown editor component of the change `markdown-editor`, reused, not a separate editor), Files (supporting file rows with path, content and an "Executable" checkbox; add and remove), Versions (number, author, time; read-only). One "Save" saves all tabs as one new version; a field error opens the tab that holds the field. Script files are edited in the same CodeMirror editor, highlighted by extension; layout and labels: `design-boards.md`.
+- Built-ins open the same page read-only: no "Save", no "Delete", no generate button, no Versions tab (their version is the Dark Factory version, shown on General).
 - Persona page: a "Skills" tab (`/personas/<id>?tab=skills`) after Commits, with a checkbox list of instance skills (built-ins with scope `always` are shown checked and disabled, with the hint "every run"). "Save persona" saves it like the other tabs.
 - Project settings page: a "Skills" tab with the same list.
 - Every create, edit and delete is audited: `skill.create`, `skill.update` (before and after), `skill.delete`; assignment changes are part of `persona.update` and `project.update`.
@@ -181,14 +197,14 @@ The General tab of an instance skill has the generate button of the persona desc
 
 ### D12: Sandbox teardown off the scheduler loop (TD-8)
 
-`finish_run` awaits the provider's teardown. The scheduler calls it inside its `select!` loop for every overdue run (`enforce_timeouts`) and for `Gone` events, so a slow delete (Kubernetes API under load) holds back sandbox events, notifications and shutdown. This change fixes it ([TD-8](../../../docs/tech-debt/TD-8.md)): in the scheduler, the run is ended in the database inline (`end_overdue`, `end_run`), and the teardown runs in the scheduler's existing `background` `JoinSet`, bounded by a 60 s timeout; a timeout is logged like a failed teardown. `finish_run` and `finish_overdue` keep awaiting the teardown for callers outside the loop (provisioning failure, which already runs in `background`, the startup sweep and `build_assign`). The snapshot delete of D2 is part of ending the run, not of the teardown.
+`finish_run` awaits the provider's teardown. The scheduler calls it inside its `select!` loop for every overdue run (`enforce_timeouts`) and for `Gone` events, so a slow delete (Kubernetes API under load) holds back sandbox events, notifications and shutdown. This change fixes it ([TD-8](../../../docs/tech-debt/TD-8.md)): in the scheduler, the run is ended in the database inline (`end_overdue`, `end_run`), and the teardown runs in the scheduler's existing `background` `JoinSet`, bounded by a 60 s timeout; a timeout is logged like a failed teardown. `finish_run` keeps awaiting the teardown for callers outside the loop (provisioning failure, which already runs in `background`, the startup sweep and `build_assign`). The snapshot delete of D2 is part of ending the run, not of the teardown.
 
 ## Risks / Trade-offs
 
 - [The model does not load `dark-factory-basics`] → the system prompt line (D9) and a description that says "before every task"; spike 1.1 checks a real Claude Code run.
 - [Nested repository skills in subdirectories are not checked for clashes] → accepted; personal skills win by name anyway in Claude Code, the warning is information only.
 - [In a harness that prefers repository skills, a repository skill with a factory name replaces the factory skill for that run] → accepted (decision Q2); the warning names the clash and the docs state each harness's order. A repository could use this to replace `dark-factory-basics` in such a harness; the Git proxy and the tools still enforce the rules the skill describes.
-- [A harness reads the repository's `.claude/skills` although its profile does not list it (OpenCode's Claude compatibility)] → spike 1.2 lists every directory OpenCode reads.
+- [A harness reads the repository's `.claude/skills` although its profile does not list it (OpenCode's Claude compatibility)] → spike 1.2 lists every directory OpenCode reads; the profile has them all. OpenCode also reads these directories in ancestors of the working directory; those are not checked (the workspace's parents are no repository content).
 - [A large skill set fills the context with descriptions] → descriptions are limited to 1024 characters; the per-run limit of 4 MiB is about transfer, not context. Accepted for now.
 - [Removing the skill directory deletes files an agent wrote there on purpose] → accepted; the directory is documented as runtime-owned. Agent-written knowledge belongs to memory (ADR-0040).
 - [Editing a skill changes behavior of all personas that use it at once] → versions and audit make the change traceable; pinning is in the backlog.

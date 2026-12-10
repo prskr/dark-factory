@@ -34,7 +34,10 @@ async fn the_page_shows_sidebar_back_link_header_tabs_and_save() {
             && heading.contains("data-forge=\"git\""),
         "{heading}"
     );
-    assert_eq!(tab_labels(&html), ["General", "Security", "Egress"]);
+    assert_eq!(
+        tab_labels(&html),
+        ["General", "Security", "Egress", "Skills"]
+    );
     assert_eq!(open_tab(&html), "general");
     assert!(html.contains(">Save project</button>"), "{html}");
     // On phones no bottom bar and no create button.
@@ -300,9 +303,9 @@ async fn groups_are_separated_by_a_line_except_above_the_first() {
     let html = text(app.get("/projects/DF", &app.login().await).await).await;
 
     let sections = html.matches("<section aria-labelledby=\"group-").count();
-    // Four groups of General, "Push checks" and "Branches" of Security.
-    assert_eq!(sections, 6, "{html}");
-    assert_eq!(html.matches("first:border-t-0").count(), 6, "{html}");
+    // Four groups of General, "Push checks" and "Branches" of Security, "Skills".
+    assert_eq!(sections, 7, "{html}");
+    assert_eq!(html.matches("first:border-t-0").count(), 7, "{html}");
 }
 
 #[tokio::test]

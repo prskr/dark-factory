@@ -21,11 +21,11 @@ Out of scope:
 - What agents put into memory and how: `openspec/changes/iter6-agent-memory` (ADR-0040). That change adds to `dark-factory-basics` or adds a dedicated skill.
 - Per-persona tool permissions (allowed, ask, denied): backlog DF-29, "Full permission model (ADR-0011)", separate change.
 - The `admin` role for skill management: backlog DF-29, "Full permission model (ADR-0011)". Until then board members manage skills, like personas.
-- Pattern skills from playbook §2 (for example `dependency-updates`) as built-ins: backlog (proposed at archive). This change provides the mechanism and `dark-factory-basics` only.
-- Import of skills from a Git repository, an archive upload or a marketplace: backlog (proposed at archive).
-- Pinning a persona or project to an old skill version, and rollback from the UI: backlog (proposed at archive).
-- A project removing a persona's skill (assignment exclusions): backlog (proposed at archive).
-- Hiding or filtering repository skills that do not collide with a factory skill: backlog (proposed at archive).
+- Pattern skills from playbook §2 (for example `dependency-updates`) as built-ins: backlog DF-201. This change provides the mechanism and `dark-factory-basics` only.
+- Import of skills from a Git repository, an archive upload or a marketplace: backlog DF-202.
+- Pinning a persona or project to an old skill version, and rollback from the UI: backlog DF-203.
+- A project removing a persona's skill (assignment exclusions): backlog DF-204.
+- Hiding or filtering repository skills that do not collide with a factory skill: backlog DF-205.
 - Binary supporting files (images, archives): rejected. Skills are text that reaches the model's context.
 
 ## Capabilities

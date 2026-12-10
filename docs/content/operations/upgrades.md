@@ -42,6 +42,20 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Skills
+
+- The migration adds the tables `skills`, `skill_versions`, `persona_skills`, `project_skills` and
+  `run_skills`; no existing data changes. After the upgrade every run gets the built-in skill
+  `dark-factory-basics`, and the system prompt of a run has a "Skills" section.
+- Old runtimes ignore the new `Assign` fields and deliver no skills. A new runtime with an old
+  control plane gets no skill directory and writes nothing.
+- Rolling back: restore the database backup as always. Runtimes of the new release have written the
+  skill directories below each task volume's home; an old runtime never touches them, so the
+  harness keeps reading stale skills. Delete the task volumes, or remove `.claude/skills` and
+  `.config/opencode/skills` below each home without following symlinks, before the downgraded
+  runtimes start runs.
+- Nothing else is needed: skills are managed in **Settings → Skills**.
+
 ### Factory minion
 
 - The migrations make `model_usage.run_id` nullable and add the columns that name the caller of a

@@ -31,8 +31,8 @@ use crate::git::Git;
 use crate::harness::{
     BudgetTracker, ExtRelay, PromptQueue, RateLimitInfo, RunOutcomeDecision, SessionSetupResult,
     TokioAsyncReadCompat, TokioAsyncWriteCompat, TurnOutcomeInput, approve_permission,
-    build_acp_prompt_blocks, determine_run_outcome, parse_rate_limit, prepare_harness_environment,
-    setup_session,
+    build_acp_prompt_blocks, determine_run_outcome, harness_command, parse_rate_limit,
+    prepare_harness_environment, setup_session,
 };
 use crate::outbox::Outbox;
 use crate::run_control::{ControlOutcome, RunControl, SharedControl};
@@ -292,7 +292,7 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
         mut child,
         transport,
         started,
-    } = match spawn_harness(&ctx).await {
+    } = match spawn_harness(&ctx, &mut collected).await {
         Ok(process) => process,
         Err(detail) => {
             return Ok(collected
@@ -721,18 +721,6 @@ struct HarnessProcess {
     started: Instant,
 }
 
-/// Command and arguments of the harness from `Assign`; defaults to the fake agent.
-fn harness_command(assign: &Assign) -> (String, Vec<String>) {
-    let acp_command = assign.harness.as_ref().and_then(|h| match &h.kind {
-        Some(df_proto::agent::v1::harness::Kind::Acp(acp)) => acp.command.split_first(),
-        _ => None,
-    });
-    match acp_command {
-        Some((cmd, args)) => (cmd.clone(), args.to_vec()),
-        None => ("fake-acp-agent".to_string(), Vec::new()),
-    }
-}
-
 /// Checks, before the harness is prepared, that the kernel can confine it, or logs that it will
 /// run unrestricted. The error is the failure detail of the run, after the
 /// `sandbox.landlock_unavailable` notice.
@@ -761,7 +749,10 @@ async fn check_confinement(ctx: &RunContext, collected: &mut Collected) -> Resul
 
 /// Builds the harness environment and spawns the harness.
 /// The error is the failure detail of the run.
-async fn spawn_harness(ctx: &RunContext) -> Result<HarnessProcess, String> {
+async fn spawn_harness(
+    ctx: &RunContext,
+    collected: &mut Collected,
+) -> Result<HarnessProcess, String> {
     let mut env = prepare_harness_environment(&ctx.assign, &ctx.home_dir)
         .map_err(|e| format!("Harness environment preparation failed: {e}"))?;
     env.insert(
@@ -797,6 +788,10 @@ async fn spawn_harness(ctx: &RunContext) -> Result<HarnessProcess, String> {
         }
     }
     command.envs(&env);
+    for notice in crate::skills::notices_of(&ctx.assign, &ctx.repo_dir) {
+        collected.notices.push(notice.clone());
+        emit_notice(&ctx.outbound_tx, notice).await;
+    }
     let started = Instant::now();
     let mut child = match command.spawn() {
         Ok(c) => c,

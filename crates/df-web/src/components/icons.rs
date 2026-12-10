@@ -104,6 +104,10 @@ pub enum Icon {
     SquareCheck,
     /// An error toast (Lucide `circle-alert`).
     CircleAlert,
+    /// The skills section of the settings area (Lucide `book-open`).
+    BookOpen,
+    /// Save a form (Lucide `save`).
+    Save,
 }
 
 impl Icon {
@@ -165,6 +169,8 @@ impl Icon {
         Self::CircleCheck,
         Self::SquareCheck,
         Self::CircleAlert,
+        Self::BookOpen,
+        Self::Save,
     ];
 
     /// Inner SVG elements of the 24x24 icon, from `icons/<name>.svg` (Lucide, same inner markup
@@ -218,6 +224,8 @@ impl Icon {
             Self::Columns => include_str!("icons/columns.svg"),
             Self::CircleCheck => include_str!("icons/circle_check.svg"),
             Self::CircleAlert => include_str!("icons/circle_alert.svg"),
+            Self::BookOpen => include_str!("icons/book_open.svg"),
+            Self::Save => include_str!("icons/save.svg"),
             Self::SquareCheck => include_str!("icons/square_check.svg"),
             Self::Brain => include_str!("icons/brain.svg"),
             Self::Webhook => include_str!("icons/webhook.svg"),
