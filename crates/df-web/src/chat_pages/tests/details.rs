@@ -256,7 +256,7 @@ async fn the_subtasks_tab_lists_the_subtasks_with_the_progress() {
     let html = text(app.get("/chats/DF-1-CHAT", &cookie).await).await;
 
     let tab = between(&html, "id=\"tab-subtasks\"", "</button>");
-    assert!(tab.contains(">2<"), "{tab}");
+    assert!(tab.contains(">0/2<"), "{tab}");
     let panel = between(&html, "id=\"panel-subtasks\"", "id=\"panel-artifacts\"");
     for needle in [
         "0 of 2 done",

@@ -208,11 +208,16 @@ fn details_tabs(subtasks: Option<&[SubtaskItem]>, artifacts: Option<usize>) -> M
     };
     let mut items = vec![item("overview", "panel-overview", "Overview", None)];
     if let Some(subtasks) = subtasks {
-        // The same `done/total` as the chip of the task list.
+        // The same `done/total` as the chip of the task list, which shows nothing at total 0
+        // (no subtasks, or all cancelled): the tab then shows the plain number.
         let progress = SubtaskProgress::of(subtasks.iter().map(|s| s.status));
-        let count = TabCount::Progress {
-            done: progress.done,
-            total: progress.total,
+        let count = if progress.total > 0 {
+            TabCount::Progress {
+                done: progress.done,
+                total: progress.total,
+            }
+        } else {
+            TabCount::Plain(subtasks.len())
         };
         items.push(item("subtasks", "panel-subtasks", "Subtasks", Some(count)));
     }

@@ -766,11 +766,11 @@ Each task list row SHALL show the task persona's avatar before the time, with th
 - **THEN** the persona value shows the avatar "L", "Linus" and "@linus" and links to `/personas`
 
 ### Requirement: Selected details tab marked
-The selected tab of the details column, on the task page and on the chat page, SHALL be marked by a 2 px accent line below its label and medium weight, like the settings page tabs; the other tabs SHALL be muted and regular weight. A tab's count SHALL be a plain muted number after its label.
+The selected tab of the details column, on the task page and on the chat page, SHALL be marked by a 2 px accent line below its label and medium weight, like the settings page tabs; the other tabs SHALL be muted and regular weight. A tab's count SHALL be a plain muted number after its label, except the Subtasks count, which SHALL be the `done/total` pill of the task list (a plain number while no subtask is counted), and a tab and its count SHALL stay on one line.
 
 #### Scenario: Artifacts tab open
 - **WHEN** a board member opens the Artifacts tab of `DF-12`, which has 2 subtasks and 3 artifacts
-- **THEN** "Artifacts 3" has the accent line and medium weight, "Overview" and "Subtasks 2" are muted without a line, and the counts are plain numbers
+- **THEN** "Artifacts 3" has the accent line and medium weight, "Overview" and "Subtasks" with the pill "0/2" are muted without a line, and the Artifacts count is a plain number
 
 ### Requirement: Transcript is announced to screen readers
 The transcript of a task or chat SHALL be a log live region: screen readers SHALL announce items that the live update adds, without moving focus and without interrupting the user.
