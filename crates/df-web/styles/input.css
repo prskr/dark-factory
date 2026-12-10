@@ -320,7 +320,7 @@
   }
   @media (min-width: 768px) {
     .ws-details {
-      @apply inset-y-0 right-0 left-auto h-auto max-h-none w-88 translate-x-full translate-y-0 rounded-none border-t-0 border-l;
+      @apply inset-y-0 right-0 left-auto h-auto max-h-none w-96 translate-x-full translate-y-0 rounded-none border-t-0 border-l;
     }
     .ws-details[data-open="true"] {
       @apply translate-x-0;
@@ -348,7 +348,7 @@
   }
   @media (min-width: 1280px) {
     .ws-details {
-      @apply visible static z-auto w-80 flex-none translate-x-0 border-l;
+      @apply visible static z-auto w-96 flex-none translate-x-0 border-l;
     }
   }
   .ws-details-head {
