@@ -10,7 +10,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no_shell_edits.py"
+            "command": "command -v python3 >/dev/null || { echo 'Blocked: python3 is missing, so the no_shell_edits hook cannot run. Install python3 (see .dark-factory/Containerfile).' >&2; exit 2; }; python3 -I \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no_shell_edits.py"
           }
         ]
       }
