@@ -147,6 +147,16 @@
     },
     {
       "customType": "regex",
+      "description": "Tool versions of the sandbox image (`# renovate:` comment above an ARG); the helm-unittest checksum ARGs are updated by hand",
+      "managerFilePatterns": [
+        "/^\\.dark-factory/Containerfile$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\nARG \\w+=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
       "description": "TypeScript compiler run through npx in CI and in the pre-commit hook",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci\\.yaml$/",

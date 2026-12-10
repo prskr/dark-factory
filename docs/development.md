@@ -258,6 +258,10 @@ From an arm64 Linux or macOS client: `just bazel-test-rbe [TARGETS]` runs `bazel
 
 On macOS use a case-sensitive APFS volume for the output base (`bazel --output_user_root=/Volumes/<volume>/bazel …`): on the default volume the extracted `toolchains_musl` tree loses headers whose names differ only in case and only about half of the actions are shared with Linux clients.
 
+## Sandbox image
+
+`.dark-factory/Containerfile` defines the image of Dark Factory's own sandboxes: Debian Trixie with git, curl, OpenSSH, `jq`, `python3` (the Bash hook `.claude/hooks/no_shell_edits.py` needs it; without it the hook command in `.claude/settings.json` exits 2 and blocks), the OpenSpec CLI, `helm` and `helm-unittest` (versions as in `multitool.lock.json`, checksums verified) and the Rust toolchain. Bazel is not part of it.
+
 ## Pinned linters (`bazel_env` + `rules_multitool`)
 
 `buf`, `buildifier`, `cargo`, `cargo-clippy`, `cargo-deny`, `cargo-machete`, `cargo-nextest`, `helm`, `helm-unittest`, `hugo`, `kind`, `kingfisher`, `kube-linter`, `kubeconform`, `lefthook`, `rustc`, `shellcheck`, `jq`, `swc`, `tailwindcss`, `esbuild`, `wasm-tools` (the image test validates the shipped plugin components with it) and `yq` come from Bazel, so the
