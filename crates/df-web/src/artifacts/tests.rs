@@ -459,6 +459,22 @@ fn the_workspace_script_remembers_the_task_list_in_guarded_storage() {
     );
 }
 
+#[test]
+fn the_column_resize_script_remembers_widths_in_guarded_storage_and_sets_the_css_variable() {
+    let js = crate::assets::script_source("columnResize.ts");
+    assert!(
+        js.contains("try {") && js.contains("localStorage.getItem(cfg.key)"),
+        "{js}"
+    );
+    assert!(js.contains("localStorage.setItem(cfg.key"), "{js}");
+    assert!(js.contains("`--${cfg.side}-w`"), "{js}");
+    // Without it a drag over the task list starts a native link drag, which cancels the pointer.
+    assert!(
+        js.contains("e.preventDefault();\n      (e.currentTarget"),
+        "{js}"
+    );
+}
+
 #[tokio::test]
 async fn the_task_list_has_a_collapse_control_and_a_strip_to_expand_it() {
     let (app, cookie) = app_with_task().await;

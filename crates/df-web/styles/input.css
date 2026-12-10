@@ -251,7 +251,20 @@
     display: contents;
   }
   .ws-list {
-    @apply hidden min-w-0 flex-1 flex-col border-r border-border bg-panel md:flex md:w-80 md:flex-none xl:w-96;
+    /* The width is the one the board member dragged (`--list-w`, `columnResize`), else the default. */
+    @apply relative hidden min-w-0 flex-1 flex-col border-r border-border bg-panel md:flex md:w-[var(--list-w,20rem)] md:flex-none xl:w-[var(--list-w,24rem)];
+  }
+  /* The resize handles of the side columns: not on phones, not in the collapsed strips. */
+  .ws-resize {
+    @apply hidden md:block;
+  }
+  .ws[data-list-collapsed="true"] .ws-list .ws-resize {
+    display: none;
+  }
+  @media (min-width: 1280px) {
+    .ws[data-collapsed="true"] .ws-details .ws-resize {
+      display: none;
+    }
   }
   .ws-main {
     @apply hidden min-w-0 flex-1 flex-col bg-app md:flex;
@@ -320,7 +333,9 @@
   }
   @media (min-width: 768px) {
     .ws-details {
-      @apply inset-y-0 right-0 left-auto h-auto max-h-none w-96 translate-x-full translate-y-0 rounded-none border-t-0 border-l;
+      @apply inset-y-0 right-0 left-auto h-auto max-h-none translate-x-full translate-y-0 rounded-none border-t-0 border-l;
+      width: var(--details-w, 24rem);
+      max-width: 100vw;
     }
     .ws-details[data-open="true"] {
       @apply translate-x-0;
@@ -348,7 +363,7 @@
   }
   @media (min-width: 1280px) {
     .ws-details {
-      @apply visible static z-auto w-96 flex-none translate-x-0 border-l;
+      @apply visible relative z-auto flex-none translate-x-0 border-l;
     }
   }
   .ws-details-head {

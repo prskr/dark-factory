@@ -13,10 +13,10 @@ use crate::components::forms::MenuItem;
 use crate::components::short_time;
 use crate::components::{
     ButtonKind, DialogStyle, DotSize, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon,
-    ROUND_ACTION_CLASS, StatusDot, Tone, action_class, avatar, count_label, definition_list,
-    detail_head, details_panel_with_heading, dialog_close, dialog_with, field_error, form_error,
-    harness_label, icon, initials, needs_you_dot, phone_profile_menu, search_menu, section,
-    status_badge, status_dot,
+    ROUND_ACTION_CLASS, ResizeSide, StatusDot, Tone, action_class, avatar, column_resize,
+    count_label, definition_list, detail_head, details_panel_with_heading, dialog_close,
+    dialog_with, field_error, form_error, harness_label, icon, initials, needs_you_dot,
+    phone_profile_menu, search_menu, section, status_badge, status_dot,
 };
 use crate::htmx::Region;
 use crate::layout::Shell;
@@ -112,6 +112,7 @@ pub(super) fn list_column(
         .collect();
     html! {
         section class="ws-list" aria-label="Chats" {
+            (column_resize(ResizeSide::List))
             // From 768 px the list collapses to this strip (`listCollapsed` of the layout).
             div class="ws-list-strip flex-col items-center gap-2 py-3" {
                 button type="button" aria-label="Expand chat list" "x-on:click"="setListCollapsed(false)" class=(ICON_BUTTON_CLASS) { (icon(Icon::PanelLeft)) }

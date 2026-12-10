@@ -49,8 +49,8 @@ pub use lists::{
     EmptyPanel, EmptySize, SMALL_HEADING_CLASS, definition_list, empty_panel, empty_state, section,
 };
 pub use overlay::{
-    DialogStyle, INITIAL_DETAILS_TAB, details_panel, details_panel_with_heading, dialog,
-    dialog_close, dialog_with,
+    DialogStyle, INITIAL_DETAILS_TAB, ResizeSide, column_resize, details_panel,
+    details_panel_with_heading, dialog, dialog_close, dialog_with,
 };
 pub use persona_avatar::{AvatarSize, PersonaLabel, persona_avatar, persona_avatar_preview};
 pub use project_host::{HostRole, ProjectHosts, issue_role, project_forge_kind, role_icon};
