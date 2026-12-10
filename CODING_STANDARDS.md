@@ -9,11 +9,10 @@ Every source file should (roughly) follow this structure:
 - module doc comment (`//!`)
 - `use` declarations
 - constants and statics
-- public types and functions
-- private helper types and functions
+- types and functions
 - `#[cfg(test)] mod tests` (or `mod tests;` pointing to a `tests.rs` file for larger suites)
 
-`impl` blocks stay next to their type. Public items come before private helpers.
+`impl` blocks stay next to their type. Public items before private helpers is a preference, not a rule: a private helper may sit next to its only caller, and reviewers don't report the order of public and private items.
 
 Test organization:
 
@@ -107,3 +106,4 @@ This project runs untrusted agent code. Treat everything the agent can influence
 - New or changed configuration options, environment variables and system behavior get a reference entry (variable, required or optional, default, effect).
 - Prefer scenario-based how-to guides for common operations and diagrams (Mermaid) for state machines and interactions.
 - Keep prose short and technical.
+- Line wrapping: prose in `docs/content/` and the mounted `crates/*/docs/` wraps at about 100 characters, like the surrounding text; tables, headings and links stay on one line. All other Markdown (contributor docs, `AGENTS.md`, skills, `openspec/`) keeps one paragraph per line. Reviewers report line length nowhere else. `editorconfig-checker` (pre-commit and CI) checks whitespace, final newlines and indent style where `.editorconfig` sets them; Markdown may keep trailing whitespace (a hard line break).

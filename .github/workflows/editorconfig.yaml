@@ -1,0 +1,26 @@
+name: EditorConfig
+
+# No path filter: unlike ci.yaml, this also runs for changes that touch only openspec/, design/ or product/.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+
+      # Same as the `editorconfig` hook, for every file outside .gitignore; config in .editorconfig-checker.json.
+      - name: EditorConfig
+        run: bazel run @multitool//tools/editorconfig-checker:cwd

@@ -8,7 +8,7 @@ set -eu
 lld="$(rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin/rust-lld"
 
 if [ ! -x "$lld" ]; then
-	exec cc "$@"
+  exec cc "$@"
 fi
 
 # A Nix `cc` adds the RUNPATH of the store libraries (openssl, ...) through its `ld` wrapper, which

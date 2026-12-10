@@ -211,6 +211,7 @@ def verify(public_key: str, headers: dict[str, str], body: bytes) -> dict:
 
 Go (standard library):
 
+<!-- editorconfig-checker-disable: gofmt indents with tabs -->
 ```go
 package webhook
 
@@ -254,6 +255,7 @@ func Verify(publicKey string, header http.Header, body []byte) error {
 	return errors.New("no valid signature")
 }
 ```
+<!-- editorconfig-checker-enable -->
 
 Verify against the raw request body, before any JSON parsing or re-encoding.
 

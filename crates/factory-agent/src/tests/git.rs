@@ -76,6 +76,7 @@ async fn test_planted_configuration_scenario() {
     std::fs::create_dir_all(&git_dir).expect("create .git");
 
     // Plant malicious configuration into .git/config
+    // editorconfig-checker-disable: git config indents with tabs
     let planted_config = r#"
 [core]
 	repositoryformatversion = 0
@@ -92,6 +93,7 @@ async fn test_planted_configuration_scenario() {
 [credential]
 	helper = !evil
 "#;
+    // editorconfig-checker-enable
     std::fs::write(git_dir.join("config"), planted_config).expect("write planted config");
 
     // Plant .git/config.worktree

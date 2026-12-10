@@ -109,7 +109,7 @@ struct GithubTool {
 /// Tools pinned for the Linux platforms only (no macOS build upstream; used in Linux image builds).
 const LINUX_ONLY: [&str; 1] = ["patchelf"];
 
-const TOOLS: [GithubTool; 19] = [
+const TOOLS: [GithubTool; 20] = [
     GithubTool {
         name: "patchelf",
         repo: "NixOS/patchelf",
@@ -142,6 +142,22 @@ const TOOLS: [GithubTool; 19] = [
         name: "hadolint",
         repo: "hadolint/hadolint",
         asset: |_, p| (format!("hadolint-{}-{}", p.os, p.cpu), String::new()),
+    },
+    GithubTool {
+        name: "editorconfig-checker",
+        repo: "editorconfig-checker/editorconfig-checker",
+        // macOS ships one universal archive (`darwin-all`).
+        asset: |_, p| {
+            let target = match (p.os, p.cpu) {
+                ("macos", _) => "darwin-all",
+                (_, "arm64") => "linux-arm64",
+                _ => "linux-amd64",
+            };
+            (
+                format!("editorconfig-checker-{target}.tar.gz"),
+                "editorconfig-checker".into(),
+            )
+        },
     },
     GithubTool {
         name: "typos",
@@ -702,6 +718,29 @@ mod tests {
         );
         let (name, _) = (tool("lefthook").asset)("2.2.2", PLATFORMS[0]);
         assert_eq!(name, "lefthook_2.2.2_Linux_x86_64");
+    }
+
+    #[test]
+    fn editorconfig_checker_names() {
+        let names: Vec<_> = PLATFORMS
+            .iter()
+            .map(|p| (tool("editorconfig-checker").asset)("4.0.2", *p))
+            .collect();
+        let file = "editorconfig-checker".to_string();
+        assert_eq!(
+            names,
+            [
+                (
+                    "editorconfig-checker-linux-amd64.tar.gz".to_string(),
+                    file.clone()
+                ),
+                (
+                    "editorconfig-checker-linux-arm64.tar.gz".to_string(),
+                    file.clone()
+                ),
+                ("editorconfig-checker-darwin-all.tar.gz".to_string(), file),
+            ]
+        );
     }
 
     #[test]

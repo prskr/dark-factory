@@ -1,0 +1,14 @@
+{
+  "Disable": {
+    "IndentSize": true,
+    "MaxLineLength": true
+  },
+  "Exclude": [
+    "^\\.sqlx/",
+    "^docs/_vendor/",
+    "^openspec/changes/archive/",
+    "/tests/fixtures/",
+    "/deps/",
+    "LICENSE"
+  ]
+}
