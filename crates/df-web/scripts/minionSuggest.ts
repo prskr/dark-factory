@@ -11,8 +11,6 @@
 // State: `running` (the call runs: the button shows a spinner and is disabled, the field is
 // read-only), `error` (shown under the field), `editing` (only for the inline rename that carries
 // the component).
-//
-// Classic scripts share one global scope: the names differ from the ones of the other components.
 interface MinionSuggestConfig {
   url: string;
   field: string;
