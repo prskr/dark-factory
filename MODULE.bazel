@@ -257,7 +257,7 @@ filegroup(
     srcs = glob(["**/*.json"]),
     visibility = ["//visibility:public"],
 )""",
-    commit = "e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1",
+    commit = "8f3a9bddccbbf525cf0ec3580f752659011e1fa8",
     remote = "https://github.com/yannh/kubernetes-json-schema.git",
     sparse_checkout_patterns = ["v1.34.3-standalone-strict"],
     strip_prefix = "v1.34.3-standalone-strict",
