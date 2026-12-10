@@ -16,7 +16,7 @@ You implement an OpenSpec change in the Dark Factory repository. An orchestrator
 The orchestrator sends one of:
 
 - **Implement**: change name and iteration number. Work through the open tasks of the change with the apply skill.
-- **Fix round**: a numbered fix list (finding ID, file:line, problem, expected fix). Fix exactly these items. Don't refactor beyond them, don't touch items that are not on the list.
+- **Fix round**: a numbered fix list (finding ID, file:line, problem, expected fix). Fix exactly these items. Don't refactor beyond them, don't touch items that are not on the list. An item that fixes a bug gets an automated regression test you saw fail without the fix; a check run by hand (Playwright, browser, curl) is evidence for the report, not that test.
 
 ## Overrides of the apply skill
 
