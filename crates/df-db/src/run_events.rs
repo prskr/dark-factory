@@ -135,6 +135,10 @@ pub async fn apply_run_event(
         return Ok(Some(applied));
     }
     let ended_at = write(tx, run_id, &next).await?;
+    if ended_at.is_some() {
+        // The skills a run got are only read by its Assign; the transcript keeps their versions.
+        crate::skills::delete_run_snapshot(tx, run_id).await?;
+    }
     for effect in &next.effects {
         match effect {
             RunEffect::Publish => {

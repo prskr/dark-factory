@@ -184,6 +184,7 @@ async fn test_df_harness_complete_task_ends_run_completed() {
                     model: None,
                     files: vec![],
                     mcp_endpoint: String::new(),
+                    ..Default::default()
                 },
             )),
         }),
@@ -429,6 +430,7 @@ sessions:
                     model: None,
                     files: vec![],
                     mcp_endpoint: String::new(),
+                    ..Default::default()
                 },
             )),
         }),
@@ -563,6 +565,7 @@ sessions:
                     model: None,
                     files: vec![],
                     mcp_endpoint: String::new(),
+                    ..Default::default()
                 },
             )),
         }),
@@ -790,6 +793,7 @@ async fn test_manual_claude_acp_run() {
                     model: None,
                     files: vec![],
                     mcp_endpoint: String::new(),
+                    ..Default::default()
                 },
             )),
         }),

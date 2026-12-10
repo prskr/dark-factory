@@ -94,6 +94,21 @@ pub fn approve_permission(req: &RequestPermissionRequest) -> RequestPermissionRe
     }
 }
 
+/// The ACP harness of `Assign`; `None` for another kind of harness.
+pub fn acp_harness(assign: &Assign) -> Option<&df_proto::agent::v1::AcpHarness> {
+    let df_proto::agent::v1::harness::Kind::Acp(acp) = assign.harness.as_ref()?.kind.as_ref()?;
+    Some(acp)
+}
+
+/// Command and arguments of the harness from `Assign`; defaults to the fake agent.
+pub fn harness_command(assign: &Assign) -> (String, Vec<String>) {
+    let acp_command = acp_harness(assign).and_then(|acp| acp.command.split_first());
+    match acp_command {
+        Some((cmd, args)) => (cmd.clone(), args.to_vec()),
+        None => ("fake-acp-agent".to_string(), Vec::new()),
+    }
+}
+
 /// Prepares the harness environment and writes the harness files below `/data/home`.
 ///
 /// The environment of `Assign` carries the gateway's inference base URL, the placeholder API key
@@ -115,11 +130,9 @@ pub fn prepare_harness_environment(
     env.insert("HOME".to_string(), home_dir.to_string_lossy().to_string());
 
     // 3. Harness files and environment
-    if let Some(df_proto::agent::v1::harness::Kind::Acp(acp)) = assign
-        .harness
-        .as_ref()
-        .and_then(|harness| harness.kind.as_ref())
-    {
+    if let Some(acp) = acp_harness(assign) {
+        // The skill directories first: an error there fails the run before a harness file changes.
+        crate::skills::deliver(home_dir, acp)?;
         write_harness_files(home_dir, &acp.files)?;
         for (k, v) in &acp.env {
             env.insert(k.clone(), v.clone());
@@ -181,11 +194,7 @@ impl<'a> ExtRelay<'a> {
     /// The relay of a run whose `Assign` carries a gateway MCP endpoint; `None` without one. It
     /// trusts the copy of the instance CA the control plane names for the harness.
     pub fn of(assign: &'a Assign) -> Option<Self> {
-        let Some(df_proto::agent::v1::harness::Kind::Acp(acp)) =
-            assign.harness.as_ref()?.kind.as_ref()
-        else {
-            return None;
-        };
+        let acp = acp_harness(assign)?;
         (!acp.mcp_endpoint.is_empty()).then_some(Self {
             endpoint: &acp.mcp_endpoint,
             ca_file: Path::new(df_sandbox_contract::paths::INSTANCE_CA_PATH),

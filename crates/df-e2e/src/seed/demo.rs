@@ -128,6 +128,7 @@ async fn supporting_records(pool: &PgPool, actor: Actor<'_>) -> Result<Ids> {
 
     let personas = ensure_personas(pool, actor, &providers).await?;
     let projects = ensure_projects(pool, actor, forge.id.as_uuid()).await?;
+    super::ensure_skill(pool, actor).await?;
     Ok(Ids {
         projects,
         personas,

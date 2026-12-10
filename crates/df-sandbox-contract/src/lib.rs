@@ -1,11 +1,12 @@
 //! What the control plane and the sandbox runtime share about the sandbox: its filesystem paths,
-//! the path globs of the push policy and the Landlock mode. Kept small so that the runtime does
-//! not depend on the control plane's domain crate.
+//! the path globs of the push policy, the path rules of skill delivery and the Landlock mode.
+//! Kept small so that the runtime does not depend on the control plane's domain crate.
 
 use serde::{Deserialize, Serialize};
 
 pub mod glob;
 pub mod paths;
+pub mod skill_paths;
 
 /// Landlock confinement of the harness (instance-wide).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

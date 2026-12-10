@@ -80,13 +80,19 @@ sequenceDiagram
    branches, the project's hidden paths, the commit identity (the run's persona identity: display name and commit email, copied onto the run when it is created; a run without one is not started and the runtime fails an `Assign` that has none), system prompt (with a `Sandbox` section when paths are hidden), harness settings, the harness environment (the gateway's
    [inference endpoint](../security/inference-endpoint.md) as base URL, a placeholder API key and the
    instance CA; no credential), budgets and the continuation of earlier runs (harness session id and
-   a transcript summary).
+   a transcript summary). The `Assign` also carries the run's [skills](../using/skills.md) and the
+   harness's skill directories. The first `Assign` of a run stores the skills it selects (the
+   built-in skills that apply to every run and the skills of the persona and the project) as the
+   run's snapshot, and every later `Assign` of the run repeats the snapshot, so an edit during the
+   run changes nothing. Skills over 4 MiB end the run `FAILED` before the harness starts.
 4. **Preparing.** The runtime clones or updates the workspace through the Git proxy and writes its
    own `.git/config` and sparse checkout patterns; files below [hidden
    paths](../using/hidden-paths.md) are left out or removed. A task branch without commits of its
    own is moved to the tip of its base branch (and, if it exists, on the remote), so a reviewer
    based on another task sees that task's new commits. Anything left on the volume is treated
-   as untrusted.
+   as untrusted. Then the runtime replaces the harness's skill directory below its home with the
+   run's skills (read-only, without following links), warns about repository skills that have the
+   name of one of them, and writes the harness files (system prompt, settings) after that.
 5. **Turns.** The harness works on the prompt. Every message and tool call is streamed to the
    control plane and stored as the task's transcript. After a turn with new commits the runtime
    pushes the task branch. The first push ahead of the base branch enqueues the draft pull request;

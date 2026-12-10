@@ -25,6 +25,17 @@ fn project(key: &str, credential: Option<Uuid>) -> ProjectInput {
     }
 }
 
+/// Updates project `id` and stores its push policy, without a credential check.
+async fn update_project_with_push_policy(
+    pool: &PgPool,
+    actor: Actor<'_>,
+    id: Uuid,
+    input: &ProjectInput,
+    policy: &PushPolicy,
+) -> Result<ProjectRecord, DbError> {
+    update_project_checked(pool, actor, id, input, Some(policy), None, &|_, _| true).await
+}
+
 fn persona(prompt: &str, provider: Uuid) -> PersonaInput {
     PersonaInput {
         handle: "linus".into(),

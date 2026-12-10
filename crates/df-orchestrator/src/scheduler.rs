@@ -23,7 +23,7 @@ use crate::OrchestratorContext;
 use crate::base_branch::ensure_base_branch;
 use crate::error::OrchestratorError;
 use crate::run_context::load_run_context;
-use crate::runs::{finish_overdue, finish_run, teardown};
+use crate::runs::{end_overdue, end_run, finish_run, teardown};
 use df_core::run_transition::RunEnd;
 use df_db::persona_keys::sync_signing_key;
 use df_db::runs::{
@@ -43,6 +43,9 @@ const LOST_WHILE_DOWN: &str = "sandbox pod no longer present after a control pla
 const SWEEP_ATTEMPTS: u32 = 3;
 /// Existence checks the startup sweep runs at once.
 const SWEEP_CONCURRENCY: usize = 8;
+/// Time a sandbox teardown of the scheduler gets before it is abandoned and logged; the provider
+/// reports leftovers as `Gone`.
+const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Scheduler of one control plane replica.
 #[derive(Clone)]
@@ -90,14 +93,14 @@ impl Scheduler {
                         | Err(RecvError::Lagged(_)) => self.start_in_background(&mut background).await,
                     // A stop of a run without a connection ends it here, not on the tick.
                     Ok(Notification::RunChanged { .. }) => {
-                        if let Err(e) = self.enforce_timeouts(Timestamp::now()).await {
+                        if let Err(e) = self.enforce_timeouts_in(&mut background, Timestamp::now()).await {
                             tracing::error!(error = %e, "failed to end stopped runs");
                         }
                     }
                     Ok(_) => {}
                     Err(RecvError::Closed) => break,
                 },
-                event = events.next() => if let Some(event) = event { self.handle_event_logged(event).await } else {
+                event = events.next() => if let Some(event) = event { self.handle_event_logged(&mut background, event).await } else {
                     tracing::warn!("sandbox event stream ended; scheduler continues on ticks only");
                     events = futures::stream::pending().boxed();
                 },
@@ -121,7 +124,7 @@ impl Scheduler {
     ) -> Result<(), OrchestratorError> {
         self.reprovision_stale(background, now).await;
         self.start_in_background(background).await;
-        self.enforce_timeouts(now).await
+        self.enforce_timeouts_in(background, now).await
     }
 
     /// Provisions runs again that stayed `pending`/`provisioning` for [`REPROVISION_AFTER`], for
@@ -386,8 +389,22 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Applies a sandbox lifecycle event: `Started` → `connecting`, `Gone` → `sandbox_lost`.
+    /// Applies a sandbox lifecycle event: `Started` → `connecting`, `Gone` → `sandbox_lost`, and
+    /// waits for the sandbox teardown the second one starts (callers outside the scheduler loop).
     pub async fn handle_event(&self, event: SandboxEvent) -> Result<(), OrchestratorError> {
+        let mut background = JoinSet::new();
+        let handled = self.handle_event_in(&mut background, event).await;
+        while background.join_next().await.is_some() {}
+        handled
+    }
+
+    /// [`Self::handle_event`] for the scheduler loop: the run ends inline, its sandbox is deleted
+    /// in `background`, so a slow delete holds back nothing else (design D12).
+    async fn handle_event_in(
+        &self,
+        background: &mut JoinSet<()>,
+        event: SandboxEvent,
+    ) -> Result<(), OrchestratorError> {
         match event {
             SandboxEvent::Started { run_id, pod_ip } => {
                 mark_started(
@@ -404,30 +421,71 @@ impl Scheduler {
                     RunOutcome::SandboxLost,
                     format!("sandbox is gone: {reason}"),
                 );
-                finish_run(&self.ctx, &end).await?;
+                if end_run(&self.ctx.pool, &end, &self.ctx.config)
+                    .await?
+                    .is_some()
+                {
+                    self.spawn_teardown(background, end.run_id);
+                }
             }
         }
         Ok(())
     }
 
-    async fn handle_event_logged(&self, event: SandboxEvent) {
-        if let Err(e) = self.handle_event(event).await {
+    async fn handle_event_logged(&self, background: &mut JoinSet<()>, event: SandboxEvent) {
+        if let Err(e) = self.handle_event_in(background, event).await {
             tracing::error!(error = %e, "failed to apply sandbox event");
         }
+    }
+
+    /// Deletes the sandbox of the ended run `run_id` in `background`, for at most
+    /// [`TEARDOWN_TIMEOUT`].
+    fn spawn_teardown(&self, background: &mut JoinSet<()>, run_id: RunId) {
+        let ctx = self.ctx.clone();
+        background.spawn(async move {
+            if tokio::time::timeout(TEARDOWN_TIMEOUT, teardown(&ctx, run_id))
+                .await
+                .is_err()
+            {
+                tracing::warn!(
+                    run_id = %run_id,
+                    timeout = ?TEARDOWN_TIMEOUT,
+                    "sandbox teardown abandoned after the timeout"
+                );
+            }
+        });
     }
 
     /// Ends runs a board member stopped (at once without a connection, after the stop timeout
     /// otherwise), fails runs that never connected and runs that outlived budget plus two grace
     /// periods (the first one is for `Cancel`, sent by the session holding the stream).
+    /// Waits for the sandbox teardowns it starts (callers outside the scheduler loop).
     pub async fn enforce_timeouts(&self, now: Timestamp) -> Result<(), OrchestratorError> {
+        let mut background = JoinSet::new();
+        let enforced = self.enforce_timeouts_in(&mut background, now).await;
+        while background.join_next().await.is_some() {}
+        enforced
+    }
+
+    /// [`Self::enforce_timeouts`] for the scheduler loop: the runs end inline, their sandboxes
+    /// are deleted in `background` (design D12).
+    async fn enforce_timeouts_in(
+        &self,
+        background: &mut JoinSet<()>,
+        now: Timestamp,
+    ) -> Result<(), OrchestratorError> {
         let mut first_error = None;
         // The query selects a superset of the runs that are overdue; `overdue` decides, on the
         // locked row (`df_core::run_transition::overdue`).
         for run in list_overdue_runs(&self.ctx.pool, now, &self.ctx.config.runs).await? {
             // One run failing must not stop the enforcement for the others.
-            if let Err(e) = finish_overdue(&self.ctx, run.id, now).await {
-                tracing::error!(error = %e, run_id = %run.id, "failed to end a timed out run");
-                first_error.get_or_insert(e);
+            match end_overdue(&self.ctx, run.id, now).await {
+                Ok(Some(_)) => self.spawn_teardown(background, run.id),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::error!(error = %e, run_id = %run.id, "failed to end a timed out run");
+                    first_error.get_or_insert(e);
+                }
             }
         }
         first_error.map_or(Ok(()), Err)
@@ -467,5 +525,7 @@ impl Drop for InFlight {
 mod base_branch_tests;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod teardown_tests;
 #[cfg(test)]
 mod tests;

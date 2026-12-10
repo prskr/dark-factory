@@ -13,6 +13,7 @@ use df_db::catalog::ProjectRecord;
 use maud::{Markup, html};
 use serde::Deserialize;
 
+use super::skill_choice::SkillChoice;
 use super::{
     Editing, FormContext, SettingsBack, project_form, project_values, saved_response,
     settings_page_frame,
@@ -126,6 +127,9 @@ async fn form_of(
     let policy = df_db::push_checks::push_policy(&state.pool, project.id)
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
+    let choice = SkillChoice::of_project(&state.pool, project.id, None)
+        .await
+        .map_err(|e| Box::new(internal_error(&e)))?;
     Ok(project_form(
         &format!("/projects/{}", project.key),
         &project_values(project, &policy),
@@ -136,6 +140,7 @@ async fn form_of(
             editing,
             project: Some(project),
             tab: tab.unwrap_or_default(),
+            skills: Some(&choice),
         },
     ))
 }

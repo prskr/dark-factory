@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO project_skills (project_id, skill_id)\n         SELECT $1, id FROM skills WHERE id = ANY($2) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8eb9d164370b656cd3ea2d7b6163632afd29ed2dd76d38d41b94381f3c31f90a"
+}

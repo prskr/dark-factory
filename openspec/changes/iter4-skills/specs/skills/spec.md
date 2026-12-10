@@ -19,11 +19,11 @@ A skill SHALL have a name, a description, a body and zero or more supporting fil
 
 #### Scenario: Name fixed after creation
 - **WHEN** a board member opens the page of an existing skill
-- **THEN** the General tab shows the name, and it cannot be edited
+- **THEN** the General tab shows the name with the hint "The name cannot change: agents and other skills refer to it.", and it cannot be edited
 
 #### Scenario: Description required
-- **WHEN** a board member creates a skill `release-notes` in the "New skill" modal with an empty description
-- **THEN** the modal shows a field error for the description and nothing is saved
+- **WHEN** a board member presses "Create" in the "New skill" modal with name `release-notes` and an empty description
+- **THEN** the modal shows "Describe what the skill is for and when to load it." under the description and nothing is saved
 
 ### Requirement: Supporting files
 A supporting file SHALL have a relative path of at most 255 bytes, without NUL bytes, and 1–8 normal components (no empty, `.` or `..` component), UTF-8 text content and an executable flag. Paths SHALL be unique within the skill, no path SHALL be an ancestor of another, and no path SHALL be `SKILL.md` or start with `SKILL.md/`.
@@ -102,7 +102,7 @@ Dark Factory SHALL ship built-in skills with the release, versioned with the Dar
 
 #### Scenario: Built-in read-only
 - **WHEN** a board member opens `dark-factory-basics` on the skills page
-- **THEN** its page shows the description and content read-only, without "Save skill", "Delete", the generate button or a Versions tab
+- **THEN** its page shows the description and content read-only, under the subtitle "Built in · Dark Factory <version>", without "Save", "Delete", the generate button or a Versions tab
 
 #### Scenario: Reserved prefix
 - **WHEN** a board member creates an instance skill named `dark-factory-review`
@@ -132,10 +132,10 @@ The settings area SHALL have a "Skills" page (`/skills`) listing built-in and in
 
 #### Scenario: Empty list
 - **WHEN** no instance skill exists
-- **THEN** the page lists the built-in skills and offers to create a skill
+- **THEN** the page lists the built-in skills first, then "No skills of your own yet." with "Create a skill to give personas and projects their own instructions. Built-in skills reach every run.", and the header offers "New skill"
 
 ### Requirement: Skill page
-The skill page (`/skills/<name>`) SHALL have a back link "Skills", the name as heading, a "Delete" action and the tabs, named in the URL (`?tab=`): "General" (name read-only, description, size against the 256 KiB limit), "Content" (the body in the Markdown editor), "Files" (supporting files with path, content and an "Executable" checkbox; add and remove) and "Versions". One "Save skill" SHALL save all tabs as one new version; a field error SHALL open the tab that holds the field.
+The skill page (`/skills/<name>`) SHALL have a back link "Skills", the name as heading, a "Delete" action and the tabs, named in the URL (`?tab=`): "General" (name read-only, description, size against the 256 KiB limit), "Content" (the body in the Markdown editor), "Files" and "Versions". One "Save" SHALL save all tabs as one new version; a field error SHALL open the tab that holds the field.
 
 #### Scenario: Create a skill
 - **WHEN** a board member creates skill `release-notes` with a description in the "New skill" modal, then adds `scripts/collect.sh` marked executable on the Files tab and saves
@@ -143,14 +143,36 @@ The skill page (`/skills/<name>`) SHALL have a back link "Skills", the name as h
 
 #### Scenario: Error on another tab
 - **WHEN** a board member on the Content tab saves a skill whose Files tab holds the path `../x.sh`
-- **THEN** the page opens the Files tab with the field error at that path and nothing is saved
+- **THEN** the page opens the Files tab with `../x.sh` selected and the error "Use a path inside the skill: no empty, "." or ".." parts." under its path, and nothing is saved
+
+#### Scenario: Version list rows
+- **WHEN** a board member opens the Versions tab of `release-notes` at version 4
+- **THEN** the rows list versions 4 to 1, newest first, each with author and time, and version 4 is labeled "Current"
+
+### Requirement: Files tab
+The Files tab SHALL list the supporting files by path with "Add", and show the selected file's "Path", an "Executable" checkbox and its content with "Remove". The "Executable" checkbox SHALL be hidden for paths ending in `.md`, `.markdown`, `.txt`, `.json`, `.yaml`, `.yml`, `.toml` or `.csv`.
+
+#### Scenario: Markdown reference
+- **WHEN** a board member selects `references/style.md`
+- **THEN** no "Executable" checkbox is shown
+
+### Requirement: Supporting file editor
+Content of `.md` and `.markdown` files SHALL be edited in the Markdown editor of the Content tab. Other files SHALL be edited in the same editor without preview, highlighted by the language of their extension where the editor knows it, as plain text otherwise.
+
+#### Scenario: Shell script
+- **WHEN** a board member selects `scripts/collect.sh`
+- **THEN** its content is highlighted as shell, the hint names "Shell, from the file extension", and "Executable" is shown
+
+#### Scenario: Markdown file content
+- **WHEN** a board member selects `references/style.md`
+- **THEN** its content opens in the Markdown editor with Editor, Split and Preview
 
 ### Requirement: Delete a skill
 The "Delete" action of an instance skill's page SHALL ask for confirmation, list the personas and projects that use the skill, and on confirmation remove its versions and assignments.
 
 #### Scenario: Delete a used skill
 - **WHEN** a board member deletes `release-notes`, which persona `linus` and project `DF` use
-- **THEN** the confirmation names `linus` and `DF`, and after confirming the skill and both assignments are gone
+- **THEN** the confirmation "Delete release-notes?" says "Persona linus and project DF use this skill. Deleting it removes it from them and deletes its versions." and "Runs that already got it keep it until they end.", offers "Keep skill" and "Delete", and after "Delete" the skill and both assignments are gone
 
 ### Requirement: Generate a skill description
 The description box on the General tab of an instance skill's page SHALL have a button in its lower right corner, labeled "Generate description from the skill content" (wand icon), that runs a `skill-description` minion call with the body currently in the form, saved or not. The answer SHALL replace the text in the description box without saving the skill.

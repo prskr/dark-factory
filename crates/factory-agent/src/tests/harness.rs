@@ -730,6 +730,7 @@ mod harness_files {
                         })
                         .collect(),
                     mcp_endpoint: String::new(),
+                    ..Default::default()
                 })),
             }),
             tools: vec![],

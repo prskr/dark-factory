@@ -8,6 +8,8 @@ use crate::prompt::cut;
 
 /// Longest persona description (`configuration-management`).
 pub const DESCRIPTION_MAX_CHARS: usize = df_core::PERSONA_DESCRIPTION_MAX_CHARS;
+/// Longest skill description (`skills`).
+pub const SKILL_DESCRIPTION_MAX_CHARS: usize = df_core::skill::DESCRIPTION_MAX_CHARS;
 /// Longest summary in bytes.
 pub const SUMMARY_MAX_BYTES: usize = 64 * 1024;
 
@@ -20,6 +22,11 @@ pub fn title(text: &str) -> Option<String> {
 /// A persona description: the title rules with [`DESCRIPTION_MAX_CHARS`].
 pub fn description(text: &str) -> Option<String> {
     sanitize_single_line(&unwrapped(text), DESCRIPTION_MAX_CHARS)
+}
+
+/// A skill description: the title rules with [`SKILL_DESCRIPTION_MAX_CHARS`].
+pub fn skill_description(text: &str) -> Option<String> {
+    sanitize_single_line(&unwrapped(text), SKILL_DESCRIPTION_MAX_CHARS)
 }
 
 /// A summary: control characters except line breaks and tabs are removed, line endings are

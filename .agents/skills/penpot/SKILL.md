@@ -40,7 +40,7 @@ description: Drawing and changing boards in the PenPot file "App Design" through
 ## Drawing a board
 
 1. Clone the nearest existing board (`board.clone()`), name it `<View> · <state>`, and place it in free space next to the board it derives from.
-2. Change the clone; don't redraw what exists. Detach a component copy (`shape.detach()`) only where you change its structure.
+2. Change the clone; don't redraw what exists. Detach a component copy (`shape.detach()`) only where you change its structure. Labels follow `docs/design-system.md`, "Actions": the verb alone ("Save", "Delete") for the page's own object, verb and object otherwise, with a leading 14 px Lucide icon. Boards cloned from older pages still carry labels like "Save persona" (DF-195): write the rule's label on the new board.
 3. Bind every colour to a token of the sets `light` and `dark`: see "Binding colours".
 4. Work in small calls: one board, or one part of a board, per `execute_code`.
 5. Export each board with `export_shape` (by shape id) and look at it. For the dark preview, `storage.setMode("Dark")`, export, and `storage.setMode("Light")`.
@@ -105,4 +105,9 @@ For a page far over the page budget, with outdated boards or explicit dark board
 | `export_shape` fails with "Input Bit Array is empty" | The shape's page is not the open one | `penpot.openPage` its page first, then export. |
 | A translucent fill turns opaque after binding | `applyToken` resets the fill opacity | Bind a separate rectangle at full fill opacity and set its layer `opacity` (the tinted row of the narrow events table). |
 | Overlays (menu, popover, scrollbar thumb) vanish behind a panel after a cut | Removing a flex layout reverses the stacking of the children | `storage.trimToOverlay` restacks in `keep` order; for older cuts call `bringToFront()` on the overlay. |
+| Adding an icon to a button fails with "Cannot change the structure of a component copy" | The button is a `Button` copy; `detach()` returns `null` | `detach()`, then find the shape again by name in its parent and change that. |
+| An icon from `penpot.createShapeFromSvg` lands at another size inside a button; its strokes look filled | The layout rescales the group, the stroke width stays | `resize(14, 14)` the group after inserting it, then export to check. |
+| The space between two text runs vanishes (`#` + `Release` renders `#Release`) | Spaces at the start or end of a run are dropped | Use a non-breaking space (` `) at the edges of runs. |
+| A new nested board clips its content (an error line under an input is missing) | `addFlexLayout()` keeps the fixed height of the new board | Set `flex.verticalSizing = "auto"` on the board and `layoutChild.verticalSizing = "auto"` on its nested boards. |
+| A helper rebuilt with `eval(fn.toString())` throws on `storage` | `eval` runs outside the scope that holds `storage` | Define helpers in full in one `execute_code` call. |
 | Library tokens don't apply | Tokens of a connected library can't be applied in a consuming file | Keep components and tokens in `App Design`. |

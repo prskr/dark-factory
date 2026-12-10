@@ -9,6 +9,8 @@ use thiserror::Error;
 
 use crate::config::{CLAUDE_CODE_HARNESS, OPENCODE_HARNESS};
 use crate::model_provider::{CredentialScheme, ModelLimits, WireApi};
+#[cfg(test)]
+use df_sandbox_contract::skill_paths::{SkillPathError, check_skill_paths};
 
 /// The API key every harness gets. It is not a secret: the gateway replaces it.
 pub const PLACEHOLDER_KEY: &str = "df-placeholder";
@@ -78,9 +80,33 @@ pub struct HarnessProfile {
     /// Where the harness reads the configured settings file, relative to `HOME`.
     pub settings_path: Option<&'static str>,
     pub config: Option<ConfigDocument>,
+    /// The global skill directory the runtime writes, relative to `HOME`. `None`: the harness
+    /// reads no skills (`iter4-skills` design D5).
+    pub skills_dir: Option<&'static str>,
+    /// Further directories below `HOME` the harness reads global skills from. The runtime empties
+    /// them on every run and writes nothing there.
+    pub other_home_skill_dirs: &'static [&'static str],
+    /// Directories relative to the workspace root the harness reads project skills from.
+    pub repository_skill_dirs: &'static [&'static str],
 }
 
 impl HarnessProfile {
+    /// Checks the skill paths of the profile with the rules the runtime applies again
+    /// ([`check_skill_paths`]); the system prompt and settings paths are the harness files.
+    #[cfg(test)]
+    fn check_skill_paths(&self) -> Result<(), SkillPathError> {
+        let files: Vec<&str> = [Some(self.system_prompt_path), self.settings_path]
+            .into_iter()
+            .flatten()
+            .collect();
+        check_skill_paths(
+            self.skills_dir,
+            self.other_home_skill_dirs,
+            self.repository_skill_dirs,
+            &files,
+        )
+    }
+
     /// The variable that takes the placeholder key for a provider with `scheme`.
     pub fn key_var_for(&self, scheme: CredentialScheme) -> Option<&'static str> {
         match scheme {
@@ -119,6 +145,9 @@ const CLAUDE_CODE: HarnessProfile = HarnessProfile {
     system_prompt_path: ".claude/CLAUDE.md",
     settings_path: Some(".claude/settings.json"),
     config: None,
+    skills_dir: Some(".claude/skills"),
+    other_home_skill_dirs: &[],
+    repository_skill_dirs: &[".claude/skills"],
 };
 
 const OPENCODE: HarnessProfile = HarnessProfile {
@@ -145,6 +174,10 @@ const OPENCODE: HarnessProfile = HarnessProfile {
         env_var: "OPENCODE_CONFIG_CONTENT",
         render: opencode::render_config,
     }),
+    // Observed with OpenCode 2.4.6 (`iter4-skills` design, spike 1.2).
+    skills_dir: Some(".config/opencode/skills"),
+    other_home_skill_dirs: &[".claude/skills", ".agents/skills"],
+    repository_skill_dirs: &[".opencode/skills", ".claude/skills", ".agents/skills"],
 };
 
 /// Every known harness.
@@ -215,6 +248,91 @@ mod tests {
 
     fn opencode() -> &'static HarnessProfile {
         profile(OPENCODE_HARNESS).unwrap()
+    }
+
+    #[test]
+    fn claude_code_reads_skills_from_claude_skills() {
+        let profile = claude_code();
+        assert_eq!(profile.skills_dir, Some(".claude/skills"));
+        assert!(profile.other_home_skill_dirs.is_empty());
+        assert_eq!(profile.repository_skill_dirs, [".claude/skills"]);
+    }
+
+    #[test]
+    fn opencode_reads_skills_from_every_directory_it_supports() {
+        let profile = opencode();
+        assert_eq!(profile.skills_dir, Some(".config/opencode/skills"));
+        assert_eq!(
+            profile.other_home_skill_dirs,
+            [".claude/skills", ".agents/skills"]
+        );
+        assert_eq!(
+            profile.repository_skill_dirs,
+            [".opencode/skills", ".claude/skills", ".agents/skills"]
+        );
+    }
+
+    #[test]
+    fn every_profile_has_consistent_skill_paths() {
+        for profile in PROFILES {
+            assert_eq!(profile.check_skill_paths(), Ok(()), "{}", profile.name);
+        }
+    }
+
+    #[test]
+    fn a_skill_directory_that_contains_a_harness_file_is_rejected() {
+        let profile = HarnessProfile {
+            skills_dir: Some(".claude"),
+            ..*claude_code()
+        };
+        assert!(matches!(
+            profile.check_skill_paths(),
+            Err(SkillPathError::Overlap { .. })
+        ));
+    }
+
+    #[test]
+    fn skill_directories_must_not_overlap_each_other() {
+        let profile = HarnessProfile {
+            other_home_skill_dirs: &[".claude/skills/nested"],
+            ..*claude_code()
+        };
+        assert!(matches!(
+            profile.check_skill_paths(),
+            Err(SkillPathError::Overlap { .. })
+        ));
+    }
+
+    #[test]
+    fn skill_directories_must_be_strictly_below_the_base() {
+        for bad in ["", ".", "..", "/abs", "a/../b"] {
+            let profile = HarnessProfile {
+                skills_dir: Some(bad),
+                ..*claude_code()
+            };
+            assert!(
+                matches!(profile.check_skill_paths(), Err(SkillPathError::Invalid(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_profile_without_a_skill_directory_has_no_other_skill_directories() {
+        let profile = HarnessProfile {
+            skills_dir: None,
+            ..*opencode()
+        };
+        assert_eq!(
+            profile.check_skill_paths(),
+            Err(SkillPathError::OtherDirsWithoutSkillsDir)
+        );
+        let none = HarnessProfile {
+            skills_dir: None,
+            other_home_skill_dirs: &[],
+            ..*claude_code()
+        };
+        assert_eq!(none.check_skill_paths(), Ok(()));
     }
 
     #[test]

@@ -19,12 +19,13 @@ use df_db::board_alerts::CredentialAlert;
 /// The scripts in `scripts/` that load on every page before Alpine starts, compiled to
 /// `<name>.js`: the Alpine components (`Alpine.data` on `alpine:init`) and the
 /// plain scripts (`PLAIN_SCRIPTS` below), which listen on `document` instead.
-pub(crate) const COMPONENT_SCRIPTS: [&str; 21] = [
+pub(crate) const COMPONENT_SCRIPTS: [&str; 23] = [
     "archiveModal.js",
     "artifactSplit.js",
     "chatLayout.js",
     "composer.js",
     "copy-values.js",
+    "editorLoader.js",
     "egress-log.js",
     "egress-rule.js",
     "focusAfterSwap.js",
@@ -38,6 +39,7 @@ pub(crate) const COMPONENT_SCRIPTS: [&str; 21] = [
     "questionOther.js",
     "requestCards.js",
     "secret-field.js",
+    "skillFiles.js",
     "tabs.js",
     "transcriptScroll.js",
     "workspace.js",
@@ -45,7 +47,8 @@ pub(crate) const COMPONENT_SCRIPTS: [&str; 21] = [
 
 /// The entries of `COMPONENT_SCRIPTS` that are not Alpine components.
 #[cfg(test)]
-pub(crate) const PLAIN_SCRIPTS: [&str; 2] = ["focusAfterSwap.js", "htmxErrors.js"];
+pub(crate) const PLAIN_SCRIPTS: [&str; 3] =
+    ["editorLoader.js", "focusAfterSwap.js", "htmxErrors.js"];
 
 /// The diagram renderer, loaded by the `mermaidDiagram` component when a page has a diagram.
 const MERMAID_ASSET: &str = "vendor/mermaid.min.js";
@@ -96,6 +99,11 @@ pub enum Nav {
     /// The settings page of one persona: a page of the settings area (sidebar marks Personas)
     /// without the phone navigation, like [`Nav::ProjectSettings`].
     PersonaSettings,
+    /// Skills.
+    Skills,
+    /// The settings page of one skill: a page of the settings area (sidebar marks Skills) without
+    /// the phone navigation, like [`Nav::PersonaSettings`].
+    SkillSettings,
     /// Pending questions and approval requests.
     Requests,
     /// Egress rules (desktop only).
@@ -114,6 +122,7 @@ impl Nav {
             Self::ProjectSettings => Self::Projects,
             Self::ModelProviderSettings => Self::ModelProviders,
             Self::PersonaSettings => Self::Personas,
+            Self::SkillSettings => Self::Skills,
             other => other,
         }
     }
@@ -317,7 +326,7 @@ fn document(
                     }
                 }
                 @if nav != Nav::None {
-                    @if !matches!(nav, Nav::ProjectSettings | Nav::ModelProviderSettings | Nav::PersonaSettings) {
+                    @if !matches!(nav, Nav::ProjectSettings | Nav::ModelProviderSettings | Nav::PersonaSettings | Nav::SkillSettings) {
                         (bottom_bar(nav))
                         (floating_create(&create_action(nav, compose_href)))
                     }
@@ -440,6 +449,7 @@ mod tests {
         let cases = [
             (Nav::Projects, "/projects"),
             (Nav::Personas, "/personas"),
+            (Nav::Skills, "/skills"),
             (Nav::Credentials, "/credentials"),
             (Nav::ModelProviders, "/model-providers"),
             (Nav::McpServers, "/mcp-servers"),
@@ -454,6 +464,7 @@ mod tests {
             for label in [
                 "Projects",
                 "Personas",
+                "Skills",
                 "Credentials",
                 "Model providers",
                 "MCP servers",
@@ -465,7 +476,7 @@ mod tests {
                     "{label}"
                 );
             }
-            assert_eq!(sidebar.matches("<svg").count(), 6, "an icon per entry");
+            assert_eq!(sidebar.matches("<svg").count(), 7, "an icon per entry");
             assert_eq!(sidebar.matches("aria-current=\"page\"").count(), 1);
             let marked = &sidebar[sidebar.find("aria-current").unwrap()..];
             assert!(marked.contains("before:bg-accent"), "{sidebar}");

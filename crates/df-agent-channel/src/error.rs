@@ -13,6 +13,11 @@ pub enum ChannelError {
     Orchestrator(#[from] OrchestratorError),
     #[error(transparent)]
     Request(#[from] df_db::requests::RequestError),
+    /// The skills of a run are larger than one `Assign` may carry. The run is already ended with
+    /// this reason; the stream closes with `FAILED_PRECONDITION` so the runtime does not
+    /// reconnect.
+    #[error("{0}")]
+    SkillsOverLimit(String),
 }
 
 // These kinds have one variant, in [`OrchestratorError`]; `?` routes them there. No blanket
@@ -44,6 +49,9 @@ impl From<ParseEnumError> for ChannelError {
 
 impl From<ChannelError> for tonic::Status {
     fn from(err: ChannelError) -> Self {
+        if let ChannelError::SkillsOverLimit(reason) = err {
+            return tonic::Status::failed_precondition(reason);
+        }
         tracing::error!(error = %err, "agent channel internal error");
         tonic::Status::internal("internal error")
     }

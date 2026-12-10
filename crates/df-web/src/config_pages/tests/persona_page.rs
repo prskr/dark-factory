@@ -82,12 +82,12 @@ async fn the_page_has_the_sidebar_a_back_link_the_heading_the_tabs_and_one_save_
         "{html}"
     );
     assert!(html.contains("Claude Code · claude-sonnet-5-5"), "{html}");
-    for tab in ["general", "system-prompt", "commits"] {
+    for tab in ["general", "system-prompt", "commits", "skills"] {
         assert!(html.contains(&format!("data-tab=\"{tab}\"")), "{tab}");
     }
     assert_eq!(
         html.matches("role=\"tab\"").count(),
-        3,
+        4,
         "the field's switch is no tab"
     );
     assert_eq!(

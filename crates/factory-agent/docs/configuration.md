@@ -194,6 +194,19 @@ of the run's persona identity (`design/agent-run.md` §12).
   `origin/<task_branch>`. If the remote lacks it, prepare fails with `the branch `<name>` does not
   exist on the remote` (`PrepareError::BranchMissing`), nothing is pushed, and the run ends `FAILED`
   with that reason.
+- **Skills.** With a non-empty `Assign.harness.acp.skills_dir` the runtime, after the workspace is
+  prepared and before the harness starts, fails the run on an invalid path (a path that is not
+  relative with normal components, a skill directory that overlaps another one or a harness
+  file), on a `HOME` that is a symlink or has one in its path, and otherwise
+  removes `<HOME>/<skills_dir>` and every `other_home_skill_dirs` entry and writes every skill of
+  `Assign` to `<HOME>/<skills_dir>/<name>/` with descriptor-relative operations that never follow a
+  link (files `0444`, executable files `0555`, directories `0555`). The harness files are written
+  after the skills. Notices:
+  `skills.delivered` (level `INFO`) lists the skills as `name@version`;
+  `skills.repository_skill_shadowed` (level `WARNING`) names a repository path
+  `<repository_skill_dirs entry>/<name>` that has the name of a delivered skill, one notice per
+  hit (the runtime changes nothing in the workspace); `skills.unsupported` (level `WARNING`) lists
+  the skills of an `Assign` whose `skills_dir` is empty: no skill file is written.
 - **`context_compacted` notice.** When the runtime starts a new harness session seeded with a
   non-empty `Assign.continuation.summary` (the previous session could not be resumed, or there was
   none to resume), it emits the notice `context_compacted` (level `INFO`, the summary as message)

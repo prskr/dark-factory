@@ -20,10 +20,14 @@ interface MermaidApi {
 /** The highlighting editor of `/assets/editor.js` (`editor/markdown-editor.ts`), loaded on demand. */
 interface MarkdownEditorApi {
   attach(textarea: HTMLTextAreaElement, options?: { describedBy?: string[] }): { destroy(): void; focus(): void };
+  /** The editor without Markdown: highlighted in the `language` (a name such as `Shell`), plain text if unknown. */
+  attachCode(textarea: HTMLTextAreaElement, options: { language: string }): { destroy(): void; focus(): void };
 }
 
 interface Window {
   mermaid: MermaidApi;
   /** Defined once the bundle is loaded: `markdownField` checks that before it attaches. */
   DfMarkdownEditor: MarkdownEditorApi;
+  /** `editorLoader.ts`: loads the bundle at `src` once; rejects when it does not load. */
+  dfLoadEditor(src: string): Promise<void>;
 }

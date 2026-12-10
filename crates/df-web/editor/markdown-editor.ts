@@ -5,6 +5,9 @@
 // scripts. The bundle is an IIFE that exposes `window.DfMarkdownEditor.attach(textarea, options)`.
 // The Alpine component `markdownField` (`scripts/markdownField.ts`) loads it on demand.
 //
+// A script that changes `textarea.value` of an attached editor dispatches `df-editor-sync` on the
+// textarea, and the editor shows the new text.
+//
 // `attach` creates the editor after the textarea and hides the textarea, which stays in the form:
 // the editor writes its text into `textarea.value` on every change (and fires `input` on the
 // textarea, so listeners of the field see the editor like the textarea) and copies the labelling
@@ -28,7 +31,7 @@ import { HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage, s
 import { diff } from '@codemirror/legacy-modes/mode/diff';
 import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
-import { EditorState } from '@codemirror/state';
+import { EditorState, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
 import { styleTags, Tag, tags } from '@lezer/highlight';
 
@@ -48,7 +51,10 @@ export interface Attached {
 
 declare global {
   interface Window {
-    DfMarkdownEditor: { attach(textarea: HTMLTextAreaElement, options?: AttachOptions): Attached };
+    DfMarkdownEditor: {
+      attach(textarea: HTMLTextAreaElement, options?: AttachOptions): Attached;
+      attachCode(textarea: HTMLTextAreaElement, options: { language: string }): Attached;
+    };
   }
 }
 
@@ -129,7 +135,27 @@ const THEME = EditorView.theme({
 /** The keys of the editor: the default ones without Escape, which a dialog around the field needs. */
 const KEYS = defaultKeymap.filter((binding) => binding.key !== 'Escape');
 
+/** The Markdown editor: Markdown structure, with the languages of fenced code. */
 function attach(textarea: HTMLTextAreaElement, options: AttachOptions = {}): Attached {
+  return mount(textarea, options, [
+    markdown({
+      base: markdownLanguage,
+      codeLanguages: FENCE_LANGUAGES,
+      extensions: { props: [styleTags({ InlineCode: inlineCode })] },
+    }),
+    syntaxHighlighting(MARKDOWN_STYLE),
+    syntaxHighlighting(CODE_STYLE),
+  ]);
+}
+
+/** The code editor of a supporting file: highlighted in the language `name` (one of the fence languages; plain text if unknown), no preview. */
+function attachCode(textarea: HTMLTextAreaElement, options: { language: string }): Attached {
+  const language = FENCE_LANGUAGES.find((candidate) => candidate.name === options.language)?.support ?? null;
+  return mount(textarea, {}, [...(language ? [language] : []), syntaxHighlighting(MARKDOWN_STYLE), syntaxHighlighting(CODE_STYLE)]);
+}
+
+/** Creates the editor after `textarea` (see the header comment); `language` is the language and highlighting. */
+function mount(textarea: HTMLTextAreaElement, options: AttachOptions, language: Extension[]): Attached {
   const label = document.querySelector<HTMLLabelElement>(`label[for="${textarea.id}"]`);
   const describedBy = [textarea.getAttribute('aria-describedby'), ...(options.describedBy ?? [])].filter(Boolean).join(' ');
   const attributes: Record<string, string> = {};
@@ -148,13 +174,7 @@ function attach(textarea: HTMLTextAreaElement, options: AttachOptions = {}): Att
         keymap.of([...KEYS, ...historyKeymap]),
         drawSelection(),
         EditorView.lineWrapping,
-        markdown({
-          base: markdownLanguage,
-          codeLanguages: FENCE_LANGUAGES,
-          extensions: { props: [styleTags({ InlineCode: inlineCode })] },
-        }),
-        syntaxHighlighting(MARKDOWN_STYLE),
-        syntaxHighlighting(CODE_STYLE),
+        ...language,
         THEME,
         EditorView.contentAttributes.of(attributes),
         EditorView.updateListener.of((update) => {
@@ -169,11 +189,18 @@ function attach(textarea: HTMLTextAreaElement, options: AttachOptions = {}): Att
   textarea.hidden = true;
   const focus = (): void => view.focus();
   label?.addEventListener('click', focus);
+  // A script that sets `textarea.value` fires `df-editor-sync` so the editor shows the new text.
+  const adopt = (): void => {
+    const text = textarea.value;
+    if (text !== view.state.doc.toString()) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+  };
+  textarea.addEventListener('df-editor-sync', adopt);
 
   return {
     focus,
     destroy(): void {
       label?.removeEventListener('click', focus);
+      textarea.removeEventListener('df-editor-sync', adopt);
       view.destroy();
       host.remove();
       textarea.hidden = false;
@@ -181,4 +208,4 @@ function attach(textarea: HTMLTextAreaElement, options: AttachOptions = {}): Att
   };
 }
 
-window.DfMarkdownEditor = { attach };
+window.DfMarkdownEditor = { attach, attachCode };

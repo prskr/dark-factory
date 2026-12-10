@@ -260,6 +260,37 @@ message AcpHarness {
   // URL of the gateway's MCP endpoint (`https://<gateway>:<git port>/mcp`); the runtime registers
   // the stdio server `ext` (`factory-agent mcp-relay`) for it. Empty: no third-party tools.
   string mcp_endpoint = 6;
+  // Skill directory relative to HOME. Empty: the harness reads no skills, and the runtime writes
+  // none. Otherwise the runtime owns the directory: it removes it and writes `skills` into it
+  // before every start (read-only, without following symlinks).
+  string skills_dir = 7;
+  // Directories relative to the workspace root that the harness reads project skills from. The
+  // runtime only reports a repository skill that has the name of a delivered skill.
+  repeated string repository_skill_dirs = 8;
+  // The skills of the run, built-in and instance skills. Identical for every Assign of one run.
+  repeated Skill skills = 9;
+  // Further directories relative to HOME the harness reads global skills from; the runtime
+  // empties them and writes nothing there.
+  repeated string other_home_skill_dirs = 10;
+}
+
+// A skill of a run (`iter4-skills`).
+message Skill {
+  // 1 to 64 characters of [a-z0-9-]; the directory name below `skills_dir`.
+  string name = 1;
+  // "17" for an instance skill, the Dark Factory version for a built-in.
+  string version = 2;
+  // SKILL.md (rendered, with frontmatter) and the supporting files. Empty when `skills_dir` is
+  // empty: the runtime then only names the skill in the `skills.unsupported` notice.
+  repeated SkillFile files = 3;
+}
+
+message SkillFile {
+  // Relative to the skill's directory, normal components only. The runtime fails the run for
+  // anything else.
+  string path = 1;
+  string content = 2;
+  bool executable = 3;
 }
 
 message HarnessFile {

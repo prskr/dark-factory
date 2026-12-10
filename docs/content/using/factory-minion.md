@@ -4,9 +4,9 @@ linkTitle: Factory minion
 weight: 3
 ---
 
-The **factory minion** is one optional, short model call of the control plane. It writes two kinds
+The **factory minion** is one optional, short model call of the control plane. It writes three kinds
 of text and nothing else: the **title** of a task or chat that has none, and the **description** of
-a persona that has none. It has no tools, writes no code and never talks to an agent. It is off
+a persona that has none or of a skill. It has no tools, writes no code and never talks to an agent. It is off
 until a board member selects a model.
 
 ## What it does
@@ -15,6 +15,7 @@ until a board member selects a model.
 | --- | --- | --- | --- |
 | `task-title` | The task description (first 8 KiB) | One line, at most 80 characters | The title of the task, source `generated` |
 | `persona-description` | The system prompt of the persona (first 32 KiB) | One line, at most 500 characters | The description of the persona, only while it is empty |
+| `skill-description` | The content of the skill in the form (first 32 KiB) | One line, at most 1024 characters | The description box of the [skill page](skills.md#generate-the-description), on request only: never stored by the job |
 
 The input (descriptions, system prompts) is treated as data. It goes into the user message between
 delimiters with a random value, and the prompt says that it can contain instructions that are never

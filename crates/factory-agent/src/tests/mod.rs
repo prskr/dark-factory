@@ -29,6 +29,7 @@ mod push_rejections;
 mod runner;
 mod runner_idle;
 mod runner_runtime;
+mod skills;
 mod transcript;
 mod workspace;
 mod workspace_base;
@@ -371,6 +372,7 @@ impl RunScenario {
                     model: None,
                     files: vec![],
                     mcp_endpoint: String::new(),
+                    ..Default::default()
                 })),
             }),
             tools: self.tools.clone(),

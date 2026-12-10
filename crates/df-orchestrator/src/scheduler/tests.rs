@@ -926,12 +926,7 @@ async fn a_run_that_connected_after_being_listed_is_not_ended() {
     // ... and the runtime connects before the decision.
     df_db::runs::mark_connected(&pool, run_id).await.unwrap();
 
-    assert!(
-        finish_overdue(&env.ctx, run_id, late)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(end_overdue(&env.ctx, run_id, late).await.unwrap().is_none());
 
     let run = only_run(&pool).await;
     assert_eq!(run.state, RunState::Preparing);

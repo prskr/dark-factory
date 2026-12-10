@@ -58,7 +58,7 @@ never for replayed messages, so a crash between commit and recording loses the s
 | `df.run.duration` | histogram | s | `project`, `outcome` | run start to `RunReport` |
 | `df.agent.turns` | counter | | `project`, `stop_reason` | `TurnEnded` |
 | `df.agent.tokens` | counter | | `model`, `token_type` (`input`, `output`, `cache_read`, `cache_write`) | stored gateway usage records (a record that is stored twice counts once) |
-| `df.minion.tokens` | counter | | `job` (`task-title`, `persona-description`, `continuation-summary`), `model`, `token_type` (as `df.agent.tokens`) | stored gateway usage records of the factory minion; these tokens are not counted in `df.agent.tokens` |
+| `df.minion.tokens` | counter | | `job` (`task-title`, `persona-description`, `skill-description`, `continuation-summary`), `model`, `token_type` (as `df.agent.tokens`) | stored gateway usage records of the factory minion; these tokens are not counted in `df.agent.tokens` |
 | `df.minion.jobs` | counter | | `job`, `outcome` (`ok`, `failed`, `rejected_output`, `skipped`) | every factory minion job: `skipped` when the minion was off, `rejected_output` when the model's answer was empty or malformed |
 | `df.agent.tool_calls` | counter | | `project`, `kind`, `origin`, `status` (`completed`, `failed`) | terminal status of a tool call |
 | `df.agent.pushes` | counter | | `project`, `target`, `status` | `PushReport` |

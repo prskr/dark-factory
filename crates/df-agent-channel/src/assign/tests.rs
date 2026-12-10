@@ -8,6 +8,18 @@ use super::*;
 use crate::ChannelConfig;
 use crate::testing::Env;
 
+mod skills;
+
+/// The Skills section of the system prompt of a `claude-code` persona.
+const CLAUDE_SKILLS_SECTION: &str = "## Skills\n\nLoad the skill `dark-factory-basics` before your \
+    first action and follow it. The skill directory `~/.claude/skills` is managed by Dark \
+    Factory; changes to it are discarded.";
+
+/// The same for an `opencode` persona.
+const OPENCODE_SKILLS_SECTION: &str = "## Skills\n\nLoad the skill `dark-factory-basics` before \
+    your first action and follow it. The skill directory `~/.config/opencode/skills` is managed \
+    by Dark Factory; changes to it are discarded.";
+
 /// The default adapter command of `claude-code`: Node.js running the adapter, no shell.
 const CLAUDE_ADAPTER: [&str; 2] = [
     "/opt/harness/claude-code/bin/node",
@@ -632,7 +644,7 @@ async fn a_project_without_hidden_paths_gets_only_the_landlock_sentence_in_the_s
     };
     assert_eq!(
         acp.files[0].content,
-        format!("You are Linus.\n\n## Sandbox\n\n{WRITABLE_SENTENCE}\n")
+        format!("You are Linus.\n\n{CLAUDE_SKILLS_SECTION}\n\n## Sandbox\n\n{WRITABLE_SENTENCE}\n")
     );
     Ok(())
 }
@@ -649,14 +661,18 @@ async fn disabled_landlock_leaves_the_system_prompt_without_a_sandbox_section() 
 
     let (_, files) = assign_of(&env).await?;
 
-    assert_eq!(files[0].1, "You are Linus.");
+    assert_eq!(
+        files[0].1,
+        format!("You are Linus.\n\n{CLAUDE_SKILLS_SECTION}")
+    );
     Ok(())
 }
 
 // Scenario "Optional system prompt" of `configuration-management`: a persona without a system
-// prompt gets no prompt file (and, without a sandbox section, nothing else for the harness).
+// prompt has no prompt of its own; the skills section is all the file holds.
 #[tokio::test]
-async fn a_persona_without_a_system_prompt_gets_no_system_prompt_file() -> anyhow::Result<()> {
+async fn a_persona_without_a_system_prompt_gets_a_prompt_file_with_the_skills_section_only()
+-> anyhow::Result<()> {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let mut env = Env::new(pool.clone()).await;
     sqlx::query("UPDATE personas SET system_prompt = ''")
@@ -670,7 +686,8 @@ async fn a_persona_without_a_system_prompt_gets_no_system_prompt_file() -> anyho
     let (_, files) = assign_of(&env).await?;
 
     let path = harness::profile("claude-code").unwrap().system_prompt_path;
-    assert!(files.iter().all(|(file, _)| file != path), "{files:?}");
+    let prompt = files.iter().find(|(file, _)| file == path).unwrap();
+    assert_eq!(prompt.1, CLAUDE_SKILLS_SECTION);
     Ok(())
 }
 
@@ -890,8 +907,17 @@ async fn opencode_gets_its_prompt_file_the_configuration_document_and_no_claude_
         files,
         [(
             ".config/opencode/AGENTS.md".to_string(),
-            "You are Linus.".to_string()
+            format!("You are Linus.\n\n{OPENCODE_SKILLS_SECTION}")
         )]
+    );
+    assert_eq!(acp.skills_dir, ".config/opencode/skills");
+    assert_eq!(
+        acp.other_home_skill_dirs,
+        [".claude/skills", ".agents/skills"]
+    );
+    assert_eq!(
+        acp.repository_skill_dirs,
+        [".opencode/skills", ".claude/skills", ".agents/skills"]
     );
     assert_eq!(acp.command, ["/opt/harness/opencode/bin/opencode", "acp"]);
     assert_eq!(acp.env["OPENCODE_DISABLE_MODELS_FETCH"], "1");
@@ -962,7 +988,7 @@ async fn claude_code_gets_claude_files_and_the_configured_settings() -> anyhow::
         [
             (
                 ".claude/CLAUDE.md".to_string(),
-                "You are Linus.".to_string()
+                format!("You are Linus.\n\n{CLAUDE_SKILLS_SECTION}")
             ),
             (
                 ".claude/settings.json".to_string(),

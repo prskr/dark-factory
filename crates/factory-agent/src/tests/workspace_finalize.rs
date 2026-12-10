@@ -809,6 +809,7 @@ async fn test_scenario_assign_environment_stays_off_the_volume() {
                     },
                 ],
                 mcp_endpoint: String::new(),
+                ..Default::default()
             })),
         }),
         tools: vec![],

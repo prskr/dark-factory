@@ -27,6 +27,9 @@ pub(crate) const NO_DESCRIPTION_TOOLTIP: &str = "The task has no description to 
 /// Tooltip of the description button without a system prompt.
 pub(crate) const NO_PROMPT_TOOLTIP: &str =
     "Write a system prompt first: the description is made from it.";
+/// Tooltip of the description button of a skill without content.
+pub(crate) const NO_SKILL_CONTENT_TOOLTIP: &str =
+    "Write the skill content first: the description is made from it.";
 pub(crate) const TITLE_ERROR: &str = "The factory minion could not write a title. Try again.";
 pub(crate) const TOPIC_ERROR: &str = "The factory minion could not write a topic. Try again.";
 pub(crate) const DESCRIPTION_ERROR: &str =
@@ -123,6 +126,10 @@ pub(crate) fn routes() -> Router<WebState> {
     Router::new()
         .route("/minion/tasks/{key}/title-suggestion", post(title))
         .route("/minion/description-suggestion", post(description))
+        .route(
+            "/minion/skill-description-suggestion",
+            post(skill_description),
+        )
 }
 
 /// Marks the `502` of a failed call, so that the client appends only the hint of this handler to
@@ -202,6 +209,35 @@ async fn description(State(state): State<WebState>, Form(form): Form<Description
     match state
         .minion
         .persona_description(about, &form.system_prompt)
+        .await
+    {
+        Ok(text) => text.into_response(),
+        Err(error) => failure(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct SkillDescriptionForm {
+    #[serde(default)]
+    body: String,
+}
+
+/// `POST /minion/skill-description-suggestion`: a description for the skill content of the form,
+/// saved or not.
+async fn skill_description(
+    State(state): State<WebState>,
+    Form(form): Form<SkillDescriptionForm>,
+) -> Response {
+    if form.body.trim().is_empty() {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            NO_SKILL_CONTENT_TOOLTIP.to_owned(),
+        )
+            .into_response();
+    }
+    match state
+        .minion
+        .skill_description(About::default(), &form.body)
         .await
     {
         Ok(text) => text.into_response(),

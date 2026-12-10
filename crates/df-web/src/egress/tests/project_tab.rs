@@ -88,10 +88,14 @@ async fn the_tab_sits_between_security_and_integrations_and_opens_from_the_url()
             "Security",
             "Egress",
             "Integrations",
-            "MCP servers"
+            "MCP servers",
+            "Skills"
         ]
     );
-    assert_eq!(tab_labels(&member), ["General", "Security", "Egress"]);
+    assert_eq!(
+        tab_labels(&member),
+        ["General", "Security", "Egress", "Skills"]
+    );
     assert_eq!(open_tab(&unknown), "general");
 }
 

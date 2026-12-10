@@ -3,6 +3,8 @@
 //! compatible with the harness, and the system prompt. The list and the "New persona" modal are
 //! here, the settings page of a persona is [`super::persona_page`].
 
+use std::collections::HashMap;
+
 use axum::extract::{Form, Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -68,6 +70,9 @@ pub(crate) struct PersonaForm {
     model: String,
     /// The tab the settings page showed when it was saved; it stays open afterwards.
     pub(super) tab: PersonaTab,
+    /// The checkboxes of the Skills tab (`skills_tab`, `skill_<id>`).
+    #[serde(flatten)]
+    pub(super) skills: HashMap<String, String>,
 }
 
 impl PersonaForm {
@@ -232,6 +237,7 @@ pub(super) fn persona_values(p: &PersonaRecord) -> PersonaForm {
         model: p.model.clone(),
         model_provider_id: p.model_provider_id.to_string(),
         tab: PersonaTab::default(),
+        skills: HashMap::new(),
     }
 }
 
@@ -519,7 +525,24 @@ async fn save_persona(
                 principal: &principal,
                 roles: &user.roles,
             };
-            match df_db::catalog::save_persona(&state.pool, actor, id, &input).await {
+            // Only the settings page of a persona has the Skills tab.
+            let skills = match id {
+                Some(_) => match super::skill_choice::posted_known(&state.pool, &form.skills).await
+                {
+                    Ok(skills) => skills,
+                    Err(e) => return internal_error(&e),
+                },
+                None => None,
+            };
+            let saved = df_db::catalog::save_persona_with_skills(
+                &state.pool,
+                actor,
+                id,
+                &input,
+                skills.as_deref(),
+            )
+            .await;
+            match saved {
                 Ok(persona) => {
                     ensure_signing_key(&state, persona.id).await;
                     // A new persona gets its prompt written next, with the full editor.

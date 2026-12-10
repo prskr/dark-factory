@@ -27,6 +27,7 @@ pub mod runtime_handler;
 pub mod runtime_socket;
 pub mod sandbox;
 pub mod sign_relay;
+pub mod skills;
 pub mod transcript;
 pub mod workspace;
 

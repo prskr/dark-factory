@@ -40,7 +40,7 @@ message CompleteRequest {
 
 // The minion job behind a call and what it belongs to.
 message MinionCaller {
-  // `task-title`, `persona-description` or `continuation-summary`.
+  // `task-title`, `persona-description`, `skill-description` or `continuation-summary`.
   string job = 1;
   // Empty if none.
   string project_id = 2;

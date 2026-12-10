@@ -14,7 +14,7 @@ use df_db::PgPool;
 use df_db::catalog::{
     Actor, CredentialRefInput, PersonaInput, ProjectInput, get_project_by_key,
     list_credential_refs, list_personas, save_credential_ref, save_persona, save_project,
-    update_project_with_push_policy,
+    update_project_checked,
 };
 use df_db::model_providers::{ModelProviderInput, list_model_providers, save_model_provider};
 use df_db::push_checks::push_policy;
@@ -66,6 +66,30 @@ pub async fn run(pool: &PgPool) -> Result<()> {
         };
         ensure_project(pool, actor, &wanted, hidden).await?;
     }
+    ensure_skill(pool, actor).await?;
+    Ok(())
+}
+
+/// The instance skill of the seed: created when no skill of that name exists, never changed.
+pub(crate) async fn ensure_skill(pool: &PgPool, actor: Actor<'_>) -> Result<()> {
+    let name = data::SKILL_NAME;
+    if df_db::skills::get_skill_by_name(pool, name)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let skill = df_core::skill::Skill {
+        name: name.to_string(),
+        description: "Write release notes from the merged pull requests.".to_string(),
+        body: "# Release notes\n\nCollect the merged pull requests since the last tag and group \
+               them by area.\n"
+            .to_string(),
+        files: Vec::new(),
+    };
+    df_db::skills::create_skill(pool, actor, &skill)
+        .await
+        .context("create the seed skill")?;
     Ok(())
 }
 
@@ -435,7 +459,7 @@ pub(crate) async fn ensure_project(
     let mut policy = push_policy(pool, id).await?;
     if policy.hidden_globs != hidden {
         policy.hidden_globs = hidden.iter().map(|glob| (*glob).to_owned()).collect();
-        update_project_with_push_policy(pool, actor, id, wanted, &policy)
+        update_project_checked(pool, actor, id, wanted, Some(&policy), None, &|_, _| true)
             .await
             .with_context(|| format!("save push policy of project {key}"))?;
     }

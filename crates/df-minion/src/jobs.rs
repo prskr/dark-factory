@@ -10,6 +10,8 @@ pub enum JobKind {
     TaskTitle,
     /// The description of a persona, from its system prompt.
     PersonaDescription,
+    /// The description of a skill, from its body: what it is for and when to load it.
+    SkillDescription,
     /// A structured summary of a transcript.
     ContinuationSummary,
 }
@@ -20,6 +22,7 @@ impl JobKind {
         match self {
             Self::TaskTitle => "task-title",
             Self::PersonaDescription => "persona-description",
+            Self::SkillDescription => "skill-description",
             Self::ContinuationSummary => "continuation-summary",
         }
     }
@@ -28,7 +31,7 @@ impl JobKind {
     pub const fn input_cap(self) -> usize {
         match self {
             Self::TaskTitle => 8 * 1024,
-            Self::PersonaDescription => 32 * 1024,
+            Self::PersonaDescription | Self::SkillDescription => 32 * 1024,
             Self::ContinuationSummary => 256 * 1024,
         }
     }
@@ -38,7 +41,7 @@ impl JobKind {
     pub const fn max_output_tokens(self) -> u32 {
         match self {
             Self::TaskTitle => 2048,
-            Self::PersonaDescription => 4096,
+            Self::PersonaDescription | Self::SkillDescription => 4096,
             Self::ContinuationSummary => 32768,
         }
     }
@@ -47,7 +50,7 @@ impl JobKind {
     pub const fn deadline(self) -> Duration {
         match self {
             Self::TaskTitle => Duration::from_secs(60),
-            Self::PersonaDescription => Duration::from_secs(90),
+            Self::PersonaDescription | Self::SkillDescription => Duration::from_secs(90),
             Self::ContinuationSummary => Duration::from_secs(300),
         }
     }
@@ -57,6 +60,7 @@ impl JobKind {
         match self {
             Self::TaskTitle => include_str!("../prompts/task-title.md"),
             Self::PersonaDescription => include_str!("../prompts/persona-description.md"),
+            Self::SkillDescription => include_str!("../prompts/skill-description.md"),
             Self::ContinuationSummary => include_str!("../prompts/continuation-summary.md"),
         }
         .trim_end()

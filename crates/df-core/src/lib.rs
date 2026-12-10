@@ -27,6 +27,7 @@ pub mod secret_ref;
 pub mod secret_router;
 pub mod secret_stores;
 pub mod signing_key;
+pub mod skill;
 pub mod stop;
 pub mod task_transition;
 #[cfg(any(test, feature = "test-util"))]

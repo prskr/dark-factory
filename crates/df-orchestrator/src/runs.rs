@@ -51,25 +51,21 @@ pub async fn finish_run(
     Ok(ended)
 }
 
-/// Ends the run if it is overdue at `now` on its locked row and, if this call ended it, deletes
-/// its sandbox; see [`df_db::runs::end_overdue`].
-pub async fn finish_overdue(
+/// Ends the run if it is overdue at `now` on its locked row; see [`df_db::runs::end_overdue`]. The
+/// caller tears the sandbox down when the run ended: the scheduler does it off its loop.
+pub async fn end_overdue(
     ctx: &OrchestratorContext,
     run_id: RunId,
     now: Timestamp,
 ) -> Result<Option<EndedRun>, OrchestratorError> {
-    let ended = runs::end_overdue(
+    Ok(runs::end_overdue(
         &ctx.pool,
         run_id,
         now,
         &ctx.config.runs,
         &run_env(&ctx.config),
     )
-    .await?;
-    if ended.is_some() {
-        teardown(ctx, run_id).await;
-    }
-    Ok(ended)
+    .await?)
 }
 
 /// Deletes the sandbox of `run_id`; a failure is logged (the provider reports leftovers as `Gone`).

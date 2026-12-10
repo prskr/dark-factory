@@ -39,6 +39,7 @@ pub mod push_checks;
 pub mod requests;
 pub mod run_events;
 pub mod runs;
+pub mod skills;
 pub mod task_events;
 pub mod task_updates;
 pub mod task_views;

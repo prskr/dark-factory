@@ -69,6 +69,18 @@ impl Minion {
         .await
     }
 
+    /// A description for a skill with `body`, on request from the skill page only: no job is
+    /// queued for it.
+    pub async fn skill_description(&self, about: About, body: &str) -> Result<String, MinionError> {
+        self.run(
+            JobKind::SkillDescription,
+            about,
+            body,
+            sanitize::skill_description,
+        )
+        .await
+    }
+
     /// A summary of the transcript `entries` of a task. The entries are folded by the caller; the
     /// oldest are dropped when they do not fit.
     pub async fn continuation_summary(

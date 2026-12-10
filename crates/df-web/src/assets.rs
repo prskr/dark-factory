@@ -819,10 +819,13 @@ mod tests {
     fn markdown_field_loads_the_editor_once_from_the_body_and_keeps_the_textarea_when_it_fails() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("document.body.dataset.editorSrc"), "{js}");
-        // One load per page, like Mermaid; a failed load can be tried again by the next field.
-        assert!(js.contains("editorLoading ??="), "{js}");
-        assert!(js.contains("script.onerror"), "{js}");
-        assert!(js.contains("editorLoading = null"), "{js}");
+        // One load per page, like Mermaid, by the loader the Files tab of a skill shares; a failed
+        // load can be tried again by the next field.
+        assert!(js.contains("await window.dfLoadEditor(src)"), "{js}");
+        let loader = script_source("editorLoader.ts");
+        assert!(loader.contains("loading ??="), "{loader}");
+        assert!(loader.contains("addEventListener('error'"), "{loader}");
+        assert!(loader.contains("loading = null"), "{loader}");
         // The failure takes the editor and its switch away; the textarea stays the field.
         assert!(js.contains("this.canEdit = false"), "{js}");
         assert!(
