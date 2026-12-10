@@ -97,7 +97,7 @@ fn list_class(style: TabsStyle) -> &'static str {
         TabsStyle::Side => {
             "flex shrink-0 gap-1 overflow-x-auto scroll-px-3 border-b border-border px-3 py-2 md:w-42 md:flex-col md:overflow-visible md:border-r md:border-b-0 md:py-4"
         }
-        TabsStyle::Inline => "flex items-center gap-2 overflow-x-auto text-sm",
+        TabsStyle::Inline => "flex flex-wrap items-center gap-x-4 text-sm",
         TabsStyle::Folder => "flex shrink-0",
     }
 }
@@ -132,7 +132,7 @@ pub fn tabs(label: &str, style: TabsStyle, items: &[TabItem<'_>], selected: &str
                     @match item.count {
                         Some(TabCount::Plain(n)) => { " " (count_label(&n.to_string())) }
                         Some(TabCount::Progress { done, total }) => {
-                            span class="ml-1.5 inline-flex align-middle" title={(done) " of " (total) " subtasks done"} {
+                            span class="ml-1.5 inline-flex" title={(done) " of " (total) " subtasks done"} {
                                 (count_pill(&format!("{done}/{total}")))
                             }
                         }
