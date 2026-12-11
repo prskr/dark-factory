@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 
 use df_proto::gateway::v1::{
-    ForgeCredential, GitRoute, InferenceRoute, McpServer, MinionRoute, PolicyUpdate,
+    ForgeCredential, GitRoute, HostPort, InferenceRoute, McpServer, MinionRoute, PolicyUpdate,
     ProviderCredential, PushPolicy, SandboxEntry,
 };
 
@@ -115,6 +115,8 @@ pub struct Policy {
     mcp_servers: HashMap<String, McpServer>,
     mcp_server_ids: HashMap<IpAddr, Vec<String>>,
     minion: Option<MinionRoute>,
+    deny_rules: Vec<String>,
+    refused: HashMap<IpAddr, Vec<(String, u16)>>,
 }
 
 impl Policy {
@@ -131,7 +133,37 @@ impl Policy {
             mcp_servers: HashMap::new(),
             mcp_server_ids: HashMap::new(),
             minion: None,
+            deny_rules: Vec::new(),
+            refused: HashMap::new(),
         }
+    }
+
+    /// Adds the instance deny rules (host patterns, every port) and the host and port pairs
+    /// refused for the sandboxes (by pod IP). They only decide whether a request is held.
+    #[must_use]
+    pub fn with_refusals(
+        mut self,
+        deny_rules: impl IntoIterator<Item = String>,
+        refused: impl IntoIterator<Item = (IpAddr, Vec<(String, u16)>)>,
+    ) -> Self {
+        self.deny_rules = deny_rules
+            .into_iter()
+            .map(|pattern| df_core::host::normalize_host(&pattern))
+            .collect();
+        self.refused = refused.into_iter().collect();
+        self
+    }
+
+    /// Whether a request of the sandbox at `ip` to `host` (normalized) and `port` is refused: the
+    /// host matches a deny rule, or its host and port were refused for the sandbox's task.
+    pub fn refused(&self, ip: IpAddr, host: &str, port: u16) -> bool {
+        self.deny_rules
+            .iter()
+            .any(|pattern| df_core::host::pattern_matches(pattern, host))
+            || self
+                .refused
+                .get(&ip)
+                .is_some_and(|pairs| pairs.iter().any(|(h, p)| h == host && *p == port))
     }
 
     /// Adds the route of the factory minion's calls; its credential is among the provider
@@ -191,6 +223,7 @@ impl Policy {
         let mut inference = Vec::new();
         let mut exceptions = Vec::new();
         let mut mcp_ids = Vec::new();
+        let mut refused = Vec::new();
         let sandboxes: Vec<_> = snapshot
             .sandboxes
             .into_iter()
@@ -199,11 +232,13 @@ impl Policy {
                 let model = entry.inference.take();
                 let excepted = std::mem::take(&mut entry.exceptions);
                 let servers = std::mem::take(&mut entry.mcp_server_ids);
+                let denied = std::mem::take(&mut entry.refused);
                 let (ip, sandbox) = sandbox_from_entry(entry)?;
                 routes.extend(route.map(|route| (ip, route)));
                 inference.extend(model.map(|route| (ip, route)));
                 exceptions.push((ip, excepted));
                 mcp_ids.push((ip, servers));
+                refused.push((ip, refused_pairs(denied)));
                 Some((ip, sandbox))
             })
             .collect();
@@ -213,6 +248,7 @@ impl Policy {
             .with_inference(inference, snapshot.provider_credentials)
             .with_mcp(snapshot.mcp_servers, mcp_ids)
             .with_minion(snapshot.minion)
+            .with_refusals(snapshot.deny_rules, refused)
     }
 
     /// Adds the MCP servers (by server id) and the ids of the servers enabled for each sandbox
@@ -320,6 +356,16 @@ impl Policy {
     pub fn exceptions(&self, ip: IpAddr) -> &[String] {
         self.exceptions.get(&ip).map_or(&[], Vec::as_slice)
     }
+}
+
+fn refused_pairs(pairs: Vec<HostPort>) -> Vec<(String, u16)> {
+    pairs
+        .into_iter()
+        .filter_map(|pair| {
+            let port = u16::try_from(pair.port).ok()?;
+            Some((df_core::host::normalize_host(&pair.host), port))
+        })
+        .collect()
 }
 
 fn sandbox_from_entry(entry: SandboxEntry) -> Option<(IpAddr, Sandbox)> {
@@ -534,6 +580,42 @@ mod tests {
             ),
             Err(Denial::NotAllowlisted)
         );
+    }
+
+    #[test]
+    fn refused_covers_deny_rules_on_every_port_and_refused_pairs_exactly() {
+        use df_proto::gateway::v1::{HostPort, Snapshot};
+        let entry = |ip: &str, refused: Vec<HostPort>| SandboxEntry {
+            pod_ip: ip.into(),
+            run_id: format!("run-{ip}"),
+            refused,
+            ..Default::default()
+        };
+        let denied = HostPort {
+            host: "Example.com.".into(),
+            port: 443,
+        };
+        let policy = Policy::from_update(PolicyUpdate {
+            version: 1,
+            snapshot: Some(Snapshot {
+                sandboxes: vec![entry(POD, vec![denied]), entry("10.1.0.8", vec![])],
+                deny_rules: vec!["*.datadoghq.com".into(), "Telemetry.Example.org".into()],
+                ..Default::default()
+            }),
+        });
+        let ip = POD.parse().unwrap();
+        // Deny rules: wildcard and exact, every port, every sandbox.
+        for other in [ip, "10.1.0.8".parse().unwrap()] {
+            assert!(policy.refused(other, "a.datadoghq.com", 443));
+            assert!(policy.refused(other, "a.datadoghq.com", 8080));
+            assert!(policy.refused(other, "telemetry.example.org", 80));
+            assert!(!policy.refused(other, "datadoghq.com", 443));
+        }
+        // Refused pair: host and port, for the task's runs only.
+        assert!(policy.refused(ip, "example.com", 443));
+        assert!(!policy.refused(ip, "example.com", 80));
+        assert!(!policy.refused("10.1.0.8".parse().unwrap(), "example.com", 443));
+        assert!(!policy.refused("10.9.9.9".parse().unwrap(), "example.com", 443));
     }
 
     #[test]

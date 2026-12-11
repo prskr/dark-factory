@@ -6,14 +6,19 @@ use df_core::host::{
     DEFAULT_HOST_PORT, pattern_matches, validate_allowlist_host, validate_exact_host,
 };
 use df_core::{Principal, RequestId, RunId, RunState, TaskId, TaskStatus};
+use jiff::Timestamp;
+use jiff_sqlx::ToSqlx;
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
+use std::collections::HashMap;
+use uuid::Uuid;
 
 use crate::catalog::Actor;
 use crate::egress::{
     HostScope, allowlist_covers, create_deny_rule, create_http_host_entry, deny_rule_for,
     lock_allowlist,
 };
+use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::requests::{
     ApprovalType, NewRequest, Raise, Raised, RequestError, RequestKind, RequestRow, Scope, deny_in,
@@ -120,6 +125,15 @@ impl ApprovalType for NetworkAccess {
         }
     }
 
+    /// A denial refuses the host and port for the task: the gateways learn of it (design D2).
+    async fn denied(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        _request: &RequestRow,
+    ) -> Result<(), DbError> {
+        publish(&mut **tx, &Notification::EgressPolicy).await
+    }
+
     fn describe(&self, request: &RequestRow) -> String {
         match requested_target(&request.payload) {
             Ok((host, port)) => format!("network access to {host}:{port}"),
@@ -142,6 +156,9 @@ pub enum DenialOutcome {
     TaskClosed,
     /// A deny rule matches the host; nothing was raised.
     DenyRule,
+    /// A `network-access` request of the task for this host and port was denied; nothing was
+    /// raised.
+    Refused,
 }
 
 /// Raises a non-blocking `network-access` request, raised by the control plane, for a
@@ -157,6 +174,19 @@ pub async fn raise_from_denial(
     run_id: RunId,
     host: &str,
     port: u32,
+) -> Result<DenialOutcome, RequestError> {
+    raise_from_hold(pool, run_id, host, port, None).await
+}
+
+/// [`raise_from_denial`] for a request the gateway holds until `held_until` (design D3): the
+/// raised or merged pending request keeps the later of its deadline and `held_until`, and the
+/// change is published.
+pub async fn raise_from_hold(
+    pool: &PgPool,
+    run_id: RunId,
+    host: &str,
+    port: u32,
+    held_until: Option<Timestamp>,
 ) -> Result<DenialOutcome, RequestError> {
     let (host, port) = requested_target(&json!({ "host": host, "port": port }))?;
     validate_exact_host(&host).map_err(|error| RequestError::Invalid(error.into()))?;
@@ -195,11 +225,14 @@ pub async fn raise_from_denial(
     if allowlist_covers(&mut tx, task_id, &host, port).await? {
         return Ok(DenialOutcome::Raised(Raised::AlreadyGranted));
     }
+    if denied_for_task(&mut tx, task_id, &target_payload(&host, port)).await? {
+        return Ok(DenialOutcome::Refused);
+    }
     let actor = Principal::system("egress.denied");
     let reason = format!("The egress proxy denied {host}:{port}");
     let payload = target_payload(&host, port);
     let fingerprint = NetworkAccess.fingerprint(&payload);
-    let (request, new) = raise_in(
+    let (mut request, new) = raise_in(
         &mut tx,
         NewRequest {
             from: Raise {
@@ -216,11 +249,117 @@ pub async fn raise_from_denial(
         },
     )
     .await?;
+    if let Some(held_until) = held_until {
+        extend_hold(&mut tx, &mut request, new, held_until).await?;
+    }
     tx.commit().await?;
     Ok(DenialOutcome::Raised(Raised::Request {
         request: Box::new(request),
         new,
     }))
+}
+
+/// Clears the running hold deadlines of the task's pending `network-access` requests when its run
+/// ends: the gateway released those connections, so no agent waits for the decision any longer.
+/// The requests stay pending; each cleared one is published.
+pub(crate) async fn release_holds(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+) -> Result<(), DbError> {
+    let released = sqlx::query_scalar!(
+        "UPDATE agent_requests SET held_until = NULL
+         WHERE task_id = $1 AND approval_type = $2 AND state = 'pending' AND held_until > now()
+         RETURNING id",
+        task_id.as_uuid(),
+        NETWORK_ACCESS
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    for request_id in released {
+        let request_id = RequestId::from_uuid(request_id);
+        publish(
+            &mut **tx,
+            &Notification::RequestChanged {
+                task_id,
+                request_id,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Stores `held_until` on the pending `request` unless it has a later deadline, and publishes the
+/// change if the request existed already (a new request was published when it was raised).
+async fn extend_hold(
+    tx: &mut Transaction<'_, Postgres>,
+    request: &mut RequestRow,
+    new: bool,
+    held_until: Timestamp,
+) -> Result<(), DbError> {
+    let stored = sqlx::query_scalar!(
+        r#"UPDATE agent_requests SET held_until = GREATEST(held_until, $2) WHERE id = $1
+           RETURNING held_until AS "held_until!""#,
+        request.id.as_uuid(),
+        held_until.to_sqlx()
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    request.held_until = Some(stored.to_jiff());
+    if !new {
+        publish(
+            &mut **tx,
+            &Notification::RequestChanged {
+                task_id: request.task_id,
+                request_id: request.id,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Whether the task has a denied `network-access` request with exactly this `payload`.
+async fn denied_for_task(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: Uuid,
+    payload: &Value,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM agent_requests
+             WHERE task_id = $1 AND approval_type = $2 AND state = 'denied' AND payload = $3)
+           AS "exists!""#,
+        task_id,
+        NETWORK_ACCESS,
+        payload
+    )
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// The host and port pairs of the denied `network-access` requests of `task_ids`, by task id: the
+/// pairs the gateway does not hold a request for (design D2). A task without one has no entry.
+pub async fn refused_targets(
+    executor: impl PgExecutor<'_>,
+    task_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<(String, u16)>>, DbError> {
+    let denied = sqlx::query!(
+        "SELECT task_id, payload FROM agent_requests
+         WHERE approval_type = $1 AND state = 'denied' AND task_id = ANY($2)
+         ORDER BY created_at, id",
+        NETWORK_ACCESS,
+        task_ids
+    )
+    .fetch_all(executor)
+    .await?;
+    let mut refused: HashMap<Uuid, Vec<(String, u16)>> = HashMap::new();
+    for row in denied {
+        // A stored payload is valid (`validate`); one that is not refuses nothing.
+        if let Ok(target) = requested_target(&row.payload) {
+            refused.entry(row.task_id).or_default().push(target);
+        }
+    }
+    Ok(refused)
 }
 
 /// Approves, with `actor` as decider and without applying them again, the pending

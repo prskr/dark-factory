@@ -29,8 +29,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 
 use crate::count::{Counted, Direction, Metered, Traffic};
-use crate::denials::DenialReports;
+use crate::denials::{DenialReports, Reported};
 use crate::flow::{FlowLog, duration_proto, timestamp_now};
+use crate::holds::Holds;
 use crate::metrics::{Decision, Metrics};
 use crate::policy::{self, Policy, Sandbox};
 use crate::resolve::{BlockedRanges, Resolver};
@@ -85,6 +86,9 @@ pub struct Proxy {
     tunnels: Arc<Tunnels>,
     /// Where `not-allowlisted` denials of runs are reported, if anywhere.
     denials: Option<Arc<DenialReports>>,
+    /// How long a `not-allowlisted` request is held for a decision; zero holds nothing.
+    hold: Duration,
+    holds: Arc<Holds>,
     /// Last flow id handed out.
     last_flow: AtomicU64,
     /// Tunnels and upstream HTTP connections. Aborted when `serve` ends.
@@ -96,6 +100,59 @@ pub struct Proxy {
 struct Target {
     host: String,
     port: u16,
+}
+
+/// A request of a sandbox: where it comes from and what it asks for.
+struct Attempt<'a> {
+    peer: IpAddr,
+    request: policy::Request<'a>,
+    target: &'a Target,
+}
+
+impl Attempt<'_> {
+    /// Whether `policy` refuses the request: a deny rule or a refusal for the task.
+    fn refused(&self, policy: Option<&Policy>) -> bool {
+        policy.is_some_and(|policy| policy.refused(self.peer, &self.target.host, self.target.port))
+    }
+
+    /// Waits for a snapshot that decides the request, until `deadline` (design D1): the pattern of
+    /// the entry that allows it, or the refusal that ends the hold. `changes` has seen the
+    /// snapshot that denied the request.
+    async fn wait(
+        &self,
+        mut changes: PolicyReceiver,
+        run_id: &str,
+        deadline: tokio::time::Instant,
+        root: &CancellationToken,
+    ) -> Result<String, Refusal> {
+        let not_allowlisted = || Refusal::denied(policy::Denial::NotAllowlisted);
+        loop {
+            tokio::select! {
+                () = root.cancelled() => return Err(HELD_SHUTDOWN),
+                () = tokio::time::sleep_until(deadline) => return Err(not_allowlisted()),
+                changed = changes.changed() => if changed.is_err() {
+                    return Err(not_allowlisted());
+                },
+            }
+            let policy = changes.borrow_and_update().clone();
+            let decision = policy::decide(policy.as_deref(), self.peer, self.request);
+            // The pod IP may belong to another run now: never decide under its policy.
+            if decision
+                .sandbox
+                .is_some_and(|sandbox| sandbox.run_id != run_id)
+            {
+                return Err(Refusal::denied(policy::Denial::UnknownSource));
+            }
+            match decision.verdict {
+                Ok(rule) => return Ok(rule.pattern.clone()),
+                Err(policy::Denial::NotAllowlisted) if self.refused(policy.as_deref()) => {
+                    return Err(not_allowlisted());
+                }
+                Err(policy::Denial::NotAllowlisted) => {}
+                Err(denial) => return Err(Refusal::denied(denial)),
+            }
+        }
+    }
 }
 
 /// The answer to requests that are in flight when the proxy stops: the policy denied nothing.
@@ -111,6 +168,24 @@ struct Refusal {
     verdict: Verdict,
     reason: &'static str,
 }
+
+impl Refusal {
+    /// The answer to a request the policy denies.
+    fn denied(denial: policy::Denial) -> Self {
+        Self {
+            status: status_of(denial),
+            verdict: Verdict::Denied,
+            reason: denial.reason(),
+        }
+    }
+}
+
+/// The answer to a held request when the proxy stops: still not allowlisted.
+const HELD_SHUTDOWN: Refusal = Refusal {
+    status: StatusCode::SERVICE_UNAVAILABLE,
+    verdict: Verdict::Denied,
+    reason: policy::Denial::NotAllowlisted.reason(),
+};
 
 impl Proxy {
     pub fn new(
@@ -132,6 +207,8 @@ impl Proxy {
             metrics,
             tunnels: Arc::default(),
             denials: None,
+            hold: Duration::ZERO,
+            holds: Arc::default(),
             // Ids must not repeat when the container restarts under the same pod name: start at
             // the current time (microseconds).
             last_flow: AtomicU64::new(unix_micros()),
@@ -143,6 +220,15 @@ impl Proxy {
     #[must_use]
     pub fn with_denial_reports(mut self, reports: Arc<DenialReports>) -> Self {
         self.denials = Some(reports);
+        self
+    }
+
+    /// Holds `not-allowlisted` requests for up to `hold` while a board member can approve them.
+    /// Only requests that are reported ([`Self::with_denial_reports`]) are held, because an
+    /// unreported one raises no request.
+    #[must_use]
+    pub fn with_hold(mut self, hold: Duration) -> Self {
+        self.hold = hold;
         self
     }
 
@@ -263,8 +349,9 @@ impl Proxy {
         .await
     }
 
-    /// The steps both kinds of request start with: the policy decision, the flow event and the
-    /// resolution of the destination. `Err` is the final answer, its event is recorded.
+    /// The steps both kinds of request start with: the policy decision (a `not-allowlisted`
+    /// request is held first, see [`Self::deny_or_hold`]), the flow event and the resolution of
+    /// the destination. `Err` is the final answer, its event is recorded.
     async fn admit(
         &self,
         peer: IpAddr,
@@ -273,7 +360,8 @@ impl Proxy {
         target: &Target,
         root: &CancellationToken,
     ) -> Result<Admitted, Box<Response<ResponseBody>>> {
-        let policy = self.policy.borrow().clone();
+        let mut changes = self.policy.clone();
+        let policy = changes.borrow_and_update().clone();
         let decision = policy::decide(policy.as_deref(), peer, request);
         let flow_id = self.last_flow.fetch_add(1, Ordering::Relaxed) + 1;
         let mut flow = Flow::start(
@@ -285,21 +373,25 @@ impl Proxy {
             target,
             self.metrics.clone(),
         );
-        let rule = match decision.verdict {
-            Ok(rule) => rule,
+        let pattern = match decision.verdict {
+            Ok(rule) => rule.pattern.clone(),
             Err(denial) => {
-                if denial == policy::Denial::NotAllowlisted
-                    && request.allowlistable()
-                    && let (Some(reports), Some(sandbox)) = (&self.denials, decision.sandbox)
-                {
-                    reports.denied(&sandbox.run_id, &target.host, target.port);
+                let attempt = Attempt {
+                    peer,
+                    request,
+                    target,
+                };
+                let run_id = decision.sandbox.map(|sandbox| sandbox.run_id.as_str());
+                let held = self
+                    .deny_or_hold(&attempt, denial, run_id, policy.as_deref(), changes, root)
+                    .await;
+                match held {
+                    Ok(pattern) => pattern,
+                    Err(refusal) => return Err(Box::new(self.refuse(flow, &refusal))),
                 }
-                flow.event.reason = denial.reason().into();
-                self.finish(flow, Verdict::Denied);
-                return Err(Box::new(reply(status_of(denial), denial.reason())));
             }
         };
-        flow.event.matched_rule.clone_from(&rule.pattern);
+        flow.event.matched_rule = pattern;
         let resolved = tokio::select! {
             () = root.cancelled() => Err(SHUTDOWN),
             resolved = self.resolve(&target.host) => resolved,
@@ -308,6 +400,53 @@ impl Proxy {
             Ok(ip) => Ok(Admitted { flow, ip }),
             Err(refusal) => Err(Box::new(self.refuse(flow, &refusal))),
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Held requests
+    // -----------------------------------------------------------------------------------------
+
+    /// What a request does that the policy denied with `denial`: a `not-allowlisted` request of a
+    /// known sandbox that no deny rule or refusal covers is reported and held (design D1), and
+    /// then allowed (`Ok` with the pattern of the entry) or refused like any other denial. Every
+    /// other denial is the answer at once. `denied_under` is the policy `denial` is from, which
+    /// `changes` has seen; a newer one is decided whole (entry, refusal, run) by the hold.
+    async fn deny_or_hold(
+        &self,
+        attempt: &Attempt<'_>,
+        denial: policy::Denial,
+        run_id: Option<&str>,
+        denied_under: Option<&Policy>,
+        changes: PolicyReceiver,
+        root: &CancellationToken,
+    ) -> Result<String, Refusal> {
+        let refusal = Refusal::denied(denial);
+        let (policy::Denial::NotAllowlisted, Some(run_id), true) =
+            (denial, run_id, attempt.request.allowlistable())
+        else {
+            return Err(refusal);
+        };
+        let Target { host, port } = attempt.target;
+        let Some(reports) = &self.denials else {
+            return Err(refusal);
+        };
+        if attempt.refused(denied_under) {
+            return Err(refusal);
+        }
+        // A hold that joins another one ends with it and was reported with it.
+        let hold = if self.hold.is_zero() {
+            None
+        } else {
+            self.holds.start(run_id, host, *port, self.hold, || {
+                reports.held(run_id, host, *port, self.hold) != Reported::Dropped
+            })
+        };
+        let Some(hold) = hold else {
+            // After a dropped hold report this is dropped as well; it only matters at the cap.
+            reports.denied(run_id, host, *port);
+            return Err(refusal);
+        };
+        attempt.wait(changes, run_id, hold.deadline, root).await
     }
 
     // -----------------------------------------------------------------------------------------

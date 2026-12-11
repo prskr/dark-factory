@@ -154,6 +154,10 @@ pub struct FetchStep {
     pub url: String,
     #[serde(default = "default_fetch_timeout")]
     pub timeout_seconds: u64,
+    /// One attempt limited by `timeout_seconds` instead of retries, so the outcome is that of
+    /// one connection (a held one, for example).
+    #[serde(default)]
+    pub single_attempt: bool,
 }
 
 fn default_fetch_timeout() -> u64 {

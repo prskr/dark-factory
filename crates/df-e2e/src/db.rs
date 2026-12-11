@@ -634,6 +634,8 @@ pub struct NetworkRequest {
     pub scope: Option<String>,
     /// Why a closed request was closed (`task-cancelled`, ...).
     pub close_reason: Option<String>,
+    /// When the gateway stops holding a connection for the request, once it reported a hold.
+    pub held_until: Option<SystemTime>,
 }
 
 /// The newest `network-access` request of task `key` for `host:port`.
@@ -646,7 +648,8 @@ pub async fn network_request(
     let fingerprint = format!("{host}:{port}");
     let row = sqlx::query!(
         r#"SELECT r.id, r.state, r.run_id IS NULL AS "raised_by_control_plane!", r.blocking, r.reason,
-         r.decision ->> 'scope' AS scope, r.close_reason FROM agent_requests r
+         r.decision ->> 'scope' AS scope, r.close_reason,
+         extract(epoch FROM r.held_until)::float8 AS "held_until_epoch?" FROM agent_requests r
          JOIN tasks t ON t.id = r.task_id
          WHERE t.key = $1 AND r.approval_type = 'network-access' AND r.fingerprint = $2
          ORDER BY r.created_at DESC LIMIT 1"#,
@@ -665,6 +668,9 @@ pub async fn network_request(
             reason: row.reason,
             scope: row.scope,
             close_reason: row.close_reason,
+            held_until: row
+                .held_until_epoch
+                .map(|seconds| UNIX_EPOCH + std::time::Duration::from_secs_f64(seconds)),
         })
     })
     .transpose()

@@ -486,6 +486,23 @@ fn gateway_section_has_defaults_derived_from_the_instance_name() {
 }
 
 #[test]
+fn gateway_hold_seconds_defaults_to_60_and_is_limited_to_300() {
+    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
+    let gateway = InstanceConfig::from_yaml_str(minimal).unwrap().gateway;
+    assert_eq!(gateway.hold_seconds, 60);
+    assert_eq!(gateway.hold(), Duration::from_secs(60));
+
+    for (value, ok) in [(0, true), (300, true), (301, false)] {
+        let yaml = format!("{minimal}gateway:\n  holdSeconds: {value}\n");
+        let result = InstanceConfig::from_yaml_str(&yaml);
+        assert_eq!(result.is_ok(), ok, "holdSeconds {value}");
+        if let Err(e) = result {
+            assert!(e.to_string().contains("gateway.holdSeconds"), "{e}");
+        }
+    }
+}
+
+#[test]
 fn network_section_defaults_to_https_only_and_rejects_unknown_keys() {
     let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
     assert!(

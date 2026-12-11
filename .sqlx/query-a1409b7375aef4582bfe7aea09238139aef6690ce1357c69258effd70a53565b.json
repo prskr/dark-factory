@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE agent_requests SET held_until = GREATEST(held_until, $2) WHERE id = $1\n           RETURNING held_until AS \"held_until!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held_until!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "agent_requests",
+            "name": "held_until"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "a1409b7375aef4582bfe7aea09238139aef6690ce1357c69258effd70a53565b"
+}

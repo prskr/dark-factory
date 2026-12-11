@@ -12,6 +12,7 @@ use axum::routing::{get, patch, post};
 use axum::{Extension, Router};
 use df_core::{PersonaId, ProjectId, TITLE_MAX_CHARS, TaskId, sanitize_title, title_too_long};
 use df_db::chat_views::ChatProject;
+use df_db::requests::TaskRef;
 use df_db::task_views::TaskDetail;
 use maud::{Markup, html};
 use serde::Deserialize;
@@ -82,7 +83,11 @@ pub(crate) async fn load_selected(
     let id = TaskId::from_uuid(detail.id);
     let folder = load_folder(state, id, crate::task_pages::persona_label(&detail)).await?;
     let base_branch = df_db::base_branch(&state.pool, id).await?;
-    let requests = crate::requests::task_cards(state, id, &detail.key, &detail.title).await?;
+    let task = TaskRef {
+        key: detail.key.clone(),
+        title: detail.title.clone(),
+    };
+    let requests = crate::requests::task_cards(state, id, &task).await?;
     let artifacts = crate::artifacts::load_cards(state, id).await?;
     let data = load_detail(state, detail).await?;
     Ok(Selected {

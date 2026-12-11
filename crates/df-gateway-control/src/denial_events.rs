@@ -2,7 +2,7 @@
 
 use df_core::RunId;
 use df_db::PgPool;
-use df_db::network_access::{DenialOutcome, raise_from_denial};
+use df_db::network_access::{DenialOutcome, raise_from_hold};
 use df_db::requests::{Raised, RequestError};
 use df_proto::gateway::v1 as pb;
 use df_proto::gateway::v1::gateway_events_server::GatewayEvents;
@@ -32,7 +32,13 @@ impl GatewayEvents for DenialEvents {
             .map(RunId::from_uuid)
             .map_err(|error| Status::invalid_argument(format!("run_id: {error}")))?;
         let (host, port) = (denial.host.as_str(), denial.port);
-        match raise_from_denial(&self.pool, run_id, host, port).await {
+        let held_until = denial
+            .hold_until
+            .as_ref()
+            .map(|at| jiff::Timestamp::new(at.seconds, at.nanos))
+            .transpose()
+            .map_err(|error| Status::invalid_argument(format!("hold_until: {error}")))?;
+        match raise_from_hold(&self.pool, run_id, host, port, held_until).await {
             Ok(DenialOutcome::Raised(Raised::Request { request, new: true })) => {
                 info!(request_id = %request.id, %run_id, host, port, "network access request raised from a denial");
             }

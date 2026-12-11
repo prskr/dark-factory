@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE agent_requests\n         SET state = $2, decision = $3, decided_by = $4, decided_at = now()\n         WHERE id = $1\n         RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,\n                   state, decision, decided_by, decided_at, close_reason, created_at",
+  "query": "UPDATE agent_requests\n         SET state = $2, decision = $3, decided_by = $4, decided_at = now()\n         WHERE id = $1\n         RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,\n                   state, decision, decided_by, decided_at, close_reason, created_at, held_until",
   "describe": {
     "columns": [
       {
@@ -156,6 +156,17 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 14,
+        "name": "held_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "agent_requests",
+            "name": "held_until"
+          }
+        }
       }
     ],
     "parameters": {
@@ -180,8 +191,9 @@
       true,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "9daf31b1f47e040d296a9a05f3cbfdda6bdf097db6964c2896ec1a9d1308f6c5"
+  "hash": "fbadfb6baa93867b42dd789eb5fb6ac0187c841330a21d82ad0c503ddfde6572"
 }

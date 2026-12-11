@@ -1182,21 +1182,36 @@ fn fetch_attempt_limit_is_the_time_left_within_one_and_ten_seconds() {
     let now = tokio::time::Instant::now();
 
     assert_eq!(
-        fetch_attempt_limit(now + Duration::from_secs(3), now),
+        fetch_attempt_limit(now + Duration::from_secs(3), now, false),
         Duration::from_secs(3)
     );
     assert_eq!(
-        fetch_attempt_limit(now + Duration::from_secs(240), now),
+        fetch_attempt_limit(now + Duration::from_secs(240), now, false),
         Duration::from_secs(10)
     );
     assert_eq!(
-        fetch_attempt_limit(now + Duration::from_millis(200), now),
+        fetch_attempt_limit(now + Duration::from_millis(200), now, false),
         Duration::from_secs(1)
     );
     assert_eq!(
-        fetch_attempt_limit(now, now + Duration::from_secs(5)),
+        fetch_attempt_limit(now, now + Duration::from_secs(5), false),
         Duration::from_secs(1)
     );
+}
+
+#[test]
+fn a_single_attempt_fetch_may_take_its_whole_timeout() {
+    let now = tokio::time::Instant::now();
+    assert_eq!(
+        fetch_attempt_limit(now + Duration::from_secs(90), now, true),
+        Duration::from_secs(90)
+    );
+    let step: crate::script::FetchStep =
+        serde_saphyr::from_str("url: https://pypi.org/\ntimeout_seconds: 90\nsingle_attempt: true")
+            .unwrap();
+    assert!(step.single_attempt);
+    let step: crate::script::FetchStep = serde_saphyr::from_str("url: https://pypi.org/").unwrap();
+    assert!(!step.single_attempt, "retries by default");
 }
 
 #[tokio::test]

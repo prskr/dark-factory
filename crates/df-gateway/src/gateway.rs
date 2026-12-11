@@ -31,6 +31,8 @@ pub struct Settings {
     pub buffer_max_age: Duration,
     /// Cluster pod and Service CIDRs on top of the built-in blocked ranges.
     pub blocked_cidrs: Vec<String>,
+    /// How long a `not-allowlisted` request is held for a decision; zero holds nothing.
+    pub hold: Duration,
     /// Pause between attempts to reach the control plane.
     pub retry: Duration,
     /// DNS name the control plane's certificate must have to call `Tail`; `None` accepts any
@@ -84,7 +86,8 @@ where
     let blocked = BlockedRanges::new(settings.blocked_cidrs.iter().map(String::as_str))?;
     let flows = Arc::new(FlowLog::new(settings.buffer_size).with_max_age(settings.buffer_max_age));
     let policy_rx = policy_tx.subscribe();
-    let (reports, report_queue) = denials::DenialReports::new(denials::QUEUE_CAPACITY);
+    let (reports, report_queue) =
+        denials::DenialReports::new(denials::QUEUE_CAPACITY, settings.hold);
     let proxy = Arc::new(
         Proxy::new(
             settings.pod.clone(),
@@ -95,19 +98,23 @@ where
             flows.clone(),
             settings.metrics.clone(),
         )
-        .with_denial_reports(Arc::new(reports)),
+        .with_denial_reports(Arc::new(reports))
+        .with_hold(settings.hold),
     );
     let report_sink = Arc::new(denials::GrpcDenialSink::new(
         outside.connector.clone(),
         settings.control_plane.clone(),
     ));
 
-    let mut parts = JoinSet::new();
+    // Owned apart from the other parts: on shutdown it answers its held and open requests within
+    // its own bounded drain before the rest is aborted.
+    let mut proxy_part = JoinSet::new();
     let stop = shutdown.clone();
-    parts.spawn(async move {
+    proxy_part.spawn(async move {
         proxy.serve(proxy_listener, stop.cancelled_owned()).await;
         "the proxy"
     });
+    let mut parts = JoinSet::new();
     let stop = shutdown.clone();
     parts.spawn(async move {
         denials::send_reports(report_queue, report_sink, stop).await;
@@ -152,8 +159,15 @@ where
         "the policy watch"
     });
 
-    let finished = parts.join_next().await;
+    let finished = tokio::select! {
+        finished = proxy_part.join_next() => finished,
+        finished = parts.join_next() => finished,
+    };
+    if shutdown.is_cancelled() {
+        while proxy_part.join_next().await.is_some() {}
+    }
     parts.abort_all();
+    proxy_part.abort_all();
     match finished {
         Some(Ok(part)) if !shutdown.is_cancelled() => Err(GatewayError::Stopped(part)),
         Some(Err(_)) if !shutdown.is_cancelled() => Err(GatewayError::Stopped("a gateway task")),

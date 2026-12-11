@@ -47,6 +47,10 @@ Until a gateway pod has received its first policy snapshot it denies everything 
 ready, so a rollout never lets traffic through unchecked. The proxy does not intercept TLS: it sees
 the host, the port and the TLS handshake, not paths or headers.
 
+A request that is `not-allowlisted` is held for up to `gateway.holdSeconds` (default 60 s) before
+the 403, so a quick approval lets the original call succeed. Hosts that cannot be approved (deny
+rules, denied requests) are refused at once. Details: [Held connections](../using/network-access.md#held-connections).
+
 ## Rule changes reach running sandboxes
 
 Rules live in PostgreSQL. A change is pushed through the control plane to every gateway pod

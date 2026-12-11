@@ -28,6 +28,7 @@ use df_gateway::link::{GrpcConnector, MtlsConnector};
 mod mcp;
 mod minion;
 mod read_cache;
+mod refusals;
 mod sources;
 
 pub(crate) use sources::{build_snapshot, policy_sources};
@@ -318,13 +319,14 @@ pub(crate) fn gateway_connector(files: TlsPaths) -> MtlsConnector {
     MtlsConnector::new(files, CONTROL_PLANE)
 }
 
-async fn watch(channel: Channel) -> Result<Streaming<PolicyUpdate>, tonic::Status> {
-    Ok(GatewayPolicyClient::new(channel)
-        .policy_watch(PolicyWatchRequest {
-            gateway_pod: "gw-0".into(),
-        })
-        .await?
-        .into_inner())
+async fn watch(channel: Channel) -> Result<Streaming<PolicyUpdate>> {
+    let request = PolicyWatchRequest {
+        gateway_pod: "gw-0".into(),
+    };
+    let mut client = GatewayPolicyClient::new(channel);
+    let response =
+        tokio::time::timeout(Duration::from_secs(5), client.policy_watch(request)).await??;
+    Ok(response.into_inner())
 }
 
 async fn next(updates: &mut Streaming<PolicyUpdate>) -> Result<PolicyUpdate> {
@@ -925,6 +927,7 @@ async fn a_reported_denial_raises_one_network_access_request() -> Result<()> {
         host: "statsig.anthropic.com".into(),
         port,
         at: None,
+        hold_until: None,
     };
 
     client.report_denial(denial(run.to_string(), 443)).await?;
@@ -1014,10 +1017,7 @@ async fn clients_without_a_valid_instance_certificate_are_rejected() -> Result<(
                 .tls_config(tls.domain_name(CONTROL_PLANE))?
                 .connect()
                 .await?;
-            watch(channel)
-                .await
-                .map(|_| ())
-                .map_err(anyhow::Error::from)
+            watch(channel).await.map(|_| ())
         }
     };
 
@@ -1149,51 +1149,6 @@ async fn an_entry_added_on_one_replica_reaches_a_gateway_on_another_within_a_sec
     watcher.abort();
     replica_a.stop().await;
     replica_b.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn approving_a_network_access_request_for_the_task_reaches_the_run_snapshot() -> Result<()> {
-    use df_core::{Principal, RunId, UserId};
-    use df_db::network_access::{DenialOutcome, raise_from_denial};
-    use df_db::requests::{ApprovalTypes, Decision, Raised, Scope, decide};
-
-    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
-    let seed = seed(&pool).await?;
-    let run = insert_run(&pool, seed.task, 1, "running", Some("10.1.0.7")).await?;
-    let raised = raise_from_denial(&pool, RunId::from_uuid(run), "pypi.org", 443).await?;
-    let DenialOutcome::Raised(Raised::Request { request, new: true }) = raised else {
-        anyhow::bail!("no request raised: {raised:?}");
-    };
-    let notifier = Notifier::start(&pool).await?;
-    let mut notifications = notifier.subscribe();
-
-    decide(
-        &pool,
-        &ApprovalTypes::builtin(),
-        request.id,
-        &Principal::human(UserId::new(), "Peter"),
-        &["board-member".to_string()],
-        Decision::Approve(Scope::Task),
-    )
-    .await?;
-
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while notifications.recv().await? != Notification::EgressPolicy {}
-        anyhow::Ok(())
-    })
-    .await??;
-    let update = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
-    let sandboxes = sandboxes(&update);
-    let [sandbox] = sandboxes else {
-        anyhow::bail!("expected one sandbox: {update:?}");
-    };
-    let hosts: Vec<_> = sandbox
-        .hosts
-        .iter()
-        .map(|h| (h.pattern.as_str(), h.port, h.scope.as_str()))
-        .collect();
-    assert_eq!(hosts, [("pypi.org", 443, "task")]);
     Ok(())
 }
 

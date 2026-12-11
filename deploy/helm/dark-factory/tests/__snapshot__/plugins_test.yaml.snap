@@ -27,6 +27,7 @@ renders the instance config the same way twice:
         headlessService: "RELEASE-NAME-dark-factory-gateway-headless.NAMESPACE.svc"
         bufferSize: 10000
         bufferMaxAgeSeconds: 3600
+        holdSeconds: 60
         blockedCidrs: []
       sandbox:
         logLevel: "info"
