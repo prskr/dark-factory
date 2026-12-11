@@ -30,7 +30,9 @@ use super::{
 };
 use crate::WebState;
 use crate::auth::{CurrentUser, require_admin};
-use crate::components::forms::{INPUT_CLASS, described_by, field, invalid as invalid_attr};
+use crate::components::forms::{
+    INPUT_CLASS, SELECT_CLASS, described_by, field, invalid as invalid_attr, select_chevron,
+};
 use crate::components::{
     Cell, FormErrors, ICON_BUTTON_CLASS, Icon, Tone, actions_cell, data_table, empty_panel,
     entry_button, entry_tr, form_error, icon, name_cell, readonly_field, separator, td, text_field,
@@ -477,25 +479,31 @@ fn server_form(
                 // "Token": the credential reference picker (tokens only) and the scheme.
                 div x-show="!oauth" style=[oauth.then_some("display: none")] class="space-y-1" {
                     (field("Credential reference", "credential_ref_id", errors, None, html! {
-                        select id="credential_ref_id" name="credential_ref_id" class=(INPUT_CLASS)
-                            disabled[oauth] ":disabled"="oauth"
-                            aria-invalid=[invalid_attr("credential_ref_id", errors)]
-                            aria-describedby=[described_by("credential_ref_id", false, errors)] {
-                            option value="" selected[values.credential_ref_id.is_empty()] { "Choose…" }
-                            @for (id, label) in &options {
-                                option value=(id) selected[*id == values.credential_ref_id] { (label) }
+                        div class="relative" {
+                            select id="credential_ref_id" name="credential_ref_id" class={(INPUT_CLASS) " " (SELECT_CLASS)}
+                                disabled[oauth] ":disabled"="oauth"
+                                aria-invalid=[invalid_attr("credential_ref_id", errors)]
+                                aria-describedby=[described_by("credential_ref_id", false, errors)] {
+                                option value="" selected[values.credential_ref_id.is_empty()] { "Choose…" }
+                                @for (id, label) in &options {
+                                    option value=(id) selected[*id == values.credential_ref_id] { (label) }
+                                }
                             }
+                            (select_chevron())
                         }
                     }))
                 }
                 div x-show="!oauth" style=[oauth.then_some("display: none")] {
                     (field("Credential scheme", "scheme", errors, None, html! {
-                        select id="scheme" name="scheme" class=(INPUT_CLASS) x-model="scheme" ":disabled"="oauth"
-                            disabled[oauth]
-                            aria-invalid=[invalid_attr("scheme", errors)] {
-                            @for (kind, label) in [(McpSchemeKind::Bearer, "Bearer"), (McpSchemeKind::Header, "Header"), (McpSchemeKind::Query, "Query parameter")] {
-                                option value=(kind.as_str()) selected[chosen == kind] { (label) }
+                        div class="relative" {
+                            select id="scheme" name="scheme" class={(INPUT_CLASS) " " (SELECT_CLASS)} x-model="scheme" ":disabled"="oauth"
+                                disabled[oauth]
+                                aria-invalid=[invalid_attr("scheme", errors)] {
+                                @for (kind, label) in [(McpSchemeKind::Bearer, "Bearer"), (McpSchemeKind::Header, "Header"), (McpSchemeKind::Query, "Query parameter")] {
+                                    option value=(kind.as_str()) selected[chosen == kind] { (label) }
+                                }
                             }
+                            (select_chevron())
                         }
                     }))
                 }

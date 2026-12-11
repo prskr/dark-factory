@@ -234,9 +234,14 @@ rust_test(
         "//docs:design-system.md",
     ],
     crate_name = "df_web",
-    data = glob(["src/**/snapshots/*.snap"]) + [":vendor_scripts"],
+    # The sources: the test `select_guard` scans them for a select built without the shared helper.
+    data = glob(["src/**/snapshots/*.snap"]) + [
+        ":rs_srcs",
+        ":vendor_scripts",
+    ],
     edition = "2024",
     env = {
+        "DF_WEB_SOURCES": "$(rootpaths :rs_srcs)",
         "INSTA_UPDATE": "no",
         "INSTA_WORKSPACE_ROOT": ".",
         "VENDOR_SCRIPTS": "$(rootpaths :vendor_scripts)",

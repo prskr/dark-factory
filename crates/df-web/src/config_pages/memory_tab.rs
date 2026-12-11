@@ -26,6 +26,7 @@ use uuid::Uuid;
 use super::{open_modal, saved_into};
 use crate::WebState;
 use crate::auth::CurrentUser;
+use crate::components::forms::{SELECT_CLASS, select_chevron};
 use crate::components::persona_avatar::color_class;
 use crate::components::{
     ButtonKind, Icon, Tone, action_class, change_label_badge, empty_panel, filter_toggle, icon,
@@ -376,18 +377,8 @@ fn enabled_row(key: &str, on: bool) -> Markup {
     }
 }
 
-// The native arrow ignores `padding-right`: hide it and draw the chevron, as the credential form does.
-fn select_class() -> &'static str {
-    "min-h-11 cursor-pointer appearance-none rounded-lg border border-border-strong bg-panel py-1.5 pr-9 pl-3 text-sm text-text lg:min-h-10"
-}
-
-fn select_chevron() -> Markup {
-    html! {
-        span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted" {
-            (icon(Icon::ChevronDown))
-        }
-    }
-}
+/// The look of a filter select; [`SELECT_CLASS`] adds the chevron's room.
+const SELECT_LOOK: &str = "min-h-11 rounded-lg border border-border-strong bg-panel py-1.5 pl-3 text-sm text-text lg:min-h-10";
 
 /// The search and the collapsed "Filter" area (scope, author, pin), in one form that refreshes the
 /// panel on a change, on a pause in typing and on Enter. The toolbar row has the run chip on the
@@ -419,7 +410,7 @@ fn toolbar(panel: &Panel<'_>) -> Markup {
             div id="memory-filter-area" class="flex flex-wrap items-center justify-end gap-3" "x-show"="open" x-cloak[!open] {
                 label for="memory-scope" class="text-sm text-muted" { "Scope" }
                 span class="relative inline-flex" {
-                    select id="memory-scope" name="scope" class=(select_class()) {
+                    select id="memory-scope" name="scope" class={(SELECT_LOOK) " " (SELECT_CLASS)} {
                         (option("all", &scope, "All"))
                         (option("project", &scope, "Project"))
                         @for persona in panel.personas {
@@ -430,7 +421,7 @@ fn toolbar(panel: &Panel<'_>) -> Markup {
                 }
                 label for="memory-author" class="ml-2 text-sm text-muted" { "Author" }
                 span class="relative inline-flex" {
-                    select id="memory-author" name="author" class=(select_class()) {
+                    select id="memory-author" name="author" class={(SELECT_LOOK) " " (SELECT_CLASS)} {
                         (option("all", author, "All"))
                         (option("agents", author, "Agents"))
                         (option("humans", author, "Board members"))

@@ -28,7 +28,9 @@ use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::TabsStyle;
 use crate::components::forms::invalid as invalid_attr;
-use crate::components::forms::{INPUT_CLASS, described_by, field, field_with_markup_hint};
+use crate::components::forms::{
+    INPUT_CLASS, SELECT_CLASS, described_by, field, field_with_markup_hint, select_chevron,
+};
 use crate::components::{
     Cell, FormErrors, ICON_BUTTON_CLASS, Icon, actions_cell, data_table, empty_panel, entry_link,
     entry_tr, field_label, icon, legend_label, name_cell, select_field, separator, td, text_field,
@@ -546,11 +548,14 @@ fn scheme_select(values: &ProviderForm, errors: &FormErrors) -> Markup {
         errors,
         None,
         html! {
-            select id="scheme" name="scheme" class=(INPUT_CLASS) x-model="scheme"
-                aria-invalid=[invalid_attr("scheme", errors)] aria-describedby=[described_by("scheme", false, errors)] {
-                @for scheme in CredentialScheme::ALL {
-                    option value=(scheme.as_str()) selected[scheme == selected] { (scheme.label()) }
+            div class="relative" {
+                select id="scheme" name="scheme" class={(INPUT_CLASS) " " (SELECT_CLASS)} x-model="scheme"
+                    aria-invalid=[invalid_attr("scheme", errors)] aria-describedby=[described_by("scheme", false, errors)] {
+                    @for scheme in CredentialScheme::ALL {
+                        option value=(scheme.as_str()) selected[scheme == selected] { (scheme.label()) }
+                    }
                 }
+                (select_chevron())
             }
         },
     )
@@ -665,10 +670,13 @@ fn preset_select() -> Markup {
     html! {
         div class="space-y-1" {
             (field_label("preset", "Preset"))
-            select id="preset" name="preset" class=(INPUT_CLASS)
-                hx-get="/model-providers/preset" hx-trigger="change" hx-target=(Region::Form.selector()) hx-swap="outerHTML" hx-include="#name" {
-                option value="" { "Start from a preset…" }
-                @for (id, label) in &options { option value=(id) { (label) } }
+            div class="relative" {
+                select id="preset" name="preset" class={(INPUT_CLASS) " " (SELECT_CLASS)}
+                    hx-get="/model-providers/preset" hx-trigger="change" hx-target=(Region::Form.selector()) hx-swap="outerHTML" hx-include="#name" {
+                    option value="" { "Start from a preset…" }
+                    @for (id, label) in &options { option value=(id) { (label) } }
+                }
+                (select_chevron())
             }
             p class="text-xs text-faint" { "Presets only prefill the form; the provider stores the values you save." }
         }

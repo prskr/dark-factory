@@ -427,6 +427,21 @@ fn view_segment(view: &str, glyph: Icon, label: &str, class: &str) -> Markup {
     }
 }
 
+/// The classes every `select` carries next to its look: the native arrow ignores `padding-right`
+/// and sits on the edge, so it is hidden and [`select_chevron`] is drawn in the room `pr-9` leaves.
+/// The option list stays native. A test (`select_guard`) fails for a select without them.
+pub const SELECT_CLASS: &str = "cursor-pointer appearance-none pr-9";
+
+/// The chevron of a select: Lucide `ChevronDown` in `muted`, 12 px from the right edge. Put it
+/// right after the select, inside a `relative` wrapper that is as wide as the select.
+pub fn select_chevron() -> Markup {
+    html! {
+        span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted" {
+            (icon(Icon::ChevronDown))
+        }
+    }
+}
+
 /// A select with an optional empty choice.
 pub fn select_field(
     label: &str,
@@ -454,19 +469,16 @@ pub fn select_field_with_hint(
         name,
         errors,
         hint,
-        // The native arrow ignores `padding-right`: hide it and draw the chevron.
         html! {
             div class="relative" {
-                select id=(name) name=(name) class={(INPUT_CLASS) " cursor-pointer appearance-none pr-9"}
+                select id=(name) name=(name) class={(INPUT_CLASS) " " (SELECT_CLASS)}
                     aria-invalid=[invalid(name, errors)] aria-describedby=[described_by(name, hint.is_some(), errors)] {
                     @if let Some(empty) = empty_label { option value="" selected[selected.is_empty()] { (empty) } }
                     @for (value, text) in options {
                         option value=(value) selected[value == selected] { (text) }
                     }
                 }
-                span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted" {
-                    (icon(Icon::ChevronDown))
-                }
+                (select_chevron())
             }
         },
     )

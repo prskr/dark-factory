@@ -29,7 +29,9 @@ use super::{
 };
 use crate::WebState;
 use crate::auth::CurrentUser;
-use crate::components::forms::{INPUT_CLASS, field, form_group, select_field_with_hint};
+use crate::components::forms::{
+    INPUT_CLASS, SELECT_CLASS, field, form_group, select_chevron, select_field_with_hint,
+};
 use crate::components::{
     AvatarSize, FormErrors, ICON_BUTTON_CLASS, Icon, empty_panel, form_error, harness_label, icon,
     persona_avatar, persona_avatar_preview, text_field,
@@ -256,10 +258,13 @@ fn refreshing_select(
         errors,
         hint,
         html! {
-            select id=(name) name=(name) class=(INPUT_CLASS)
-                hx-post="/personas/refresh" hx-trigger="change" hx-target="#agent-fields" hx-swap="outerHTML"
-                aria-invalid=[errors.get(name).map(|_| "true")] {
-                @for (value, text) in options { option value=(value) selected[value == selected] { (text) } }
+            div class="relative" {
+                select id=(name) name=(name) class={(INPUT_CLASS) " " (SELECT_CLASS)}
+                    hx-post="/personas/refresh" hx-trigger="change" hx-target="#agent-fields" hx-swap="outerHTML"
+                    aria-invalid=[errors.get(name).map(|_| "true")] {
+                    @for (value, text) in options { option value=(value) selected[value == selected] { (text) } }
+                }
+                (select_chevron())
             }
         },
     )

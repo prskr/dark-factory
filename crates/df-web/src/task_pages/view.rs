@@ -16,7 +16,7 @@ use super::resume::{ResumeNote, clock_label};
 use super::tree::{TaskList, breadcrumb, task_rows};
 use crate::components::AvatarSize;
 use crate::components::QueuedState;
-use crate::components::forms::MenuItem;
+use crate::components::forms::{MenuItem, SELECT_CLASS, select_chevron};
 use crate::components::lists::SMALL_HEADING_CLASS;
 use crate::components::short_time;
 use crate::components::transcript::queued_message;
@@ -1431,8 +1431,11 @@ fn choice_select(
         div {
             label for=(name) class="sr-only" { (label) }
             // An explicit choice (query or submitted form) wins over the browser's last choice.
-            select id=(name) name=(name) x-ref=(name) data-explicit=[explicit.then_some("true")] class=(class) {
-                @for (value, text) in options { option value=(value) selected[value == selected] { (text) } }
+            div class="relative" {
+                select id=(name) name=(name) x-ref=(name) data-explicit=[explicit.then_some("true")] class={(class) " " (SELECT_CLASS)} {
+                    @for (value, text) in options { option value=(value) selected[value == selected] { (text) } }
+                }
+                (select_chevron())
             }
             (field_error(errors.get(name)))
         }
