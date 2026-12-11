@@ -20,7 +20,11 @@ Approving a `network-access` request SHALL create the `http-host` entry at the c
 - **THEN** a task entry for `DF-7` exists and the run's next `CONNECT pypi.org:443` succeeds within about a second
 
 ### Requirement: Requests from denials
-The gateway SHALL report `not-allowlisted` denials to the control plane at most once per run, host and port per minute. For each report, the control plane SHALL raise a non-blocking `network-access` request on the run's task, raised by the control plane. It SHALL ignore the report if the run is no longer active, the task is completed or cancelled, the run's current effective allowlist already covers the host and port, or a deny rule matches the host.
+For each `not-allowlisted` request the gateway reports, the control plane SHALL raise a non-blocking `network-access` request on the run's task, or merge into the pending one, and SHALL store the hold deadline on it. It SHALL ignore the report if the run is no longer active, the task is completed or cancelled, the run's effective allowlist covers the host and port, a deny rule matches the host, or a `network-access` request of the task for the host and port was denied.
+
+#### Scenario: Host denied for the task
+- **WHEN** the request of `DF-7` for `example.com:443` was denied and its run connects to `example.com:443` again
+- **THEN** no new request is raised
 
 #### Scenario: Harness hits an unknown host
 - **WHEN** the run of `DF-7` is denied `statsig.anthropic.com:443` 50 times within a minute
@@ -41,6 +45,10 @@ The gateway SHALL report `not-allowlisted` denials to the control plane at most 
 #### Scenario: Denied host
 - **WHEN** deny rule `*.datadoghq.com` exists and the run of `DF-7` is denied `http-intake.logs.us5.datadoghq.com:443`
 - **THEN** no request is raised
+
+#### Scenario: Hold reported with its deadline
+- **WHEN** the gateway holds `CONNECT pypi.org:443` of `DF-7` at 10:00:00 with hold duration 60 s
+- **THEN** the pending `network-access` request for `pypi.org:443` on `DF-7` carries the deadline 10:01:00
 
 ### Requirement: Denial handling is serialized with entries and cancellation
 Handling a denial report SHALL be serialized with `http-host` entry creation and editing, with deny rule creation and editing and with task cancellation. Every request raised from a denial SHALL therefore either be settled by a later entry or deny rule, or closed by a later cancellation, or not be raised at all.
@@ -97,3 +105,21 @@ When a deny rule is created or edited by any path, every pending `network-access
 #### Scenario: Deny rule edited
 - **WHEN** `DF-7` has a pending request for `http-intake.logs.us5.datadoghq.com:443` and deny rule `*.datadoghq.co` is edited to `*.datadoghq.com`
 - **THEN** the request is `denied` with a comment naming `*.datadoghq.com`
+
+### Requirement: Gateway reports held and denied requests
+The gateway SHALL report `not-allowlisted` requests it holds or denies, with the hold deadline if held, at most once per run, host and port per report interval (60 s, or the hold duration if it is shorter and not 0). A hold that starts a new deadline SHALL be reported even inside the interval; a hold that joins an active hold of the same pair SHALL NOT be reported again. The gateway SHALL NOT report refused host:port pairs.
+
+#### Scenario: Retry after a timed-out hold
+- **WHEN** the hold of `pypi.org:443` timed out at 10:01:00 and the run connects again at 10:01:05
+- **THEN** the hold is reported again and the same pending request carries the deadline 10:02:05
+
+#### Scenario: Hold after an immediate denial
+- **WHEN** a run's `CONNECT pypi.org:443` is denied at once at 10:00:00 because its hold limit is full, and a retry is held at 10:00:01 with hold duration 60 s
+- **THEN** the hold is reported, and the pending request carries the deadline 10:01:01
+
+### Requirement: Denied requests refuse the host for the task
+Denying a `network-access` request SHALL publish an `egress_policy` notification in the same transaction, so the host and port are refused for every run of the task, until an entry allows them.
+
+#### Scenario: Deny then allow
+- **WHEN** the request of `DF-7` for `example.com:443` is denied, and later a board member adds a task entry for `example.com`
+- **THEN** runs of `DF-7` may connect to `example.com:443`

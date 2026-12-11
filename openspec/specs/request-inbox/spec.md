@@ -182,3 +182,22 @@ Below 1024 px every option, "Other" and "Answer" SHALL be at least 44 px high, a
 #### Scenario: Tap on the label
 - **WHEN** a board member taps the label text of an option at 390 px width
 - **THEN** the option's radio is checked
+
+### Requirement: Waiting agent on network-access cards
+While a pending `network-access` request has a hold deadline in the future, its card in the transcript and in the inbox SHALL show "The agent is waiting" with the remaining time as `m:ss`, counting down every second without a reload. When the deadline has passed, the hint SHALL disappear. When the task's run ends, the deadline SHALL be cleared and the hint SHALL disappear live. A new deadline SHALL restart the countdown live.
+
+#### Scenario: Countdown while held
+- **WHEN** a board member opens `DF-7` 13 s after the gateway started holding `pypi.org:443` with hold duration 60 s
+- **THEN** the card shows "The agent is waiting · 0:47" and counts down
+
+#### Scenario: Hold ends
+- **WHEN** the countdown reaches 0
+- **THEN** the hint disappears and the card keeps its approve and deny actions
+
+#### Scenario: Run ends during the hold
+- **WHEN** the run of `DF-7` fails 10 s into a 60 s hold of `pypi.org:443`
+- **THEN** the hint disappears without a reload and the request stays pending with its approve and deny actions
+
+#### Scenario: Retry restarts the countdown
+- **WHEN** the run connects to `pypi.org:443` again after the hold timed out, while the card is open
+- **THEN** the hint appears again with the new remaining time, without a reload
