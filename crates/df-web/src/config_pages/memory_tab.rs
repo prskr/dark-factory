@@ -376,8 +376,17 @@ fn enabled_row(key: &str, on: bool) -> Markup {
     }
 }
 
+// The native arrow ignores `padding-right`: hide it and draw the chevron, as the credential form does.
 fn select_class() -> &'static str {
-    "min-h-11 rounded-lg border border-border-strong bg-panel px-3 py-1.5 text-sm text-text lg:min-h-10"
+    "min-h-11 cursor-pointer appearance-none rounded-lg border border-border-strong bg-panel py-1.5 pr-9 pl-3 text-sm text-text lg:min-h-10"
+}
+
+fn select_chevron() -> Markup {
+    html! {
+        span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted" {
+            (icon(Icon::ChevronDown))
+        }
+    }
 }
 
 /// The search and the collapsed "Filter" area (scope, author, pin), in one form that refreshes the
@@ -409,18 +418,24 @@ fn toolbar(panel: &Panel<'_>) -> Markup {
             }
             div id="memory-filter-area" class="flex flex-wrap items-center justify-end gap-3" "x-show"="open" x-cloak[!open] {
                 label for="memory-scope" class="text-sm text-muted" { "Scope" }
-                select id="memory-scope" name="scope" class=(select_class()) {
-                    (option("all", &scope, "All"))
-                    (option("project", &scope, "Project"))
-                    @for persona in panel.personas {
-                        (option(&persona.id.to_string(), &scope, &clean_display_name(&persona.display_name)))
+                span class="relative inline-flex" {
+                    select id="memory-scope" name="scope" class=(select_class()) {
+                        (option("all", &scope, "All"))
+                        (option("project", &scope, "Project"))
+                        @for persona in panel.personas {
+                            (option(&persona.id.to_string(), &scope, &clean_display_name(&persona.display_name)))
+                        }
                     }
+                    (select_chevron())
                 }
                 label for="memory-author" class="ml-2 text-sm text-muted" { "Author" }
-                select id="memory-author" name="author" class=(select_class()) {
-                    (option("all", author, "All"))
-                    (option("agents", author, "Agents"))
-                    (option("humans", author, "Board members"))
+                span class="relative inline-flex" {
+                    select id="memory-author" name="author" class=(select_class()) {
+                        (option("all", author, "All"))
+                        (option("agents", author, "Agents"))
+                        (option("humans", author, "Board members"))
+                    }
+                    (select_chevron())
                 }
                 label class="ml-2 inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm lg:min-h-10" {
                     input type="checkbox" name="pinned" value="on" checked[filters.pinned.is_some()] class="size-4 accent-accent-strong";
