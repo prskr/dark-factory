@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Usage per run and model
-The usage of a run SHALL be the sum of its known records per model, plus the number of requests with unknown usage. For a run whose records were purged with its deleted task, the usage SHALL be the per-model totals stored before the records were removed, with the same values as before the purge.
+The usage of a run SHALL be the sum of its known records per model, plus the number of requests with unknown usage. Minion records SHALL NOT count towards any run. For a task whose records were purged after its deletion, the usage of its runs and its minion usage SHALL be the totals stored before the records were removed, with the same values as before the purge.
 
 #### Scenario: Two models in one run
 - **WHEN** run R has two records for `claude-sonnet-5-5` with 100 and 50 input tokens and one for `claude-haiku-5-5` with 10
@@ -13,6 +13,10 @@ The usage of a run SHALL be the sum of its known records per model, plus the num
 - **WHEN** run R has one record with unknown usage
 - **THEN** R's usage shows one request with unknown usage and no tokens for it
 
+#### Scenario: Minion record of the same task
+- **WHEN** task `DF-7` has run R and one minion record of job `task-title`
+- **THEN** R's usage does not contain the minion record
+
 #### Scenario: Usage of a deleted task
-- **WHEN** run R of `DF-1` used 150 input tokens of `claude-sonnet-5-5` and `DF-1` is deleted and purged
-- **THEN** R's usage still shows 150 input tokens for `claude-sonnet-5-5`, and the sums per task, persona and project are unchanged
+- **WHEN** run R of `DF-1` used 150 input tokens of `claude-sonnet-5-5`, a minion job of `DF-1` used 20, and `DF-1` is deleted and purged
+- **THEN** R's usage still shows 150 input tokens for `claude-sonnet-5-5`, the minion usage of `DF-1` still shows 20, and the sums per task, persona and project are unchanged

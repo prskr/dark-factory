@@ -47,7 +47,7 @@ The runs of a deleted task SHALL keep their number, state, outcome and timestamp
 - **THEN** both runs still exist with their numbers and outcomes, and memory provenance naming run 2 still resolves
 
 ### Requirement: Purge of task content
-Within the next hourly scan after the deletion, the control plane SHALL remove the deleted task's transcript events, messages, artifacts, tool call records, agent requests and their push-check exceptions, Git push records, per-request usage records, task-scoped egress rules, chat session snapshot, history-search rows and per-run memory blocks, and SHALL delete its volume if one exists. It SHALL then mark the task as purged.
+Within the next hourly scan after the deletion, the control plane SHALL remove the deleted task's transcript events, messages, artifacts, session snapshot, tool and MCP call records, agent requests, Git push records, per-request usage records, task-scoped egress rules, history-search rows and per-run skill and memory copies, and SHALL delete its volume if one exists. It SHALL then mark the task as purged.
 
 #### Scenario: Purge after delete
 - **WHEN** `DF-1` with 40,000 transcript events and 3 artifacts is deleted

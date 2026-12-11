@@ -14,15 +14,30 @@ The task list SHALL hide deleted tasks by default. A "Deleted" filter SHALL list
 - **THEN** only deleted tasks are listed, each with its deletion date
 
 ### Requirement: Delete action
-The task page SHALL offer Delete to board members when the task is deletable (`task-retention`). The action SHALL open a confirmation that names what is removed (transcript, messages, artifacts, workspace) and what stays (title, status, PR link, runs, usage) and SHALL say that it cannot be undone.
+The task page SHALL offer Delete to board members on every instance, whether or not a retention period is set; it SHALL be enabled when the task is deletable (`task-retention`). The confirmation SHALL name what is removed (transcript, messages, artifacts, workspace) and what stays (title, status, PR link, runs, usage), say that it cannot be undone, and offer "Export first".
 
 #### Scenario: Confirm delete
 - **WHEN** a board member clicks Delete on completed `DF-1` and confirms
 - **THEN** the page reloads as the deleted task page
 
+#### Scenario: Delete without retention
+- **WHEN** the instance has no retention period and a board member opens completed `DF-1`
+- **THEN** the Delete action is offered and enabled
+
+#### Scenario: Export first
+- **WHEN** a board member clicks "Export first" in the delete confirmation of `DF-1`
+- **THEN** `DF-1.zip` downloads, the confirmation stays open and `DF-1` is not deleted until the board member confirms
+
 #### Scenario: Not deletable
 - **WHEN** a board member opens `DF-19` whose subtask `DF-21` is running
 - **THEN** the Delete action is disabled with a tooltip naming `DF-21`
+
+### Requirement: Export action
+The task page SHALL offer Export to board members for every task that is not deleted, in any status (`task-export`).
+
+#### Scenario: Export a running task
+- **WHEN** a board member clicks Export on running `DF-3`
+- **THEN** the export warning is shown and confirming downloads `DF-3.zip`
 
 ### Requirement: Deleted task page
 A deleted task's page SHALL show its key, title, final status, PR link, parent, creator, runs (number, outcome, times) and usage, and a banner "Deleted on <date> by <deleter>; transcript, messages and artifacts were removed". It SHALL show no transcript, no message input, no artifacts and no actions.
