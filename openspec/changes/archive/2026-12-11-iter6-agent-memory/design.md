@@ -28,11 +28,11 @@
 - Curator routine, embeddings or a selection model, entity memory (ADR-0040 phases 3, 4) → backlog DF-51.
 - Automatic expiry of stale memories → backlog DF-51 (curator; Q12).
 - Tool permissions per persona → backlog DF-29, "Full permission model (ADR-0011)".
-- Promotion of a memory into a project skill (`iter4-skills`) → backlog (proposed at archive); needs agent operations on skills with approval (backlog DF-29, "Full permission model (ADR-0011)"). Project skills, not a project context, hold human-approved instructions per project.
+- Promotion of a memory into a project skill (`iter4-skills`) → backlog DF-206; needs agent operations on skills with approval (backlog DF-29, "Full permission model (ADR-0011)"). Project skills, not a project context, hold human-approved instructions per project.
 - UI search across tasks and transcripts → backlog DF-41, "Full-text search across tasks and transcripts" (reuses D9's index).
 - Import of existing harness `MEMORY.md` files → rejected.
 - Instance scope, persona memories across projects → rejected (ADR-0040).
-- Text search configuration per instance (for example `german` instead of `english`) → backlog (proposed at archive; Q7 decision). The generated `tsvector` columns then become columns filled with the configured language and are rebuilt when it changes.
+- Text search configuration per instance (for example `german` instead of `english`) → backlog DF-207 (Q7 decision). The generated `tsvector` columns then become columns filled with the configured language and are rebuilt when it changes.
 - Disabling the harness's own auto-memory → rejected for this change: it does no harm, it just doesn't persist. The skill tells agents to use `remember` instead.
 
 ## Deviations from ADR-0040

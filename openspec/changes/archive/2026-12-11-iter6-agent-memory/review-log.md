@@ -89,6 +89,6 @@ User decision: Fix the cosmetic items too (P13, S21, S22).
 - Bazel build `--lockfile_mode=error` ok on cb113e4c. `just docs-build` ok.
 - Docs changed: `docs/content/using/agent-memory.md` (new), `docs/content/using/chats.md`, `docs/content/using/setup.md`, `docs/content/using/skills.md`, `docs/content/architecture/agent-runs.md`, `crates/factory-agent/docs/configuration.md`; contributor docs `docs/architecture.md`, `docs/adr/0040-…`, `product/GLOSSARY.md`, `product/agent-playbook.md`; `docs/tech-debt/TD-70.md` deleted (fixed).
 - Tech debt created: none (no P2 findings).
-- Deferred work: backlog items "promote a memory into a project skill" and "text search configuration per instance" (Q7) are proposed at archive, as proposal.md states.
+- Deferred work: backlog items "promote a memory into a project skill" and "text search configuration per instance" (Q7) were created at archive as DF-206 and DF-207.
 - Cosmetic, not fixed: S20 (test doc comment).
 

@@ -435,3 +435,18 @@ A sandbox teardown SHALL NOT delay the scheduler's handling of sandbox events, n
 #### Scenario: Slow teardown
 - **WHEN** run 1 of `DF-4` doesn't connect within the connect timeout and the provider's delete of its sandbox hangs, while the sandbox of run 1 of `DF-5` reports `Started`
 - **THEN** run 1 of `DF-4` fails with `connect_timeout` at once, run 1 of `DF-5` becomes `connecting` without waiting for the delete, and the delete is abandoned with a log entry after 60 s
+
+### Requirement: Memory block in Assign
+`Assign.memory_context` SHALL carry the run's memory block (`agent-memory`, "Memory block at run start"), or be empty when the run has none or memory is off for the project. Chat runs SHALL carry it the same way. Every `Assign` for the same run SHALL carry the same block (`agent-memory`, "Memory block fixed per run").
+
+#### Scenario: Task run with memories
+- **WHEN** run 1 of `DF-40` by persona `linus` connects and `DF` has memories in its scopes
+- **THEN** `Assign.memory_context` starts with the heading "Memory of project DF" and contains the index lines
+
+#### Scenario: Chat run
+- **WHEN** a run of `DF-12-CHAT` by persona `woz` connects
+- **THEN** `Assign.memory_context` holds the block for persona `woz` in `DF`
+
+#### Scenario: Not in the system prompt
+- **WHEN** a run with memories connects
+- **THEN** the system prompt in the harness files contains no memory text
