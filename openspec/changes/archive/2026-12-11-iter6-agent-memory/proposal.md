@@ -26,11 +26,11 @@ This change implements ADR-0040 phases 1 and 2.
 Out of scope:
 - Curator routine, embeddings or a selection model, entity memory (ADR-0040 phases 3 and 4): backlog DF-51.
 - Per-persona tool permissions (allowed, ask, denied) for the memory tools: backlog DF-29, "Full permission model (ADR-0011)". Until then every run gets the memory tools.
-- Promoting a memory into a project skill (`iter4-skills`) through an approval request (ADR-0038): backlog (proposed at archive). It needs agent operations on skills with approval (backlog DF-29, "Full permission model (ADR-0011)"). Project skills replace the project context of ADR-0040 as the target for human-approved instructions.
+- Promoting a memory into a project skill (`iter4-skills`) through an approval request (ADR-0038): backlog DF-206. It needs agent operations on skills with approval (backlog DF-29, "Full permission model (ADR-0011)"). Project skills replace the project context of ADR-0040 as the target for human-approved instructions.
 - The UI full-text search across tasks and transcripts: backlog DF-41, "Full-text search across tasks and transcripts". This change builds the index it can reuse.
 - Importing the harness's existing `MEMORY.md` files from task volumes: rejected. They are few, unreviewed, and would bypass the secret scan and provenance.
 - Instance scope and persona memories across projects: rejected (ADR-0040).
-- Text search configuration per instance (this change uses `english`): backlog (proposed at archive).
+- Text search configuration per instance (this change uses `english`): backlog DF-207.
 - Agents pinning memories: rejected for this change (design Q2).
 - TD-90 (no cap on the bytes scanned per push): stays with the push checks. This change only moves the secret rules to `df-core`; the git matcher and `read_blob` remain in `df-gateway`, and memory writes scan at most 4 KiB strings.
 - TD-92 (the continuation summary reads every earlier transcript event): this change fills `transcript_messages` in `df-db` `transcript` but does not touch `continuation_events`. Its fix is planned with context compaction (backlog DF-141).
