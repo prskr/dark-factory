@@ -26,8 +26,8 @@ pub mod transcript;
 
 pub use actions::{
     ButtonKind, ICON_BUTTON_CLASS, ROUND_ACTION_CLASS, ROUND_PILL_CLASS, ROUND_TOGGLE_CLASS,
-    action_class, button, button_with_icon, icon_label, link_button, round_toggle_state,
-    submit_button,
+    action_class, button, button_with_icon, filter_toggle, icon_label, link_button,
+    round_toggle_state, submit_button,
 };
 pub use badges::{
     DotSize, StatusDot, Tone, attached_badge, change_label_badge, change_label_text, chip,

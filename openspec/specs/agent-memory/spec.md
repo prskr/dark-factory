@@ -158,11 +158,23 @@ The run details on the task page and the chat page SHALL show a "Memory" section
 - **THEN** a modal "Memory block of DF-31 run 2" shows "Stored when the run started: 1 pinned, 2 in index. Later changes are not in it." and the stored block verbatim as plain text
 
 ### Requirement: Memory tab
-The project settings page SHALL have a "Memory" tab (`?tab=memory`, after "Skills") for board members. It SHALL list the project's memories of all scopes, newest change first, in two-line rows (summary; scope badge, author line with links, date, id, pin marker), with a full-text search box and filters for scope (all, project, one persona), author (all, agents, board members), pinned only and run.
+The project settings page SHALL have a "Memory" tab (`?tab=memory`, after "Skills") for board members. It SHALL list the project's memories of all scopes, newest change first, in two-line rows (summary; scope badge, author line, date, id, pin marker), with a search box that refreshes the list in place and, behind a "Filter" toggle that counts the ones in use, filters for scope (all, project, one persona), author (all, agents, board members) and pinned only; a run filter narrows it to one run.
 
 #### Scenario: Tab controls
 - **WHEN** a board member opens the Memory tab of `DF`
-- **THEN** it shows the button "New memory", the search box "Search summary and content", the filters "Scope", "Author" and "Pinned only", and the number of memories listed
+- **THEN** it shows the button "New" below the switch "Memory on", the "Filter" toggle and the search box "Search summary and content" on one row, and the number of memories listed below the list; the filters "Scope", "Author" and "Pinned only" are collapsed behind "Filter"
+
+#### Scenario: Filter area
+- **WHEN** a board member opens the Memory tab of `DF` with `scope=project` and `pinned=on` in the URL
+- **THEN** the "Filter" toggle shows 2 and the area is open with "Scope" set to "Project", "Author" set to "All" and "Pinned only" checked; without those parameters the area is collapsed and the toggle shows no number, and the search and the run do not count
+
+#### Scenario: Number of memories
+- **WHEN** the Memory tab of `DF` lists 3 memories
+- **THEN** "3 memories" is shown below the list ("1 memory" for one) and nothing is shown when the list is empty
+
+#### Scenario: Enter in the search
+- **WHEN** a board member types "curl" into "Search summary and content" and presses Enter
+- **THEN** the list is filtered in place and the page stays on the Memory tab
 
 #### Scenario: Find a bad memory
 - **WHEN** a board member searches the Memory tab of `DF` for "curl"

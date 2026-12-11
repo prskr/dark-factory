@@ -76,6 +76,35 @@ pub fn button_with_icon(kind: ButtonKind, glyph: Icon, label: &str) -> Markup {
     html! { button type="button" class=(action_class(kind)) { (icon_label(glyph, label)) } }
 }
 
+/// The toggle of a collapsed filter area (the network traffic's "Advanced", the memories'
+/// "Filter"): the filter icon, `label` and a pill with the number of active filters. It flips the
+/// Alpine variable `open_var`; `controls` is the id of the area it opens, `open` whether the area
+/// is open on load. With `live_count` (an Alpine variable) the pill follows that variable;
+/// otherwise it shows `count` and only when it is above 0.
+pub fn filter_toggle(
+    label: &str,
+    controls: &str,
+    open: bool,
+    open_var: &str,
+    count: usize,
+    live_count: Option<&str>,
+) -> Markup {
+    const PILL: &str = "rounded-full bg-ink px-1.5 text-xs text-panel";
+    html! {
+        button type="button" "x-on:click"={(open_var) " = !" (open_var)} aria-controls=(controls)
+            aria-expanded=(if open { "true" } else { "false" }) ":aria-expanded"=(open_var)
+            class={(action_class(ButtonKind::Secondary)) " whitespace-nowrap"} {
+            (icon(Icon::Filter))
+            (label)
+            @if let Some(live) = live_count {
+                span class=(PILL) "x-show"={(live) " > 0"} "x-text"=(live) x-cloak[count == 0] { (count) }
+            } @else if count > 0 {
+                span class=(PILL) { (count) }
+            }
+        }
+    }
+}
+
 /// A `type=button` button.
 pub fn button(kind: ButtonKind, label: &str) -> Markup {
     html! { button type="button" class=(action_class(kind)) { (label) } }

@@ -9,7 +9,9 @@ use super::graph::{DEFAULT_WIDTH as DEFAULT_GRAPH_WIDTH, MIN_WIDTH};
 use super::viewer::{Backlog, Counts, empty_state, event_count};
 use crate::components::forms::INPUT_CLASS;
 use crate::components::lists::SMALL_HEADING_CLASS;
-use crate::components::{ButtonKind, DotSize, Icon, StatusDot, Tone, action_class, icon};
+use crate::components::{
+    ButtonKind, DotSize, Icon, StatusDot, Tone, action_class, filter_toggle, icon,
+};
 use crate::htmx::Region;
 
 /// The controls of the *Advanced* row: like a form input, but as wide as their content, so a
@@ -135,14 +137,7 @@ fn filter_bar(filter: &Filter, personas: &[(String, String)], counts: &Counts) -
                     (segment(VerdictFilter::Blocked, "Blocked", selected, counts.blocked))
                     (segment(VerdictFilter::Allowed, "Allowed", selected, counts.allowed))
                 }
-                button type="button" "x-on:click"="advOpen = !advOpen" aria-controls="adv-filters"
-                    aria-expanded=(if open { "true" } else { "false" }) ":aria-expanded"="advOpen"
-                    class={(action_class(ButtonKind::Secondary)) " whitespace-nowrap"} {
-                    (icon(Icon::Filter))
-                    "Advanced"
-                    span class="rounded-full bg-ink px-1.5 text-xs text-panel"
-                        "x-show"="adv > 0" "x-text"="adv" x-cloak[advanced == 0] { (advanced) }
-                }
+                (filter_toggle("Advanced", "adv-filters", open, "advOpen", advanced, Some("adv")))
                 // A view setting, not a filter: Clear filters keeps it.
                 label for="rows-limit" class="ml-2 text-sm text-muted" { "Rows" }
                 select id="rows-limit" name="rows" class=(FILTER_CONTROL) {
