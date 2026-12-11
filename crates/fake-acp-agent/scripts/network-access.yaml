@@ -85,6 +85,15 @@ sessions:
                     - { id: stage, label: "Stage" }
                     - { id: prod, label: "Prod" }
                   blocking: true
+      # Held connections (crates/df-e2e/tests/held_connections.rs): one attempt that outlasts the
+      # gateway's 60 s hold, so its outcome is that of the held connection, not of a retry.
+      - when:
+          prompt_contains: "[held-fetch]"
+          steps:
+            - fetch:
+                url: https://pypi.org/simple/pip/
+                timeout_seconds: 90
+                single_attempt: true
       - fetch:
           url: https://pypi.org/simple/pip/
           timeout_seconds: 240

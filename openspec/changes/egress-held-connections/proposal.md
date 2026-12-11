@@ -14,6 +14,7 @@ The gateway refuses a connection to a host that is not allowlisted with a 403 ri
 - **Countdown on the request card.** While a connection is held, the pending `network-access` card in the transcript and in the inbox shows "The agent is waiting · 0:47", counting down to the deadline. Afterwards the card looks as it does today. Decisions are delivered to the agent as `request.decided` messages, unchanged.
 - **Setting.** Helm value `gateway.holdSeconds` (default `60`, `0` = no holding) goes to the gateway and the control plane.
 - Bounded: each gateway pod holds at most a fixed number of connections per sandbox. Beyond that, requests are refused at once.
+- **TD-72 fixed.** The request card code is touched anyway: a `TaskRef { key, title }` replaces the loose `(RequestRow, String, String)` tuple of `df_db::requests::list_pending` and the `task_key`/`task_title` strings in `df-web` (`sse.rs`, `requests.rs`, `components/request_card.rs`). `docs/tech-debt/TD-72.md` is deleted.
 
 ## Capabilities
 
@@ -41,7 +42,7 @@ None.
   - `egress` (deny rule create/delete notify);
   - `requests` / `network_access` (notify on deny, a query for refused pairs, `agent_requests.held_until`), with a migration and `.sqlx/`.
 - `df-core`: `GatewayConfig.hold_seconds`.
-- `df-web`: `requests.rs` request card countdown (Alpine).
+- `df-web`: `requests.rs` request card countdown (Alpine); `TaskRef` in `sse.rs`, `requests.rs` and `components/request_card.rs` (TD-72).
 - Helm chart: `gateway.holdSeconds`, rendered for the gateway and the control plane, plus chart tests.
 - Docs:
   - `docs/content/using/network-access.md` (held connections, the deny rule table, client timeouts);

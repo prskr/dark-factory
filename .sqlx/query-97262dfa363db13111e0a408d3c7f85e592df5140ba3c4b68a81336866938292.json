@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,\n                state, decision, decided_by, decided_at, close_reason, created_at\n         FROM agent_requests WHERE id = $1 FOR UPDATE",
+  "query": "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,\n                state, decision, decided_by, decided_at, close_reason, created_at, held_until\n         FROM agent_requests WHERE id = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -156,6 +156,17 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 14,
+        "name": "held_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "agent_requests",
+            "name": "held_until"
+          }
+        }
       }
     ],
     "parameters": {
@@ -177,8 +188,9 @@
       true,
       true,
       true,
-      false
+      false,
+      true
     ]
   },
-  "hash": "fdc62b4861828bef42133e33f5bc883065731ef6eec335f6d7ac36bf5303a92b"
+  "hash": "97262dfa363db13111e0a408d3c7f85e592df5140ba3c4b68a81336866938292"
 }

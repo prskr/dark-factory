@@ -506,11 +506,15 @@ async fn fetch_until_ok(fetch: &FetchStep, ctx: &TurnContext) -> Result<(), Stri
         .checked_add(Duration::from_secs(fetch.timeout_seconds))
         .ok_or_else(|| format!("timeout_seconds {} is too large", fetch.timeout_seconds))?;
     loop {
-        let limit = fetch_attempt_limit(deadline, tokio::time::Instant::now());
+        let limit =
+            fetch_attempt_limit(deadline, tokio::time::Instant::now(), fetch.single_attempt);
         let error = match fetch_once(&fetch.url, limit).await {
             Ok(()) => return Ok(()),
             Err(error) => error,
         };
+        if fetch.single_attempt {
+            return Err(error);
+        }
         if ctx.cancelled.load(Ordering::SeqCst) {
             return Err(format!("cancelled ({error})"));
         }
@@ -523,15 +527,21 @@ async fn fetch_until_ok(fetch: &FetchStep, ctx: &TurnContext) -> Result<(), Stri
     }
 }
 
-/// Limit of the next attempt of a `fetch` step: the time left until `deadline`, at most
-/// [`FETCH_ATTEMPT`] and at least a second.
+/// Limit of the next attempt of a `fetch` step: the time left until `deadline`, at least a
+/// second and, unless it is the `single_attempt`, at most [`FETCH_ATTEMPT`].
 pub(crate) fn fetch_attempt_limit(
     deadline: tokio::time::Instant,
     now: tokio::time::Instant,
+    single_attempt: bool,
 ) -> Duration {
+    let max = if single_attempt {
+        Duration::MAX
+    } else {
+        FETCH_ATTEMPT
+    };
     deadline
         .saturating_duration_since(now)
-        .clamp(Duration::from_secs(1), FETCH_ATTEMPT)
+        .clamp(Duration::from_secs(1), max)
 }
 
 /// Calls the tool until it answers without an error, at most `retry.attempts` times (once without

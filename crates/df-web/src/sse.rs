@@ -19,6 +19,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use df_core::{RequestId, TaskId, TaskKind};
 use df_db::Notification;
+use df_db::requests::TaskRef;
 use df_db::task_views::StoredEvent;
 use df_proto::transcript::v1::event;
 use futures::StreamExt;
@@ -71,8 +72,10 @@ pub(crate) async fn task_events(
     let stream = DetailStream {
         task_id,
         kind: section.kind,
-        task_key: task.key.clone(),
-        task_title: task.title.clone(),
+        task: TaskRef {
+            key: task.key.clone(),
+            title: task.title.clone(),
+        },
         requests: HashMap::new(),
         check_requests: true,
         rx: state.notifier.subscribe(),
@@ -98,8 +101,7 @@ struct DetailStream {
     task_id: TaskId,
     /// A chat's page has other regions than a task's.
     kind: TaskKind,
-    task_key: String,
-    task_title: String,
+    task: TaskRef,
     /// Last sent markup of every request card of the task; absent until the connection sent it.
     requests: HashMap<RequestId, String>,
     /// Re-render the request cards at the next opportunity.
@@ -266,8 +268,8 @@ impl DetailStream {
             return Ok(Vec::new());
         };
         // The cards show the title of the task: a rename sends them again (an upsert keeps drafts).
-        if task.title != self.task_title {
-            self.task_title.clone_from(&task.title);
+        if task.title != self.task.title {
+            self.task.title.clone_from(&task.title);
             self.check_requests = true;
         }
         let mut data = load_detail(&self.state, task).await?;
@@ -376,13 +378,7 @@ impl DetailStream {
     /// caught up with the transcript (events up to `start` are folded silently), so every
     /// neighbour is known. Later changes morph the card in place.
     async fn changed_requests(&mut self) -> Result<Vec<Markup>, df_db::DbError> {
-        let cards = crate::requests::task_cards(
-            &self.state,
-            self.task_id,
-            &self.task_key,
-            &self.task_title,
-        )
-        .await?;
+        let cards = crate::requests::task_cards(&self.state, self.task_id, &self.task).await?;
         let mut changed = Vec::new();
         for card in &cards {
             let markup = crate::components::request_card::request_card(card, None);

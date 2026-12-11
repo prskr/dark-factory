@@ -792,8 +792,13 @@ mod tests {
             ),
             "{js}"
         );
+        // A question form or the form of a pending approval (its comment and scope).
         assert!(
-            js.contains("oldForm.dataset.question !== newForm.dataset.question) return none;"),
+            js.contains("form[data-question], form[data-approval]"),
+            "{js}"
+        );
+        assert!(
+            js.contains("formKey(oldForm) !== formKey(newForm)) return none;"),
             "{js}"
         );
         assert!(js.contains("newForm.replaceWith(oldForm)"), "{js}");

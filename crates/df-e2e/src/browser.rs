@@ -17,6 +17,8 @@ use playwright_rs::{Playwright, Viewport, expect, expect_page};
 use crate::env::E2eEnv;
 use crate::wait::{UI_TIMEOUT, eventually};
 
+mod forgejo;
+
 /// The desktop viewport of the tests that switch to a phone and back.
 pub const DESKTOP: Viewport = Viewport {
     width: 1440,
@@ -721,6 +723,50 @@ impl Session {
             .context("wait for the approval to be recorded")
     }
 
+    /// Denies request `id` in the `/requests` inbox once its card is there. Returns the instant
+    /// just before the click, after the card no longer offers the decision, so a caller can bound
+    /// what the denial causes from the click.
+    /// Every step is bounded on the client as well ([`within`]), above the server-side timeouts.
+    pub async fn deny_request(&self, env: &E2eEnv, id: &str) -> Result<std::time::Instant> {
+        let inbox = format!("{}/requests", env.base_url);
+        within("open the requests inbox", self.page.goto(&inbox, None)).await?;
+        let deny = self
+            .page
+            .locator(format!("#request-{id} button[hx-post$='/deny']"));
+        within(
+            "the card offers Deny",
+            expect(deny.clone())
+                .with_timeout(CARD_TIMEOUT)
+                .to_be_visible(),
+        )
+        .await?;
+        let clicked = std::time::Instant::now();
+        within("deny the request", deny.click(None)).await?;
+        within(
+            "wait for the denial to be recorded",
+            expect(deny).with_timeout(CARD_TIMEOUT).to_be_hidden(),
+        )
+        .await?;
+        Ok(clicked)
+    }
+
+    /// Opens the traffic page of task `key` with the verdict segment `verdict` (`all`, `blocked`
+    /// or `allowed`).
+    pub async fn open_traffic_page(&self, env: &E2eEnv, key: &str, verdict: &str) -> Result<()> {
+        let url = format!("{}/egress/log?task={key}&verdict={verdict}", env.base_url);
+        within("open the traffic page", self.page.goto(&url, None)).await?;
+        Ok(())
+    }
+
+    /// The rows of the events table of the current traffic page.
+    pub async fn flow_rows(&self) -> Result<usize> {
+        within(
+            "count the flow rows",
+            self.page.locator("#flows tbody tr").count(),
+        )
+        .await
+    }
+
     /// Opens the settings page of the persona `display_name` from the list, on the tab `tab`
     /// (`General`, `System prompt` or `Commits`: the name of the tab).
     pub async fn open_persona_page(
@@ -867,102 +913,6 @@ impl Session {
             .to_have_attribute("aria-live", "polite")
             .await
             .context("the status is announced")
-    }
-
-    /// Signs `token` with the key of the persona `display_name` through "Verify key on Forgejo" on
-    /// the Commits tab of its settings page; returns the armored signature the dialog shows.
-    pub async fn sign_forgejo_token(
-        &self,
-        env: &E2eEnv,
-        display_name: &str,
-        domain: &str,
-        token: &str,
-    ) -> Result<String> {
-        let page = &self.page;
-        self.open_persona_page(env, display_name, "Commits").await?;
-        button(page, "Verify key on Forgejo")
-            .click(None)
-            .await
-            .context("open the verify dialog")?;
-        page.locator("#forge-token")
-            .fill(token, None)
-            .await
-            .context("enter the token")?;
-        page.locator("#forge-domain")
-            .fill(domain, None)
-            .await
-            .context("enter the Forgejo domain")?;
-        button(page, "Sign token")
-            .click(None)
-            .await
-            .context("sign the token")?;
-        expect(page.locator("#forge-signature"))
-            .with_timeout(UI_TIMEOUT)
-            .to_be_visible()
-            .await
-            .context("the dialog shows the signature")?;
-        page.locator("#forge-signature")
-            .input_value(None)
-            .await
-            .context("read the signature")
-    }
-
-    /// Signs in to Forgejo's web UI (`web_url`) as `user` in this session's browser.
-    pub async fn forgejo_login(&self, web_url: &str, user: &str, password: &str) -> Result<()> {
-        let page = &self.page;
-        page.goto(&format!("{web_url}/user/login"), None)
-            .await
-            .context("open the Forgejo sign-in")?;
-        page.locator("#user_name")
-            .fill(user, None)
-            .await
-            .context("enter the Forgejo user")?;
-        page.locator("#password")
-            .fill(password, None)
-            .await
-            .context("enter the Forgejo password")?;
-        page.locator("form[action='/user/login'] button.primary")
-            .click(None)
-            .await
-            .context("sign in to Forgejo")?;
-        expect(page.locator("#navbar"))
-            .with_timeout(UI_TIMEOUT)
-            .to_be_visible()
-            .await
-            .context("Forgejo signed in")
-    }
-
-    /// Hands `signature` (over the token Forgejo shows for the key) to the verification form of
-    /// the key with `fingerprint`, as the signed-in Forgejo user; waits for Forgejo's success
-    /// message.
-    pub async fn forgejo_verify_key(
-        &self,
-        web_url: &str,
-        fingerprint: &str,
-        signature: &str,
-    ) -> Result<()> {
-        let page = &self.page;
-        let url = reqwest::Url::parse_with_params(
-            &format!("{web_url}/user/settings/keys"),
-            &[("verify_ssh", fingerprint)],
-        )
-        .context("the verification URL")?;
-        page.goto(url.as_str(), None)
-            .await
-            .context("open the key verification")?;
-        page.locator("#ssh-key-signature")
-            .fill(signature, None)
-            .await
-            .context("enter the signature")?;
-        page.locator("form:has(#ssh-key-signature) button.primary")
-            .click(None)
-            .await
-            .context("submit the signature")?;
-        expect(page.locator(".flash-success"))
-            .with_timeout(UI_TIMEOUT)
-            .to_be_visible()
-            .await
-            .context("Forgejo reports the key as verified")
     }
 
     /// Sends `message` to the open task.

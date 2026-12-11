@@ -132,6 +132,7 @@ impl InstanceConfig {
         cfg.artifacts.validate()?;
         cfg.scheduling.validate()?;
         cfg.tasks.validate()?;
+        cfg.gateway.validate()?;
         cfg.sandbox.provisioning.validate()?;
         cfg.secret_store.validate(cfg.network.allow_plain_http)?;
         if cfg.auth.is_some() && cfg.public_url.is_none() {
@@ -362,7 +363,15 @@ pub struct GatewayConfig {
     /// private network); an invalid CIDR fails its start-up.
     #[serde(default)]
     pub blocked_cidrs: Vec<String>,
+    /// Seconds the gateway holds a `not-allowlisted` request while a board member can still
+    /// approve it, before it answers 403. 0 holds nothing; at most [`MAX_HOLD_SECONDS`].
+    #[serde(default = "default_hold_seconds")]
+    pub hold_seconds: u64,
 }
+
+/// Upper limit of `gateway.holdSeconds`: clients rarely wait longer, and every hold occupies a
+/// connection of the gateway.
+const MAX_HOLD_SECONDS: u64 = 300;
 
 impl Default for GatewayConfig {
     fn default() -> Self {
@@ -380,11 +389,27 @@ impl Default for GatewayConfig {
             buffer_size: default_flow_buffer_size(),
             buffer_max_age_seconds: default_flow_buffer_max_age_seconds(),
             blocked_cidrs: Vec::new(),
+            hold_seconds: default_hold_seconds(),
         }
     }
 }
 
 impl GatewayConfig {
+    /// `hold_seconds` as a duration.
+    pub fn hold(&self) -> Duration {
+        Duration::from_secs(self.hold_seconds)
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.hold_seconds > MAX_HOLD_SECONDS {
+            return Err(ConfigError::Invalid(format!(
+                "`gateway.holdSeconds` is {} but must be at most {MAX_HOLD_SECONDS}",
+                self.hold_seconds
+            )));
+        }
+        Ok(())
+    }
+
     /// `buffer_max_age_seconds` as a duration.
     pub fn buffer_max_age(&self) -> Duration {
         Duration::from_secs(self.buffer_max_age_seconds)
@@ -1303,6 +1328,10 @@ fn default_flow_buffer_size() -> usize {
 
 fn default_flow_buffer_max_age_seconds() -> u64 {
     3600
+}
+
+fn default_hold_seconds() -> u64 {
+    60
 }
 
 fn default_sandbox_namespace() -> String {

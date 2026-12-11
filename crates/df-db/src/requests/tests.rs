@@ -281,8 +281,8 @@ async fn pending_requests_are_listed_with_their_task_key_and_title() {
     let pending = list_pending(&pool).await.unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].0.id, raised.id);
-    assert_eq!(pending[0].1, task.key.to_string());
-    assert_eq!(pending[0].2, "T");
+    assert_eq!(pending[0].1.key, task.key.to_string());
+    assert_eq!(pending[0].1.title, "T");
 }
 
 #[tokio::test]

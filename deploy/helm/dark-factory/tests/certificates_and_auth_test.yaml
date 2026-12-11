@@ -285,3 +285,28 @@ tests:
             name: homelab-ca
             kind: ClusterIssuer
             group: cert-manager.io
+
+  - it: renders the gateway hold duration, 60 seconds by default
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'holdSeconds: 60'
+        documentIndex: 0
+
+  - it: renders a changed or disabled gateway hold duration
+    template: configmap.yaml
+    set:
+      gateway.holdSeconds: 0
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'holdSeconds: 0'
+        documentIndex: 0
+
+  - it: rejects a gateway hold duration above 300 seconds
+    template: configmap.yaml
+    set:
+      gateway.holdSeconds: 301
+    asserts:
+      - failedTemplate: {}

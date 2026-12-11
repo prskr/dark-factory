@@ -47,8 +47,9 @@ service GatewayGit {
 }
 
 service GatewayEvents {
-  // Reports a `not-allowlisted` denial of a sandbox. Sent at most once per minute per run, host
-  // and port, fire-and-forget; the control plane may raise a `network-access` request from it.
+  // Reports a `not-allowlisted` request of a sandbox, when the gateway holds or denies it. Sent
+  // at most once per report interval per run, host and port (a new hold excepted),
+  // fire-and-forget; the control plane may raise a `network-access` request from it.
   rpc ReportDenial(Denial) returns (ReportDenialResponse);
 }
 
@@ -105,6 +106,9 @@ message Snapshot {
   // The route of the factory minion's calls (`Inference.Complete`); unset while the minion is off
   // (factory-minion design D3). Its credential is in `provider_credentials`.
   MinionRoute minion = 6;
+  // Host patterns of the instance deny rules (`HostRule.pattern` syntax, every port). The gateway
+  // never holds a request to a matching host (egress-held-connections design D2).
+  repeated string deny_rules = 7;
 }
 
 // The model the factory minion calls: the selected model of a provider with everything the gateway
@@ -146,6 +150,15 @@ message SandboxEntry {
   InferenceRoute inference = 10;
   // Ids of the MCP servers enabled for the run's project (keys of `Snapshot.mcp_servers`).
   repeated string mcp_server_ids = 11;
+  // Host and port pairs whose `network-access` request was denied for the run's task. The gateway
+  // does not hold requests to them; an entry in `hosts` still allows them.
+  repeated HostPort refused = 12;
+}
+
+// A destination host and port, host normalized (lower case, no trailing dot).
+message HostPort {
+  string host = 1;
+  uint32 port = 2;
 }
 
 // The API protocol of a model endpoint.
@@ -475,13 +488,16 @@ message RecordPushResponse {}
 // Events
 // ---------------------------------------------------------------------------
 
-// A request of a run the proxy denied with `not-allowlisted`.
+// A request of a run the proxy denied or holds with `not-allowlisted`.
 message Denial {
   string run_id = 1;
   // The requested host, normalized (lower case, no trailing dot).
   string host = 2;
   uint32 port = 3;
   google.protobuf.Timestamp at = 4;
+  // Set if the request is held: when the hold ends and the gateway answers 403 if nothing
+  // changed.
+  google.protobuf.Timestamp hold_until = 5;
 }
 
 message ReportDenialResponse {}

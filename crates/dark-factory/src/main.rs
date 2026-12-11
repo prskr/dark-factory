@@ -751,6 +751,7 @@ fn gateway_settings(
         buffer_size: cfg.gateway.buffer_size,
         buffer_max_age: cfg.gateway.buffer_max_age(),
         blocked_cidrs: cfg.gateway.blocked_cidrs.clone(),
+        hold: cfg.gateway.hold(),
         retry: df_gateway::watch::RETRY_INTERVAL,
         control_plane_name: Some(control_plane_name.to_owned()),
         metrics: Arc::default(),

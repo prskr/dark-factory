@@ -19,7 +19,7 @@ use df_db::board_alerts::CredentialAlert;
 /// The scripts in `scripts/` that load on every page before Alpine starts, compiled to
 /// `<name>.js`: the Alpine components (`Alpine.data` on `alpine:init`) and the
 /// plain scripts (`PLAIN_SCRIPTS` below), which listen on `document` instead.
-pub(crate) const COMPONENT_SCRIPTS: [&str; 24] = [
+pub(crate) const COMPONENT_SCRIPTS: [&str; 25] = [
     "archiveModal.js",
     "artifactSplit.js",
     "chatLayout.js",
@@ -30,6 +30,7 @@ pub(crate) const COMPONENT_SCRIPTS: [&str; 24] = [
     "egress-log.js",
     "egress-rule.js",
     "focusAfterSwap.js",
+    "heldCountdown.js",
     "htmxErrors.js",
     "markdown.js",
     "markdownField.js",
@@ -289,6 +290,8 @@ fn document(
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="color-scheme" content="light dark";
                 meta name="htmx-config" content=(HTMX_CONFIG);
+                // Lets countdowns correct for a browser clock that differs from the server's.
+                meta name="server-time" content=(jiff::Timestamp::now().as_millisecond());
                 title { (title) " - Dark Factory" }
                 link rel="icon" type="image/svg+xml" href=(asset_url("logo.svg"));
                 link rel="stylesheet" href=(asset_url("app.css"));
@@ -560,6 +563,18 @@ mod tests {
         for nav in [Nav::Tasks, Nav::Requests, Nav::EgressLog, Nav::None] {
             assert!(sidebar_html(nav).is_none(), "{nav:?}");
         }
+    }
+
+    #[test]
+    fn every_page_carries_the_server_time_in_milliseconds() {
+        let before = jiff::Timestamp::now().as_millisecond();
+        let page = layout("T", Nav::Tasks, &Shell::default(), html! {}).into_string();
+        let start = page
+            .find("name=\"server-time\" content=\"")
+            .expect("server-time meta")
+            + "name=\"server-time\" content=\"".len();
+        let millis: i64 = page[start..].split('"').next().unwrap().parse().unwrap();
+        assert!(millis >= before && millis <= jiff::Timestamp::now().as_millisecond());
     }
 
     #[test]

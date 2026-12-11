@@ -282,7 +282,8 @@ async fn raise_task_event(
     Box::pin(apply_task_event(tx, task_id, event, actor)).await
 }
 
-/// Raises `RunEnded` on the task and records the session id and divergence the run reported.
+/// Raises `RunEnded` on the task, records the session id and divergence the run reported, and
+/// clears the hold deadlines of the run's held connections.
 /// The applier locks the task row, as `queue_message` does before it inserts: a message queued
 /// concurrently is visible to the rules, instead of the task becoming `waiting` with it
 /// stranded.
@@ -306,6 +307,7 @@ async fn raise_run_ended(
     });
     let next = raise_task_event(tx, task_id, event, &Principal::system("run.ended")).await?;
     record_run_report(&mut **tx, task_id, &end.harness_session_id, end.diverged).await?;
+    crate::network_access::release_holds(tx, task_id).await?;
     Ok(next.status)
 }
 
