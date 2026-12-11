@@ -7,7 +7,8 @@
 // template that arrives:
 // - no card with that id on the page: the card goes before the anchor, else at the end of the list;
 // - a card with that id: it is replaced; when both the old and the new card are pending and their
-//   forms carry the same `data-question`, the old `<form>` moves into the new card first, so
+//   forms carry the same `data-question` (a question) or `data-approval` (an approval, for
+//   example after its hold deadline changed), the old `<form>` moves into the new card first, so
 //   checked options, typed text, the open tab and focus stay;
 // - a delete template removes the card while it is pending: a card decided on this page shows its
 //   decision (the answer of its own POST) until the page is reloaded;
@@ -15,16 +16,19 @@
 //   every card of the list it does not name: those were decided while the page was offline.
 // Without this script the sink stays hidden and live card updates do nothing until a reload.
 document.addEventListener('alpine:init', () => {
-  const FORM = 'form[data-question]';
+  // A question form, or the form of a pending approval (comment and scope).
+  const FORM = 'form[data-question], form[data-approval]';
+  const formKey = (form: HTMLElement): string | undefined => form.dataset.question ?? form.dataset.approval;
 
-  // The old form of an unchanged pending question replaces the new card's form. Returns a
-  // function that gives the focus back to the field that had it, once the card is on the page.
+  // The old form of an unchanged pending question or approval replaces the new card's form.
+  // Returns a function that gives the focus back to the field that had it, once the card is on
+  // the page.
   function keepForm(old: HTMLElement, card: HTMLElement): () => void {
     const none = (): void => {};
     if (old.dataset.state !== 'pending' || card.dataset.state !== 'pending') return none;
     const oldForm = old.querySelector<HTMLElement>(FORM);
     const newForm = card.querySelector<HTMLElement>(FORM);
-    if (!oldForm || !newForm || oldForm.dataset.question !== newForm.dataset.question) return none;
+    if (!oldForm || !newForm || formKey(oldForm) !== formKey(newForm)) return none;
     // Moving the form out of the page drops its focus.
     const focused = document.activeElement;
     const field = focused instanceof HTMLElement && oldForm.contains(focused) ? focused : null;

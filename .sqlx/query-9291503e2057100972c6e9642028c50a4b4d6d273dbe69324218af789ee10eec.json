@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.state, r.run_id IS NULL AS \"raised_by_control_plane!\", r.blocking, r.reason,\n         r.decision ->> 'scope' AS scope, r.close_reason FROM agent_requests r\n         JOIN tasks t ON t.id = r.task_id\n         WHERE t.key = $1 AND r.approval_type = 'network-access' AND r.fingerprint = $2\n         ORDER BY r.created_at DESC LIMIT 1",
+  "query": "SELECT r.id, r.state, r.run_id IS NULL AS \"raised_by_control_plane!\", r.blocking, r.reason,\n         r.decision ->> 'scope' AS scope, r.close_reason,\n         extract(epoch FROM r.held_until)::float8 AS \"held_until_epoch?\" FROM agent_requests r\n         JOIN tasks t ON t.id = r.task_id\n         WHERE t.key = $1 AND r.approval_type = 'network-access' AND r.fingerprint = $2\n         ORDER BY r.created_at DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -69,6 +69,12 @@
             "name": "close_reason"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "held_until_epoch?",
+        "type_info": "Float8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -84,8 +90,9 @@
       false,
       false,
       null,
-      true
+      true,
+      null
     ]
   },
-  "hash": "c56e58c80c13417e5e83afbccaae2b810b1d40383cccad95672caea58f076cc7"
+  "hash": "9291503e2057100972c6e9642028c50a4b4d6d273dbe69324218af789ee10eec"
 }

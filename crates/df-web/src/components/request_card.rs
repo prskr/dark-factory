@@ -9,12 +9,12 @@ use df_core::RequestId;
 use df_db::create_issue::CREATE_ISSUE;
 use df_db::network_access::NETWORK_ACCESS;
 use df_db::push_checks::{ExceptionFinding, PUSH_CHECK_EXCEPTION, PushCheck, request_findings};
-use df_db::requests::{ApprovalTypes, RequestKind, RequestRow, RequestState, Scope};
+use df_db::requests::{ApprovalTypes, RequestKind, RequestRow, RequestState, Scope, TaskRef};
 use maud::{Markup, html};
 
 use super::forms::INPUT_CLASS;
 use super::short_time;
-use super::{ButtonKind, Tone, action_class, chip, tone_badge};
+use super::{ButtonKind, Icon, Tone, action_class, chip, icon, tone_badge};
 use crate::markdown;
 
 mod create_issue;
@@ -26,8 +26,7 @@ pub(crate) use question::{Rejection, Submitted};
 #[derive(Debug, Clone)]
 pub(crate) struct CardData {
     pub row: RequestRow,
-    pub task_key: String,
-    pub task_title: String,
+    pub task: TaskRef,
     /// What an approval offers, narrowest first; empty for questions.
     pub scopes: Vec<Scope>,
     /// What the approval type says the request is about.
@@ -35,12 +34,7 @@ pub(crate) struct CardData {
 }
 
 impl CardData {
-    pub(crate) fn new(
-        types: &ApprovalTypes,
-        row: RequestRow,
-        task_key: String,
-        task_title: String,
-    ) -> Self {
+    pub(crate) fn new(types: &ApprovalTypes, row: RequestRow, task: TaskRef) -> Self {
         let approval_type = row
             .approval_type
             .as_deref()
@@ -49,8 +43,7 @@ impl CardData {
             scopes: approval_type.map_or_default(|t| t.scopes().to_vec()),
             summary: approval_type.map_or_default(|t| t.describe(&row)),
             row,
-            task_key,
-            task_title,
+            task,
         }
     }
 }
@@ -89,8 +82,8 @@ pub(crate) fn request_card_with(
                 (chip(&kind_label))
                 @if row.blocking && pending { (tone_badge(Tone::Waiting, "Blocking")) }
                 @if !pending { (tone_badge(state_tone(row.state), row.state.as_str())) }
-                a href=(crate::layout::item_path(&card.task_key)) class="font-medium text-accent-strong hover:underline" { (card.task_key) }
-                span class="min-w-0 truncate" { (card.task_title) }
+                a href=(crate::layout::item_path(&card.task.key)) class="font-medium text-accent-strong hover:underline" { (card.task.key) }
+                span class="min-w-0 truncate" { (card.task.title) }
             }
             @if is_issue {
                 (create_issue::body(card, &id))
@@ -104,6 +97,9 @@ pub(crate) fn request_card_with(
                         }
                     }
                 }
+            }
+            @if let Some(until) = waiting_until(row) {
+                (waiting_hint(until))
             }
             @if row.approval_type.as_deref() == Some(PUSH_CHECK_EXCEPTION) {
                 (finding_list(&request_findings(&row.payload)))
@@ -123,6 +119,31 @@ pub(crate) fn request_card_with(
                 p role="alert" class="text-sm text-failed" { (error) }
             }
             time class="block text-2xs text-faint" datetime=(row.created_at.to_string()) { (short_time(row.created_at)) }
+        }
+    }
+}
+
+/// When the gateway stops holding a connection for the pending `network-access` request `row`;
+/// `None` unless that is still ahead.
+fn waiting_until(row: &RequestRow) -> Option<jiff::Timestamp> {
+    let pending_network_access =
+        row.state.is_pending() && row.approval_type.as_deref() == Some(NETWORK_ACCESS);
+    row.held_until
+        .filter(|until| pending_network_access && *until > jiff::Timestamp::now())
+}
+
+/// "The agent is waiting · 0:47": the component `heldCountdown.ts` counts down to `until`. The
+/// server sends the deadline only, so a poll renders the same card until it changes.
+fn waiting_hint(until: jiff::Timestamp) -> Markup {
+    let args = serde_json::json!({ "until": until.to_string() });
+    html! {
+        p x-data={"heldCountdown(" (args.to_string()) ")"} x-show="visible"
+            class="inline-flex items-center gap-2 text-xs font-medium text-muted [&_svg]:size-3.5" {
+            (icon(Icon::Hourglass))
+            span {
+                "The agent is waiting · "
+                span class="tabular-nums" x-text="remaining" {}
+            }
         }
     }
 }
@@ -203,8 +224,9 @@ fn actions(card: &CardData, target: &str) -> Markup {
     match row.kind {
         // A question has its own form (`question::input`).
         RequestKind::Question => html! {},
+        // `data-approval` lets `requestCards.ts` keep a draft when a live update replaces the card.
         RequestKind::Approval => html! {
-            form class="space-y-3" {
+            form data-approval=(row.id) class="space-y-3" {
                 @if let [only] = card.scopes.as_slice() {
                     input type="hidden" name="scope" value=(only.as_str());
                 } @else if !card.scopes.is_empty() {

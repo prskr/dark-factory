@@ -83,12 +83,17 @@ pub async fn build(
     let version = df_db::next_policy_version(pool).await?;
     let runs = df_db::active_runs(pool).await?;
     let entries = df_db::http_host_entries(pool).await?;
+    let refusals = Refusals::load(pool, &runs).await?;
     let push = PushData::load(pool, &runs).await?;
     let run_ids: Vec<Uuid> = runs.iter().map(|run| run.run_id).collect();
     let providers = model_providers::run_model_providers(pool, &run_ids).await?;
     let mcp = McpData::load(pool, &runs).await?;
     let routing = Routing { git, routes };
-    let mut update = assemble(version, &runs, &entries, &routing, &push, &providers, &mcp);
+    let egress = Egress {
+        entries: &entries,
+        refusals: &refusals,
+    };
+    let mut update = assemble(version, &runs, &egress, &routing, &push, &providers, &mcp);
     if let Some(snapshot) = update.snapshot.as_mut() {
         snapshot.forge_credentials =
             forge_credentials(tokens.as_ref(), &runs, &snapshot.sandboxes, &git.username).await;
@@ -119,6 +124,31 @@ struct Routing<'a> {
     routes: &'a RoutingTable,
 }
 
+/// The allowlist entries and the refusals of a snapshot.
+struct Egress<'a> {
+    entries: &'a [HostEntry],
+    refusals: &'a Refusals,
+}
+
+/// What stops the gateway from holding a request (egress-held-connections design D2): the
+/// instance deny rules and the host and port pairs of the denied `network-access` requests of the
+/// tasks of the active runs (by task id).
+#[derive(Debug, Default)]
+struct Refusals {
+    deny_rules: Vec<String>,
+    refused: HashMap<Uuid, Vec<(String, u16)>>,
+}
+
+impl Refusals {
+    async fn load(pool: &PgPool, runs: &[ActiveRun]) -> Result<Self, DbError> {
+        let tasks: Vec<Uuid> = runs.iter().map(|run| run.task_id).collect();
+        Ok(Self {
+            deny_rules: df_db::egress::deny_patterns(pool).await?,
+            refused: df_db::network_access::refused_targets(pool, &tasks).await?,
+        })
+    }
+}
+
 /// The stored push policies (by project id) and exceptions (by task id) of the active runs.
 #[derive(Debug, Default)]
 struct PushData {
@@ -143,7 +173,7 @@ impl PushData {
 fn assemble(
     version: u64,
     runs: &[ActiveRun],
-    entries: &[HostEntry],
+    egress: &Egress<'_>,
     routing: &Routing<'_>,
     push: &PushData,
     providers: &HashMap<Uuid, RunModelProvider>,
@@ -159,7 +189,8 @@ fn assemble(
             run_number: u32::try_from(run.run_number).unwrap_or(0),
             project_key: run.project_key.clone(),
             persona_id: run.persona_id.to_string(),
-            hosts: entries
+            hosts: egress
+                .entries
                 .iter()
                 .filter(|entry| entry.scope.applies_to(run.task_id, run.project_id))
                 .map(|entry| HostRule {
@@ -179,6 +210,17 @@ fn assemble(
                 .get(&run.run_id)
                 .and_then(|found| inference_routes::route(run, found)),
             mcp_server_ids: mcp.server_ids(run),
+            refused: egress
+                .refusals
+                .refused
+                .get(&run.task_id)
+                .into_iter()
+                .flatten()
+                .map(|(host, port)| pb::HostPort {
+                    host: host.clone(),
+                    port: u32::from(*port),
+                })
+                .collect(),
         })
         .collect();
     let push_policies = runs
@@ -200,6 +242,7 @@ fn assemble(
             provider_credentials: HashMap::new(),
             mcp_servers: mcp.servers(),
             minion: None,
+            deny_rules: egress.refusals.deny_rules.clone(),
         }),
     }
 }

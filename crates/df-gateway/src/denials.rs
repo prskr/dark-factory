@@ -1,6 +1,7 @@
-//! Reports of `not-allowlisted` denials to the control plane over `GatewayEvents.ReportDenial`
-//! (iter2-egress-approvals design D2): at most once per minute per run, host and port,
-//! fire-and-forget with one retry.
+//! Reports of `not-allowlisted` requests to the control plane over `GatewayEvents.ReportDenial`
+//! (iter2-egress-approvals design D2, egress-held-connections design D3): when a request is held
+//! or denied, at most once per report interval per run, host and port, fire-and-forget with one
+//! retry.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,6 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use df_proto::gateway::v1 as pb;
 use df_proto::gateway::v1::gateway_events_client::GatewayEventsClient;
+use df_proto::pbjson_types::Timestamp;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -16,7 +18,8 @@ use tokio_util::sync::CancellationToken;
 use crate::link::{CallError, GrpcConnector};
 use crate::policy::Policy;
 
-/// Minimum time between two reports of the same run, host and port.
+/// Longest time between two reports of the same run, host and port. A hold duration below it is
+/// the interval instead.
 pub const REPORT_INTERVAL: Duration = Duration::from_secs(60);
 /// Reports waiting for the reporter task; beyond that, new ones are dropped.
 pub const QUEUE_CAPACITY: usize = 256;
@@ -29,33 +32,63 @@ pub trait DenialSink: Send + Sync {
     async fn report(&self, denial: pb::Denial) -> Result<(), CallError>;
 }
 
+/// What became of a report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reported {
+    /// Queued for the control plane.
+    Queued,
+    /// An earlier report of the same run, host and port is still within the interval.
+    Suppressed,
+    /// Not queued: the host is not one an allowlist entry can name exactly, or the queue is full
+    /// or closed. It does not count toward the interval.
+    Dropped,
+}
+
 /// Remembers when each run, host and port was last reported and queues the reports that are due.
 pub struct DenialReports {
     last: Mutex<HashMap<ReportKey, Instant>>,
     queue: mpsc::Sender<pb::Denial>,
+    interval: Duration,
 }
 
 impl DenialReports {
-    /// The reports and the queue [`send_reports`] drains, holding up to `capacity` reports.
-    pub fn new(capacity: usize) -> (Self, mpsc::Receiver<pb::Denial>) {
+    /// The reports and the queue [`send_reports`] drains, holding up to `capacity` reports. With
+    /// holds of `hold` (0 if the gateway holds nothing), a run, host and port is reported at most
+    /// once per `min(`[`REPORT_INTERVAL`]`, hold)`, and once per [`REPORT_INTERVAL`] without
+    /// holds.
+    pub fn new(capacity: usize, hold: Duration) -> (Self, mpsc::Receiver<pb::Denial>) {
         let (queue, pending) = mpsc::channel(capacity);
+        let interval = if hold.is_zero() {
+            REPORT_INTERVAL
+        } else {
+            hold.min(REPORT_INTERVAL)
+        };
         (
             Self {
                 last: Mutex::default(),
                 queue,
+                interval,
             },
             pending,
         )
     }
 
     /// Queues a report of a `not-allowlisted` denial of `run_id` unless one was queued for the
-    /// same host and port within [`REPORT_INTERVAL`]. A host no allowlist entry can name exactly
-    /// (a wildcard, an invalid name) is not reported. If the queue is full or closed, the report
-    /// is dropped and does not count toward the interval.
-    pub fn denied(&self, run_id: &str, host: &str, port: u16) {
+    /// same host and port within the interval.
+    pub fn denied(&self, run_id: &str, host: &str, port: u16) -> Reported {
+        self.report(run_id, host, port, None)
+    }
+
+    /// Queues a report of a request of `run_id` that is held for `hold` from now. Always
+    /// queued, whatever was reported before: it starts a new deadline.
+    pub fn held(&self, run_id: &str, host: &str, port: u16, hold: Duration) -> Reported {
+        self.report(run_id, host, port, Some(hold))
+    }
+
+    fn report(&self, run_id: &str, host: &str, port: u16, hold: Option<Duration>) -> Reported {
         let host = df_core::host::normalize_host(host);
         if df_core::host::validate_exact_host(&host).as_ref() != Ok(&host) {
-            return;
+            return Reported::Dropped;
         }
         let now = Instant::now();
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
@@ -64,28 +97,32 @@ impl DenialReports {
             host,
             port,
         };
-        if last.get(&key).is_some_and(|at| !expired(*at, now)) {
-            return;
+        if hold.is_none() && last.get(&key).is_some_and(|at| !self.expired(*at, now)) {
+            return Reported::Suppressed;
         }
+        let at = crate::flow::timestamp_now();
         let denial = pb::Denial {
             run_id: key.run_id.clone(),
             host: key.host.clone(),
             port: u32::from(port),
-            at: Some(crate::flow::timestamp_now()),
+            hold_until: hold.map(|hold| after(&at, hold)),
+            at: Some(at),
         };
         match self.queue.try_send(denial) {
             Ok(()) => {
                 // Bounded by the report rate: only reports of the last interval stay.
-                last.retain(|_, at| !expired(*at, now));
+                last.retain(|_, at| !self.expired(*at, now));
                 last.insert(key, now);
+                Reported::Queued
             }
             Err(error) => {
                 tracing::debug!(%error, run_id, host = %key.host, port, "denial report dropped");
+                Reported::Dropped
             }
         }
     }
 
-    /// Forgets the runs that are not in `policy` and the reports older than [`REPORT_INTERVAL`].
+    /// Forgets the runs that are not in `policy` and the reports older than the interval.
     pub fn retain_runs(&self, policy: Option<&Policy>) {
         let runs: HashSet<&str> = policy
             .into_iter()
@@ -96,7 +133,11 @@ impl DenialReports {
         self.last
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|key, at| runs.contains(key.run_id.as_str()) && !expired(*at, now));
+            .retain(|key, at| runs.contains(key.run_id.as_str()) && !self.expired(*at, now));
+    }
+
+    fn expired(&self, at: Instant, now: Instant) -> bool {
+        now.duration_since(at) >= self.interval
     }
 
     #[cfg(test)]
@@ -183,8 +224,15 @@ pub async fn send_reports(
     }
 }
 
-fn expired(at: Instant, now: Instant) -> bool {
-    now.duration_since(at) >= REPORT_INTERVAL
+/// `timestamp` plus `delta`.
+fn after(timestamp: &Timestamp, delta: Duration) -> Timestamp {
+    let nanos = i64::from(timestamp.nanos) + i64::from(delta.subsec_nanos());
+    Timestamp {
+        seconds: timestamp.seconds
+            + i64::try_from(delta.as_secs()).unwrap_or(0)
+            + nanos / 1_000_000_000,
+        nanos: i32::try_from(nanos % 1_000_000_000).unwrap_or(0),
+    }
 }
 
 /// Run, host and port of one denial report.

@@ -103,7 +103,7 @@ impl Harness {
         upstream: SocketAddr,
         metrics: Arc<Metrics>,
     ) -> Result<Self> {
-        Self::build(policy, names, upstream, metrics, None).await
+        Self::build(policy, names, upstream, metrics, None, Duration::ZERO).await
     }
 
     /// Like [`Harness::start`], queueing denial reports into `reports`.
@@ -113,7 +113,26 @@ impl Harness {
         upstream: SocketAddr,
         reports: Arc<DenialReports>,
     ) -> Result<Self> {
-        Self::build(policy, names, upstream, Arc::default(), Some(reports)).await
+        Self::build(
+            policy,
+            names,
+            upstream,
+            Arc::default(),
+            Some(reports),
+            Duration::ZERO,
+        )
+        .await
+    }
+
+    /// Like [`Harness::start_reporting`], holding `not-allowlisted` requests for up to `hold`.
+    async fn start_holding(
+        policy: Option<Arc<Policy>>,
+        names: &[(&str, &str)],
+        upstream: SocketAddr,
+        reports: Arc<DenialReports>,
+        hold: Duration,
+    ) -> Result<Self> {
+        Self::build(policy, names, upstream, Arc::default(), Some(reports), hold).await
     }
 
     async fn build(
@@ -122,6 +141,7 @@ impl Harness {
         upstream: SocketAddr,
         metrics: Arc<Metrics>,
         reports: Option<Arc<DenialReports>>,
+        hold: Duration,
     ) -> Result<Self> {
         let (policy_tx, policy_rx) = watch::channel(policy);
         let flows = Arc::new(FlowLog::new(100));
@@ -133,7 +153,8 @@ impl Harness {
             BlockedRanges::new([])?,
             flows.clone(),
             metrics,
-        );
+        )
+        .with_hold(hold);
         if let Some(reports) = reports {
             proxy = proxy.with_denial_reports(reports);
         }
@@ -631,7 +652,7 @@ async fn plain_http_without_port_80_entry_gets_403() -> Result<()> {
 }
 
 fn reports() -> (Arc<DenialReports>, tokio::sync::mpsc::Receiver<pb::Denial>) {
-    let (reports, queue) = DenialReports::new(16);
+    let (reports, queue) = DenialReports::new(16, Duration::ZERO);
     (Arc::new(reports), queue)
 }
 
@@ -1165,3 +1186,5 @@ async fn an_allowed_tunnel_is_counted_active_while_open_and_reports_its_bytes() 
     assert!(probe.values("df.gateway.bytes", "host").is_empty());
     Ok(())
 }
+
+mod held;

@@ -67,7 +67,7 @@ fn policy_with_runs(runs: &[&str]) -> Policy {
 
 #[tokio::test(start_paused = true)]
 async fn fifty_denials_within_a_minute_are_reported_once() {
-    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY);
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::ZERO);
     for _ in 0..50 {
         reports.denied("run-7", "statsig.anthropic.com", 443);
         tokio::time::advance(Duration::from_secs(1)).await;
@@ -88,7 +88,7 @@ async fn fifty_denials_within_a_minute_are_reported_once() {
 
 #[tokio::test(start_paused = true)]
 async fn each_run_host_and_port_is_reported_on_its_own() {
-    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY);
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::ZERO);
     reports.denied("run-7", "pypi.org", 443);
     reports.denied("run-7", "pypi.org", 8443);
     reports.denied("run-8", "pypi.org", 443);
@@ -98,7 +98,7 @@ async fn each_run_host_and_port_is_reported_on_its_own() {
 
 #[tokio::test(start_paused = true)]
 async fn the_host_is_reported_normalized() {
-    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY);
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::ZERO);
     reports.denied("run-7", "PyPI.org.", 443);
     reports.denied("run-7", "pypi.org", 443);
     assert_eq!(
@@ -109,7 +109,7 @@ async fn the_host_is_reported_normalized() {
 
 #[tokio::test(start_paused = true)]
 async fn hosts_no_allowlist_entry_can_name_are_not_reported() {
-    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY);
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::ZERO);
     for host in ["*.evil.com", "*", "exa_mple.com", "a..com", " pypi.org", ""] {
         reports.denied("run-7", host, 443);
     }
@@ -119,7 +119,7 @@ async fn hosts_no_allowlist_entry_can_name_are_not_reported() {
 
 #[tokio::test(start_paused = true)]
 async fn reports_older_than_the_interval_are_forgotten() {
-    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY);
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::ZERO);
     reports.denied("run-7", "a.example.com", 443);
     tokio::time::advance(REPORT_INTERVAL).await;
     reports.denied("run-7", "b.example.com", 443);
@@ -129,7 +129,7 @@ async fn reports_older_than_the_interval_are_forgotten() {
 
 #[tokio::test(start_paused = true)]
 async fn a_report_dropped_on_a_full_queue_is_not_remembered() {
-    let (reports, mut queue) = DenialReports::new(1);
+    let (reports, mut queue) = DenialReports::new(1, Duration::ZERO);
     reports.denied("run-7", "a.example.com", 443);
     reports.denied("run-7", "b.example.com", 443);
     assert_eq!(DenialReports::queued(&mut queue).len(), 1);
@@ -142,7 +142,7 @@ async fn a_report_dropped_on_a_full_queue_is_not_remembered() {
 
 #[tokio::test(start_paused = true)]
 async fn runs_that_left_the_snapshot_are_forgotten() {
-    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY);
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::ZERO);
     reports.denied("run-7", "pypi.org", 443);
     reports.denied("run-8", "pypi.org", 443);
     DenialReports::queued(&mut queue);
@@ -215,5 +215,95 @@ fn denial() -> pb::Denial {
         host: "pypi.org".into(),
         port: 443,
         at: None,
+        hold_until: None,
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_is_reported_with_its_deadline() {
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::from_secs(60));
+    assert_eq!(
+        reports.held("run-7", "pypi.org", 443, Duration::from_secs(60)),
+        Reported::Queued
+    );
+    let denial = queue.try_recv().unwrap();
+    let (at, until) = (denial.at.unwrap(), denial.hold_until.unwrap());
+    assert_eq!(until.seconds - at.seconds, 60);
+    assert_eq!(until.nanos, at.nanos);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_denial_without_a_hold_carries_no_deadline() {
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::ZERO);
+    assert_eq!(reports.denied("run-7", "pypi.org", 443), Reported::Queued);
+    assert_eq!(queue.try_recv().unwrap().hold_until, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_interval_is_the_hold_duration_if_that_is_shorter_than_a_minute() {
+    for (hold, interval) in [(30, 30), (60, 60), (300, 60), (0, 60)] {
+        let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::from_secs(hold));
+        reports.denied("run-7", "pypi.org", 443);
+        let almost = Duration::from_millis(interval * 1000 - 1);
+        tokio::time::advance(almost).await;
+        assert_eq!(
+            reports.denied("run-7", "pypi.org", 443),
+            Reported::Suppressed,
+            "hold {hold}"
+        );
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(
+            reports.denied("run-7", "pypi.org", 443),
+            Reported::Queued,
+            "hold {hold}"
+        );
+        assert_eq!(DenialReports::queued(&mut queue).len(), 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_inside_the_interval_of_an_earlier_denial_is_reported() {
+    let (reports, mut queue) = DenialReports::new(QUEUE_CAPACITY, Duration::from_secs(60));
+    reports.denied("run-7", "pypi.org", 443);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(
+        reports.held("run-7", "pypi.org", 443, Duration::from_secs(60)),
+        Reported::Queued
+    );
+    let denials: Vec<_> = std::iter::from_fn(|| queue.try_recv().ok()).collect();
+    assert_eq!(denials.len(), 2);
+    assert!(denials[0].hold_until.is_none() && denials[1].hold_until.is_some());
+    // The hold counts as a report: an immediate denial right after is suppressed.
+    assert_eq!(
+        reports.denied("run-7", "pypi.org", 443),
+        Reported::Suppressed
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_hold_report_is_not_remembered() {
+    let (reports, mut queue) = DenialReports::new(1, Duration::from_secs(60));
+    reports.denied("run-7", "a.example.com", 443);
+    assert_eq!(
+        reports.held("run-7", "b.example.com", 443, Duration::from_secs(60)),
+        Reported::Dropped
+    );
+    DenialReports::queued(&mut queue);
+    assert_eq!(
+        reports.held("run-7", "b.example.com", 443, Duration::from_secs(60)),
+        Reported::Queued
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_host_no_allowlist_entry_can_name_counts_as_dropped() {
+    let (reports, _queue) = DenialReports::new(QUEUE_CAPACITY, Duration::from_secs(60));
+    assert_eq!(
+        reports.held("run-7", "*.evil.com", 443, Duration::from_secs(60)),
+        Reported::Dropped
+    );
+    assert_eq!(
+        reports.denied("run-7", "*.evil.com", 443),
+        Reported::Dropped
+    );
 }

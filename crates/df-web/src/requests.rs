@@ -17,7 +17,7 @@ use axum::{Extension, Form, Router};
 use df_core::{RequestId, TaskId};
 use df_db::Notification;
 use df_db::network_access::deny_always as deny_host_always;
-use df_db::requests::{Decision, RequestError, RequestRow, Scope};
+use df_db::requests::{Decision, RequestError, RequestRow, Scope, TaskRef};
 use futures::StreamExt;
 use maud::{Markup, html};
 use serde::Deserialize;
@@ -53,20 +53,12 @@ pub(crate) fn routes() -> Router<WebState> {
 pub(crate) async fn task_cards(
     state: &WebState,
     task_id: TaskId,
-    key: &str,
-    title: &str,
+    task: &TaskRef,
 ) -> Result<Vec<CardData>, df_db::DbError> {
     Ok(df_db::requests::list_for_task(&state.pool, task_id)
         .await?
         .into_iter()
-        .map(|row| {
-            CardData::new(
-                &state.approval_types,
-                row,
-                key.to_string(),
-                title.to_string(),
-            )
-        })
+        .map(|row| CardData::new(&state.approval_types, row, task.clone()))
         .collect())
 }
 
@@ -99,7 +91,7 @@ async fn pending_cards(state: &WebState) -> Result<Vec<CardData>, df_db::DbError
     Ok(df_db::requests::list_pending(&state.pool)
         .await?
         .into_iter()
-        .map(|(row, key, title)| CardData::new(&state.approval_types, row, key, title))
+        .map(|(row, task)| CardData::new(&state.approval_types, row, task))
         .collect())
 }
 
@@ -287,7 +279,11 @@ async fn respond(
         Ok(None) => return not_found("The task"),
         Err(e) => return internal_error(&e),
     };
-    let card = CardData::new(&state.approval_types, row, task.key.to_string(), task.title);
+    let task = TaskRef {
+        key: task.key.to_string(),
+        title: task.title,
+    };
+    let card = CardData::new(&state.approval_types, row, task);
     (
         status,
         request_card_with(&card, error.as_deref(), rejection),

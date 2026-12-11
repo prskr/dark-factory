@@ -727,7 +727,7 @@ async fn notifications_before_marker(
     let marker = Notification::TaskChanged {
         task_id: TaskId::new(),
     };
-    crate::notify::publish(pool, &marker).await.unwrap();
+    publish(pool, &marker).await.unwrap();
     let mut before = Vec::new();
     loop {
         let received =
@@ -1002,4 +1002,282 @@ async fn deny_always_on_a_decided_request_fails_and_creates_no_second_rule() {
 
     assert!(matches!(decided, Err(RequestError::AlreadyDecided)));
     assert_eq!(crate::egress::deny_patterns(&pool).await.unwrap().len(), 1);
+}
+
+async fn deny(pool: &PgPool, request: &RequestRow) {
+    decide(
+        pool,
+        &types(),
+        request.id,
+        &human(),
+        &roles(),
+        Decision::Deny(None),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn denying_a_network_access_request_publishes_the_egress_policy() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let notifier = crate::notify::Notifier::start(&pool).await.unwrap();
+    let mut notifications = notifier.subscribe();
+    let df7 = task(&pool, project(&pool, "DF").await).await;
+    let network = request(&pool, &df7, json!({ "host": "example.com" })).await;
+    let other = request(&pool, &df7, json!({ "host": "pypi.org" })).await;
+    let published = notifications_before_marker(&pool, &mut notifications).await;
+    assert!(
+        !published.contains(&Notification::EgressPolicy),
+        "raising publishes no policy: {published:?}"
+    );
+
+    deny(&pool, &network).await;
+    let published = notifications_before_marker(&pool, &mut notifications).await;
+    assert!(
+        published.contains(&Notification::EgressPolicy),
+        "{published:?}"
+    );
+
+    assert_eq!(reload(&pool, &other).await.state, RequestState::Pending);
+}
+
+#[tokio::test]
+async fn a_denial_of_a_pair_denied_for_the_task_is_refused() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let project_id = project(&pool, "DF").await;
+    let df7 = task(&pool, project_id).await;
+    let df8 = task(&pool, project_id).await;
+    let (run7, run8) = (
+        run(&pool, &df7, "running").await,
+        run(&pool, &df8, "running").await,
+    );
+    let denied = request(&pool, &df7, json!({ "host": "example.com" })).await;
+    deny(&pool, &denied).await;
+
+    let again = raise_from_denial(&pool, run7, "Example.com", 443)
+        .await
+        .unwrap();
+    let other_port = raise_from_denial(&pool, run7, "example.com", 8443)
+        .await
+        .unwrap();
+    let other_task = raise_from_denial(&pool, run8, "example.com", 443)
+        .await
+        .unwrap();
+
+    assert_eq!(again, DenialOutcome::Refused);
+    assert!(
+        matches!(
+            other_port,
+            DenialOutcome::Raised(Raised::Request { new: true, .. })
+        ),
+        "{other_port:?}"
+    );
+    assert!(
+        matches!(
+            other_task,
+            DenialOutcome::Raised(Raised::Request { new: true, .. })
+        ),
+        "{other_task:?}"
+    );
+    assert!(
+        pending_for(&pool, &df7)
+            .await
+            .iter()
+            .all(|r| r.payload["port"] != 443)
+    );
+}
+
+#[tokio::test]
+async fn an_entry_added_after_a_deny_allows_the_pair_again() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let df7 = task(&pool, project(&pool, "DF").await).await;
+    let run7 = run(&pool, &df7, "running").await;
+    let denied = request(&pool, &df7, json!({ "host": "example.com" })).await;
+    deny(&pool, &denied).await;
+    add_host_entry(&pool, HostScope::Task(df7.id.as_uuid()), "example.com", 443).await;
+
+    let outcome = raise_from_denial(&pool, run7, "example.com", 443)
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, DenialOutcome::Raised(Raised::AlreadyGranted));
+}
+
+#[tokio::test]
+async fn the_refused_targets_are_the_denied_pairs_of_the_given_tasks() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let project_id = project(&pool, "DF").await;
+    let (df7, df8, df9) = (
+        task(&pool, project_id).await,
+        task(&pool, project_id).await,
+        task(&pool, project_id).await,
+    );
+    for (task, payload) in [
+        (&df7, json!({ "host": "example.com" })),
+        (
+            &df7,
+            json!({ "host": "Telemetry.example.org", "port": 8443 }),
+        ),
+        (&df8, json!({ "host": "example.com" })),
+        (&df9, json!({ "host": "example.com" })),
+    ] {
+        let raised = request(&pool, task, payload).await;
+        deny(&pool, &raised).await;
+    }
+    // Pending and approved requests refuse nothing.
+    request(&pool, &df7, json!({ "host": "pending.example.com" })).await;
+    let approved = request(&pool, &df7, json!({ "host": "approved.example.com" })).await;
+    decide(
+        &pool,
+        &types(),
+        approved.id,
+        &human(),
+        &roles(),
+        Decision::Approve(Scope::Task),
+    )
+    .await
+    .unwrap();
+
+    let refused = refused_targets(&pool, &[df7.id.as_uuid(), df8.id.as_uuid()])
+        .await
+        .unwrap();
+
+    let mut pairs = refused.get(&df7.id.as_uuid()).cloned().unwrap();
+    pairs.sort();
+    assert_eq!(
+        pairs,
+        [
+            ("example.com".to_string(), 443),
+            ("telemetry.example.org".to_string(), 8443)
+        ]
+    );
+    assert_eq!(
+        refused.get(&df8.id.as_uuid()),
+        Some(&vec![("example.com".to_string(), 443)])
+    );
+    assert!(!refused.contains_key(&df9.id.as_uuid()));
+}
+
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(1_800_000_000 + seconds).unwrap()
+}
+
+async fn held(pool: &PgPool, run_id: RunId, until: Timestamp) -> RequestRow {
+    match raise_from_hold(pool, run_id, "pypi.org", 443, Some(until))
+        .await
+        .unwrap()
+    {
+        DenialOutcome::Raised(Raised::Request { request, .. }) => *request,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_hold_report_stores_its_deadline_on_the_raised_request() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let df7 = task(&pool, project(&pool, "DF").await).await;
+    let run_id = run(&pool, &df7, "running").await;
+
+    let request = held(&pool, run_id, at(60)).await;
+
+    assert_eq!(request.held_until, Some(at(60)));
+    assert_eq!(reload(&pool, &request).await.held_until, Some(at(60)));
+    let listed = list_for_task(&pool, df7.id).await.unwrap();
+    assert_eq!(listed[0].held_until, Some(at(60)));
+}
+
+#[tokio::test]
+async fn a_report_without_a_hold_leaves_the_request_without_a_deadline() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let df7 = task(&pool, project(&pool, "DF").await).await;
+    let run_id = run(&pool, &df7, "running").await;
+
+    let outcome = raise_from_denial(&pool, run_id, "pypi.org", 443)
+        .await
+        .unwrap();
+
+    let DenialOutcome::Raised(Raised::Request { request, .. }) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(request.held_until, None);
+}
+
+#[tokio::test]
+async fn the_request_keeps_the_later_deadline_and_a_retry_after_a_timed_out_hold_extends_it() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let df7 = task(&pool, project(&pool, "DF").await).await;
+    let run_id = run(&pool, &df7, "running").await;
+    held(&pool, run_id, at(60)).await;
+
+    // An older report of another gateway pod, arriving late.
+    let late = held(&pool, run_id, at(30)).await;
+    assert_eq!(late.held_until, Some(at(60)));
+
+    // The hold timed out at 60; the retry at 65 is held until 125 and reported again.
+    let retry = held(&pool, run_id, at(125)).await;
+    assert_eq!(retry.held_until, Some(at(125)));
+    assert_eq!(reload(&pool, &retry).await.held_until, Some(at(125)));
+    assert_eq!(pending_for(&pool, &df7).await.len(), 1, "one request");
+
+    // A denial without a hold keeps the deadline.
+    raise_from_denial(&pool, run_id, "pypi.org", 443)
+        .await
+        .unwrap();
+    assert_eq!(reload(&pool, &retry).await.held_until, Some(at(125)));
+}
+
+#[tokio::test]
+async fn a_new_deadline_on_a_pending_request_publishes_the_request_change() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let notifier = crate::notify::Notifier::start(&pool).await.unwrap();
+    let mut notifications = notifier.subscribe();
+    let df7 = task(&pool, project(&pool, "DF").await).await;
+    let run_id = run(&pool, &df7, "running").await;
+    let request = held(&pool, run_id, at(60)).await;
+    notifications_before_marker(&pool, &mut notifications).await;
+
+    held(&pool, run_id, at(125)).await;
+
+    let published = notifications_before_marker(&pool, &mut notifications).await;
+    let changed = Notification::RequestChanged {
+        task_id: df7.id,
+        request_id: request.id,
+    };
+    assert!(published.contains(&changed), "{published:?}");
+}
+
+#[tokio::test]
+async fn the_end_of_the_holding_run_clears_the_deadline_and_keeps_the_request_pending() {
+    use df_core::RunOutcome;
+    use df_core::run_transition::{RunEnd, RunEvent};
+
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let notifier = crate::notify::Notifier::start(&pool).await.unwrap();
+    let mut notifications = notifier.subscribe();
+    let df7 = task(&pool, project(&pool, "DF").await).await;
+    let run_id = run(&pool, &df7, "running").await;
+    let request = held(
+        &pool,
+        run_id,
+        Timestamp::now() + jiff::SignedDuration::from_mins(1),
+    )
+    .await;
+    notifications_before_marker(&pool, &mut notifications).await;
+
+    let mut tx = pool.begin().await.unwrap();
+    let end = RunEvent::Ended(RunEnd::failure(run_id, RunOutcome::Failed, "crashed"));
+    crate::run_events::apply_run_event(&mut tx, run_id, end, &crate::run_events::RunEnv::none())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let reloaded = reload(&pool, &request).await;
+    assert_eq!(reloaded.held_until, None);
+    assert_eq!(reloaded.state, RequestState::Pending);
+    let published = notifications_before_marker(&pool, &mut notifications).await;
+    let changed = Notification::RequestChanged {
+        task_id: df7.id,
+        request_id: request.id,
+    };
+    assert!(published.contains(&changed), "{published:?}");
 }
