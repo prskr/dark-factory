@@ -129,26 +129,45 @@ impl Filters {
         }
     }
 
+    /// The scope as the select shows it: `all`, `project` or a persona id; a value that is none
+    /// of them is `all`.
+    fn scope_value(&self) -> String {
+        match self.to_db().scope {
+            ScopeFilter::All => "all".to_owned(),
+            ScopeFilter::Project => "project".to_owned(),
+            ScopeFilter::Persona(id) => id.as_uuid().to_string(),
+        }
+    }
+
+    /// The author as the select shows it: `all`, `agents` or `humans`.
+    fn author_value(&self) -> &'static str {
+        match self.to_db().author {
+            AuthorFilter::All => "all",
+            AuthorFilter::Agents => "agents",
+            AuthorFilter::Humans => "humans",
+        }
+    }
+
     /// The filters of the "Filter" area in use: scope, author and pin. The search and the run
     /// are not in the area.
     fn advanced_count(&self) -> usize {
-        usize::from(!matches!(self.scope.as_str(), "" | "all"))
-            + usize::from(!matches!(self.author.as_str(), "" | "all"))
+        usize::from(self.scope_value() != "all")
+            + usize::from(self.author_value() != "all")
             + usize::from(self.pinned.is_some())
     }
 
-    /// The query string of the filters in use, with only valid values: the search, a scope of
-    /// `project` or a persona, an author of `agents` or `humans`, the pin and a run id.
+    /// The query string of the filters in use, with only valid values: the search, the scope,
+    /// the author, the pin and a run id.
     pub(super) fn query(&self) -> String {
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         if !self.q.trim().is_empty() {
             query.append_pair("q", &self.q);
         }
-        if self.scope == "project" || Uuid::parse_str(&self.scope).is_ok() {
-            query.append_pair("scope", &self.scope);
+        if self.scope_value() != "all" {
+            query.append_pair("scope", &self.scope_value());
         }
-        if matches!(self.author.as_str(), "agents" | "humans") {
-            query.append_pair("author", &self.author);
+        if self.author_value() != "all" {
+            query.append_pair("author", self.author_value());
         }
         if self.pinned.is_some() {
             query.append_pair("pinned", "on");
@@ -160,10 +179,7 @@ impl Filters {
     }
 
     fn is_default(&self) -> bool {
-        self.q.trim().is_empty()
-            && matches!(self.scope.as_str(), "" | "all")
-            && matches!(self.author.as_str(), "" | "all")
-            && self.pinned.is_none()
+        self.q.trim().is_empty() && self.advanced_count() == 0
     }
 }
 
@@ -371,6 +387,8 @@ fn toolbar(panel: &Panel<'_>) -> Markup {
     let filters = panel.filters;
     let advanced = filters.advanced_count();
     let open = advanced > 0;
+    let scope = filters.scope_value();
+    let author = filters.author_value();
     let option = |value: &str, current: &str, label: &str| {
         html! { option value=(value) selected[value == current] { (label) } }
     };
@@ -392,17 +410,17 @@ fn toolbar(panel: &Panel<'_>) -> Markup {
             div id="memory-filter-area" class="flex flex-wrap items-center justify-end gap-3" "x-show"="open" x-cloak[!open] {
                 label for="memory-scope" class="text-sm text-muted" { "Scope" }
                 select id="memory-scope" name="scope" class=(select_class()) {
-                    (option("all", &filters.scope, "All"))
-                    (option("project", &filters.scope, "Project"))
+                    (option("all", &scope, "All"))
+                    (option("project", &scope, "Project"))
                     @for persona in panel.personas {
-                        (option(&persona.id.to_string(), &filters.scope, &clean_display_name(&persona.display_name)))
+                        (option(&persona.id.to_string(), &scope, &clean_display_name(&persona.display_name)))
                     }
                 }
                 label for="memory-author" class="ml-2 text-sm text-muted" { "Author" }
                 select id="memory-author" name="author" class=(select_class()) {
-                    (option("all", &filters.author, "All"))
-                    (option("agents", &filters.author, "Agents"))
-                    (option("humans", &filters.author, "Board members"))
+                    (option("all", author, "All"))
+                    (option("agents", author, "Agents"))
+                    (option("humans", author, "Board members"))
                 }
                 label class="ml-2 inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm lg:min-h-10" {
                     input type="checkbox" name="pinned" value="on" checked[filters.pinned.is_some()] class="size-4 accent-accent-strong";
