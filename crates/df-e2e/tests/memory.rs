@@ -9,7 +9,7 @@ use df_core::TaskStatus;
 use df_e2e::browser::button;
 use df_e2e::wait::{UI_TIMEOUT, eventually};
 use df_e2e::{data, db, fixture};
-use playwright_rs::expect;
+use playwright_rs::{expect, expect_page};
 
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
@@ -104,6 +104,58 @@ async fn a_run_gets_the_memory_block_saves_a_memory_and_a_board_member_undoes_it
                 kept.contains(&data::MEMORY_PINNED_SUMMARY.to_owned()),
                 "the seeded memories stay: {kept:?}"
             );
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// Scenario "Find a bad memory" (`agent-memory`, "Memory tab"): Enter in the search refreshes the
+/// list in place; the page stays on the Memory tab.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn pressing_enter_in_the_memory_search_filters_the_list_and_stays_on_the_memory_tab()
+-> Result<()> {
+    fixture::run(
+        "pressing_enter_in_the_memory_search_filters_the_list_and_stays_on_the_memory_tab",
+        |world| async move {
+            let page = &world.session.page;
+            page.goto(
+                &format!(
+                    "{}/projects/{}?tab=memory",
+                    world.env.base_url,
+                    data::MEMORY_PROJECT_KEY
+                ),
+                None,
+            )
+            .await
+            .context("open the Memory tab")?;
+            let panel = page.locator("#memory-panel");
+            expect(panel.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text(data::MEMORY_PROJECT_SUMMARY)
+                .await
+                .context("the unfiltered list has the project memory")?;
+
+            let search = page.get_by_label("Search summary and content", false);
+            search.fill("Forgejo", None).await?;
+            search.press("Enter", None).await?;
+
+            expect(panel.clone())
+                .with_timeout(UI_TIMEOUT)
+                .not()
+                .to_contain_text(data::MEMORY_PROJECT_SUMMARY)
+                .await
+                .context("the list is filtered by the search")?;
+            expect(panel)
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text(data::MEMORY_PINNED_SUMMARY)
+                .await
+                .context("the matching memory stays")?;
+            expect_page(page)
+                .to_have_url_regex("tab=memory")
+                .await
+                .context("Enter did not leave the Memory tab")?;
             Ok(())
         },
     )

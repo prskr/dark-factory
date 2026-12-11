@@ -90,7 +90,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Config - Model providers | Model providers: two-line list rows (full screen); new provider modal per credential scheme (modal only); provider settings page general, models, model errors (main column only) |
 | Config - Factory minion | Factory minion panel on the model providers list: off (full screen), on with reasoning effort suggestions (main column only), invalid effort (panel only); phone panel |
 | Config - MCP Servers | MCP servers: two-line list rows (full screen); new server modal per credential scheme with errors, edit (modal only); project tab MCP servers (full screen), none registered (panel only); phone project tab and form sheet; OAuth connection states (main column only) |
-| Config - Project memory | Memory tab of the project settings page (full screen); empty, memory off (main column only); edit and new memory modals (modal only); delete confirmation (dialog only); phone |
+| Config - Project memory | Memory tab of the project settings page (full screen); empty, memory off, filter open (main column only); edit and new memory modals (modal only); delete confirmation (dialog only); phone |
 | Config - Project memory undo | Memory tab filtered by a run (main column only); undo confirmation (dialog only); undo result with skipped memories (main column only) |
 | Empty states | One board per empty state |
 | Network | Egress rules: table with task entries (full screen); deny rule listed, search (partial boards: main column only); new and edit modals (modal only) |
@@ -256,6 +256,7 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Config - Project memory / Memory · tab | `/projects/<key>?tab=memory` | project `DF`, login as admin; memories `m55` (project, replaced by DF-40 run 1, created by DF-12-CHAT run 4), `m57` (persona `linus`, DF-31 run 2), `m42` (project, pinned, Peter Kurfer), `m53` (persona `woz`, edited by Peter Kurfer, created by DF-12-CHAT run 3) | 1440 |
 | Config - Project memory / Memory · empty | `/projects/<key>?tab=memory` | project without memories. Partial board: main column only | 1440 |
 | Config - Project memory / Memory · memory off | `/projects/<key>?tab=memory` | as Memory · tab; "Memory on" switched off. Partial board: main column only | 1440 |
+| Config - Project memory / Memory · filter open | `/projects/<key>?tab=memory&scope=<persona id>&pinned=on` | as Memory · tab, plus `m57` pinned; "Filter" open with Scope `Linus` and "Pinned only" (2 active filters). Partial board: main column only | 1440 |
 | Config - Project memory / Memory · edit | `/projects/<key>?tab=memory` | as Memory · tab; row `m55` clicked; editor bundle embedded. Partial board: modal only | 1440 |
 | Config - Project memory / Memory · new, secret found | `/projects/<key>?tab=memory` | "New memory" clicked, summary "Deploy key for the staging cluster", content with an OpenSSH private key, "Create" clicked. Partial board: modal only | 1440 |
 | Config - Project memory / Memory · delete confirmation | `/projects/<key>?tab=memory` | as Memory · edit; "Delete" clicked. Partial board: dialog only | 1440 |

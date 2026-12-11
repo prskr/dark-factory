@@ -28,8 +28,8 @@ use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::persona_avatar::color_class;
 use crate::components::{
-    ButtonKind, Icon, Tone, action_class, change_label_badge, empty_panel, icon, short_time,
-    tone_badge,
+    ButtonKind, Icon, Tone, action_class, change_label_badge, empty_panel, filter_toggle, icon,
+    short_time, tone_badge,
 };
 use crate::htmx::Region;
 use crate::responses::{internal_error, not_found};
@@ -43,7 +43,8 @@ mod tests;
 /// The notice under the switch while memory is off.
 pub(crate) const OFF_NOTICE: &str = "Memory is off. New runs get no memory block and no remember, recall or forget. Runs that started before keep their block; their memory calls fail. Board members can still edit and delete memories.";
 
-const INTRO: &str = "Memories that agents and board members saved for this project. New runs get them at their start; agents search them with recall.";
+/// The description of the switch "Memory on".
+const SWITCH_DESCRIPTION: &str = "Runs get the memory block and the tools remember, recall and forget. Off: new runs get neither; memories stay.";
 
 pub(super) fn routes() -> Router<WebState> {
     Router::new()
@@ -66,21 +67,24 @@ fn path(key: &str) -> String {
 }
 
 /// The tab "Memory" of the project page: after "Skills", without a save button of its own.
-pub(super) fn tab(key: &str, run: Option<&str>) -> super::Tab {
+/// `filters` are the filters of the page's URL.
+pub(super) fn tab(key: &str, filters: Option<&Filters>) -> super::Tab {
     super::Tab {
         id: "memory",
         label: "Memory",
         saves: false,
-        panel: panel(key, run),
+        panel: panel(key, filters),
     }
 }
 
-/// The panel of the tab: it loads its content when it scrolls into view. `run` is the run filter
-/// of the page's URL; it reaches the panel's URL only as a run id.
-fn panel(key: &str, run: Option<&str>) -> Markup {
-    let url = match run.and_then(|run| Uuid::parse_str(run).ok()) {
-        Some(run) => format!("{}?run={}", path(key), RunId::from_uuid(run)),
-        None => path(key),
+/// The panel of the tab: it loads its content when it scrolls into view. The filters of the
+/// page's URL reach the panel's URL only as valid values.
+fn panel(key: &str, filters: Option<&Filters>) -> Markup {
+    let query = filters.map_or_default(Filters::query);
+    let url = if query.is_empty() {
+        path(key)
+    } else {
+        format!("{}?{query}", path(key))
     };
     html! {
         div id=(Region::MemoryPanel.id()) hx-get=(url) hx-trigger="intersect once" hx-swap="outerHTML" class="text-sm text-muted" {
@@ -123,6 +127,36 @@ impl Filters {
             pinned_only: self.pinned.is_some(),
             run: None,
         }
+    }
+
+    /// The filters of the "Filter" area in use: scope, author and pin. The search and the run
+    /// are not in the area.
+    fn advanced_count(&self) -> usize {
+        usize::from(!matches!(self.scope.as_str(), "" | "all"))
+            + usize::from(!matches!(self.author.as_str(), "" | "all"))
+            + usize::from(self.pinned.is_some())
+    }
+
+    /// The query string of the filters in use, with only valid values: the search, a scope of
+    /// `project` or a persona, an author of `agents` or `humans`, the pin and a run id.
+    pub(super) fn query(&self) -> String {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        if !self.q.trim().is_empty() {
+            query.append_pair("q", &self.q);
+        }
+        if self.scope == "project" || Uuid::parse_str(&self.scope).is_ok() {
+            query.append_pair("scope", &self.scope);
+        }
+        if matches!(self.author.as_str(), "agents" | "humans") {
+            query.append_pair("author", &self.author);
+        }
+        if self.pinned.is_some() {
+            query.append_pair("pinned", "on");
+        }
+        if let Some(run) = self.run_id() {
+            query.append_pair("run", &run.to_string());
+        }
+        query.finish()
     }
 
     fn is_default(&self) -> bool {
@@ -268,6 +302,8 @@ fn content(panel: &Panel<'_>) -> Markup {
     let shown = panel
         .run
         .map_or(panel.memories.len(), |run| run.changes.len());
+    // A project without memories has the empty state and no toolbar.
+    let toolbar_shown = panel.run.is_some() || panel.total > 0;
     html! {
         div id=(Region::MemoryPanel.id()) class="space-y-4" {
             (enabled_row(panel.key, panel.enabled))
@@ -275,7 +311,17 @@ fn content(panel: &Panel<'_>) -> Markup {
                 div role="status" class="rounded-lg bg-status-waiting-bg px-4 py-3 text-sm text-status-waiting-fg" { (OFF_NOTICE) }
             }
             @if let Some(report) = panel.undone { (undo::result_notice(report)) }
-            (toolbar(panel, shown))
+            @if toolbar_shown {
+                div class="flex justify-end" {
+                    (open_modal(
+                        &format!("{}/new", path(panel.key)),
+                        "",
+                        &format!("{} max-md:min-h-12", action_class(ButtonKind::Primary)),
+                        html! { (icon(Icon::Plus)) "New" },
+                    ))
+                }
+                (toolbar(panel))
+            }
             @if let Some(run) = panel.run { (undo::run_panel(panel.key, run)) }
             @if let Some(run) = panel.run {
                 (undo::run_rows(panel.key, run, panel.undone))
@@ -285,6 +331,9 @@ fn content(panel: &Panel<'_>) -> Markup {
                 ul class="divide-y divide-border rounded-xl border border-border bg-panel" {
                     @for memory in panel.memories { (row(panel.key, memory, None)) }
                 }
+            }
+            @if shown > 0 {
+                p class="mt-4 text-sm text-muted" { (shown) " " @if shown == 1 { "memory" } @else { "memories" } }
             }
         }
     }
@@ -296,7 +345,7 @@ fn enabled_row(key: &str, on: bool) -> Markup {
         div class="flex items-center gap-4 rounded-xl border border-border bg-panel px-4 py-3" {
             div class="min-w-0 flex-1 space-y-0.5" {
                 p id="memory-on-title" class="text-sm font-medium text-text" { "Memory on" }
-                p id="memory-on-desc" class="text-xs text-faint" { (INTRO) }
+                p id="memory-on-desc" class="text-xs text-faint" { (SWITCH_DESCRIPTION) }
             }
             label class="inline-flex min-h-11 shrink-0 cursor-pointer items-center lg:min-h-10" {
                 span class="relative h-5 w-9" {
@@ -315,51 +364,49 @@ fn select_class() -> &'static str {
     "min-h-11 rounded-lg border border-border-strong bg-panel px-3 py-1.5 text-sm text-text lg:min-h-10"
 }
 
-/// Search, filters, the count and "New memory". It wraps when it gets narrow.
-fn toolbar(panel: &Panel<'_>, shown: usize) -> Markup {
+/// The search and the collapsed "Filter" area (scope, author, pin), in one form that refreshes the
+/// panel on a change, on a pause in typing and on Enter. The toolbar row has the run chip on the
+/// left and the toggle and the search on the right; on a phone it is the search, then the toggle.
+fn toolbar(panel: &Panel<'_>) -> Markup {
     let filters = panel.filters;
+    let advanced = filters.advanced_count();
+    let open = advanced > 0;
     let option = |value: &str, current: &str, label: &str| {
         html! { option value=(value) selected[value == current] { (label) } }
     };
     html! {
-        div class="flex flex-wrap items-center gap-3 max-md:flex-col max-md:items-stretch" {
-            (open_modal(
-                &format!("{}/new", path(panel.key)),
-                "",
-                action_class(ButtonKind::Primary),
-                html! { (icon(Icon::Plus)) "New memory" },
-            ))
-            form id="memory-filters" hx-get=(path(panel.key)) hx-target=(Region::MemoryPanel.selector()) hx-swap="outerHTML"
-                hx-trigger="change, input delay:300ms from:#memory-q" class="flex flex-1 flex-wrap items-center gap-3 max-md:flex-col max-md:items-stretch" {
-                @if !filters.run.is_empty() { input type="hidden" name="run" value=(filters.run); }
-                label for="memory-q" class="sr-only" { "Search summary and content" }
-                input id="memory-q" name="q" type="search" value=(filters.q) placeholder="Search summary and content" autocomplete="off"
-                    class="min-h-11 w-80 max-w-full rounded-lg border border-border-strong bg-panel px-3 py-1.5 text-base text-text placeholder:text-faint lg:min-h-10 max-md:w-full";
-                div class="flex items-center gap-3 max-md:grid max-md:grid-cols-2" {
-                    label for="memory-scope" class="sr-only" { "Scope" }
-                    select id="memory-scope" name="scope" class=(select_class()) {
-                        (option("all", &filters.scope, "Scope: All"))
-                        (option("project", &filters.scope, "Scope: Project"))
-                        @for persona in panel.personas {
-                            (option(&persona.id.to_string(), &filters.scope, &format!("Scope: {}", clean_display_name(&persona.display_name))))
-                        }
-                    }
-                    label for="memory-author" class="sr-only" { "Author" }
-                    select id="memory-author" name="author" class=(select_class()) {
-                        (option("all", &filters.author, "Author: All"))
-                        (option("agents", &filters.author, "Author: Agents"))
-                        (option("humans", &filters.author, "Author: Board members"))
+        form id="memory-filters" hx-get=(path(panel.key)) hx-target=(Region::MemoryPanel.selector()) hx-swap="outerHTML"
+            hx-trigger="change, input delay:300ms from:#memory-q, submit" x-data=(format!("{{ open: {open} }}")) class="space-y-3" {
+            @if !filters.run.is_empty() { input type="hidden" name="run" value=(filters.run); }
+            div class="flex flex-wrap items-center justify-end gap-3 max-md:flex-col-reverse max-md:items-stretch" {
+                @if let Some(run) = panel.run {
+                    div class="mr-auto max-md:mr-0" { (undo::run_chip(panel.key, run)) }
+                }
+                (filter_toggle("Filter", "memory-filter-area", open, "open", advanced, None))
+                label class="block md:w-[300px]" {
+                    span class="sr-only" { "Search summary and content" }
+                    input id="memory-q" name="q" type="search" value=(filters.q) placeholder="Search summary and content" autocomplete="off"
+                        class="min-h-11 w-full rounded-lg border border-border-strong bg-panel px-3 py-1.5 text-base text-text placeholder:text-faint lg:min-h-10";
+                }
+            }
+            div id="memory-filter-area" class="flex flex-wrap items-center justify-end gap-3" "x-show"="open" x-cloak[!open] {
+                label for="memory-scope" class="text-sm text-muted" { "Scope" }
+                select id="memory-scope" name="scope" class=(select_class()) {
+                    (option("all", &filters.scope, "All"))
+                    (option("project", &filters.scope, "Project"))
+                    @for persona in panel.personas {
+                        (option(&persona.id.to_string(), &filters.scope, &clean_display_name(&persona.display_name)))
                     }
                 }
-                div class="flex items-center gap-3 max-md:justify-between" {
-                    label class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm lg:min-h-10" {
-                        input type="checkbox" name="pinned" value="on" checked[filters.pinned.is_some()] class="size-4 accent-accent-strong";
-                        "Pinned only"
-                    }
-                    @if let Some(run) = panel.run {
-                        (undo::run_chip(panel.key, run))
-                    }
-                    span class="ml-auto text-meta text-faint" { (shown) " memories" }
+                label for="memory-author" class="ml-2 text-sm text-muted" { "Author" }
+                select id="memory-author" name="author" class=(select_class()) {
+                    (option("all", &filters.author, "All"))
+                    (option("agents", &filters.author, "Agents"))
+                    (option("humans", &filters.author, "Board members"))
+                }
+                label class="ml-2 inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm lg:min-h-10" {
+                    input type="checkbox" name="pinned" value="on" checked[filters.pinned.is_some()] class="size-4 accent-accent-strong";
+                    "Pinned only"
                 }
             }
         }

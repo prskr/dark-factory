@@ -61,10 +61,13 @@ member created or last changed. Editing an agent's memory in the UI therefore pr
 
 Open **Projects → project → Memory** (`?tab=memory`). The tab lists the memories of all scopes,
 newest change first: summary, scope, author line (`agent Linus (DF-31 run 2)` or the board
-member, with links to the task and the run), date, id and a pin marker. Use the search box
-"Search summary and content" and the filters **Scope**, **Author** and **Pinned only**.
+member, with links to the task and the run), date, id and a pin marker. The number of memories
+listed is below the list. Use the search box "Search summary and content" (it filters while you
+type and on Enter) and, behind the **Filter** toggle, the filters **Scope**, **Author** and
+**Pinned only**. The toggle shows how many of the three are in use, and the area is open when you
+arrive with one set (`?tab=memory&scope=project&pinned=on`).
 
-- **New memory** and a click on a row open the form: summary, scope (new only), content, **Pinned**.
+- **New** (and **New memory** on a tab without memories) and a click on a row open the form: summary, scope (new only), content, **Pinned**.
   The edit form also shows the last change and the **History** of the memory: every create,
   replace, edit, delete, pin and unpin with actor, time and the state before. The history stays
   after the memory is deleted.

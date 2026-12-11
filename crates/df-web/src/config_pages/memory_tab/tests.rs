@@ -10,7 +10,7 @@ use df_db::memories::{self, NewMemory};
 
 use crate::testkit::insert_run;
 use crate::testkit::{
-    Seed, TestApp, form, header_str, new_task, seed, tab_labels, tag_around, text,
+    Seed, TestApp, attribute_value, form, header_str, new_task, seed, tab_labels, tag_around, text,
 };
 
 const TAB: &str = "/projects/DF/memory";
@@ -251,7 +251,7 @@ async fn a_plain_browser_request_for_the_panel_opens_the_tab() {
 }
 
 #[tokio::test]
-async fn the_tab_shows_the_controls_and_the_number_of_memories() {
+async fn the_tab_shows_the_controls_and_the_number_of_memories_below_the_list() {
     let env = Env::new().await;
     let agent = env.agent("Fix it").await;
     env.by_agent(&agent, false, "Test foo is flaky", "Retry once")
@@ -260,8 +260,9 @@ async fn the_tab_shows_the_controls_and_the_number_of_memories() {
     let html = env.panel("").await;
 
     for control in [
-        "New memory",
+        "New",
         "Search summary and content",
+        "Filter",
         "Scope",
         "Author",
         "Pinned only",
@@ -269,7 +270,11 @@ async fn the_tab_shows_the_controls_and_the_number_of_memories() {
     ] {
         assert!(html.contains(control), "{control}: {html}");
     }
-    assert!(plain(&html).contains("1 memories"), "{}", plain(&html));
+    let list_end = html.find("</ul>").unwrap();
+    let count = tag_around(&html, ">1 memory</p>");
+    assert!(html[list_end..].contains(">1 memory</p>"), "{html}");
+    assert!(count.contains("mt-4 text-sm text-muted"), "{count}");
+    assert!(!html.contains("1 memories"), "{html}");
     assert!(
         html.contains("hx-get=\"/projects/DF/memory\""),
         "the filters reload the panel"
@@ -380,7 +385,7 @@ async fn the_filters_narrow_by_scope_author_and_pin() {
         "{agents}"
     );
     assert!(
-        pinned.contains("Pinned human fact") && pinned.contains("1 memories"),
+        pinned.contains("Pinned human fact") && pinned.contains("1 memory"),
         "{pinned}"
     );
     assert!(
@@ -401,9 +406,160 @@ async fn a_project_without_memories_shows_the_empty_state_with_new_memory() {
 
     assert!(html.contains("No memories yet"), "{html}");
     assert!(plain(&html).contains("A memory is a short text"), "{html}");
+    assert_eq!(
+        html.matches("New memory").count(),
+        1,
+        "only the empty state offers it: {html}"
+    );
+    assert!(!html.contains("memory-filters"), "no toolbar: {html}");
     assert!(
-        html.matches("New memory").count() >= 2,
-        "toolbar and empty state offer it: {html}"
+        !html.contains("mt-4 text-sm text-muted"),
+        "no count: {html}"
+    );
+}
+
+#[tokio::test]
+async fn pressing_enter_in_the_search_refreshes_the_region_in_place() {
+    let env = Env::new().await;
+    let agent = env.agent("Fix it").await;
+    env.by_agent(&agent, false, "Test foo is flaky", "Retry once")
+        .await;
+
+    let html = env.panel("").await;
+
+    let form = tag_around(&html, "id=\"memory-filters\"");
+    let trigger = attribute_value(form, "hx-trigger").unwrap();
+    assert!(
+        trigger.split(',').any(|t| t.trim() == "submit"),
+        "Enter submits the form, which htmx turns into the request: {form}"
+    );
+    assert_eq!(attribute_value(form, "hx-get"), Some("/projects/DF/memory"));
+}
+
+#[tokio::test]
+async fn the_new_button_sits_on_its_own_row_right_after_the_switch_and_the_off_notice() {
+    let env = Env::new().await;
+    let agent = env.agent("Fix it").await;
+    env.by_agent(&agent, false, "Test foo is flaky", "Retry once")
+        .await;
+    env.post(&format!("{TAB}/enabled"), &[]).await;
+
+    let html = env.panel("").await;
+
+    let switch = html.find("id=\"memory-on\"").unwrap();
+    let notice = html.find("Memory is off.").unwrap();
+    let new = html
+        .find(">New</button>")
+        .unwrap_or_else(|| panic!("{html}"));
+    let search = html.find("id=\"memory-q\"").unwrap();
+    assert!(switch < notice && notice < new && new < search, "{html}");
+    let row = html[..new].rfind("<div").unwrap();
+    assert!(
+        html[row..new].contains("justify-end"),
+        "right-aligned: {html}"
+    );
+}
+
+#[tokio::test]
+async fn the_filter_toggle_is_collapsed_by_default_and_counts_scope_author_and_pin_only() {
+    let env = Env::new().await;
+    let agent = env.agent("Fix it").await;
+    env.by_agent(&agent, false, "Test foo is flaky", "Retry once")
+        .await;
+
+    let plain_page = env.panel("").await;
+    let searched = env.panel("q=foo").await;
+    let filtered = env.panel("scope=project&pinned=on&q=foo").await;
+
+    for (html, open, count) in [
+        (&plain_page, "false", None),
+        (&searched, "false", None),
+        (&filtered, "true", Some("2")),
+    ] {
+        let toggle = tag_around(html, "aria-controls=\"memory-filter-area\"");
+        assert_eq!(
+            attribute_value(toggle, "aria-expanded"),
+            Some(open),
+            "{toggle}"
+        );
+        let area = tag_around(html, "id=\"memory-filter-area\"");
+        assert_eq!(area.contains("x-cloak"), open == "false", "{area}");
+        let pill = html.contains("rounded-full bg-ink px-1.5 text-xs text-panel");
+        assert_eq!(pill, count.is_some(), "{html}");
+        if let Some(count) = count {
+            assert!(html.contains(&format!(">{count}</span>")), "{html}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_filter_area_has_labelled_selects_without_prefixed_options_and_the_pin_checkbox() {
+    let env = Env::new().await;
+    let agent = env.agent("Fix it").await;
+    env.by_agent(&agent, false, "Test foo is flaky", "Retry once")
+        .await;
+
+    let html = env.panel("pinned=on").await;
+
+    let area = &html[html.find("id=\"memory-filter-area\"").unwrap()..];
+    let area = &area[..area.find("</form>").unwrap()];
+    for label in ["Scope", "Author"] {
+        let tag = tag_around(area, &format!(">{label}</label>"));
+        assert!(
+            tag.contains("text-sm text-muted") && !tag.contains("sr-only"),
+            "{tag}"
+        );
+    }
+    for option in [
+        ">All</option>",
+        ">Project</option>",
+        ">Linus</option>",
+        ">Agents</option>",
+        ">Board members</option>",
+    ] {
+        assert!(area.contains(option), "{option}: {area}");
+    }
+    assert!(
+        !html.contains("Scope: ") && !html.contains("Author: "),
+        "{html}"
+    );
+    assert!(
+        area.contains("Pinned only") && area.contains("checked"),
+        "{area}"
+    );
+}
+
+#[tokio::test]
+async fn the_switch_describes_the_memory_block_and_the_tools_in_the_boards_words() {
+    let env = Env::new().await;
+
+    let text = plain(&env.panel("").await);
+
+    assert!(
+        text.contains("Runs get the memory block and the tools remember, recall and forget. Off: new runs get neither; memories stay."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn the_page_forwards_search_scope_author_and_pin_to_the_panel_url() {
+    let env = Env::new().await;
+
+    let page = text(
+        env.app
+            .get(
+                "/projects/DF?tab=memory&q=foo&scope=project&author=agents&pinned=on&x=1",
+                &env.cookie,
+            )
+            .await,
+    )
+    .await;
+
+    assert!(
+        page.contains(
+            "hx-get=\"/projects/DF/memory?q=foo&amp;scope=project&amp;author=agents&amp;pinned=on\""
+        ),
+        "{page}"
     );
 }
 

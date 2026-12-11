@@ -805,8 +805,8 @@ struct FormContext<'a> {
     tab: &'a str,
     /// The skills and the checked ones of the Skills tab; none for a new project.
     skills: Option<&'a skill_choice::SkillChoice>,
-    /// The run filter (`?run=`) of the Memory tab.
-    memory_run: Option<&'a str>,
+    /// The filters of the Memory tab in the page's URL.
+    memory_filters: Option<&'a memory_tab::Filters>,
 }
 
 /// The project form: untabbed for a new project, the tabs of the settings page otherwise.
@@ -823,7 +823,7 @@ fn project_form(
         project,
         tab: requested_tab,
         skills,
-        memory_run,
+        memory_filters,
     } = context;
     let general = general_groups(values, errors, credentials, state, editing);
     if editing == Editing::No {
@@ -895,7 +895,7 @@ fn project_form(
             ),
         });
     }
-    tabs.extend(project.map(|project| memory_tab::tab(&project.key, memory_run)));
+    tabs.extend(project.map(|project| memory_tab::tab(&project.key, memory_filters)));
     let open = if errors.is_empty() {
         tabs.iter()
             .find(|tab| tab.id == requested_tab)
@@ -1192,7 +1192,7 @@ async fn project_new(State(state): State<WebState>, headers: HeaderMap) -> Respo
                 project: None,
                 tab: "",
                 skills: None,
-                memory_run: None,
+                memory_filters: None,
             },
         ),
     )
@@ -1387,7 +1387,7 @@ async fn save_project(
             project: existing.as_ref(),
             tab: &form.tab,
             skills: choice.as_ref(),
-            memory_run: None,
+            memory_filters: None,
         },
     ))
 }

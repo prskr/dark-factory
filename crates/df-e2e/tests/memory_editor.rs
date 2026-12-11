@@ -81,7 +81,7 @@ async fn the_memory_content_is_shown_as_typed_in_the_muted_unsized_source_only_t
                 None,
             )
             .await?;
-            button(page, "New memory").click(None).await?;
+            button(page, "New").click(None).await?;
 
             // No tabs and no preview: the field is the editor and nothing else.
             let editor = page.locator("dialog .cm-editor").get_by_role(
