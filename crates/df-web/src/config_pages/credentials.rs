@@ -20,7 +20,8 @@ use super::{
 use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::forms::{
-    INPUT_CLASS, READONLY_INPUT_CLASS, described_by, field, field_label, invalid as invalid_attr,
+    INPUT_CLASS, READONLY_INPUT_CLASS, SELECT_CLASS, described_by, field, field_label,
+    invalid as invalid_attr, select_chevron,
 };
 use crate::components::{
     Cell, FormErrors, ICON_BUTTON_CLASS, Icon, Tone, actions_cell, chip, data_table, empty_panel,
@@ -439,18 +440,15 @@ pub(super) fn scheme_part(
     if let Some(only) = stores.only_scheme() {
         return html! { span class=(segment_class) { (only) "://" } };
     }
-    // The native arrow ignores `padding-right` and sits on the divider: draw our own chevron.
     html! {
         span class="relative flex shrink-0 border-r border-border-strong bg-sunk text-muted" {
             select name=(name) id=(name) aria-label="Scheme"
-                class="cursor-pointer appearance-none border-0 bg-transparent pl-3 pr-9 font-mono text-base text-muted" {
+                class={(SELECT_CLASS) " border-0 bg-transparent pl-3 font-mono text-base text-muted"} {
                 @for scheme in stores.schemes() {
                     option value=(scheme) selected[*scheme == selected] { (scheme) "://" }
                 }
             }
-            span class="pointer-events-none absolute inset-y-0 right-3 flex items-center" {
-                (icon(Icon::ChevronDown))
-            }
+            (select_chevron())
         }
     }
 }
@@ -570,15 +568,13 @@ fn chevron_select(
                 select id=(name) name=(name) x-model=[x_model]
                     aria-invalid=[invalid_attr(name, errors)]
                     aria-describedby=[described_by(name, hint.is_some(), errors)]
-                    class={(INPUT_CLASS) " cursor-pointer appearance-none pr-9 " (border)} {
+                    class={(INPUT_CLASS) " " (SELECT_CLASS) " " (border)} {
                     @for (value, text) in options {
                         // An empty value is the placeholder of an empty list: it cannot be submitted.
                         option value=(value) selected[value == selected] disabled[value.is_empty()] { (text) }
                     }
                 }
-                span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted" {
-                    (icon(Icon::ChevronDown))
-                }
+                (select_chevron())
             }
         },
     )

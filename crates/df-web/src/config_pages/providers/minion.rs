@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::WebState;
 use crate::auth::CurrentUser;
-use crate::components::forms::{INPUT_CLASS, field_error};
+use crate::components::forms::{INPUT_CLASS, SELECT_CLASS, field_error, select_chevron};
 use crate::components::{ButtonKind, FormErrors, Icon, field_label, icon, submit_button};
 use crate::responses::{internal_error, invalid};
 
@@ -96,11 +96,14 @@ pub(super) fn panel(
                 div class="flex flex-col items-end gap-3 md:flex-row md:flex-wrap" {
                     div class="w-full space-y-1 md:w-83" {
                         (field_label("minion-model", "Model"))
-                        select id="minion-model" name="model" x-model="model" class=(INPUT_CLASS) {
-                            option value="" selected[values.model.is_empty()] { "Off" }
-                            @for (value, label) in &options {
-                                option value=(value) selected[*value == values.model] { (label) }
+                        div class="relative" {
+                            select id="minion-model" name="model" x-model="model" class={(INPUT_CLASS) " " (SELECT_CLASS)} {
+                                option value="" selected[values.model.is_empty()] { "Off" }
+                                @for (value, label) in &options {
+                                    option value=(value) selected[*value == values.model] { (label) }
+                                }
                             }
+                            (select_chevron())
                         }
                         (field_error(errors.get("model")))
                     }

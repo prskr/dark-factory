@@ -6,7 +6,7 @@ use df_sandbox_contract::glob::{Glob, GlobError, hidden_glob, protected_glob};
 use maud::{Markup, html};
 use serde::Deserialize;
 
-use crate::components::forms::INPUT_CLASS;
+use crate::components::forms::{INPUT_CLASS, SELECT_CLASS, select_chevron};
 use crate::components::{FormErrors, field_label};
 
 /// Fields of the tab, so a re-rendered form opens the tab with the error.
@@ -281,12 +281,13 @@ fn check_row(check: &Check<'_>) -> Markup {
                 }
             }
             @if let Some(input) = &check.input { (input) }
-            div class="w-45 shrink-0" {
-                select id=(name) name=(name) class=(INPUT_CLASS) aria-labelledby={(name) "-title"}
+            div class="relative w-45 shrink-0" {
+                select id=(name) name=(name) class={(INPUT_CLASS) " " (SELECT_CLASS)} aria-labelledby={(name) "-title"}
                     aria-describedby=(describedby) aria-invalid=[check.error.map(|_| "true")] {
                     option value="approval" selected[check.value == Some("approval")] { "Ask for approval" }
                     option value="reject" selected[check.value == Some("reject")] { "Reject" }
                 }
+                (select_chevron())
             }
         }
     }

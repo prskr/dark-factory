@@ -16,6 +16,8 @@ pub mod overlay;
 pub mod persona_avatar;
 pub mod project_host;
 pub(crate) mod request_card;
+#[cfg(test)]
+mod select_guard;
 pub mod shell;
 pub mod table;
 pub mod tabs;

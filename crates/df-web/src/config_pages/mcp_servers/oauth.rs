@@ -24,7 +24,8 @@ use super::ServerForm;
 use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::forms::{
-    INPUT_CLASS, READONLY_INPUT_CLASS, described_by, field, field_label, invalid as invalid_attr,
+    INPUT_CLASS, READONLY_INPUT_CLASS, SELECT_CLASS, described_by, field, field_label,
+    invalid as invalid_attr, select_chevron,
 };
 use crate::components::{FormErrors, text_field};
 use crate::config_pages::credentials::{
@@ -178,12 +179,15 @@ fn sub_fields(values: &ServerForm, errors: &FormErrors, stores: &df_core::Secret
             (text_field("Client ID", "mcp_client_id", &values.mcp_client_id, errors, None))
             div class="space-y-1" {
                 (field_label("client_auth", "Client authentication"))
-                select id="client_auth" name="client_auth" x-model="auth" class=(INPUT_CLASS) {
-                    @for (value, label) in auth_options {
-                        option value=(value) selected[values.client_auth == value]
-                            x-show={@if value == "none" { "client === 'registered'" } @else { "true" }}
-                            { (label) }
+                div class="relative" {
+                    select id="client_auth" name="client_auth" x-model="auth" class={(INPUT_CLASS) " " (SELECT_CLASS)} {
+                        @for (value, label) in auth_options {
+                            option value=(value) selected[values.client_auth == value]
+                                x-show={@if value == "none" { "client === 'registered'" } @else { "true" }}
+                                { (label) }
+                        }
                     }
+                    (select_chevron())
                 }
             }
             div class="space-y-1" x-show="client === 'client_credentials' || auth !== 'none'"

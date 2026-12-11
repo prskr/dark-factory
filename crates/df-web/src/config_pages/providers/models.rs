@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use df_core::model_provider::{ModelLimits, ProviderError, ProviderModel, WireApi};
 use maud::{Markup, html};
 
-use crate::components::forms::INPUT_CLASS;
+use crate::components::forms::{INPUT_CLASS, SELECT_CLASS, select_chevron};
 use crate::components::{ButtonKind, FormErrors, ICON_BUTTON_CLASS, Icon, action_class, icon};
 use crate::htmx::Region;
 
@@ -230,10 +230,11 @@ fn row_markup(index: usize, row: &ModelRow, errors: &FormErrors, layout: Layout)
                     input name={"model_id_" (index)} type="text" value=(row.id) aria-label="Model ID" aria-invalid=[invalid]
                         class={(INPUT_CLASS) " font-mono"};
                 }
-                div class={(layout.api_width) " shrink-0"} {
-                    select name={"model_api_" (index)} aria-label="Wire API" aria-invalid=[invalid] class=(INPUT_CLASS) {
+                div class={(layout.api_width) " relative shrink-0"} {
+                    select name={"model_api_" (index)} aria-label="Wire API" aria-invalid=[invalid] class={(INPUT_CLASS) " " (SELECT_CLASS)} {
                         @for api in WireApi::ALL { option value=(api.as_str()) selected[api == selected] { (api.label()) } }
                     }
+                    (select_chevron())
                 }
                 (number("model_context", "Context window in tokens", &row.context))
                 (number("model_output", "Max output tokens", &row.output))

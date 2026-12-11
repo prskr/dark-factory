@@ -7,7 +7,7 @@ use super::details;
 use super::filter::{ADVANCED_FIELDS, Filter, ROW_LIMITS, VerdictFilter};
 use super::graph::{DEFAULT_WIDTH as DEFAULT_GRAPH_WIDTH, MIN_WIDTH};
 use super::viewer::{Backlog, Counts, empty_state, event_count};
-use crate::components::forms::INPUT_CLASS;
+use crate::components::forms::{INPUT_CLASS, SELECT_CLASS, select_chevron};
 use crate::components::lists::SMALL_HEADING_CLASS;
 use crate::components::{
     ButtonKind, DotSize, Icon, StatusDot, Tone, action_class, filter_toggle, icon,
@@ -140,22 +140,28 @@ fn filter_bar(filter: &Filter, personas: &[(String, String)], counts: &Counts) -
                 (filter_toggle("Advanced", "adv-filters", open, "advOpen", advanced, Some("adv")))
                 // A view setting, not a filter: Clear filters keeps it.
                 label for="rows-limit" class="ml-2 text-sm text-muted" { "Rows" }
-                select id="rows-limit" name="rows" class=(FILTER_CONTROL) {
-                    @for limit in ROW_LIMITS {
-                        option value=(limit) selected[limit == filter.row_limit()] { (limit) }
+                div class="relative" {
+                    select id="rows-limit" name="rows" class={(FILTER_CONTROL) " " (SELECT_CLASS)} {
+                        @for limit in ROW_LIMITS {
+                            option value=(limit) selected[limit == filter.row_limit()] { (limit) }
+                        }
                     }
+                    (select_chevron())
                 }
             }
             div id="adv-filters" class="flex flex-wrap items-center justify-end gap-2" "x-show"="advOpen" x-cloak[!open] {
                 label for="persona-filter" class="text-sm text-muted" { "Persona" }
-                select id="persona-filter" name="persona" class=(FILTER_CONTROL) {
-                    option value="" { "All personas" }
-                    @for (id, name) in personas {
-                        option value=(id) selected[id == persona] { (name) }
+                div class="relative" {
+                    select id="persona-filter" name="persona" class={(FILTER_CONTROL) " " (SELECT_CLASS)} {
+                        option value="" { "All personas" }
+                        @for (id, name) in personas {
+                            option value=(id) selected[id == persona] { (name) }
+                        }
+                        @if unknown {
+                            option value=(persona) selected { (persona) }
+                        }
                     }
-                    @if unknown {
-                        option value=(persona) selected { (persona) }
-                    }
+                    (select_chevron())
                 }
                 label for="task-filter" class="ml-2 text-sm text-muted" { "Task" }
                 input id="task-filter" type="text" name="task" value=(filter.task.trim()) placeholder="DF-7"

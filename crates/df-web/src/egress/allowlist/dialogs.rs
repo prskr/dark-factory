@@ -20,7 +20,7 @@ use super::{
 };
 use crate::WebState;
 use crate::auth::CurrentUser;
-use crate::components::forms::INPUT_CLASS;
+use crate::components::forms::{INPUT_CLASS, SELECT_CLASS, select_chevron};
 use crate::components::{
     ButtonKind, FormErrors, action_class, field, form_error, select_field, text_field,
 };
@@ -336,16 +336,19 @@ fn host_form(
                     @if edit { input type="hidden" name="effect" value=(effect.as_str()); }
                 })) }
                 div class="min-w-0 flex-1" { (field("Applies to", "project", errors, None, html! {
-                    select id="project" name="project" class=(INPUT_CLASS) x-ref="project" ":disabled"="deny" disabled[deny] {
-                        @if let Some(task_value) = &task_value {
-                            option value=(task_value) selected[!deny && *task_value == values.project] {
-                                "Task " (task_value.trim_start_matches("task:"))
+                    div class="relative" {
+                        select id="project" name="project" class={(INPUT_CLASS) " " (SELECT_CLASS)} x-ref="project" ":disabled"="deny" disabled[deny] {
+                            @if let Some(task_value) = &task_value {
+                                option value=(task_value) selected[!deny && *task_value == values.project] {
+                                    "Task " (task_value.trim_start_matches("task:"))
+                                }
+                            }
+                            option value="" selected[values.project.is_empty() || deny] { "Every project (instance)" }
+                            @for (value, text) in options {
+                                option value=(value) selected[!deny && *value == values.project] { (text) }
                             }
                         }
-                        option value="" selected[values.project.is_empty() || deny] { "Every project (instance)" }
-                        @for (value, text) in options {
-                            option value=(value) selected[!deny && *value == values.project] { (text) }
-                        }
+                        (select_chevron())
                     }
                 })) }
             }
