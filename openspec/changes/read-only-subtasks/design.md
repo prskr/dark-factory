@@ -71,7 +71,11 @@ When `read_only` is true and `diff_base_branch` is non-empty, the runtime after 
 
 The notice is a runtime transcript event, so the board member sees which commit each run looked at. Chats send an empty `diff_base_branch` and get no notice.
 
-Base task Done (merged) before the subtask runs again: its effective base branch moves to where it was merged (`task-tree`), so the checked-out branch and `diff_base_branch` are the same, and the notice shows the same branch twice. The read-only instructions (D7) tell the agent the base task is done. No special case.
+Base task Done before the subtask runs again. Done has two causes, and the checkout differs:
+- **Merged** (`tasks.pr_merged_at` set): the base task's work is in the branch it was merged into, and the forge may have deleted its branch. The subtask uses the effective base branch rule of `task-tree` unchanged: it checks out where the work was merged, so the checked-out branch and `diff_base_branch` are the same and the notice shows the same branch twice.
+- **Marked Done without a merge** (`pr_merged_at` null): the work is only on the base task's branch. The `task-tree` rule would skip that branch and check out `main` without the work. For a read-only subtask the control plane therefore keeps the base task's own task branch as `base_branch`; `diff_base_branch` stays the base task's effective base branch. If the branch was deleted meanwhile, prepare fails with the existing "fetch/checkout failed" reason and the run fails.
+
+So for a read-only subtask the control plane computes `base_branch` as: the base task's task branch, unless the base task is Done **and** merged; then the base task's effective base branch. Writable tasks keep the `task-tree` rule unchanged; this change doesn't touch it. The read-only instructions (D7) tell the agent when the base task is Done, and whether it was merged.
 
 Base task never pushed: the control plane creates its branch from its base before the run (`task-tree`, existing). The checkout has no commits ahead. The tool description of `create_task` recommends `depends_on: [{task, kind: completion}]` when the subtask needs the base task's result, as today.
 
@@ -83,15 +87,16 @@ No code change. `read-only-workspace-emptydir` builds `GitRoute.read_only` from 
 
 ### D4 — Clone scope: all branches, blobless, not shallow
 
-Kept as today: `clone --filter=blob:none --no-checkout` of all branches, no `--depth`. Commits and trees of the whole history are local, so `log`, `merge-base` and `diff <base>...HEAD` work offline; `blame` and `log -p` fetch the blobs they need on demand through the gateway.
+Kept as today: `clone --filter=blob:none --no-checkout` of all branches, no `--depth`. Commits and trees of the whole history are local, so `log` and `merge-base` work without the network. Only the blobs of the checked-out commit are local: `diff <base>...HEAD`, `blame` and `log -p` fetch the older blobs they need on demand through the gateway. That works for the whole run, because the run always reaches the gateway.
 
 Evaluated: `--single-branch --branch <checked-out branch>` plus a fetch of `diff_base_branch`. It saves the commits and trees of other branches. For most repositories these share most of their history with the base branch, so the saving is small; the agent also loses other branches (for example to compare with an earlier attempt). Rejected for now; the risk "Clone on every new pod" of `read-only-workspace-emptydir` asks for a measurement with a large repository, which decides whether to revisit it.
 
 ### D5 — No PR, Done on completion (decided 2026-12-11)
 
 - The control plane never opens a PR for a read-only subtask: the PR job skips push reports of such a task. None can arrive anyway (no task branch, gateway rejects); the check is the second line.
-- Run end `completed` → task `completed` (Done) instead of `in_review`, with the same rules for undelivered messages (`queued`) and for cancelled tasks as today. `in_review` means "a PR waits for review"; there is none. Done also satisfies `depends_on` of kind `completion` and `done` at once, and the task stops counting as an open subtask.
-- `task.child_ended`: one message, "completed". The task-delegation rule "Completion, then merge" (two messages) doesn't apply: there is no merge.
+- Run end `completed` → task `completed` (Done) instead of `in_review`, with the same rules for undelivered messages (`queued`) and for cancelled tasks as today. `in_review` means "a PR waits for review"; there is none. The task stops counting as an open subtask.
+- When the task actually becomes Done at run end, the transition records both firsts: `First::Completion` (as today) and `First::Done`, and notifies the dependents once. So `depends_on` of kind `completion` and of kind `done` are both satisfied by this run end. Today's run-end path records only `First::Completion` (`crates/df-core/src/task_transition.rs`); `done` dependencies read `first_done_at`. When an undelivered message makes the task `queued` instead, only `First::Completion` is recorded, as today.
+- `task.child_ended`: when completion and Done happen in the same transition, one message, "completed". The task-delegation rule "Completion, then merge" (two messages) doesn't apply there: there is no merge. A later, separate Done event (for example a board member marks the task Done after a run that ended `waiting`) sends its "done" message as today. The existing exclusions stay: no message when the child was already cancelled or Done when the run ended, and none to a parent that is Done, `cancelled` or `failed`.
 - No summary comment on any PR (D6) and no ready update.
 - `complete_task` stores the summary; the parent gets it in the child-ended message.
 - Mark done and cancel work as for any task (no PR, so the forge is not called).
@@ -100,7 +105,7 @@ Evaluated: `--single-branch --branch <checked-out branch>` plus a fetch of `diff
 ### D6 — Pull request tools act on the base task's PR
 
 For a read-only subtask "the task's pull request" is its base task's PR:
-- `read_pull_request_feedback` reads it (with its own feedback cursor, stored on the read-only subtask as today);
+- `read_pull_request_feedback` reads it; only the PR changes, the `since`/`next_since` contract stays as it is (the caller keeps the cursor, the control plane stores nothing);
 - `comment_on_pull_request` comments on it or replies in its threads;
 - both fail with "no pull request opened yet" when the base task has none. There is no extra check for a closed or merged PR: the forge still takes comments there, and any forge error is passed on as a tool error (`Integration failures are tool errors`).
 
@@ -146,7 +151,9 @@ A message in the keep-alive window continues the same run and checkout. Accepted
 
 ## Migration Plan
 
-One migration after the one of `read-only-workspace-emptydir`: drop its `CHECK` and add the three of D1. Existing rows satisfy them (only chats are read-only). No data change. Rollback: an older version can't create read-only subtasks; existing ones would violate the old `CHECK`, so a rollback first cancels them and sets the property to false.
+One migration after the one of `read-only-workspace-emptydir`: drop its `CHECK` and add the three of D1. Existing rows satisfy them (only chats are read-only). No data change.
+
+Rollback: an older version can't create read-only subtasks, and existing ones would violate the old `CHECK`. The rollback migration therefore cancels every read-only subtask, sets its task branch to `factory/task/<KEY>` and only then sets the property to false. An empty branch must not stay: the runtime would treat it as an existing branch and fail every later prepare with "branch missing". A message that reopens a converted task then starts a writable task whose branch is created from its base, as for a new task. The rollback test reopens a converted task and checks that its run prepares.
 
 ## Resolved Questions
 

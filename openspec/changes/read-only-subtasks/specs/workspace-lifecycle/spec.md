@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Read-only subtask checkout
-A run of a task of kind `task` with a read-only workspace SHALL check out the current head of its base branch, which is its base task's branch while the base task is not Done, detached, fetched at the start of the run. The clone SHALL NOT be shallow: the full commit history of the checked-out branch and of the branch it is compared against SHALL be local, so `git diff <base>...HEAD`, `git merge-base`, `git log` and `git blame` work.
+A run of a task of kind `task` with a read-only workspace SHALL check out, detached and fetched at the start of the run, the current head of its base task's branch, unless the base task is Done through a merged pull request; then the base task's effective base branch. The clone SHALL NOT be shallow: the commit history of both branches SHALL be local, and missing file contents SHALL be fetched on demand, so `git diff <base>...HEAD`, `git merge-base`, `git log` and `git blame` work.
 
 #### Scenario: First run
 - **WHEN** the first run of read-only subtask `DF-21` (base task `DF-20`, project base `main`) prepares its workspace
@@ -12,6 +12,14 @@ A run of a task of kind `task` with a read-only workspace SHALL check out the cu
 #### Scenario: New run after new commits
 - **WHEN** `DF-20` pushed two commits after `DF-21`'s previous run, and a message starts a new run of `DF-21`
 - **THEN** the new run's `HEAD` is the new head of `factory/task/DF-20`
+
+#### Scenario: Base task marked Done without a merge
+- **WHEN** a board member marked `DF-20` Done while its PR is still open, and a message starts a new run of `DF-21`
+- **THEN** the run checks out the head of `origin/factory/task/DF-20`, not `main`
+
+#### Scenario: Base task merged
+- **WHEN** the PR of `DF-20` was merged into `main`, and a message starts a new run of `DF-21`
+- **THEN** the run checks out the head of `origin/main`
 
 #### Scenario: Base task on an existing branch
 - **WHEN** a read-only subtask's base task holds `renovate/serde-1.x` with PR #40 into `main`
