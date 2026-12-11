@@ -271,9 +271,10 @@ async fn the_tab_shows_the_controls_and_the_number_of_memories_below_the_list() 
         assert!(html.contains(control), "{control}: {html}");
     }
     let list_end = html.find("</ul>").unwrap();
-    let count = tag_around(&html, ">1 memory</p>");
-    assert!(html[list_end..].contains(">1 memory</p>"), "{html}");
-    assert!(count.contains("mt-4 text-sm text-muted"), "{count}");
+    let count_at = html
+        .find("1 memory</p>")
+        .unwrap_or_else(|| panic!("{html}"));
+    assert!(count_at > list_end, "the count is below the list: {html}");
     assert!(!html.contains("1 memories"), "{html}");
     assert!(
         html.contains("hx-get=\"/projects/DF/memory\""),
@@ -470,11 +471,15 @@ async fn the_filter_toggle_is_collapsed_by_default_and_counts_scope_author_and_p
     let plain_page = env.panel("").await;
     let searched = env.panel("q=foo").await;
     let filtered = env.panel("scope=project&pinned=on&q=foo").await;
+    let invalid = env.panel("scope=xyz&author=nobody").await;
+    let run_only = env.panel(&format!("run={}", agent.run)).await;
 
     for (html, open, count) in [
         (&plain_page, "false", None),
         (&searched, "false", None),
         (&filtered, "true", Some("2")),
+        (&invalid, "false", None),
+        (&run_only, "false", None),
     ] {
         let toggle = tag_around(html, "aria-controls=\"memory-filter-area\"");
         assert_eq!(
@@ -499,7 +504,7 @@ async fn the_filter_area_has_labelled_selects_without_prefixed_options_and_the_p
     env.by_agent(&agent, false, "Test foo is flaky", "Retry once")
         .await;
 
-    let html = env.panel("pinned=on").await;
+    let html = env.panel("scope=project&pinned=on").await;
 
     let area = &html[html.find("id=\"memory-filter-area\"").unwrap()..];
     let area = &area[..area.find("</form>").unwrap()];
@@ -527,10 +532,18 @@ async fn the_filter_area_has_labelled_selects_without_prefixed_options_and_the_p
         area.contains("Pinned only") && area.contains("checked"),
         "{area}"
     );
+    assert!(
+        area.contains("<option value=\"project\" selected>Project</option>"),
+        "the chosen scope is selected: {area}"
+    );
+    assert!(
+        area.contains("<option value=\"all\" selected>All</option>"),
+        "an author that is not set is All: {area}"
+    );
 }
 
 #[tokio::test]
-async fn the_switch_describes_the_memory_block_and_the_tools_in_the_boards_words() {
+async fn the_switch_description_names_the_memory_block_the_tools_and_what_off_keeps() {
     let env = Env::new().await;
 
     let text = plain(&env.panel("").await);
@@ -572,6 +585,10 @@ async fn a_search_without_hits_says_so_instead_of_the_empty_state() {
 
     assert!(html.contains("No memories match"), "{html}");
     assert!(!html.contains("No memories yet"));
+    assert!(
+        !html.contains(" memory</p>") && !html.contains(" memories</p>"),
+        "no count when nothing matches: {html}"
+    );
 }
 
 #[tokio::test]

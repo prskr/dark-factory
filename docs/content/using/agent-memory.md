@@ -67,10 +67,10 @@ type and on Enter) and, behind the **Filter** toggle, the filters **Scope**, **A
 **Pinned only**. The toggle shows how many of the three are in use, and the area is open when you
 arrive with one set (`?tab=memory&scope=project&pinned=on`).
 
-- **New** (and **New memory** on a tab without memories) and a click on a row open the form: summary, scope (new only), content, **Pinned**.
-  The edit form also shows the last change and the **History** of the memory: every create,
-  replace, edit, delete, pin and unpin with actor, time and the state before. The history stays
-  after the memory is deleted.
+- **New** (and **New memory** on a tab without memories) and a click on a row open the form:
+  summary, scope (new only), content, **Pinned**. The edit form also shows the last change and the
+  **History** of the memory: every create, replace, edit, delete, pin and unpin with actor, time
+  and the state before. The history stays after the memory is deleted.
 - **Delete** asks for a confirmation ("Keep memory" or "Delete").
 - A secret in the form is refused: "Secret found by rule `<rule>`: `<masked match>`. Remove it;
   nothing was saved."

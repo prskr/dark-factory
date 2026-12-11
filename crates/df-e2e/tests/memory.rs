@@ -110,8 +110,9 @@ async fn a_run_gets_the_memory_block_saves_a_memory_and_a_board_member_undoes_it
     .await
 }
 
-/// Scenario "Find a bad memory" (`agent-memory`, "Memory tab"): Enter in the search refreshes the
-/// list in place; the page stays on the Memory tab.
+/// Scenario "Enter in the search" (`agent-memory`, "Memory tab"): Enter in the search refreshes
+/// the list in place; the page stays on the Memory tab. The box is filled and Enter pressed at
+/// once, so the keypress, not the typing pause, is what filters.
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
 async fn pressing_enter_in_the_memory_search_filters_the_list_and_stays_on_the_memory_tab()
@@ -141,6 +142,16 @@ async fn pressing_enter_in_the_memory_search_filters_the_list_and_stays_on_the_m
             search.fill("Forgejo", None).await?;
             search.press("Enter", None).await?;
 
+            expect(page.locator("#panel-general"))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_hidden()
+                .await
+                .context("Enter did not open the General tab")?;
+            expect(page.locator("#panel-memory"))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the Memory tab stays open")?;
             expect(panel.clone())
                 .with_timeout(UI_TIMEOUT)
                 .not()
@@ -153,6 +164,7 @@ async fn pressing_enter_in_the_memory_search_filters_the_list_and_stays_on_the_m
                 .await
                 .context("the matching memory stays")?;
             expect_page(page)
+                .with_timeout(UI_TIMEOUT)
                 .to_have_url_regex("tab=memory")
                 .await
                 .context("Enter did not leave the Memory tab")?;

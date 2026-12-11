@@ -5,7 +5,7 @@
 //! environment of `E2eEnv`, so the test is ignored by default.
 
 use anyhow::{Result, ensure};
-use df_e2e::browser::button;
+use df_e2e::browser::button_in;
 use df_e2e::data;
 use df_e2e::fixture;
 use df_e2e::wait::{UI_TIMEOUT, eventually};
@@ -81,7 +81,9 @@ async fn the_memory_content_is_shown_as_typed_in_the_muted_unsized_source_only_t
                 None,
             )
             .await?;
-            button(page, "New").click(None).await?;
+            button_in(&page.locator("#memory-panel"), "New")
+                .click(None)
+                .await?;
 
             // No tabs and no preview: the field is the editor and nothing else.
             let editor = page.locator("dialog .cm-editor").get_by_role(

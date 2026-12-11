@@ -158,7 +158,7 @@ The run details on the task page and the chat page SHALL show a "Memory" section
 - **THEN** a modal "Memory block of DF-31 run 2" shows "Stored when the run started: 1 pinned, 2 in index. Later changes are not in it." and the stored block verbatim as plain text
 
 ### Requirement: Memory tab
-The project settings page SHALL have a "Memory" tab (`?tab=memory`, after "Skills") for board members. It SHALL list the project's memories of all scopes, newest change first, in two-line rows (summary; scope badge, author line, date, id, pin marker), with a search box that refreshes the list in place and, behind a "Filter" toggle that counts the ones in use, filters for scope (all, project, one persona), author (all, agents, board members) and pinned only; a run filter narrows it to one run.
+The project settings page SHALL have a "Memory" tab (`?tab=memory`, after "Skills") for board members. It SHALL list the project's memories of all scopes, newest change first, in two-line rows (summary; scope badge, author line with links, date, id, pin marker), with a search box that refreshes the list in place and, behind a "Filter" toggle that counts the ones in use, filters for scope (all, project, one persona), author and pinned only; a run filter narrows it to one run.
 
 #### Scenario: Tab controls
 - **WHEN** a board member opens the Memory tab of `DF`
@@ -196,7 +196,7 @@ Board members SHALL create, edit (summary, content, pinned) and delete memories 
 - **THEN** a modal "Edit memory m55" shows the fields "Summary", "Scope" (read-only), "Last change", "Content" with the help "Plain text, at most 4 KiB. Markdown is highlighted, never rendered.", the checkbox "Pinned", a "History" column, and the buttons "Delete", "Cancel" and "Save"
 
 #### Scenario: New memory modal
-- **WHEN** a board member clicks "New memory"
+- **WHEN** a board member clicks "New" ("New memory" on a tab without memories)
 - **THEN** a modal "New memory" shows "Summary", a "Scope" choice (project or one persona), "Content" and "Pinned", without history, and the buttons "Cancel" and "Create"
 
 #### Scenario: Edit and pin
