@@ -199,14 +199,9 @@ async fn a_message_that_waited_for_the_run_end_keeps_the_pr_a_draft() {
         &mut message_tx,
         env.task.id,
         env.human(),
-        vec![df_proto::transcript::v1::ContentBlock {
-            kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-                df_proto::transcript::v1::TextContent {
-                    text: "one more thing".into(),
-                },
-            )),
-            hidden: false,
-        }],
+        vec![df_proto::transcript::v1::ContentBlock::text(
+            "one more thing",
+        )],
         None,
     )
     .await

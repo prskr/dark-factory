@@ -188,7 +188,7 @@ error with all your input kept, including the system prompt.
 | General | The groups **Identity** and **Agent** of the table above. |
 | System prompt | The role and the working rules of this agent, as Markdown. See [Write the system prompt](#write-the-system-prompt). |
 | Commits | The commit email and the signing key (see [Sign a persona's commits](#sign-a-personas-commits)). |
-| Skills | The [skills](skills.md) every run of the persona gets, as checkboxes. `dark-factory-basics` is checked and disabled: every run gets it. |
+| Skills | The [skills](skills.md) every run of the persona gets, as checkboxes. `dark-factory-basics` and `dark-factory-memory` are checked and disabled: every run gets them. |
 
 The **Description** box of the **General** tab has a button **Generate description from the system
 prompt** (a wand, lower right corner) that writes a description from the prompt in the form into the

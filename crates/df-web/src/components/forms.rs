@@ -262,6 +262,10 @@ pub enum Preview {
     /// The label with the tabs "Write" and "Preview" at the right end of its row, no view switch,
     /// never the highlighting editor (`markdown-editor`, "Plain tabs layout"). Opens on "Write".
     PlainTabs,
+    /// No tabs, no view switch and no preview, in every build; the highlighting editor shows the
+    /// text as typed in the strict source-only theme (`markdown-editor`, "Source-only Markdown
+    /// field"). For text that must never be rendered, such as the content of a memory.
+    SourceOnly,
 }
 
 /// A Markdown field (`markdown-editor` spec): a monospace text field with a view switch and the
@@ -290,9 +294,12 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
     let name = field.name;
     let split = field.preview == Preview::Split;
     let plain = field.preview == Preview::PlainTabs;
+    let source_only = field.preview == Preview::SourceOnly;
     // The marked field never attaches the highlighting editor.
     let options = if plain {
         serde_json::json!({ "plain": true })
+    } else if source_only {
+        serde_json::json!({ "sourceOnly": true })
     } else {
         serde_json::json!({ "split": split })
     };
@@ -311,6 +318,12 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
                         (plain_tab(name, "preview", "Preview", false))
                     }
                 }
+            } @else if source_only {
+                // The label and the switch "Highlighting"; no tabs, no view switch.
+                div class="flex min-h-8 items-center justify-between gap-4" {
+                    (label)
+                    div class="relative" { (highlighting_switch("relative")) }
+                }
             } @else {
                 (label)
                 // Without the component Alpine cannot evaluate `enhanced`, so the row stays hidden.
@@ -321,27 +334,20 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
                         @if split { (view_segment("split", Icon::Columns, "Split", "max-xl:hidden")) }
                         (view_segment("preview", Icon::Eye, "Preview", ""))
                     }
-                    // Only where the highlighting editor can attach (bundle embedded, from 768 px).
-                    button type="button" role="switch" aria-checked="true" ":aria-checked"="highlighting"
-                        x-cloak "x-show"="canEdit" "x-on:click"="toggle()"
-                        class="absolute right-0 inline-flex min-h-8 items-center gap-2 text-meta font-medium text-muted" {
-                        "Highlighting"
-                        span aria-hidden="true" class="relative inline-block h-4 w-7 rounded-full" ":class"="highlighting ? 'bg-accent-strong' : 'bg-muted'" {
-                            span class="absolute top-0.5 size-3 rounded-full bg-panel" ":class"="highlighting ? 'left-3.5' : 'left-0.5'" {}
-                        }
-                    }
+                    (highlighting_switch("absolute right-0"))
                 }
             }
-            div class="grid gap-4" ":class"="view === 'split' && 'md-split xl:grid-cols-2'" {
+            div class="grid gap-4" ":class"=[(!source_only).then_some("view === 'split' && 'md-split xl:grid-cols-2'")] {
                 // `:hidden`, not `x-show`: an expression Alpine cannot evaluate (the component did
                 // not load) must leave the text field shown.
-                div id={(name) "-write"} class="md-write min-w-0" ":hidden"="view === 'preview'"
+                div id={(name) "-write"} class="md-write min-w-0" ":hidden"=[(!source_only).then_some("view === 'preview'")]
                     role=[plain.then_some("tabpanel")] aria-labelledby=[plain.then(|| format!("{name}-tab-editor"))] {
                     textarea id=(name) name=(field.submit_name.unwrap_or(name)) rows=(field.rows)
                         class=(MARKDOWN_INPUT_CLASS)
                         aria-invalid=[invalid(name, errors)]
                         aria-describedby=[described_by(name, field.hint.is_some(), errors)] { (field.value) }
                 }
+                @if !source_only {
                 div id={(name) "-preview"} class="md-preview-panel min-w-0 rounded-lg border border-border bg-panel px-4 py-3.5 text-sm"
                     role=[plain.then_some("tabpanel")] aria-labelledby=[plain.then(|| format!("{name}-tab-preview"))]
                     aria-live="polite" x-cloak "x-show"="view !== 'editor'" {
@@ -361,6 +367,7 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
                         button type="button" "x-on:click"="retry()" class=(action_class(ButtonKind::Secondary)) { "Retry" }
                     }
                 }
+                }
             }
             // While the highlighting editor is attached: Tab leaves it, so indenting has keys.
             @if !plain {
@@ -371,6 +378,21 @@ pub fn markdown_field(field: &MarkdownField<'_>, errors: &FormErrors) -> Markup 
             @if let Some(hint) = field.hint { p id={(name) "-hint"} class="text-xs text-faint" { (hint) } }
             @if let Some(error) = errors.get(name) {
                 p id={(name) "-error"} class="text-sm text-failed" role="alert" { (error) }
+            }
+        }
+    }
+}
+
+/// The switch "Highlighting" of a [`MarkdownField`], shown only where the highlighting editor can
+/// attach (bundle embedded, from 768 px). `position` are the classes that place it in its row.
+fn highlighting_switch(position: &str) -> Markup {
+    html! {
+        button type="button" role="switch" aria-checked="true" ":aria-checked"="highlighting"
+            x-cloak "x-show"="canEdit" "x-on:click"="toggle()"
+            class={(position) " inline-flex min-h-8 items-center gap-2 text-meta font-medium text-muted"} {
+            "Highlighting"
+            span aria-hidden="true" class="relative inline-block h-4 w-7 rounded-full" ":class"="highlighting ? 'bg-accent-strong' : 'bg-muted'" {
+                span class="absolute top-0.5 size-3 rounded-full bg-panel" ":class"="highlighting ? 'left-3.5' : 'left-0.5'" {}
             }
         }
     }
@@ -715,6 +737,58 @@ mod tests {
             errors,
         )
         .into_string()
+    }
+
+    #[test]
+    fn a_source_only_markdown_field_has_no_tabs_no_switch_and_no_preview_markup() {
+        let mut errors = FormErrors::default();
+        errors.add("system_prompt", "Too long.");
+        let html = markdown(Preview::SourceOnly, false, &errors);
+
+        for absent in [
+            "role=\"tab\"",
+            "role=\"tablist\"",
+            "role=\"radio\"",
+            "role=\"radiogroup\"",
+            "-preview",
+            "data-preview",
+            "Preview",
+            "Split",
+            "Editor",
+            "view === 'preview'",
+            "view !== 'editor'",
+        ] {
+            assert!(!html.contains(absent), "{absent}: {html}");
+        }
+        assert!(
+            html.contains("x-data=\"markdownField({&quot;sourceOnly&quot;:true})\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("<textarea id=\"system_prompt\" name=\"system_prompt\""),
+            "{html}"
+        );
+        assert!(html.contains(">Highlighting<"), "the switch stays: {html}");
+        assert!(
+            html.contains("id=\"system_prompt-indent\""),
+            "the indent hint stays: {html}"
+        );
+        assert!(html.contains("<p id=\"system_prompt-hint\""), "{html}");
+        assert!(html.contains("id=\"system_prompt-error\""), "{html}");
+        assert!(
+            html.contains("<label for=\"system_prompt\" id=\"system_prompt-label\""),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn the_source_only_field_shows_the_text_as_a_value_of_its_textarea() {
+        let html = markdown(Preview::SourceOnly, false, &FormErrors::default());
+
+        assert!(
+            html.contains("## Rules\n\n- one &lt;b&gt;</textarea>"),
+            "{html}"
+        );
     }
 
     #[test]

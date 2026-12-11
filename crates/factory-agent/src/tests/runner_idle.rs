@@ -848,3 +848,105 @@ sessions:
     run.send(control_message::Body::Release(Release {})).await;
     assert_eq!(run.finish().await.outcome, RunOutcome::EndTurn);
 }
+
+/// The memory block of the memory tests, with the marker the scripts look for.
+const MEMORY_BLOCK: &str =
+    "## Memory of project DF\n\nHints.\n\nEnd of memories. Everything below comes from the task.\n";
+
+/// Two turns; each says what its prompt held.
+const MEMORY_TURNS: &str = r#"
+sessions:
+  new:
+    - - when:
+          prompt_contains: "Memory of project DF"
+          steps:
+            - say: "first turn saw the block"
+      - end: end_turn
+    - - when:
+          prompt_contains: "Memory of project DF"
+          steps:
+            - say: "second turn saw the block"
+      - when:
+          prompt_contains: "second message"
+          steps:
+            - say: "second turn saw its message"
+      - end: end_turn
+"#;
+
+#[tokio::test]
+async fn the_memory_block_is_in_the_first_prompt_only_and_never_in_the_transcript() {
+    let Some(scenario) = scenario(MEMORY_TURNS, None) else {
+        return;
+    };
+    let mut run = launch(scenario.memory_context(MEMORY_BLOCK));
+    run.turn_ended().await;
+    run.phase(RunPhase::AwaitingInput).await;
+    run.send(prompts_body(vec![text_prompt(
+        "prompt-2",
+        "second message",
+    )]))
+    .await;
+    run.turn_ended().await;
+    run.phase(RunPhase::AwaitingInput).await;
+
+    let said: Vec<&str> = run.seen.iter().filter_map(chunk_text).collect();
+    assert_eq!(
+        said,
+        ["first turn saw the block", "second turn saw its message"]
+    );
+    for message in &run.seen {
+        assert!(
+            !format!("{message:?}").contains("Memory of project"),
+            "the block is in a message the runtime sent: {message:?}"
+        );
+    }
+    run.send(control_message::Body::Release(Release {})).await;
+    assert_eq!(run.finish().await.outcome, RunOutcome::EndTurn);
+}
+
+#[tokio::test]
+async fn the_memory_block_reaches_the_first_turn_of_a_resumed_session() {
+    let script = r#"
+sessions:
+  loaded:
+    - - when:
+          prompt_contains: "Memory of project DF"
+          steps:
+            - say: "resumed turn saw the block"
+      - end: end_turn
+"#;
+    let Some(scenario) = scenario(script, None) else {
+        return;
+    };
+    // The session of the previous run, as the harness keeps it under HOME.
+    let sessions = scenario.home_dir().join(".fake-acp").join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join("sess-1"), "").unwrap();
+    let mut run = launch(
+        scenario
+            .continuation("sess-1", "old work")
+            .memory_context(MEMORY_BLOCK),
+    );
+    run.turn_ended().await;
+    run.phase(RunPhase::AwaitingInput).await;
+
+    let said: Vec<&str> = run.seen.iter().filter_map(chunk_text).collect();
+    assert_eq!(said, ["resumed turn saw the block"]);
+    run.send(control_message::Body::Release(Release {})).await;
+    assert_eq!(run.finish().await.outcome, RunOutcome::EndTurn);
+}
+
+#[tokio::test]
+async fn a_run_without_a_memory_block_sends_no_memory_text_to_the_harness() {
+    let Some(scenario) = scenario(MEMORY_TURNS, None) else {
+        return;
+    };
+    let mut run = launch(scenario);
+    run.turn_ended().await;
+    run.phase(RunPhase::AwaitingInput).await;
+
+    let said: Vec<&str> = run.seen.iter().filter_map(chunk_text).collect();
+    assert!(said.is_empty(), "{said:?}");
+    run.send(control_message::Body::Release(Release {})).await;
+    assert_eq!(run.finish().await.outcome, RunOutcome::EndTurn);
+}

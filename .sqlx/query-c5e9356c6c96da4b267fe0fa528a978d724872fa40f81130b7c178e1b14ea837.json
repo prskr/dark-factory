@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE projects p SET memory_enabled = $2, updated_at = now()\n        FROM (SELECT id, memory_enabled FROM projects WHERE id = $1 FOR UPDATE) old\n        WHERE p.id = old.id\n        RETURNING p.key, old.memory_enabled AS \"was!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "was!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "memory_enabled"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "c5e9356c6c96da4b267fe0fa528a978d724872fa40f81130b7c178e1b14ea837"
+}

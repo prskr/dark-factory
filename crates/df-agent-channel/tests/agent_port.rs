@@ -30,8 +30,7 @@ use df_proto::agent::v1::{
     harness, sign_response,
 };
 use df_proto::transcript::v1::{
-    AgentMessageChunk, ContentBlock, Event, TextContent, TurnEnded, UserMessage, content_block,
-    event,
+    AgentMessageChunk, ContentBlock, Event, TurnEnded, UserMessage, content_block, event,
 };
 use df_tls::testing::{ClientCert, TestPki};
 use sqlx::PgPool;
@@ -89,13 +88,6 @@ impl Harness {
     }
 }
 
-fn text(t: &str) -> ContentBlock {
-    ContentBlock {
-        kind: Some(content_block::Kind::Text(TextContent { text: t.into() })),
-        hidden: false,
-    }
-}
-
 fn agent_text(t: &str) -> agent_message::Body {
     agent_message::Body::TranscriptEvent(Event {
         schema_version: 1,
@@ -103,7 +95,7 @@ fn agent_text(t: &str) -> agent_message::Body {
         turn_id: "t1".into(),
         kind: Some(event::Kind::AgentMessageChunk(AgentMessageChunk {
             message_id: "m1".into(),
-            content: Some(text(t)),
+            content: Some(ContentBlock::text(t)),
         })),
     })
 }
@@ -286,7 +278,7 @@ async fn first_connect_receives_ack_assign_and_the_assignment_prompt() -> anyhow
         assign.workspace.as_ref().expect("workspace").task_branch,
         "factory/task/DF-1"
     );
-    assert_eq!(assign.tools.len(), 19);
+    assert_eq!(assign.tools.len(), 23);
     let Some(content_block::Kind::Text(t)) = &prompt.content[0].kind else {
         anyhow::bail!("no text")
     };
@@ -437,7 +429,7 @@ async fn reconnect_to_another_replica_resends_assign_and_unconfirmed_prompts() -
         &pool,
         h.env.task.id,
         h.env.human(),
-        vec![text("also add a test")],
+        vec![ContentBlock::text("also add a test")],
     )
     .await?;
     let turn_end_seq = first
@@ -461,7 +453,7 @@ async fn reconnect_to_another_replica_resends_assign_and_unconfirmed_prompts() -
         anyhow::bail!("expected one follow-up prompt");
     };
     assert_ne!(assignment.prompt_id, follow_up.prompt_id);
-    assert_eq!(follow_up.content, [text("also add a test")]);
+    assert_eq!(follow_up.content, [ContentBlock::text("also add a test")]);
     assert_eq!(
         count(
             &pool,
@@ -533,7 +525,7 @@ async fn prompt_queued_during_a_run_is_delivered_and_not_resent_once_confirmed()
         &pool,
         h.env.task.id,
         df_core::Principal::system("test"),
-        vec![text("also add a test")],
+        vec![ContentBlock::text("also add a test")],
     )
     .await?;
     let msgs = runtime
@@ -628,7 +620,7 @@ async fn replayed_events_do_not_move_their_blobs_again() -> anyhow::Result<()> {
                         source: Some(blob_data::Source::Inline(bytes::Bytes::from_static(b"png"))),
                     }),
                 })),
-                hidden: false,
+                ..Default::default()
             }),
         })),
     });
@@ -964,7 +956,7 @@ async fn message_queued_while_finalizing_requeues_the_task() -> anyhow::Result<(
         &pool,
         h.env.task.id,
         df_core::Principal::system("test"),
-        vec![text("one more thing")],
+        vec![ContentBlock::text("one more thing")],
     )
     .await?;
 
@@ -1312,7 +1304,7 @@ async fn task_to_follow_up_run_end_to_end() -> anyhow::Result<()> {
         &pool,
         env.task.id,
         df_core::Principal::system("test"),
-        vec![text("next step")],
+        vec![ContentBlock::text("next step")],
     )
     .await?;
     eventually(|| async { provisions(&env) == 2 }).await;

@@ -374,6 +374,9 @@ pub struct RunView {
     /// The calls of the run's agent to third-party MCP tools (and servers left out of a tool
     /// list), oldest first.
     pub mcp_calls: Vec<crate::mcp_servers::McpCallRecord>,
+    /// What the run got from memory at its start and what it changed; `None` for a run without
+    /// either.
+    pub memory: Option<crate::memories::RunMemory>,
 }
 
 struct RunRow {
@@ -812,10 +815,19 @@ pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, D
     .await?;
     let run_ids: Vec<Uuid> = runs.iter().map(|run| run.id).collect();
     let mut mcp_calls = crate::mcp_servers::list_mcp_calls_of_runs(pool, &run_ids).await?;
+    let mut memory = std::collections::HashMap::new();
+    for id in &run_ids {
+        if let Some(section) =
+            crate::memories::run_memory(pool, df_core::RunId::from_uuid(*id)).await?
+        {
+            memory.insert(*id, section);
+        }
+    }
     runs.into_iter()
         .map(|r| {
             Ok(RunView {
                 mcp_calls: mcp_calls.remove(&r.id).unwrap_or_default(),
+                memory: memory.remove(&r.id),
                 usage: usage
                     .iter()
                     .filter(|u| u.run_id == r.id)

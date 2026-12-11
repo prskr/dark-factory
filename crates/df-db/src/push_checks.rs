@@ -9,6 +9,7 @@ use df_core::system_reason::PUSH_REJECTED;
 use df_core::{Principal, RequestId, TaskId, TaskStatus};
 use df_proto::gateway::v1 as pb;
 use df_proto::push_reasons::{PUSH_TOO_LARGE, finding_reason};
+use df_proto::transcript::v1::ContentBlock;
 use df_sandbox_contract::glob::hidden_glob;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::requests::{
     ApprovalType, NewRequest, Raise, RequestError, RequestKind, RequestRow, Scope,
-    close_pending_of_type, raise_in, text_block,
+    close_pending_of_type, raise_in,
 };
 use crate::tasks::{TaskRow, queue_message_tx};
 
@@ -564,7 +565,7 @@ async fn push_rejected(
         tx,
         task.id,
         Principal::system(PUSH_REJECTED),
-        vec![text_block(text)],
+        vec![ContentBlock::text(text)],
         None,
     )
     .await?;

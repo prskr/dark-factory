@@ -199,6 +199,7 @@ async fn test_df_harness_complete_task_ends_run_completed() {
         }],
         budgets: None,
         continuation: None,
+        memory_context: String::new(),
     };
     let initial_prompts = vec![text_prompt("prompt-1", "Complete the task")];
 
@@ -437,6 +438,7 @@ sessions:
         tools: Vec::new(),
         budgets: None,
         continuation: None,
+        memory_context: String::new(),
     };
 
     let initial_prompts1 = vec![text_prompt("prompt-1", "Start run 1 work")];
@@ -582,6 +584,7 @@ sessions:
             harness_session_id: session_id_1.clone(),
             summary: "Run 1 added feature1.txt".to_string(),
         }),
+        memory_context: String::new(),
     };
 
     let initial_prompts2 = vec![text_prompt("prompt-2", "Continue and complete work")];
@@ -604,14 +607,9 @@ sessions:
                     body: Some(control_message::Body::ToolCallResult(ToolCallResult {
                         call_id: req.call_id,
                         is_error: false,
-                        content: vec![df_proto::transcript::v1::ContentBlock {
-                            kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-                                df_proto::transcript::v1::TextContent {
-                                    text: "Task completed successfully".to_string(),
-                                },
-                            )),
-                            hidden: false,
-                        }],
+                        content: vec![df_proto::transcript::v1::ContentBlock::text(
+                            "Task completed successfully",
+                        )],
                         structured_content_json: String::new(),
                         end_run_after_turn: true,
                         await_input_after_turn: false,
@@ -807,6 +805,7 @@ async fn test_manual_claude_acp_run() {
         }],
         budgets: None,
         continuation: None,
+        memory_context: String::new(),
     };
 
     let initial_prompts = vec![text_prompt(
@@ -910,6 +909,7 @@ async fn test_cancel_before_assign_skips_prepare() {
             tools: vec![],
             budgets: None,
             continuation: None,
+            memory_context: String::new(),
         },
         initial_prompts: vec![],
         cancel_requested: true,

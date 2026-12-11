@@ -136,6 +136,7 @@ async fn seed_writes_the_demo_data() -> Result<()> {
         (data::INTERRUPT_PROJECT_KEY, data::INTERRUPT_SCRIPT),
         (data::LANDLOCK_PROJECT_KEY, data::LANDLOCK_SCRIPT),
         (data::MCP_PROJECT_KEY, data::MCP_SCRIPT),
+        (data::MEMORY_PROJECT_KEY, data::MEMORY_SCRIPT),
     ] {
         let project = get_project_by_key(&pool, key)
             .await?
@@ -162,6 +163,51 @@ async fn seed_writes_the_demo_data() -> Result<()> {
     );
     // Sandboxes reach Forgejo through the gateway's Git proxy: no allowlist entry.
     assert!(df_db::list_entries(&pool).await?.is_empty());
+    Ok(())
+}
+
+/// Project `ME` has a pinned memory of a board member and two of an agent, one per scope, and a
+/// second run of the seed adds none.
+#[tokio::test]
+async fn seed_writes_the_memories_of_project_me_once() -> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&MIGRATOR).await;
+    let rows = || async {
+        sqlx::query_as::<_, (String, bool, String, bool)>(
+            "SELECT m.summary, m.pinned, m.created_by_kind, m.persona_id IS NOT NULL
+             FROM memories m JOIN projects p ON p.id = m.project_id
+             WHERE p.key = $1 ORDER BY m.id",
+        )
+        .bind(data::MEMORY_PROJECT_KEY)
+        .fetch_all(&pool)
+        .await
+    };
+
+    seed::run(&pool).await?;
+    seed::run(&pool).await?;
+
+    assert_eq!(
+        rows().await?,
+        [
+            (
+                data::MEMORY_PINNED_SUMMARY.to_owned(),
+                true,
+                "human".to_owned(),
+                false
+            ),
+            (
+                data::MEMORY_PROJECT_SUMMARY.to_owned(),
+                false,
+                "agent".to_owned(),
+                false
+            ),
+            (
+                data::MEMORY_PERSONA_SUMMARY.to_owned(),
+                false,
+                "agent".to_owned(),
+                true
+            ),
+        ]
+    );
     Ok(())
 }
 

@@ -3,7 +3,7 @@
 //! field errors, the read-only built-in page and the delete confirmation.
 
 use axum::http::StatusCode;
-use df_core::skill::{BASICS_SKILL, DARK_FACTORY_VERSION};
+use df_core::skill::{BASICS_SKILL, DARK_FACTORY_VERSION, MEMORY_SKILL};
 
 use super::audit;
 use crate::testkit::{TestApp, form, header_str, open_tab, seed, tab_labels, tag_around, text};
@@ -102,7 +102,7 @@ async fn the_list_has_instance_skills_by_name_after_the_built_ins_with_name_and_
 
     let html = text(app.get("/skills", &cookie).await).await;
 
-    let order: Vec<usize> = [BASICS_SKILL, "deploy-checks", "release-notes"]
+    let order: Vec<usize> = [BASICS_SKILL, MEMORY_SKILL, "deploy-checks", "release-notes"]
         .iter()
         .map(|name| html.find(&format!("href=\"/skills/{name}\"")).unwrap())
         .collect();
@@ -111,8 +111,8 @@ async fn the_list_has_instance_skills_by_name_after_the_built_ins_with_name_and_
     assert!(!html.contains("No skills of your own yet."));
     assert_eq!(
         html.matches(">Built-in<").count(),
-        1,
-        "only the built-in is labeled"
+        2,
+        "only the two built-ins are labeled"
     );
 }
 

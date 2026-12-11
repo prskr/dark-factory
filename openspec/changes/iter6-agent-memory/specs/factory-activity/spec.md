@@ -22,4 +22,4 @@ The transcript view SHALL show a memory-loaded event as a structured activity in
 
 #### Scenario: Indicator in the transcript
 - **WHEN** a board member opens the transcript of run 2 of `DF-31`
-- **THEN** the memory-loaded event is an activity indicator "Memory loaded: 1 pinned, 37 in index" with a link to the run's Memory section, not a message
+- **THEN** the memory-loaded event is an activity indicator "Memory loaded: 1 pinned, 37 in index" with the link "Show in run #2" to the run's Memory section, placed after the run separator and before the run's first message, not a message

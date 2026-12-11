@@ -1,6 +1,7 @@
 //! Status badges and chips.
 
 use df_core::{RunState, TaskStatus};
+use df_db::memories::ChangeLabel;
 use maud::{Markup, html};
 
 const BADGE: &str =
@@ -98,6 +99,25 @@ impl Tone {
 /// A badge with an arbitrary label.
 pub fn tone_badge(tone: Tone, label: &str) -> Markup {
     html! { span class={(BADGE) " " (tone.class())} { (label) } }
+}
+
+/// The word the views show for what a run did to a memory.
+pub fn change_label_text(label: ChangeLabel) -> &'static str {
+    match label {
+        ChangeLabel::Created => "Created",
+        ChangeLabel::Replaced => "Replaced",
+        ChangeLabel::Deleted => "Deleted",
+    }
+}
+
+/// The badge of what a run did to a memory.
+pub fn change_label_badge(label: ChangeLabel) -> Markup {
+    let tone = match label {
+        ChangeLabel::Created => Tone::Completed,
+        ChangeLabel::Replaced => Tone::Running,
+        ChangeLabel::Deleted => Tone::Failed,
+    };
+    tone_badge(tone, change_label_text(label))
 }
 
 /// Marks a pull request that was opened outside the factory (`task-branches`, "Attached pull

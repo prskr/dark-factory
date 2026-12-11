@@ -334,7 +334,7 @@ Checked through a minimal pass-through that forwards only the D3 headers and inj
 
 ### Secret scanning
 
-The push checks scan added blobs with the rules in [`rules/secrets.yml`](rules/secrets.yml) (`git::secret_rules`): 56 rules for cloud keys, private keys and tokens of GitHub, GitLab, Slack, Stripe and similar services, taken from Kingfisher's catalog (crate `kingfisher-rules` 3.0.1, which Kingfisher converted from Betterleaks). License and attribution: [`rules/NOTICE`](rules/NOTICE). Nothing contacts a provider to validate a match.
+The push checks scan added blobs with the rules in `rules/secrets.yml` of `df-core` (`df_core::secrets`, matched per blob by `git::secret_rules`): 56 rules for cloud keys, private keys and tokens of GitHub, GitLab, Slack, Stripe and similar services, taken from Kingfisher's catalog (crate `kingfisher-rules` 3.0.1, which Kingfisher converted from Betterleaks). License and attribution: `rules/NOTICE` of `df-core`. Nothing contacts a provider to validate a match.
 
 The rules are compiled once with `regex::bytes` and without Unicode, so `\w`, `\s` and `\b` are ASCII and a match may sit between bytes that are not UTF-8. A `RegexSet` (lazy DFA cache 8 MiB) selects the rules that match a blob; only the `Regex` of those rules locates the matches.
 

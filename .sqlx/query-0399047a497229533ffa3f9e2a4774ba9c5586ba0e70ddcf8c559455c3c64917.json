@@ -1,0 +1,162 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id AS \"id!\", project_id AS \"project_id!\", project_key AS \"project_key!\",\n               persona_id, persona_name, summary AS \"summary!\", content AS \"content!\",\n               pinned AS \"pinned!\", created_at AS \"created_at!\", updated_at AS \"updated_at!\",\n               created_by AS \"created_by!: Json<Provenance>\",\n               updated_by AS \"updated_by!: Json<Provenance>\"\n        FROM memory_rows\n        WHERE project_id = $1 AND (persona_id IS NULL OR persona_id = $2) AND id = ANY($3)\n        ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "project_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "persona_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "persona_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "persona_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "summary!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "summary"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "content!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "content"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "pinned!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "pinned"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_by!: Json<Provenance>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "updated_by!: Json<Provenance>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "memory_rows",
+            "name": "updated_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "0399047a497229533ffa3f9e2a4774ba9c5586ba0e70ddcf8c559455c3c64917"
+}

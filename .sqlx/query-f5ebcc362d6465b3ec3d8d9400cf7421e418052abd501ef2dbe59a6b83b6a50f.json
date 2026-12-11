@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO transcript_messages (task_id, run_id, kind, message_key, author, occurred_at, text)\n        VALUES ($1, $2, 'user', $3, $4, $5, $6)\n        ON CONFLICT (run_id, kind, message_key) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f5ebcc362d6465b3ec3d8d9400cf7421e418052abd501ef2dbe59a6b83b6a50f"
+}

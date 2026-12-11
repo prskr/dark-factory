@@ -563,6 +563,18 @@ pub async fn transcript_events_containing_both(
     .with_context(|| format!("transcript of task {key}"))
 }
 
+/// The summaries of the memories of project `key`, newest change first.
+pub async fn memory_summaries(pool: &PgPool, key: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT m.summary FROM memories m JOIN projects p ON p.id = m.project_id
+         WHERE p.key = $1 ORDER BY m.updated_at DESC, m.id DESC",
+    )
+    .bind(key)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("memories of project {key}"))
+}
+
 /// Number of messages of task `key` whose content contains `text`.
 pub async fn messages_containing(pool: &PgPool, key: &str, text: &str) -> Result<i64> {
     sqlx::query_scalar!(

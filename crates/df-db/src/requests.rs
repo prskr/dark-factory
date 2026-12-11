@@ -14,7 +14,6 @@ use df_core::system_reason::REQUEST_DECIDED;
 use df_core::{
     AnswerError, Principal, QuestionAnswer, QuestionKind, QuestionSpec, RequestId, RunId, TaskId,
 };
-use df_proto::transcript::v1::{ContentBlock, TextContent, content_block};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -1005,13 +1004,6 @@ fn approval_type_of<'a>(
     types
         .get(name)
         .ok_or_else(|| RequestError::UnknownType(name.to_string()))
-}
-
-pub(crate) fn text_block(text: String) -> ContentBlock {
-    ContentBlock {
-        kind: Some(content_block::Kind::Text(TextContent { text })),
-        hidden: false,
-    }
 }
 
 async fn lock_task(tx: &mut Transaction<'_, Postgres>, task_id: TaskId) -> Result<(), sqlx::Error> {

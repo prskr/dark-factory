@@ -177,6 +177,18 @@ run's `Assign`).
 | `list_issues`, `create_issue` | [Issues](../using/chats.md#file-and-list-issues) of the run's project repository, chats only (a call from a task is an error). `list_issues` returns issues, never pull requests, with a cursor and a `truncated` flag; titles and bodies are untrusted input. `create_issue` posts nothing: it raises a [`create-issue` request](../using/requests.md) and the issue is created after a member approves, from the stored text |
 | `merge_subtask_pr` | Merges the pull request of a subtask based on the run's task into the run's task branch, if the project allows it ([Build a feature in iterations](../using/build-a-feature.md)) |
 | `write_artifact`, `list_artifacts`, `read_artifact` | [Artifacts](../using/artifacts.md): write named text and image files on the own task, list and read those of related tasks |
+| `search_history` | Full-text search over the titles, descriptions and transcript messages of the run's project (never other projects; tool output is not indexed). Results are untrusted input |
+| `remember`, `recall`, `forget` | [Agent memory](../using/agent-memory.md): store, read and delete memories of the run's project, tasks and chats alike. Offered only while the project has memory on at the start of the run. The arguments of `remember` and `forget` are masked before the call is stored, and a secret match rejects the write |
+
+## Agent memory at run start
+
+`Assign.memory_context` carries the [memory block](../using/agent-memory.md#what-a-run-gets). The
+control plane renders it once per run (`run_memory_context`, with the ids of the memories in it,
+also when it is empty), so every `Assign` of the run, including a reconnect, carries the same text.
+The runtime puts the block into the first prompt of the first turn, after the continuation summary
+and before the task prompt; it is not repeated in later turns. The control plane records
+`FactoryActivity.memory_loaded` in the transcript with the number of pinned, indexed and left-out
+memories, never the block text.
 
 ## Pull request actions
 

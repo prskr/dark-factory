@@ -7,7 +7,9 @@ use df_proto::push_reasons::{CHECK_FAILED, PUSH_TOO_LARGE, finding_reason};
 use super::checks::{CheckPolicy, Finding, Identity, Target, Verdict, check_push, verdict};
 use super::push::{CheckedPush, ChecksOutcome, PushChecks, PushObjects};
 use super::refs::{Reason, RefCommand};
-use super::secret_rules::{RuleMatcher, SecretRules};
+use df_core::secrets::SecretRules;
+
+use super::secret_rules::RuleMatcher;
 use super::view::{MAX_COMMITS, TaskRefs, ViewError};
 
 /// Longest reason of one rejected ref (design D2).

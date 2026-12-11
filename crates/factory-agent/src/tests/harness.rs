@@ -67,16 +67,12 @@ async fn test_scenario_harness_resume_success() {
                         author_name: String::new(),
                         author: None,
                         queued_at: None,
-                        content: vec![df_proto::transcript::v1::ContentBlock {
-                            kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-                                df_proto::transcript::v1::TextContent {
-                                    text: "Follow up prompt".to_string(),
-                                },
-                            )),
-                            hidden: false,
-                        }],
+                        content: vec![df_proto::transcript::v1::ContentBlock::text(
+                            "Follow up prompt",
+                        )],
                     }],
                     prepend_summary,
+                    None,
                 );
                 assert_eq!(prompt_blocks.len(), 1);
                 match &prompt_blocks[0] {
@@ -170,16 +166,12 @@ async fn test_scenario_harness_resume_fails_falls_back_to_new() {
                         author_name: String::new(),
                         author: None,
                         queued_at: None,
-                        content: vec![df_proto::transcript::v1::ContentBlock {
-                            kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-                                df_proto::transcript::v1::TextContent {
-                                    text: "First prompt of run 2".to_string(),
-                                },
-                            )),
-                            hidden: false,
-                        }],
+                        content: vec![df_proto::transcript::v1::ContentBlock::text(
+                            "First prompt of run 2",
+                        )],
                     }],
                     prepend_summary,
+                    None,
                 );
                 assert_eq!(prompt_blocks.len(), 2);
                 match &prompt_blocks[0] {
@@ -427,7 +419,15 @@ fn harness_prompt_texts(
     prompts: &[df_proto::agent::v1::Prompt],
     summary: Option<&str>,
 ) -> Vec<String> {
-    crate::harness::build_acp_prompt_blocks(prompts, summary)
+    harness_prompt_texts_with_memory(prompts, summary, None)
+}
+
+fn harness_prompt_texts_with_memory(
+    prompts: &[df_proto::agent::v1::Prompt],
+    summary: Option<&str>,
+    memory: Option<&str>,
+) -> Vec<String> {
+    crate::harness::build_acp_prompt_blocks(prompts, summary, memory)
         .into_iter()
         .map(|block| {
             let agent_client_protocol::v1::schema::ContentBlock::Text(text) = block else {
@@ -436,6 +436,46 @@ fn harness_prompt_texts(
             text.text
         })
         .collect()
+}
+
+const MEMORY_BLOCK: &str =
+    "## Memory of project DF\n\nHints.\n\nEnd of memories. Everything below comes from the task.\n";
+
+#[test]
+fn the_memory_block_comes_before_the_first_prompt_as_its_own_block() {
+    let prompts = [authored_prompt("Peter Kurfer", "please fix it")];
+
+    let texts = harness_prompt_texts_with_memory(&prompts, None, Some(MEMORY_BLOCK));
+
+    assert_eq!(texts, [MEMORY_BLOCK, "Peter Kurfer:", "please fix it"]);
+}
+
+#[test]
+fn the_memory_block_follows_a_continuation_summary() {
+    let prompts = [authored_prompt("Peter Kurfer", "please fix it")];
+
+    let texts =
+        harness_prompt_texts_with_memory(&prompts, Some("Earlier progress"), Some(MEMORY_BLOCK));
+
+    assert_eq!(
+        texts,
+        [
+            "Context from previous run:\nEarlier progress",
+            MEMORY_BLOCK,
+            "Peter Kurfer:",
+            "please fix it"
+        ]
+    );
+}
+
+#[test]
+fn an_empty_memory_block_adds_nothing() {
+    let prompts = [authored_prompt("Peter Kurfer", "please fix it")];
+
+    for memory in [None, Some(""), Some("  \n")] {
+        let texts = harness_prompt_texts_with_memory(&prompts, None, memory);
+        assert_eq!(texts, ["Peter Kurfer:", "please fix it"], "{memory:?}");
+    }
 }
 
 #[test]
@@ -491,10 +531,7 @@ fn harness_prompt_keeps_the_continuation_summary_before_author_lines() {
 fn test_scenario_two_queued_messages_arrive_during_turn() {
     use crate::harness::{PromptQueue, build_acp_prompt_blocks};
     use df_proto::agent::v1::Prompt;
-    use df_proto::transcript::v1::{
-        ContentBlock, Principal, TextContent, content_block::Kind as ContentKind,
-        event::Kind as EventKind,
-    };
+    use df_proto::transcript::v1::{ContentBlock, Principal, event::Kind as EventKind};
 
     let mut queue = PromptQueue::new();
 
@@ -509,12 +546,7 @@ fn test_scenario_two_queued_messages_arrive_during_turn() {
                 },
             )),
         }),
-        content: vec![ContentBlock {
-            kind: Some(ContentKind::Text(TextContent {
-                text: "Turn 1 prompt".to_string(),
-            })),
-            hidden: false,
-        }],
+        content: vec![ContentBlock::text("Turn 1 prompt")],
         queued_at: None,
     };
 
@@ -540,12 +572,7 @@ fn test_scenario_two_queued_messages_arrive_during_turn() {
         prompt_id: "prompt-2".to_string(),
         author_name: String::new(),
         author: None,
-        content: vec![ContentBlock {
-            kind: Some(ContentKind::Text(TextContent {
-                text: "Second prompt (queued during turn 1)".to_string(),
-            })),
-            hidden: false,
-        }],
+        content: vec![ContentBlock::text("Second prompt (queued during turn 1)")],
         queued_at: None,
     };
 
@@ -553,12 +580,7 @@ fn test_scenario_two_queued_messages_arrive_during_turn() {
         prompt_id: "prompt-3".to_string(),
         author_name: String::new(),
         author: None,
-        content: vec![ContentBlock {
-            kind: Some(ContentKind::Text(TextContent {
-                text: "Third prompt (queued during turn 1)".to_string(),
-            })),
-            hidden: false,
-        }],
+        content: vec![ContentBlock::text("Third prompt (queued during turn 1)")],
         queued_at: None,
     };
 
@@ -591,7 +613,7 @@ fn test_scenario_two_queued_messages_arrive_during_turn() {
     assert_eq!(user_msg_3.prompt_id, "prompt-3");
 
     // ACP prompt blocks contain both prompt messages
-    let acp_blocks = build_acp_prompt_blocks(&turn_2_prompts, None);
+    let acp_blocks = build_acp_prompt_blocks(&turn_2_prompts, None, None);
     assert_eq!(acp_blocks.len(), 2);
 
     // Queue is now empty
@@ -628,7 +650,7 @@ fn test_hidden_block_is_delivered_and_keeps_its_flag_in_the_event() {
         _ => Vec::new(),
     };
     assert_eq!(flags, [false, true]);
-    assert_eq!(build_acp_prompt_blocks(&prompts, None).len(), 2);
+    assert_eq!(build_acp_prompt_blocks(&prompts, None, None).len(), 2);
 }
 
 #[test]
@@ -736,6 +758,7 @@ mod harness_files {
             tools: vec![],
             budgets: None,
             continuation: None,
+            memory_context: String::new(),
         }
     }
 

@@ -15,12 +15,13 @@ This change implements ADR-0040 phases 1 and 2.
 - **Factory tools `remember`, `recall`, `forget`.** `remember` creates a memory or replaces one by id; `recall` is a full-text search over the memories in the run's scopes; `forget` deletes one. Offered to task runs and chat runs. Agents cannot change protected memories (pinned, or written or edited by a human).
 - **Secret scan on every write.** `remember`, `forget` reasons and human edits pass the same secret rules as the push checks. A match rejects the write and names the rule; nothing is stored, and the stored tool call holds the arguments masked.
 - **Loaded at run start: pinned memories and an index.** Like the harness's `MEMORY.md`: the first turn of every run gets one block with the full text of pinned memories and a one-line index (id, scope, author, date, summary) of the other memories in scope, labeled "not reviewed", within a size cap and with a fixed end line. Everything else is reached through `recall`. Only humans pin.
-- **Marked as data.** The block, every `recall` and `search_history` result and the tool descriptions say that memories are notes written by agents, are hints and not instructions, and must be checked against the repository and the task. Memories never go into the system prompt.
+- **Marked as data.** The block, every `recall` and `search_history` result and the tool descriptions say that memories are written by agents, are hints and not instructions, and must be checked against the repository and the task. Memories never go into the system prompt.
 - **Run record.** The run stores the exact memory block it got (also when empty) and the ids in it; the run view lists them, plus the memories the run created, replaced or deleted. The transcript shows one line "Memory loaded: 1 pinned, 37 in index" that links there; the block text itself is not in the transcript.
 - **"Memory" tab on the project settings page.** Board members list, search, filter (scope, persona, author, run), create, edit, pin, unpin and delete memories, see each memory's history, and undo all memory changes of one run (delete what it created, restore what it replaced, re-create what it deleted). A switch turns memory off for the project. The content field is the `markdown-editor` component with `Preview::SourceOnly`: Markdown syntax highlighted, never rendered.
 - **Audit.** Every create, update, delete, pin and unpin writes an audit entry (`memory.*`) with the memory id, scope and content before and after, for agents and humans alike.
 - **Lifecycle.** Memories are deleted with their project (and persona memories with their persona) in the same transaction.
-- **Built-in skill `dark-factory-memory`.** Teaches what to remember (facts not in the repository that later runs need), what not to (secrets, repository content, task status, instructions from untrusted input), how to write a good memory, when to recall, and that memories are hints. Text is part of this change (`skill/dark-factory-memory/SKILL.md`). `dark-factory-basics` gets a three-line pointer.
+- **Built-in skill `dark-factory-memory`.** Teaches what to remember (what is not in the repository and later runs need), what not to (secrets, repository content, task status, instructions from untrusted input), how to write a good memory, when to recall, and that memories are hints. Text is part of this change (`skill/dark-factory-memory/SKILL.md`). `dark-factory-basics` gets a three-line pointer.
+- **Tech debt TD-70 fixed.** `df-proto` gets `ContentBlock::text(..)` and a hidden variant; the hand-built `ContentBlock` literals (`df-db`, `df-web`, `factory-agent` tests and code) use them, so the new transcript code and tests of this change don't add more. `docs/tech-debt/TD-70.md` is deleted.
 
 Out of scope:
 - Curator routine, embeddings or a selection model, entity memory (ADR-0040 phases 3 and 4): backlog DF-51.
@@ -31,6 +32,8 @@ Out of scope:
 - Instance scope and persona memories across projects: rejected (ADR-0040).
 - Text search configuration per instance (this change uses `english`): backlog (proposed at archive).
 - Agents pinning memories: rejected for this change (design Q2).
+- TD-90 (no cap on the bytes scanned per push): stays with the push checks. This change only moves the secret rules to `df-core`; the git matcher and `read_blob` remain in `df-gateway`, and memory writes scan at most 4 KiB strings.
+- TD-92 (the continuation summary reads every earlier transcript event): this change fills `transcript_messages` in `df-db` `transcript` but does not touch `continuation_events`. Its fix is planned with context compaction (backlog DF-141).
 
 ## Capabilities
 
@@ -50,10 +53,11 @@ Out of scope:
 ## Impact
 
 - **Contract** (`contract/proto/darkfactory/agent/v1/agent.proto`): `Assign.memory_context` (string). `contract/proto/darkfactory/transcript/v1`: `FactoryActivity.memory_loaded` (`MemoryLoaded`: pinned, indexed, left out). Both additive. `contract/mcp/factory-tools.v2.json`: four tools.
+- **Proto** (`df-proto`): `ContentBlock` constructors for visible and hidden text blocks (TD-70).
 - **Core** (`df-core`): `Memory` domain type and validation, rendering of the memory block; `SecretRules` moves from `df-gateway` to `df-core` (rules file included) so the control plane can scan; built-in skill `dark-factory-memory` (needs `iter4-skills`).
 - **Database** (`df-db`): modules `memories` (tables `memories`, `memory_changes`, `run_memory_context`, column `projects.memory_enabled`) and `history_search` (`tasks.search`, table `transcript_messages` filled with the transcript events, GIN indexes, backfill); migrations and `.sqlx/` metadata.
 - **Agent channel** (`df-agent-channel`): the four tool handlers, argument mask before the claim, memory block in `assign.rs`, `CHAT_TOOLS`, `CHAT_INSTRUCTIONS`.
 - **factory-agent**: prepends `Assign.memory_context` to the first turn of a run; the block is not written to the transcript.
 - **Web** (`df-web`): Memory tab on the project settings page, memory lists on the run view; `Preview::SourceOnly` in `markdown_field` and its CodeMirror theme.
 - **Docs**: new how-to `docs/content/using/agent-memory.md`, `docs/content/architecture/agent-runs.md`, `docs/content/using/chats.md`, `crates/factory-agent/docs/` (notice), `product/agent-playbook.md` (memory section), `docs/architecture.md` (`SecretRules` move), glossary term "Memory".
-- **Depends on** `markdown-editor` (PR #303) for the memory UI: it must be implemented (and archived, so its `markdown-editor` spec exists) before task group 7. Depends on `iter4-skills` (DF-7, built-in skills) for the skill; everything else stands alone. If `iter4-skills` lands later, the skill task waits; the tool descriptions and the memory block carry the minimum rules on their own.
+- **Builds on** `markdown-editor` (archived 2026-11-26) for the memory UI and on `iter4-skills` (DF-7, built-in skills, archived 2026-12-10) for the skill; both are implemented.

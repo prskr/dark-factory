@@ -70,6 +70,14 @@ pub enum ItemKind {
     Forge(ForgeItem),
     /// An artifact the control plane stored for a `write_artifact` call (ADR-0057).
     ArtifactWritten(ArtifactWritten),
+    /// The memory block the run got at its start: the counts, never the text.
+    MemoryLoaded {
+        pinned: u32,
+        indexed: u32,
+        left_out: u32,
+        /// The run's number, for the link to its Memory section.
+        run: i64,
+    },
     /// The turn ended because a board member interrupted it.
     Interrupted {
         by: String,
@@ -261,7 +269,7 @@ impl Folder {
                 .map(|item| self.push(format!("ev-{id}"), turn, ItemKind::Forge(item)))
                 .into_iter()
                 .collect(),
-            event::Kind::FactoryActivity(activity) => factory_item(activity)
+            event::Kind::FactoryActivity(activity) => factory_item(activity, self.run)
                 .map(|item| self.push(format!("ev-{id}"), turn, item))
                 .into_iter()
                 .collect(),
@@ -677,13 +685,19 @@ fn forge_item(activity: &ForgeActivity) -> Option<ForgeItem> {
 
 /// The row of a factory activity; `None` for an artifact name that is not valid (it is written
 /// into an attribute and a script string).
-fn factory_item(activity: &FactoryActivity) -> Option<ItemKind> {
+fn factory_item(activity: &FactoryActivity, run: i64) -> Option<ItemKind> {
     use df_proto::transcript::v1::factory_activity::Kind;
     match activity.kind.as_ref()? {
         Kind::ArtifactWritten(a) => {
             df_core::artifacts::validate_name(&a.name).ok()?;
             Some(ItemKind::ArtifactWritten(a.clone()))
         }
+        Kind::MemoryLoaded(loaded) => Some(ItemKind::MemoryLoaded {
+            pinned: loaded.pinned,
+            indexed: loaded.indexed,
+            left_out: loaded.left_out,
+            run,
+        }),
     }
 }
 
@@ -845,6 +859,12 @@ pub fn render_item(item: &Item) -> Markup {
         } => c::notice(id, level, code, message),
         ItemKind::Forge(forge) => render_forge(id, forge),
         ItemKind::ArtifactWritten(written) => crate::artifacts::artifact_row(id, written),
+        ItemKind::MemoryLoaded {
+            pinned,
+            indexed,
+            left_out,
+            run,
+        } => c::memory_loaded_row(id, *pinned, *indexed, *left_out, *run),
         ItemKind::Interrupted { by } => {
             c::system_row(id, Icon::Stop, false, "Interrupted by ", None, by)
         }

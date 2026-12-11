@@ -141,6 +141,13 @@ message Assign {
   repeated ToolDescriptor tools = 5;
   Budgets budgets = 6;
   Continuation continuation = 7;
+  // The memory block of the run (agent memory): the project's and persona's memories, pinned ones
+  // in full and the others as an index, rendered once when the run first gets its Assign and the
+  // same on every later Assign of the run. The runtime puts it as its own text block before the
+  // prompts of the run's first turn, also when it resumes a harness session, and never emits it
+  // into the transcript. It is data, not instructions: it carries its own header and end line.
+  // Empty: the run has no memories, or memory is off for the project.
+  string memory_context = 8;
 }
 
 message TaskRef {

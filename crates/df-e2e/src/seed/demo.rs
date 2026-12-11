@@ -31,7 +31,8 @@ use df_db::model_providers::ModelProviderInput;
 use uuid::Uuid;
 
 use super::{
-    ensure_credential, ensure_model_provider, ensure_persona, ensure_project, project_input, token,
+    ensure_credential, ensure_model_provider, ensure_persona, ensure_project, memories,
+    project_input, token,
 };
 use data::{PERSONAS, PROJECTS};
 
@@ -62,7 +63,44 @@ pub async fn run(pool: &PgPool) -> Result<Report> {
     for task in tasks::all() {
         write::ensure_task(pool, &mut ids, &task, &mut report).await?;
     }
+    ensure_memories(pool, &ids).await?;
     Ok(report)
+}
+
+/// The memories of the first project: a pinned one of a board member and two of an agent, one in
+/// each scope.
+async fn ensure_memories(pool: &PgPool, ids: &Ids) -> Result<()> {
+    let project = *ids.projects.get("WEB").context("demo project WEB")?;
+    let persona = *ids.personas.get("Linus").context("demo persona Linus")?;
+    memories::ensure_memories(
+        pool,
+        project,
+        persona,
+        &[
+            memories::SeedMemory {
+                summary: "Pull requests are split by service when they touch more than three",
+                content: "Peter wants small, reviewable pull requests.",
+                persona_scope: false,
+                writer: memories::Writer::Human("Peter Kurfer"),
+                pinned: true,
+            },
+            memories::SeedMemory {
+                summary: "The staging cluster has no IPv6",
+                content: "Tests that need IPv6 are skipped there with --skip ipv6.",
+                persona_scope: false,
+                writer: memories::Writer::Agent,
+                pinned: false,
+            },
+            memories::SeedMemory {
+                summary: "Run the storefront tests with pnpm test --run",
+                content: "Without --run the watcher never ends.",
+                persona_scope: true,
+                writer: memories::Writer::Agent,
+                pinned: false,
+            },
+        ],
+    )
+    .await
 }
 
 /// Credential references, model providers, personas and projects.

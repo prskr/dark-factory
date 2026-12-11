@@ -13,11 +13,11 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use common::{certificate, forge, forge_repository, git};
+use df_core::secrets::SecretRules;
 use df_core::signing_key::SigningKey;
 use df_gateway::git::mirror::Mirrors;
 use df_gateway::git::policy_checks::PolicyChecks;
 use df_gateway::git::push::{Push, PushRecord, PushRecorder, RecordError};
-use df_gateway::git::secret_rules::SecretRules;
 use df_gateway::git::server::{GitEndpoint, ServerTls};
 use df_gateway::git::upstream::ForgeUpstream;
 use df_gateway::policy::{Policy, Sandbox};

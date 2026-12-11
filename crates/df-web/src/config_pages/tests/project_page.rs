@@ -36,7 +36,7 @@ async fn the_page_shows_sidebar_back_link_header_tabs_and_save() {
     );
     assert_eq!(
         tab_labels(&html),
-        ["General", "Security", "Egress", "Skills"]
+        ["General", "Security", "Egress", "Skills", "Memory"]
     );
     assert_eq!(open_tab(&html), "general");
     assert!(html.contains(">Save project</button>"), "{html}");

@@ -53,19 +53,12 @@ fn log_assigned_and_prompt_received_fields() {
 
 #[test]
 fn log_outbound_cuts_long_chunk_text() {
-    use df_proto::transcript::v1::{
-        AgentMessageChunk, ContentBlock, TextContent, content_block, event::Kind,
-    };
+    use df_proto::transcript::v1::{AgentMessageChunk, ContentBlock, event::Kind};
     let body = event_body(
         "t1",
         Kind::AgentMessageChunk(AgentMessageChunk {
             message_id: "m1".into(),
-            content: Some(ContentBlock {
-                kind: Some(content_block::Kind::Text(TextContent {
-                    text: "x".repeat(5000),
-                })),
-                hidden: false,
-            }),
+            content: Some(ContentBlock::text("x".repeat(5000))),
         }),
     );
     let lines = logged("debug", &body);
@@ -169,14 +162,9 @@ fn log_outbound_tool_call_update_level_depends_on_status() {
 #[test]
 fn log_outbound_chunks_only_at_debug() {
     use df_proto::transcript::v1::{
-        AgentMessageChunk, AgentThoughtChunk, ContentBlock, TextContent, content_block, event::Kind,
+        AgentMessageChunk, AgentThoughtChunk, ContentBlock, event::Kind,
     };
-    let text = Some(ContentBlock {
-        kind: Some(content_block::Kind::Text(TextContent {
-            text: "hello chunk".into(),
-        })),
-        hidden: false,
-    });
+    let text = Some(ContentBlock::text("hello chunk"));
     let message = event_body(
         "t1",
         Kind::AgentMessageChunk(AgentMessageChunk {

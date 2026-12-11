@@ -170,6 +170,24 @@ pub const OAUTH_PROJECT_NAME: &str = "OAuth";
 pub const RESEARCH_PROJECT_KEY: &str = "RS";
 pub const RESEARCH_PROJECT_NAME: &str = "Research";
 
+/// Project of the agent memory scenario (`memory.yaml`); tasks are `ME-<n>`. It has a pinned
+/// memory of a board member and two memories of an agent (project and persona scope), written by
+/// the seed.
+pub const MEMORY_PROJECT_KEY: &str = "ME";
+pub const MEMORY_PROJECT_NAME: &str = "Memory";
+/// The marker that makes the fake agent of project `ME` save the memory with the summary named by `[summary=<value>]`.
+pub const MEMORY_MARKER: &str = "[memory]";
+/// The heading the memory block of project `ME` starts with, which the fake agent looks for.
+pub const MEMORY_BLOCK_HEADING: &str = "Memory of project ME";
+/// What the fake agent says when its first prompt holds the memory block.
+pub const MEMORY_BLOCK_SEEN: &str = "The memory block is in my first prompt.";
+/// The seeded memories of project `ME`: summary and content of the pinned memory of a board
+/// member, of the agent's project memory and of its persona memory.
+pub const MEMORY_PINNED_SUMMARY: &str = "The Forgejo runner caches nothing between jobs";
+pub const MEMORY_PINNED_CONTENT: &str = "A cold cargo build takes about 25 minutes.";
+pub const MEMORY_PROJECT_SUMMARY: &str = "Release notes go to docs/content/releases";
+pub const MEMORY_PERSONA_SUMMARY: &str = "Test foo is flaky under RBE, retry once";
+
 /// Project whose fake agent keeps its first turn open until it is interrupted (`interrupt-turn`);
 /// tasks are `IN-<n>`.
 pub const INTERRUPT_PROJECT_KEY: &str = "IN";
@@ -312,6 +330,7 @@ pub const TASK_TREE_SCRIPT: &str = "/opt/harness/scripts/task-tree.yaml";
 pub const INTERRUPT_SCRIPT: &str = "/opt/harness/scripts/interrupt.yaml";
 pub const LANDLOCK_SCRIPT: &str = "/opt/harness/scripts/landlock.yaml";
 pub const MCP_SCRIPT: &str = "/opt/harness/scripts/mcp.yaml";
+pub const MEMORY_SCRIPT: &str = "/opt/harness/scripts/memory.yaml";
 
 /// The domain of the suite's Forgejo (its `DOMAIN` setting): the namespace of a key verification.
 pub fn forgejo_domain() -> String {

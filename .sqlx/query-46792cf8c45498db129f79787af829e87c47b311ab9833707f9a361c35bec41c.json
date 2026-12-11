@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT memory_id AS \"memory_id!\", min(id) AS \"first_change!\",\n               array_agg(action ORDER BY id) AS \"actions!\",\n               (array_agg(COALESCE(after ->> 'summary', before ->> 'summary') ORDER BY id DESC))[1]\n                   AS summary\n        FROM memory_changes\n        WHERE run_id = $1 AND action IN ('create', 'update', 'delete')\n        GROUP BY memory_id\n        ORDER BY min(id)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "memory_id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "memory_changes",
+            "name": "memory_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "first_change!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "actions!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "summary",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "46792cf8c45498db129f79787af829e87c47b311ab9833707f9a361c35bec41c"
+}

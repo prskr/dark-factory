@@ -264,8 +264,9 @@ mod tests {
         // trim first (a shared class in `@layer components` instead of several variants, as
         // `row-focus`); raise the budget only when nothing is left to trim. It was raised from
         // 60 KB to 61 KB for the board-faithful 🪄 buttons and the Factory minion panel, after
-        // nothing was left to trim, and to 61.5 KB for the resizable list and details columns.
-        const BUDGET: usize = 61_500;
+        // nothing was left to trim, to 61.5 KB for the resizable list and details columns, and to
+        // 62.5 KB for the Memory tab and the source-only Markdown field.
+        const BUDGET: usize = 62_500;
         let css = app_css().expect("app.css is embedded");
         assert!(
             css.len() < BUDGET,
@@ -662,6 +663,75 @@ mod tests {
     }
 
     #[test]
+    fn a_source_only_markdown_field_never_selects_a_view_or_requests_a_preview() {
+        let js = script_source("markdownField.ts");
+
+        assert!(
+            js.contains("sourceOnly?: boolean"),
+            "the component takes the option: {js}"
+        );
+        assert!(
+            js.contains("if (options.sourceOnly || this.view === view) return;"),
+            "select() does nothing: {js}"
+        );
+        assert!(
+            js.contains("if (options.sourceOnly) return;"),
+            "refresh() does nothing, so no request goes out: {js}"
+        );
+        assert!(
+            js.contains("sourceOnly: Boolean(options.sourceOnly)"),
+            "the editor is attached in the source-only theme: {js}"
+        );
+    }
+
+    #[test]
+    fn the_source_only_editor_theme_has_no_faint_token_no_heading_size_and_no_code_theme() {
+        let ts = include_str!("../editor/markdown-editor.ts");
+        let style = ts
+            .split("const SOURCE_ONLY_STYLE")
+            .nth(1)
+            .and_then(|rest| rest.split("]);").next())
+            .expect("SOURCE_ONLY_STYLE");
+
+        assert!(
+            !style.contains("--faint"),
+            "nothing fainter than muted: {style}"
+        );
+        assert!(
+            !style.contains("fontSize"),
+            "a heading keeps the body size: {style}"
+        );
+        assert!(!style.contains("class:"), "no code theme classes: {style}");
+        assert!(
+            style.contains("tags.comment") && style.contains("var(--muted)"),
+            "{style}"
+        );
+        assert!(
+            style.contains("tags.heading") && style.contains("fontWeight: '600'"),
+            "{style}"
+        );
+        assert!(
+            style.contains("tags.monospace") && style.contains("backgroundColor: 'var(--sunk)'"),
+            "a fence is ink on sunk: {style}"
+        );
+        let theme = ts.split("const SOURCE_ONLY_THEME").nth(1).expect("theme");
+        assert!(theme.contains("fontVariantLigatures: 'none'"), "{theme}");
+        let source = ts
+            .split("function attachSource")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("attachSource");
+        assert!(
+            source.contains("codeLanguages: []"),
+            "fences get no language: {source}"
+        );
+        assert!(
+            !source.contains("CODE_STYLE") && !source.contains("FENCE_LANGUAGES"),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn markdown_field_switch_has_its_own_radio_group_keys() {
         let js = script_source("markdownField.ts");
         for key in ["ArrowLeft", "ArrowRight", "Home", "End"] {
@@ -750,7 +820,7 @@ mod tests {
         assert!(js.contains("[role=\"radio\"], [role=\"tab\"]"), "{js}");
         // The marked field leaves out everything about the highlighting editor.
         assert!(
-            js.contains("options: { split?: boolean; plain?: boolean }"),
+            js.contains("options: { split?: boolean; plain?: boolean; sourceOnly?: boolean }"),
             "{js}"
         );
         assert!(

@@ -47,12 +47,7 @@ impl Fixture {
 
     /// Queues a message of a board member.
     async fn queue(&self, text: &str) -> df_core::PromptId {
-        let content = vec![df_proto::transcript::v1::ContentBlock {
-            kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-                df_proto::transcript::v1::TextContent { text: text.into() },
-            )),
-            hidden: false,
-        }];
+        let content = vec![df_proto::transcript::v1::ContentBlock::text(text)];
         let (actor, _) = crate::testkit::actor();
         df_db::queue_message(&self.app.pool, self.task, actor, content)
             .await

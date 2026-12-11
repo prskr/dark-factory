@@ -6,6 +6,7 @@
 //! run changes nothing (and writes no audit entries).
 
 pub mod demo;
+pub mod memories;
 
 use anyhow::{Context, Result};
 use df_core::model_provider::{CredentialScheme, ProviderApi, ProviderModel, WireApi};
@@ -67,7 +68,49 @@ pub async fn run(pool: &PgPool) -> Result<()> {
         ensure_project(pool, actor, &wanted, hidden).await?;
     }
     ensure_skill(pool, actor).await?;
+    ensure_project_memories(pool).await?;
     Ok(())
+}
+
+/// The memories of project `ME`: the pinned one of a board member and two of the agent.
+async fn ensure_project_memories(pool: &PgPool) -> Result<()> {
+    let project = get_project_by_key(pool, data::MEMORY_PROJECT_KEY)
+        .await?
+        .context("the seeded project ME")?;
+    let persona = list_personas(pool)
+        .await?
+        .into_iter()
+        .find(|persona| persona.handle == data::PERSONA_HANDLE)
+        .context("the seeded persona")?;
+    memories::ensure_memories(
+        pool,
+        project.id,
+        persona.id,
+        &[
+            memories::SeedMemory {
+                summary: data::MEMORY_PINNED_SUMMARY,
+                content: data::MEMORY_PINNED_CONTENT,
+                persona_scope: false,
+                writer: memories::Writer::Human("Peter Kurfer"),
+                pinned: true,
+            },
+            memories::SeedMemory {
+                summary: data::MEMORY_PROJECT_SUMMARY,
+                content: "Write them with the release workflow.",
+                persona_scope: false,
+                writer: memories::Writer::Agent,
+                pinned: false,
+            },
+            memories::SeedMemory {
+                summary: data::MEMORY_PERSONA_SUMMARY,
+                content: "Retry the job once before you investigate.",
+                persona_scope: true,
+                writer: memories::Writer::Agent,
+                pinned: false,
+            },
+        ],
+    )
+    .await
 }
 
 /// The instance skill of the seed: created when no skill of that name exists, never changed.
@@ -121,7 +164,7 @@ pub(crate) fn project_input(
 
 /// The projects of the suite that run a script on `factory/demo` with the default settings: key,
 /// name and script.
-const PLAIN_PROJECTS: [(&str, &str, &str); 18] = [
+const PLAIN_PROJECTS: [(&str, &str, &str); 19] = [
     (data::PROJECT_KEY, data::PROJECT_NAME, data::DEMO_SCRIPT),
     (
         data::RATE_LIMIT_PROJECT_KEY,
@@ -192,6 +235,11 @@ const PLAIN_PROJECTS: [(&str, &str, &str); 18] = [
         data::MCP_PROJECT_KEY,
         data::MCP_PROJECT_NAME,
         data::MCP_SCRIPT,
+    ),
+    (
+        data::MEMORY_PROJECT_KEY,
+        data::MEMORY_PROJECT_NAME,
+        data::MEMORY_SCRIPT,
     ),
     (
         data::EGRESS_PROJECT_KEY,

@@ -75,7 +75,7 @@ Every write of a memory by an agent or a board member, and the reason of an agen
 
 #### Scenario: Board member pastes a key
 - **WHEN** a board member saves a memory containing a private key in the Memory tab
-- **THEN** the form shows an error naming the rule and nothing is saved
+- **THEN** the form shows below the content field "Secret found by rule betterleaks.private-key: <masked match>. Remove it; nothing was saved." and nothing is saved
 
 ### Requirement: Memory provenance
 Every memory SHALL record who created it and who changed it last, with the time: for an agent its persona, task and run, for a human the user. The author line, wherever a memory is shown, SHALL name the last changer as `agent <persona> (<task key> run <n>)` or the user's display name, followed by `, created by <creator>` when the creator differs.
@@ -93,7 +93,7 @@ Every create, replace, edit, delete, pin and unpin of a memory SHALL be recorded
 
 #### Scenario: History of a replaced memory
 - **WHEN** a board member opens `m55` after run 1 of `DF-40` replaced it
-- **THEN** the modal lists the creation by `DF-12-CHAT` run 4 and the replacement by `DF-40` run 1 with the previous content
+- **THEN** the "History" column of the modal lists, newest first, "Replaced" by `DF-40` run 1 with the previous summary and content under "Before:", and "Created" by `DF-12-CHAT` run 4
 
 ### Requirement: Protected memories
 A memory SHALL be protected when it is pinned or when it was created or last changed by a human. Agents SHALL NOT replace or delete protected memories. Only board members SHALL pin and unpin memories.
@@ -148,29 +148,53 @@ The memory block SHALL be rendered once per run and stored with the ids of the m
 - **THEN** the new `Assign.memory_context` is still empty
 
 ### Requirement: Memory on the run view
-The run details on the task page and the chat page SHALL show a "Memory" section with the number of pinned and indexed memories the run got, a link that shows the stored block read-only, and the memories the run created, replaced or deleted with the action, each deleted one with its last summary, and a link to the Memory tab filtered by that run.
+The run details on the task page and the chat page SHALL show a "Memory" section with the number of pinned and indexed memories the run got, a link "Show block" that shows the stored block read-only, and under "Changed" the memories the run created, replaced or deleted with the action, each deleted one with its last summary, and a link "Open in Memory tab" to the Memory tab filtered by that run.
 
 #### Scenario: Run that changed memories
 - **WHEN** a board member opens run 2 of `DF-31`, which got 1 pinned and 2 indexed memories, created `m57` and deleted `m50`
-- **THEN** the Memory section shows "1 pinned, 2 in index" with a link to the block, lists `m57` as created and `m50` as deleted with its last summary
+- **THEN** the Memory section shows "1 pinned, 2 in index" with the link "Show block", lists under "Changed" `m57` as "Created" and `m50` as "Deleted" with its last summary, and the link "Open in Memory tab"
+
+#### Scenario: Stored block
+- **WHEN** the board member clicks "Show block" for run 2 of `DF-31`
+- **THEN** a modal "Memory block of DF-31 run 2" shows "Stored when the run started: 1 pinned, 2 in index. Later changes are not in it." and the stored block verbatim as plain text
 
 ### Requirement: Memory tab
-The project settings page SHALL have a "Memory" tab (`?tab=memory`) for board members. It SHALL list the project's memories of all scopes in two-line rows (summary; scope, author line with links, date, pin marker), with a full-text search box and filters for scope (all, project, one persona), author (all, agents, board members), pinned only and run.
+The project settings page SHALL have a "Memory" tab (`?tab=memory`, after "Skills") for board members. It SHALL list the project's memories of all scopes, newest change first, in two-line rows (summary; scope badge, author line with links, date, id, pin marker), with a full-text search box and filters for scope (all, project, one persona), author (all, agents, board members), pinned only and run.
+
+#### Scenario: Tab controls
+- **WHEN** a board member opens the Memory tab of `DF`
+- **THEN** it shows the button "New memory", the search box "Search summary and content", the filters "Scope", "Author" and "Pinned only", and the number of memories listed
 
 #### Scenario: Find a bad memory
 - **WHEN** a board member searches the Memory tab of `DF` for "curl"
 - **THEN** the list shows the memories whose summary or content matches, each with its author and run link
 
+#### Scenario: Pinned row
+- **WHEN** the Memory tab of `DF` lists pinned project memory `m42` by Peter Kurfer
+- **THEN** its row shows the summary, then "Project", "Peter Kurfer", the date, `m42` and "Pinned"
+
 #### Scenario: Empty tab
 - **WHEN** a project has no memories
-- **THEN** the tab explains what memories are and offers "New memory"
+- **THEN** the tab shows "No memories yet", explains what memories are and offers "New memory"
 
 ### Requirement: Editing memories in the UI
-Board members SHALL create, edit (summary, content, pinned) and delete memories in a form modal that shows the history read-only; the scope SHALL be set on creation only. The content field SHALL be a source-only Markdown field (`markdown-editor`, "Source-only Markdown field"). Deleting SHALL ask for confirmation. The same validation and secret scan as for agents SHALL apply.
+Board members SHALL create, edit (summary, content, pinned) and delete memories in a form modal; the edit modal SHALL show the last change and the history read-only. The scope SHALL be set on creation only. The content field SHALL be a source-only Markdown field (`markdown-editor`, "Source-only Markdown field"). Deleting SHALL ask for confirmation. The same validation and secret scan as for agents SHALL apply.
+
+#### Scenario: Edit modal
+- **WHEN** a board member opens `m55` in the Memory tab
+- **THEN** a modal "Edit memory m55" shows the fields "Summary", "Scope" (read-only), "Last change", "Content" with the help "Plain text, at most 4 KiB. Markdown is highlighted, never rendered.", the checkbox "Pinned", a "History" column, and the buttons "Delete", "Cancel" and "Save"
+
+#### Scenario: New memory modal
+- **WHEN** a board member clicks "New memory"
+- **THEN** a modal "New memory" shows "Summary", a "Scope" choice (project or one persona), "Content" and "Pinned", without history, and the buttons "Cancel" and "Create"
 
 #### Scenario: Edit and pin
 - **WHEN** a board member opens `m55`, changes the content and checks "Pinned"
 - **THEN** `m55` has the new content, is pinned, and shows the board member as last author
+
+#### Scenario: Delete with confirmation
+- **WHEN** a board member clicks "Delete" in the modal of `m55`
+- **THEN** a dialog "Delete memory m55?" asks for confirmation with "Keep memory" and "Delete", and `m55` stays until "Delete" is confirmed
 
 #### Scenario: Plain text
 - **WHEN** a memory's content contains `<script>` and a Markdown link
@@ -181,7 +205,11 @@ Board members SHALL create, edit (summary, content, pinned) and delete memories 
 - **THEN** the content is in a source-only Markdown field: Markdown syntax highlighted, no "Preview" tab
 
 ### Requirement: Undo a run's memory changes
-With the run filter set, the Memory tab SHALL offer "Undo memory changes of this run". After a confirmation it SHALL set each memory the run changed back to its state before the run's first change to it: delete it if the run created it, otherwise restore its summary and content, re-creating it with its id and creation provenance if the run deleted it. Each revert SHALL be one change by the board member, who becomes the last changer.
+With the run filter set, the Memory tab SHALL list the memories the run changed with their action and offer "Undo memory changes of this run". After a confirmation it SHALL set each memory the run changed back to its state before the run's first change to it: delete it if the run created it, otherwise restore its summary and content, re-creating it with its id and creation provenance if the run deleted it. Each revert SHALL be one change by the board member, who becomes the last changer.
+
+#### Scenario: Run filter and confirmation
+- **WHEN** a board member opens the Memory tab filtered by run 1 of `DF-40`, which created `m60`, replaced `m55` and deleted `m50`, and clicks "Undo memory changes of this run"
+- **THEN** the list marks `m60` "Created", `m55` "Replaced" and `m50` "Deleted", and a dialog "Undo memory changes of DF-40 run 1?" names the 3 memories with the buttons "Keep changes" and "Undo 3 changes"
 
 #### Scenario: Undo a poisoned run
 - **WHEN** run 1 of `DF-40` created `m60`, replaced `m55` and deleted `m50`, and a board member confirms the undo for that run
@@ -196,7 +224,11 @@ With the run filter set, the Memory tab SHALL offer "Undo memory changes of this
 - **THEN** `m61` is deleted and not listed as skipped
 
 ### Requirement: Undo skips what it cannot revert
-Undo SHALL skip a memory whose history has a change by anyone other than the run after the run's first change to it, decided by the change records and not by comparing content, and a re-creation that would exceed the scope limit. It SHALL list each skipped memory with its reason and revert the others.
+Undo SHALL skip a memory whose history has a change by anyone other than the run after the run's first change to it, decided by the change records and not by comparing content, and a re-creation that would exceed the scope limit. It SHALL revert the others, list each skipped memory with its reason, and mark each memory of the run as undone or skipped.
+
+#### Scenario: Result with skipped memories
+- **WHEN** the undo for run 1 of `DF-40` reverted `m60` and skipped `m55` (replaced later by run 1 of `DF-41`) and `m50` (persona scope of `linus` full)
+- **THEN** the tab shows "1 of 3 memory changes undone, 2 skipped", `m55` with "Skipped: changed later by agent Linus (DF-41 run 1).", `m50` with "Skipped: scope full, persona Linus holds 200 memories.", and marks `m60` "Undone"
 
 #### Scenario: Changed since
 - **WHEN** run 1 of `DF-40` replaced `m55` and a later run replaced `m55` again before the undo
@@ -227,6 +259,10 @@ A project SHALL have a setting "Memory on" (default on) on the Memory tab. While
 #### Scenario: Switched off
 - **WHEN** a board member switches memory off for `DF` and a run of `DF-41` starts
 - **THEN** `Assign.memory_context` is empty and `Assign.tools` contains `search_history` but not `remember`, `recall` or `forget`
+
+#### Scenario: Notice on the tab
+- **WHEN** a board member opens the Memory tab of `DF` while memory is off
+- **THEN** the "Memory on" switch is off, the notice "Memory is off. New runs get no memory block and no remember, recall or forget. Runs that started before keep their block; their memory calls fail. Board members can still edit and delete memories." is shown, and the memories are still listed
 
 #### Scenario: Run in progress
 - **WHEN** memory is switched off while run 2 of `DF-31` runs and its agent calls `remember`

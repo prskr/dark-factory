@@ -376,12 +376,7 @@ async fn create_task_of(
 fn chunk(text: &str) -> Kind {
     Kind::AgentMessageChunk(df_proto::transcript::v1::AgentMessageChunk {
         message_id: "m".into(),
-        content: Some(df_proto::transcript::v1::ContentBlock {
-            kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-                df_proto::transcript::v1::TextContent { text: text.into() },
-            )),
-            hidden: false,
-        }),
+        content: Some(df_proto::transcript::v1::ContentBlock::text(text)),
     })
 }
 

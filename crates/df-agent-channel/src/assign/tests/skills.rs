@@ -1,6 +1,6 @@
 //! Tests of the skills in `Assign` (`iter4-skills`: `skills`, `acp-harness`, `run-orchestration`).
 
-use df_core::skill::{BASICS_SKILL, DARK_FACTORY_VERSION, Skill, builtin_skill};
+use df_core::skill::{BASICS_SKILL, DARK_FACTORY_VERSION, MEMORY_SKILL, Skill, builtin_skill};
 use df_core::{Principal, RunId, RunOutcome, UserId};
 use df_db::catalog::Actor;
 use df_db::catalog::{PersonaInput, get_persona, save_persona_with_skills};
@@ -108,7 +108,11 @@ async fn a_claude_code_run_gets_the_skill_directories_and_the_skills_of_its_pers
     assert_eq!(acp.repository_skill_dirs, [".claude/skills"]);
     assert_eq!(
         names(&acp.skills),
-        [(BASICS_SKILL, DARK_FACTORY_VERSION), ("release-notes", "4")]
+        [
+            (BASICS_SKILL, DARK_FACTORY_VERSION),
+            (MEMORY_SKILL, DARK_FACTORY_VERSION),
+            ("release-notes", "4")
+        ]
     );
 }
 
@@ -138,14 +142,20 @@ async fn the_rendered_skill_md_starts_with_frontmatter_naming_the_skill() {
 }
 
 #[tokio::test]
-async fn a_run_without_assigned_skills_gets_exactly_the_basics() {
+async fn a_run_without_assigned_skills_gets_exactly_the_built_in_skills() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool).await;
     let (_, rc) = run_context(&env, env.task.id, 1).await;
 
     let acp = acp(build_assign(&env.ctx, &rc).await.unwrap());
 
-    assert_eq!(names(&acp.skills), [(BASICS_SKILL, DARK_FACTORY_VERSION)]);
+    assert_eq!(
+        names(&acp.skills),
+        [
+            (BASICS_SKILL, DARK_FACTORY_VERSION),
+            (MEMORY_SKILL, DARK_FACTORY_VERSION)
+        ]
+    );
 }
 
 #[tokio::test]
@@ -162,7 +172,7 @@ async fn a_chat_run_gets_the_same_skills_as_a_task_run() {
     let chat = acp(build_assign(&env.ctx, &chat_rc).await.unwrap());
 
     assert_eq!(task.skills, chat.skills);
-    assert_eq!(chat.skills.len(), 2);
+    assert_eq!(chat.skills.len(), 3);
 }
 
 #[tokio::test]
@@ -208,7 +218,7 @@ async fn an_edit_between_provisioning_and_the_first_assign_is_delivered() {
     edit_skill(&pool, notes, "release-notes", "v3").await;
     let acp = acp(build_assign(&env.ctx, &rc).await.unwrap());
 
-    assert_eq!(names(&acp.skills)[1], ("release-notes", "3"));
+    assert_eq!(names(&acp.skills)[2], ("release-notes", "3"));
 }
 
 #[tokio::test]
@@ -231,7 +241,7 @@ async fn a_skill_deleted_during_a_run_stays_in_the_reconnect() {
     let reconnect = acp(build_assign(&env.ctx, &rc).await.unwrap());
 
     assert_eq!(first.skills, reconnect.skills);
-    assert_eq!(reconnect.skills.len(), 2);
+    assert_eq!(reconnect.skills.len(), 3);
 }
 
 #[tokio::test]
@@ -252,7 +262,13 @@ async fn a_reconnect_after_a_release_upgrade_gets_the_basics_the_run_started_wit
 
     let reconnect = acp(build_assign(&env.ctx, &rc).await.unwrap());
 
-    assert_eq!(names(&reconnect.skills), [(BASICS_SKILL, "0.0.1")]);
+    assert_eq!(
+        names(&reconnect.skills),
+        [
+            (BASICS_SKILL, "0.0.1"),
+            (MEMORY_SKILL, DARK_FACTORY_VERSION)
+        ]
+    );
     assert_eq!(reconnect.skills[0].files[0].content, "old basics");
 }
 
@@ -275,8 +291,8 @@ async fn a_changed_assignment_during_a_run_reaches_the_next_run_only() {
     let (_, rc2) = run_context(&env, env.task.id, 2).await;
     let second = acp(build_assign(&env.ctx, &rc2).await.unwrap());
 
-    assert_eq!(reconnect.skills.len(), 2);
-    assert_eq!(second.skills.len(), 1);
+    assert_eq!(reconnect.skills.len(), 3);
+    assert_eq!(second.skills.len(), 2);
 }
 
 #[tokio::test]
@@ -383,14 +399,14 @@ async fn the_chat_prompt_has_the_persona_the_skills_section_and_the_chat_instruc
     let prompt = prompt_of(&acp, ".claude/CLAUDE.md");
     let persona = prompt.find("You are Linus.").unwrap();
     let skills = prompt.find("## Skills").unwrap();
-    let chat_instructions = prompt.find("## Chat").unwrap();
+    let chat_section = prompt.find("## Chat").unwrap();
     let sandbox = prompt.find("## Sandbox").unwrap();
     assert!(
-        persona < skills && skills < chat_instructions && chat_instructions < sandbox,
+        persona < skills && skills < chat_section && chat_section < sandbox,
         "{prompt}"
     );
-    assert!(CHAT_INSTRUCTIONS.contains("take precedence over `dark-factory-basics`"));
-    assert!(CHAT_INSTRUCTIONS.contains("`complete_task` do not apply in a chat"));
+    assert!(chat_instructions(true).contains("take precedence over `dark-factory-basics`"));
+    assert!(chat_instructions(true).contains("`complete_task` do not apply in a chat"));
 }
 
 /// The profile of Claude Code without a skill directory, as a generic harness would have it.
@@ -460,7 +476,7 @@ async fn a_harness_without_a_skill_directory_gets_the_basics_in_the_system_promp
         files: basics.rendered_files(),
     });
 
-    let files = harness_files(&env.ctx, &rc, &profile, &[], &skills);
+    let files = harness_files(&env.ctx, &rc, &profile, &[], &skills, true);
 
     let prompt = &files[0].content;
     let basics = &basics.body;
@@ -468,6 +484,9 @@ async fn a_harness_without_a_skill_directory_gets_the_basics_in_the_system_promp
         prompt.contains(basics.trim()),
         "the body of the basics is in the prompt"
     );
-    assert!(!prompt.contains("before your first action"), "{prompt}");
+    assert!(
+        !prompt.contains("before your first action and follow it"),
+        "{prompt}"
+    );
     assert!(!prompt.contains("text of release-notes"), "{prompt}");
 }

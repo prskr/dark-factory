@@ -32,12 +32,7 @@ fn text_chunk(text: &str) -> agent_message::Body {
         turn_id: "t".into(),
         kind: Some(event::Kind::AgentMessageChunk(wire::AgentMessageChunk {
             message_id: "m".into(),
-            content: Some(wire::ContentBlock {
-                kind: Some(wire::content_block::Kind::Text(wire::TextContent {
-                    text: text.into(),
-                })),
-                hidden: false,
-            }),
+            content: Some(wire::ContentBlock::text(text)),
         })),
     })
 }
@@ -934,12 +929,7 @@ fn turn_ended_with(stop_reason: wire::StopReason) -> agent_message::Body {
 
 /// Queues a board member's message and returns its prompt id.
 async fn queue_human(env: &Env, text: &str) -> String {
-    let content = vec![wire::ContentBlock {
-        kind: Some(wire::content_block::Kind::Text(wire::TextContent {
-            text: text.into(),
-        })),
-        hidden: false,
-    }];
+    let content = vec![wire::ContentBlock::text(text)];
     let author = df_core::Principal::human(df_core::UserId::new(), "Ada");
     df_db::queue_message(&env.ctx.pool, env.task.id, author, content)
         .await

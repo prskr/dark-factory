@@ -401,14 +401,7 @@ async fn due_rate_limited_task_resumes_with_a_continuation_prompt() {
     let queued = df_db::list_undelivered_messages(&pool, env.task.id)
         .await
         .unwrap();
-    let expected = df_proto::transcript::v1::ContentBlock {
-        kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-            df_proto::transcript::v1::TextContent {
-                text: df_db::tasks::RESUME_PROMPT.into(),
-            },
-        )),
-        hidden: false,
-    };
+    let expected = df_proto::transcript::v1::ContentBlock::text(df_db::tasks::RESUME_PROMPT);
     assert_eq!(
         queued.iter().map(|row| &row.content).collect::<Vec<_>>(),
         [&vec![expected]]

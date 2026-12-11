@@ -8,6 +8,7 @@ mod detail;
 mod existing_branch;
 mod layout;
 mod list;
+mod memory;
 mod messages;
 mod reset_workspace;
 mod resume;

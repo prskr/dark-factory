@@ -25,7 +25,7 @@ fn image_event(bytes: &'static [u8]) -> Event {
                         source: Some(blob_data::Source::Inline(Bytes::from_static(bytes))),
                     }),
                 })),
-                hidden: false,
+                ..Default::default()
             }),
         })),
     }

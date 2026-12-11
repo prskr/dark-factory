@@ -19,8 +19,11 @@ rust_library(
     name = "df_core",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
-    # the built-in skills, embedded with `include_str!`
-    compile_data = glob(["skills/**"]),
+    # the built-in skills and the secret rules, embedded with `include_str!`
+    compile_data = glob([
+        "skills/**",
+        "rules/**",
+    ]),
     crate_features = ["test-util"],
     crate_name = "df_core",
     edition = "2024",
@@ -45,7 +48,10 @@ rust_test(
         "docs/task-transitions.md",
         "testdata/opencode-config.json",
         "//deploy:helm/dark-factory/values.schema.json",
-    ] + glob(["skills/**"]),
+    ] + glob([
+        "skills/**",
+        "rules/**",
+    ]),
     crate = ":df_core",
     crate_features = ["test-util"],
     lint_config = ":lints",

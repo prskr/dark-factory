@@ -27,12 +27,7 @@ fn text_event() -> agent_message::Body {
         kind: Some(wire::event::Kind::AgentMessageChunk(
             wire::AgentMessageChunk {
                 message_id: "m".into(),
-                content: Some(wire::ContentBlock {
-                    kind: Some(wire::content_block::Kind::Text(wire::TextContent {
-                        text: "secret-prompt-text".into(),
-                    })),
-                    hidden: false,
-                }),
+                content: Some(wire::ContentBlock::text("secret-prompt-text")),
             },
         )),
     })

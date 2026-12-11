@@ -162,11 +162,7 @@ fn human() -> Principal {
 }
 
 fn text_content(text: &str) -> Vec<df_proto::transcript::v1::ContentBlock> {
-    use df_proto::transcript::v1::{ContentBlock, TextContent, content_block};
-    vec![ContentBlock {
-        kind: Some(content_block::Kind::Text(TextContent { text: text.into() })),
-        hidden: false,
-    }]
+    vec![df_proto::transcript::v1::ContentBlock::text(text)]
 }
 
 /// A task whose assignment was delivered and that has one queued message of a board member.

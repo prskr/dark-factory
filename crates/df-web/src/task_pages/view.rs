@@ -6,6 +6,7 @@ use df_core::mcp::McpCallOutcome;
 use df_core::{RunState, StatusSet, TITLE_MAX_CHARS, TaskKey, TaskSort, TaskStatus, TitleSource};
 use df_db::TaskMessageRow;
 use df_db::mcp_servers::McpCallRecord;
+use df_db::memories::ChangeLabel;
 use df_db::model_usage::MinionTaskUsage;
 use df_db::task_views::{ModelUsage, ProjectFilterItem, RunView, TaskDetail};
 use jiff::Timestamp;
@@ -21,10 +22,10 @@ use crate::components::short_time;
 use crate::components::transcript::queued_message;
 use crate::components::{
     ButtonKind, DialogStyle, DotSize, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon,
-    ResizeSide, StatusDot, Tone, action_class, attached_badge, chip, column_resize,
-    definition_list, details_panel_with_heading, dialog_close, dialog_with, field_error,
-    filter_chip, form_error, icon, icon_menu, persona_avatar, phone_profile_menu, search_menu,
-    section, status_badge, status_dot, tone_badge,
+    ResizeSide, StatusDot, Tone, action_class, attached_badge, change_label_badge, chip,
+    column_resize, definition_list, details_panel_with_heading, dialog_close, dialog_with,
+    field_error, filter_chip, form_error, icon, icon_menu, persona_avatar, phone_profile_menu,
+    search_menu, section, status_badge, status_dot, tone_badge,
 };
 use crate::components::{
     Confirm, DIALOG_TEXT_CLASS, DialogFrame, MESSAGE_TEXTAREA_CLASS, ROUND_ACTION_CLASS,
@@ -1006,6 +1007,54 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Marku
         }
         (usage_blocks(&run.usage, run.unknown_usage_requests))
         @if !run.mcp_calls.is_empty() { (mcp_calls(&run.mcp_calls)) }
+        (memory_section(task_key, run))
+    }
+}
+
+/// The section "Memory" of a run card (`agent-memory`, "Memory on the run view"): what the run
+/// got at its start, with the link that opens the stored block, the memories it created,
+/// replaced or deleted, and the link to the Memory tab filtered by this run. Nothing for a run
+/// without a record and without changes.
+fn memory_section(task_key: &str, run: &RunView) -> Markup {
+    let Some(memory) = &run.memory else {
+        return html! {};
+    };
+    let project = task_key
+        .parse::<TaskKey>()
+        .map_or_else(|_invalid| String::new(), |key| key.project().to_string());
+    html! {
+        div id={"run-memory-" (run.number)} class="space-y-1.5 border-t border-border pt-2" {
+            div class="flex items-center gap-2" {
+                p class=(SMALL_HEADING_CLASS) { "Memory" }
+                @if memory.has_block {
+                    button type="button" hx-get={(item_path(task_key)) "/runs/" (run.id) "/memory-block"}
+                        hx-target=(Region::ComposerSlot.selector()) hx-swap="innerHTML"
+                        class="ml-auto inline-flex min-h-11 items-center text-xs text-accent-strong hover:underline lg:min-h-8" { "Show block" }
+                }
+            }
+            p class="text-xs text-muted" {
+                @if memory.has_block {
+                    (memory.pinned) " pinned, " (memory.indexed) " in index"
+                    @if memory.left_out > 0 { ", " (memory.left_out) " left out" }
+                } @else {
+                    "No memories loaded."
+                }
+            }
+            @if !memory.changes.is_empty() {
+                p class="pt-1 text-xs font-medium text-muted" { "Changed" }
+                ul class="space-y-1" {
+                    @for change in &memory.changes {
+                        li class="flex items-center gap-2 text-xs" {
+                            (change_label_badge(change.label))
+                            span class="font-mono text-faint" { (change.memory) }
+                            span class={"min-w-0 truncate" @if change.label == ChangeLabel::Deleted { " text-muted" }} { (change.summary) }
+                        }
+                    }
+                }
+            }
+            a href={"/projects/" (project) "?tab=memory&run=" (run.id)}
+                class="inline-flex min-h-11 items-center text-xs text-accent-strong hover:underline lg:min-h-8" { "Open in Memory tab" }
+        }
     }
 }
 

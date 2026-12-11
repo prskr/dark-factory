@@ -31,11 +31,20 @@ pub const DARK_FACTORY_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// File name of the skill text inside a skill directory.
 pub const SKILL_FILE: &str = "SKILL.md";
 
-/// The embedded `SKILL.md` of every built-in skill with its scope.
-const BUILTIN_SOURCES: [(&str, SkillScope); 1] = [(
-    include_str!("../skills/dark-factory-basics/SKILL.md"),
-    SkillScope::Always,
-)];
+/// The built-in skill about agent memory every run gets.
+pub const MEMORY_SKILL: &str = "dark-factory-memory";
+
+/// The embedded `SKILL.md` of every built-in skill with its scope, ordered by name.
+const BUILTIN_SOURCES: [(&str, SkillScope); 2] = [
+    (
+        include_str!("../skills/dark-factory-basics/SKILL.md"),
+        SkillScope::Always,
+    ),
+    (
+        include_str!("../skills/dark-factory-memory/SKILL.md"),
+        SkillScope::Always,
+    ),
+];
 
 static BUILTINS: LazyLock<Vec<BuiltinSkill>> = LazyLock::new(|| {
     BUILTIN_SOURCES

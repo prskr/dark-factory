@@ -39,6 +39,7 @@ mod branches;
 mod credential_detail;
 mod credentials;
 mod mcp_servers;
+mod memory_tab;
 mod persona_page;
 mod personas;
 mod project_page;
@@ -61,6 +62,7 @@ pub(crate) fn routes() -> Router<WebState> {
     Router::new()
         .merge(providers::routes())
         .merge(mcp_servers::routes())
+        .merge(memory_tab::routes())
         .merge(credentials::routes())
         .route("/projects", get(projects_list).post(project_create))
         .route("/projects/new", get(project_new))
@@ -803,6 +805,8 @@ struct FormContext<'a> {
     tab: &'a str,
     /// The skills and the checked ones of the Skills tab; none for a new project.
     skills: Option<&'a skill_choice::SkillChoice>,
+    /// The run filter (`?run=`) of the Memory tab.
+    memory_run: Option<&'a str>,
 }
 
 /// The project form: untabbed for a new project, the tabs of the settings page otherwise.
@@ -819,6 +823,7 @@ fn project_form(
         project,
         tab: requested_tab,
         skills,
+        memory_run,
     } = context;
     let general = general_groups(values, errors, credentials, state, editing);
     if editing == Editing::No {
@@ -890,6 +895,7 @@ fn project_form(
             ),
         });
     }
+    tabs.extend(project.map(|project| memory_tab::tab(&project.key, memory_run)));
     let open = if errors.is_empty() {
         tabs.iter()
             .find(|tab| tab.id == requested_tab)
@@ -1186,6 +1192,7 @@ async fn project_new(State(state): State<WebState>, headers: HeaderMap) -> Respo
                 project: None,
                 tab: "",
                 skills: None,
+                memory_run: None,
             },
         ),
     )
@@ -1380,6 +1387,7 @@ async fn save_project(
             project: existing.as_ref(),
             tab: &form.tab,
             skills: choice.as_ref(),
+            memory_run: None,
         },
     ))
 }

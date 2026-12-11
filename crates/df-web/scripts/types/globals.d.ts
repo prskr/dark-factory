@@ -19,7 +19,7 @@ interface MermaidApi {
 
 /** The highlighting editor of `/assets/editor.js` (`editor/markdown-editor.ts`), loaded on demand. */
 interface MarkdownEditorApi {
-  attach(textarea: HTMLTextAreaElement, options?: { describedBy?: string[] }): { destroy(): void; focus(): void };
+  attach(textarea: HTMLTextAreaElement, options?: { describedBy?: string[]; sourceOnly?: boolean }): { destroy(): void; focus(): void };
   /** The editor without Markdown: highlighted in the `language` (a name such as `Shell`), plain text if unknown. */
   attachCode(textarea: HTMLTextAreaElement, options: { language: string }): { destroy(): void; focus(): void };
 }

@@ -8,12 +8,12 @@ use std::time::Duration;
 use df_proto::agent::v1::{
     AgentMessage, ToolCallRequest, ToolCallResult, ToolDescriptor, agent_message,
 };
+use df_proto::transcript::v1::ContentBlock;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::artifact_path::prepare_write_artifact;
 use crate::runtime_socket::RuntimeHandler;
-use crate::transcript::text_block;
 
 /// Upper bound for a factory tool call to be answered by the control plane.
 const TOOL_CALL_TIMEOUT: Duration = Duration::from_mins(30);
@@ -57,7 +57,7 @@ pub fn cancelled_result(call_id: String, by: &str) -> ToolCallResult {
     ToolCallResult {
         call_id,
         is_error: true,
-        content: vec![text_block(format!("Interrupted by {by}"))],
+        content: vec![ContentBlock::text(format!("Interrupted by {by}"))],
         ..Default::default()
     }
 }
