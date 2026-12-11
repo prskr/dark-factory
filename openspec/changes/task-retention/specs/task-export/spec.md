@@ -32,11 +32,22 @@ The archive SHALL contain a top-level directory `<KEY>/` with `manifest.json`, `
 - **THEN** `manifest.json` names format version 1, `DF-1`, its title, PR #42 and both runs with their outcomes
 
 ### Requirement: Transcript as JSONL
-`transcript.jsonl` SHALL hold one line per stored transcript event in stored order, with the event's id, run number, sequence or source key, time, kind, schema version and the stored canonical JSON payload unchanged. Events stored after the export started SHALL NOT be included.
+`transcript.jsonl` SHALL hold one line per stored transcript event in id order, with the event's id, run number, sequence or source key, time, kind, schema version and the stored canonical JSON payload unchanged. It SHALL end at the highest event id stored when the export started; events committed while the export runs MAY be missing.
 
 #### Scenario: Events of a running task
 - **WHEN** a board member exports `DF-3` while its run stores new events
-- **THEN** the file holds every event stored before the export started, in order, and none after
+- **THEN** the file holds the events up to the highest id stored when the export started, in id order, and none with a higher id
+
+### Requirement: Export survives a deletion
+An export that started before its task was deleted SHALL complete with the full content. If content it needs is missing, the export SHALL abort so that the download is visibly broken, never a valid but incomplete archive.
+
+#### Scenario: Export first, then delete
+- **WHEN** a board member clicks "Export first" for `DF-1` and confirms the deletion while the download runs
+- **THEN** the downloaded `DF-1.zip` is complete
+
+#### Scenario: Content gone during export
+- **WHEN** an artifact the export lists cannot be read anymore while the export runs
+- **THEN** the download ends with an error and the archive has no central directory
 
 ### Requirement: Readable conversation
 `conversation.md` SHALL list the user and agent messages of the task in order, grouped by run, each with author and time. Tool calls and other events SHALL NOT be rendered there.

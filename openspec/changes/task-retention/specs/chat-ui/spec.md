@@ -1,24 +1,48 @@
 # Spec Delta
 
-## ADDED Requirements
+## MODIFIED Requirements
 
-### Requirement: Delete an archived chat
-The archive modal SHALL offer the action Delete for the selected chat on every instance, whether or not a retention period is set, when it is deletable (`task-retention`), with a confirmation that names what is removed and offers "Export first". A deleted chat SHALL leave the archive list.
+### Requirement: Archive modal
+The archived chats entry SHALL open a modal listing the project's archived chats with persona, topic, key, last message, number of artifacts and archive date, filtered by a search over topic, persona and messages. Selecting a chat SHALL turn the list into a sidebar and show the chat with the tabs Transcript and Artifacts and the actions Unarchive, Export and Delete. The transcript SHALL be read-only.
+
+#### Scenario: Search
+- **WHEN** a board member types "helm" into the search of the archive modal
+- **THEN** only archived chats whose topic, persona or messages contain "helm" are listed
+
+#### Scenario: Unarchive from the modal
+- **WHEN** a board member unarchives `DF-24-CHAT` in the modal
+- **THEN** the modal closes and `DF-24-CHAT` is opened in the chat view
 
 #### Scenario: Delete from the archive modal
 - **WHEN** a board member deletes archived `DF-3-CHAT` in the archive modal and confirms
-- **THEN** `DF-3-CHAT` is no longer listed in the archive modal and opening `/chats/DF-3-CHAT` shows it as deleted
+- **THEN** `DF-3-CHAT` is no longer listed among the archived chats and is listed under "Deleted"
 
-#### Scenario: Active chat
-- **WHEN** a board member opens `DF-12-CHAT`, which is not archived
-- **THEN** no Delete action is offered; the chat must be archived first
-
-### Requirement: Export a chat
-The chat page and the archive modal SHALL offer Export for the selected chat (`task-export`), archived or not.
-
-#### Scenario: Export an archived chat
+#### Scenario: Export from the archive modal
 - **WHEN** a board member exports archived `DF-3-CHAT` from the archive modal
 - **THEN** the export warning is shown and confirming downloads `DF-3-CHAT.zip`
+
+## ADDED Requirements
+
+### Requirement: Deleted chats in the archive modal
+The archive modal SHALL have a toggle "Deleted" that lists the project's deleted chats instead of the archived ones, with topic, key and deletion date.
+
+#### Scenario: Deleted chats
+- **WHEN** a board member switches the archive modal to "Deleted"
+- **THEN** the project's deleted chats are listed and selecting one opens the deleted chat page
+
+### Requirement: Delete an archived chat
+The Delete action of the archive modal SHALL be offered on every instance, whether or not a retention period is set, and enabled when the chat is deletable (`task-retention`). Its confirmation SHALL name what is removed, say that it cannot be undone, and offer "Export first".
+
+#### Scenario: Delete without retention
+- **WHEN** the instance has no retention period and a board member selects archived `DF-3-CHAT` in the archive modal
+- **THEN** Delete is enabled and its confirmation offers "Export first"
+
+### Requirement: Export a chat
+The chat page SHALL offer Export for the open chat (`task-export`). A chat that is not archived SHALL offer no Delete action; it must be archived first.
+
+#### Scenario: Export an active chat
+- **WHEN** a board member clicks Export on `DF-12-CHAT`, which is not archived
+- **THEN** the export warning is shown and confirming downloads `DF-12-CHAT.zip`, and no Delete action is offered
 
 ### Requirement: Deleted chat page
 A deleted chat SHALL show its topic, persona, key, archive date and deletion date and deleter, and the text that its transcript, messages and artifacts were removed. It SHALL offer no actions.

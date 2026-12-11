@@ -8,15 +8,15 @@ Nothing in Dark Factory is ever deleted. Transcripts (with their blobs), message
 
 - **Delete (manual, first-class):** board members delete a closed task (`completed`, `cancelled`, `failed`) or an archived chat from its page, after a confirmation. This works on every instance, whether or not a retention period is set. Never a task with a non-terminal run or a subtask that is not closed.
 - **Tombstones:** deleting keeps the `tasks` row and its `runs` rows with the small identifying fields (key, kind, project, persona, status, title, branch, PR link, timestamps, run numbers and outcomes) and marks the task `deleted_at` / `deleted_by`. Every reference (memories, subtasks, dependencies, audit entries, usage) stays valid, with no cascade logic. Description and other long texts are cleared.
-- **Purge:** a background job in `df-orchestrator` removes the content of deleted tasks in batches: transcript events and the blobs no other task uses, messages, artifacts, session snapshots, tool and MCP call records, agent requests, push records, per-run skill and memory copies, history-search rows, task-scoped egress rules and the volume if it still exists.
-- **Usage totals:** per-request usage records are summed into per-run, per-model totals before they are deleted; sums per task, persona and project stay correct.
-- **Automatic retention (optional):** an instance-wide period (`taskRetention.deleteAfterDays`, **off by default**), overridable per project (another period or "never"). A task page shows "Will be deleted on …" from 7 days before; the project settings list what is due in the next 7 days; a board member can exempt a task ("Keep").
-- **Export:** a board member downloads a task or chat as a zip archive: `manifest.json` (versioned format), the transcript as JSONL (the stored canonical JSON, one event per line), `conversation.md` (user and agent messages), the artifacts under their names and the transcript's binary blobs. One task per export, streamed, no import promised. Offered on the task and chat pages and in the delete confirmation ("Export first"). Audit entry `task.export`.
-- **Storage metrics:** gauges `df.storage.bytes` (stored bytes per kind: transcript blobs, artifacts, session snapshots; per project) and `df.storage.table_bytes` (on-disk size of the content tables), computed by a periodic query on the leader, not per scrape.
+- **Purge:** a background job in `df-orchestrator` removes the content of deleted tasks in batches, at least 15 minutes after the deletion: transcript events and the blobs no other task uses, messages, artifacts, session snapshots, tool and MCP call records, agent requests, push records, per-run skill and memory copies, history-search rows, task-scoped egress rules and the volume if it still exists. From the deletion on, no new content or usage is stored for the task.
+- **Usage totals:** per-request usage records are summed into per-run and per-minion-job totals before they are deleted; the usage shown for the task stays the same.
+- **Automatic retention (optional):** an instance-wide period (`taskRetention.deleteAfterDays`, **off by default**), overridable per project by an admin (another period or "never"). Turning retention on or shortening a period never deletes earlier than 7 days after the change. A task page shows "Will be deleted on …" from 7 days before; the project settings list what is due in the next 7 days; a board member can exempt a task ("Keep").
+- **Export:** a board member downloads a task or chat as a zip archive: `manifest.json` (versioned format), the transcript as JSONL (the stored canonical JSON, one event per line), `conversation.md` (user and agent messages), the artifacts under their names and the binary blobs. One task per export, streamed, no import promised. Offered on the task and chat pages and in the delete confirmation ("Export first"); a deletion during the download does not cut it short. Audit entry `task.export`.
+- **Storage metrics:** gauges `df.storage.size` (stored bytes per kind: transcript blobs, artifacts, session snapshots; per project) and `df.storage.table_size` (on-disk size of the content tables), computed by a periodic query on the leader, not per scrape.
 - **`BlobStore` seam:** a small trait in `df-db` (`put`, `get`, `delete` by key) that artifacts and session snapshots use, with PostgreSQL as the only implementation. An S3-compatible store is a later follow-up; the rule that only the control plane talks to the blob store is written down now.
 - **Audit:** `task.delete` per deleted task (board member or retention policy), `task.export` per export, `task.retention_hold` per Keep change. The audit log itself is kept.
 - **UI:** deleted tasks are hidden from task and chat lists by default (a "Deleted" filter shows them); a deleted task's page shows its header, runs and usage with "Deleted on … by …; transcript, messages and artifacts were removed"; links from memories, parents, children and dependencies carry a "deleted" marker.
-- **BREAKING (spec):** the `chats` requirement "Chats are never deleted" is removed. Pre-MVP, no migration path needed.
+- **BREAKING (spec):** the `chats` requirement "Chats are never deleted" is removed, and `task-artifacts` no longer keeps artifacts of a deleted task. Pre-MVP, no migration path needed.
 
 ## Capabilities
 
@@ -28,18 +28,22 @@ Nothing in Dark Factory is ever deleted. Transcripts (with their blobs), message
 ### Modified Capabilities
 
 - `chats`: "Chats are never deleted" is removed; archived chats follow `task-retention`.
-- `task-ui`: Delete and Export actions, the deleted task page and list filter, the deletion preview, the project retention settings and the "deleted" marker on links.
-- `chat-ui`: Delete and Export of chats and the deleted chat page.
-- `model-usage`: "Usage per run and model" also counts the stored totals of purged runs.
-- `transcript-storage`: blobs are deleted when no stored transcript event refers to them.
+- `task-ui`: "Task list filters" gets a Deleted chip; Delete and Export actions, the deleted task page, project counters, the deletion preview, the project retention settings and the "deleted" marker on links.
+- `chat-ui`: "Archive modal" gets Export and Delete; a Deleted toggle, Export on the chat page and the deleted chat page.
+- `task-artifacts`: "Replacing artifacts" no longer keeps artifacts of a deleted task.
+- `history-search`: "Search within one project" excludes deleted tasks and chats.
+- `agent-memory`: the Memory section of a deleted task's run has no stored block.
+- `human-auth`: the project retention period needs `admin`.
+- `model-usage`: records for deleted tasks are ignored; usage of purged runs comes from stored totals.
+- `transcript-storage`: blobs are deleted when no other task refers to them.
 - `telemetry`: storage size instruments.
 
 ## Impact
 
-- `df-db`: migration (tombstone and retention columns, `model_usage_totals`, `transcript_blobs`, `stored_blobs`); module `task_retention` (due query, tombstone, purge steps); module `blob_store` (trait and PostgreSQL implementation) used by `artifacts` and `task_session_states`; export queries; storage size queries.
-- `df-orchestrator`: purge loop next to `Retention`; storage gauge refresh on the leader.
-- `df-web`: delete, export and Keep endpoints and UI; deleted views; list filter; project retention setting; streaming zip response.
-- `df-agent-channel`: artifact reads and history search reject or skip deleted tasks.
+- `df-db`: migration (tombstone and retention columns, `closed_at` trigger, `instance_retention`, `model_usage_totals`, `blob_refs`, `stored_blobs`); module `task_retention` (due query, tombstone, purge steps); a deleted-task guard in `TranscriptWriter`, artifact, snapshot and usage writes; module `blob_store` (trait and PostgreSQL implementation) used by `artifacts` and `task_session_states`; export queries; storage size queries.
+- `df-orchestrator`: purge loop next to `Retention`; storage gauge refresh on the leader; outbox handlers finish for deleted tasks.
+- `df-web`: delete, export and Keep endpoints and UI; deleted views; list filter and counters; admin-only project retention setting; streaming zip response.
+- `df-agent-channel`: artifact reads reject deleted tasks, history search skips them; tool-result blobs get references.
 - `df-core`: config `task_retention.delete_after_days`.
 - Dependencies: `zip` (already in `Cargo.lock` as a transitive dependency) as a workspace dependency of `df-web`.
 - Helm: `taskRetention.deleteAfterDays` (default `0` = off).

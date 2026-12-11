@@ -1,17 +1,57 @@
 # Spec Delta
 
-## ADDED Requirements
+## MODIFIED Requirements
 
-### Requirement: Deleted tasks in the task list
-The task list SHALL hide deleted tasks by default. A "Deleted" filter SHALL list only deleted tasks with key, title, final status and deletion date. The filter SHALL be part of the URL.
+### Requirement: Task list filters
+The task list SHALL filter by status group (Active = queued, running, rate limited, awaiting dependencies, waiting, blocked, in review, limit reached; Done = completed, cancelled, failed; All; Deleted) and by project (default: Active, all projects). The URL SHALL also take narrower filters `queued` (queued), `running` (running, rate limited) and `waiting` (the "Waiting" status group), which have no chip and select none. Filters SHALL be in the URL and apply to live updates.
 
-#### Scenario: Default list
-- **WHEN** `DF-1` is deleted and a board member opens the task list with the All filter
-- **THEN** `DF-1` is not listed
+#### Scenario: Live update respects filters
+- **WHEN** the list shows Active tasks and a listed task becomes `completed`
+- **THEN** the task leaves the list without a reload
+
+#### Scenario: Narrower filter from a link
+- **WHEN** `/tasks?status=queued` is opened
+- **THEN** only queued tasks are listed, live updates keep that filter, and no status chip is marked current
+
+#### Scenario: Task released from its dependencies
+- **WHEN** the list shows Waiting tasks and a listed task leaves `awaiting_dependencies` for `queued`
+- **THEN** the task leaves the list without a reload
+
+#### Scenario: Active includes tasks that wait
+- **WHEN** the task list opens with the default filter and there are tasks in `running`, `waiting`, `blocked` and `in_review`
+- **THEN** all of them are listed, and the chips are Active, Done, All and Deleted
+
+#### Scenario: Waiting task stays in Active
+- **WHEN** the list shows Active tasks and a listed task goes from `running` to `waiting`
+- **THEN** the task stays in the list
+
+#### Scenario: Waiting from a project counter
+- **WHEN** `/tasks?status=waiting` is opened from a project's Waiting counter
+- **THEN** only tasks in awaiting dependencies, waiting, blocked, in review and limit reached are listed, and no status chip is marked current
+
+#### Scenario: Deleted task leaves Done
+- **WHEN** the list shows Done tasks and a listed task is deleted
+- **THEN** the task leaves the list without a reload
 
 #### Scenario: Deleted filter
 - **WHEN** a board member opens `/tasks?status=deleted`
-- **THEN** only deleted tasks are listed, each with its deletion date
+- **THEN** only deleted tasks are listed, each with its final status and deletion date
+
+## ADDED Requirements
+
+### Requirement: Deleted tasks only under the Deleted filter
+The task list filters Active, Done and All and the link-only filters SHALL NOT list deleted tasks; the Deleted filter SHALL list only deleted tasks.
+
+#### Scenario: All filter
+- **WHEN** `DF-1` is deleted and a board member opens the task list with the All filter
+- **THEN** `DF-1` is not listed
+
+### Requirement: Deleted tasks in the project counters
+The project counters (Queued, Running, Waiting, Done) SHALL NOT count deleted tasks.
+
+#### Scenario: Done counter after a deletion
+- **WHEN** project `DF` has 10 done tasks and one of them is deleted
+- **THEN** the Done counter of `DF` shows 9
 
 ### Requirement: Delete action
 The task page SHALL offer Delete to board members on every instance, whether or not a retention period is set; it SHALL be enabled when the task is deletable (`task-retention`). The confirmation SHALL name what is removed (transcript, messages, artifacts, workspace) and what stays (title, status, PR link, runs, usage), say that it cannot be undone, and offer "Export first".
@@ -61,8 +101,12 @@ When automatic retention applies to a task and its due date is at most 7 days aw
 - **THEN** the page shows "Kept; not deleted automatically" and `DF-1` leaves the project's retention list
 
 ### Requirement: Retention settings of a project
-The project settings SHALL show the effective retention period (instance default, own period or never), let the project change it, and list the tasks due in the next 7 days with their due dates and the action Keep.
+The project settings SHALL show the effective retention period (instance default, own period or never) and list the tasks due in the next 7 days with their due dates and the action Keep. Only an admin SHALL change the period; before saving a shorter period, the confirmation SHALL name how many tasks become due and when.
 
 #### Scenario: Project sets its own period
-- **WHEN** a board member sets 30 days for project `DF` while the instance default is 180 days
-- **THEN** the settings show 30 days as the project's period and list the tasks of `DF` due in the next 7 days
+- **WHEN** an admin sets 30 days for project `DF` while the instance default is 180 days
+- **THEN** the confirmation names the number of tasks that become due 7 days from now, and after saving the settings show 30 days and the tasks of `DF` due in the next 7 days
+
+#### Scenario: Board member without admin
+- **WHEN** a board member without the role `admin` opens the project settings of `DF`
+- **THEN** the retention period is shown read-only and the list with Keep is available
