@@ -122,6 +122,14 @@ _Avoid_: Image rebuild, Docker build
 The files under `.dark-factory/` in a project's repository that an image build uses, including its Containerfile.
 _Avoid_: Docker context, Dockerfile directory
 
+**Sidecar**:
+A service container an admin defines for a project, which runs next to the agent in every task run's sandbox and keeps no state from one run to the next, for example a browser or a database.
+_Avoid_: Service container, helper container, side service
+
+**Shared directory**:
+The directory at `/srv` that the agent and the sidecars which opt in can both read and write during a run.
+_Avoid_: Shared volume, exchange directory
+
 ### Runs
 
 **Run**:
