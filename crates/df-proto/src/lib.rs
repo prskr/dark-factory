@@ -19,6 +19,24 @@ pub mod transcript {
             env!("OUT_DIR"),
             "/darkfactory.transcript.v1.serde.rs"
         ));
+
+        impl ContentBlock {
+            /// A visible text block.
+            pub fn text(text: impl Into<String>) -> Self {
+                Self {
+                    kind: Some(content_block::Kind::Text(TextContent { text: text.into() })),
+                    hidden: false,
+                }
+            }
+
+            /// A text block the transcript view hides (system instructions).
+            pub fn hidden_text(text: impl Into<String>) -> Self {
+                Self {
+                    hidden: true,
+                    ..Self::text(text)
+                }
+            }
+        }
     }
 }
 
@@ -101,6 +119,20 @@ mod tests {
     use bytes::Bytes;
     use pbjson_types::Timestamp;
     use serde_json::Value;
+
+    #[test]
+    fn text_block_constructors_set_the_hidden_flag() {
+        let visible = ContentBlock::text("x");
+        let hidden = ContentBlock::hidden_text("x");
+
+        assert!(!visible.hidden);
+        assert!(hidden.hidden);
+        assert_eq!(visible.kind, hidden.kind);
+        assert_eq!(
+            visible.kind,
+            Some(content_block::Kind::Text(TextContent { text: "x".into() }))
+        );
+    }
 
     #[test]
     fn released_prompts_keep_queue_order_and_author_names_on_the_wire() {
@@ -314,12 +346,7 @@ mod tests {
                 })),
             }),
             content: vec![
-                ContentBlock {
-                    kind: Some(content_block::Kind::Text(TextContent {
-                        text: "Hello world".into(),
-                    })),
-                    hidden: false,
-                },
+                ContentBlock::text("Hello world"),
                 ContentBlock {
                     kind: Some(content_block::Kind::Image(ImageContent {
                         mime_type: "image/png".into(),
@@ -327,7 +354,7 @@ mod tests {
                             source: Some(blob_data::Source::Sha256("deadbeef".into())),
                         }),
                     })),
-                    hidden: false,
+                    ..Default::default()
                 },
                 ContentBlock {
                     kind: Some(content_block::Kind::ResourceLink(ResourceLink {
@@ -337,7 +364,7 @@ mod tests {
                         title: Some("Readme".into()),
                         size_bytes: Some(4096),
                     })),
-                    hidden: false,
+                    ..Default::default()
                 },
                 ContentBlock {
                     kind: Some(content_block::Kind::Resource(EmbeddedResource {
@@ -347,7 +374,7 @@ mod tests {
                             source: Some(blob_data::Source::Inline(Bytes::from_static(b"abc"))),
                         })),
                     })),
-                    hidden: false,
+                    ..Default::default()
                 },
             ],
         })));
@@ -363,12 +390,7 @@ mod tests {
         let v = assert_roundtrip(&base_event(event::Kind::AgentMessageChunk(
             AgentMessageChunk {
                 message_id: "m-1".into(),
-                content: Some(ContentBlock {
-                    kind: Some(content_block::Kind::Text(TextContent {
-                        text: "Working on it...".into(),
-                    })),
-                    hidden: false,
-                }),
+                content: Some(ContentBlock::text("Working on it...")),
             },
         )));
         assert_eq!(v["agentMessageChunk"]["messageId"], "m-1");
@@ -377,12 +399,7 @@ mod tests {
         let v = assert_roundtrip(&base_event(event::Kind::AgentThoughtChunk(
             AgentThoughtChunk {
                 message_id: "t-1".into(),
-                content: Some(ContentBlock {
-                    kind: Some(content_block::Kind::Text(TextContent {
-                        text: "Thinking...".into(),
-                    })),
-                    hidden: false,
-                }),
+                content: Some(ContentBlock::text("Thinking...")),
             },
         )));
         assert_eq!(v["agentThoughtChunk"]["messageId"], "t-1");

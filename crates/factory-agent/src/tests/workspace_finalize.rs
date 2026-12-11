@@ -815,6 +815,7 @@ async fn test_scenario_assign_environment_stays_off_the_volume() {
         tools: vec![],
         budgets: None,
         continuation: None,
+        memory_context: String::new(),
     };
 
     let env = prepare_harness_environment(&assign, &home_dir).unwrap();

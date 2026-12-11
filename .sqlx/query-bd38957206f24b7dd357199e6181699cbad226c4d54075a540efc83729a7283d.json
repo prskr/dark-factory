@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT ts_headline('english', left($2, 32768), websearch_to_tsquery('english', $1),\n                           'StartSel=[[, StopSel=]], MaxFragments=1, MinWords=60, MaxWords=250')\n               AS \"headline!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "headline!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bd38957206f24b7dd357199e6181699cbad226c4d54075a540efc83729a7283d"
+}

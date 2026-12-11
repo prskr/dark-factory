@@ -380,6 +380,23 @@ pub fn system_row(
     }
 }
 
+/// The memory block a run got, as an activity row like a tool call: the book icon, the counts in
+/// muted text and, right-aligned, the link to the run's Memory section in the details.
+pub fn memory_loaded_row(id: &str, pinned: u32, indexed: u32, left_out: u32, run: i64) -> Markup {
+    html! {
+        div id=(id) data-author="agent" data-tool data-memory-loaded class="ml-11 flex min-h-11 items-center gap-2 text-sm text-muted lg:min-h-8" {
+            span { (icon(Icon::BookOpen)) }
+            span class="min-w-0 flex-1 truncate" {
+                "Memory loaded: " (pinned) " pinned, " (indexed) " in index"
+                @if left_out > 0 { ", " (left_out) " left out" }
+            }
+            a href={"#run-memory-" (run)} "x-on:click"="details = true" class="shrink-0 text-accent-strong hover:underline" {
+                "Show in run #" (run)
+            }
+        }
+    }
+}
+
 /// A received webhook event, in the notice layout: the webhook icon and the link in the strong
 /// accent color, the text around it muted. `link` is the label and URL of the PR or CI check;
 /// the label is only a link for an `http(s)` URL.

@@ -11,9 +11,9 @@ use agent_client_protocol::v1::schema::{
 };
 use df_proto::transcript::v1::{
     AgentMessageChunk, AgentThoughtChunk, ContentBlock, Event, Location, LocationList, Plan,
-    PlanEntry, PlanEntryPriority, PlanEntryStatus, StopReason, TextContent, ToolCall,
-    ToolCallContent, ToolCallContentList, ToolCallStatus, ToolCallUpdate, ToolKind, ToolOrigin,
-    TurnEnded, content_block::Kind as ContentBlockKind, event::Kind as EventKind,
+    PlanEntry, PlanEntryPriority, PlanEntryStatus, StopReason, ToolCall, ToolCallContent,
+    ToolCallContentList, ToolCallStatus, ToolCallUpdate, ToolKind, ToolOrigin, TurnEnded,
+    event::Kind as EventKind,
 };
 
 /// The current time as the `occurred_at` of an event.
@@ -369,18 +369,10 @@ pub fn acp_to_proto_stop_reason(stop_reason: AcpStopReason) -> StopReason {
     }
 }
 
-/// A visible text block of the control plane's wire format.
-pub fn text_block(text: impl Into<String>) -> ContentBlock {
-    ContentBlock {
-        kind: Some(ContentBlockKind::Text(TextContent { text: text.into() })),
-        hidden: false,
-    }
-}
-
 fn convert_acp_content_block_to_proto(block: &AcpContentBlock) -> ContentBlock {
     match block {
-        AcpContentBlock::Text(t) => text_block(t.text.clone()),
-        _ => text_block(""),
+        AcpContentBlock::Text(t) => ContentBlock::text(t.text.clone()),
+        _ => ContentBlock::text(""),
     }
 }
 
@@ -392,7 +384,7 @@ fn convert_acp_tool_content_to_proto(tc: &AcpToolCallContent) -> (ToolCallConten
                 (
                     ToolCallContent {
                         kind: Some(df_proto::transcript::v1::tool_call_content::Kind::Content(
-                            text_block(text),
+                            ContentBlock::text(text),
                         )),
                     },
                     trunc,
@@ -410,7 +402,7 @@ fn convert_acp_tool_content_to_proto(tc: &AcpToolCallContent) -> (ToolCallConten
         _ => (
             ToolCallContent {
                 kind: Some(df_proto::transcript::v1::tool_call_content::Kind::Content(
-                    text_block(""),
+                    ContentBlock::text(""),
                 )),
             },
             false,

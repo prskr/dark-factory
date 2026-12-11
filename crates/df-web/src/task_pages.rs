@@ -2,6 +2,7 @@
 //! the message input (`specs/task-ui/spec.md`, design D4 to D8).
 
 mod dependencies;
+mod memory_block;
 mod resume;
 mod subtasks;
 mod tree;
@@ -20,7 +21,7 @@ use df_core::{
 use df_db::task_views::{Dependencies, RunView, TaskDetail};
 use df_db::volumes::VolumeError;
 use df_db::{NewTask, TaskPlacement};
-use df_proto::transcript::v1::{ContentBlock, TextContent, content_block};
+use df_proto::transcript::v1::ContentBlock;
 use maud::{Markup, html};
 use serde::Deserialize;
 
@@ -34,6 +35,7 @@ use crate::responses::{htmx_redirect, internal_error, invalid, not_found};
 use crate::sse;
 use crate::transcript::{Folder, render_transcript};
 pub(crate) use dependencies::dependencies_region;
+pub(crate) use memory_block::memory_block;
 pub(crate) use resume::ResumeNote;
 pub(crate) use subtasks::tab_panel as subtasks_panel;
 pub(crate) use tree::{load_list, task_rows};
@@ -68,6 +70,7 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/tasks/{key}/interrupt", post(task_interrupt))
         .route("/tasks/{key}/cancel", post(task_cancel))
         .route("/tasks/{key}/reset-workspace", post(task_reset_workspace))
+        .route("/tasks/{key}/runs/{run}/memory-block", get(memory_block))
         .merge(crate::artifacts::routes())
 }
 
@@ -810,12 +813,7 @@ pub(crate) async fn message_create(
     } else if text.is_empty() {
         "Write a message first.".to_string()
     } else {
-        let content = vec![ContentBlock {
-            kind: Some(content_block::Kind::Text(TextContent {
-                text: text.to_string(),
-            })),
-            hidden: false,
-        }];
+        let content = vec![ContentBlock::text(text)];
         match df_db::queue_message(&state.pool, id, user.principal(), content).await {
             Ok(_) => return stream_renders_stack(Some("message-queued")),
             // Another open task holds the branch of this final task: nothing is queued.

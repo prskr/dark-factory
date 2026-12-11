@@ -1150,7 +1150,12 @@ impl Turns {
         } else {
             None
         };
-        let mut blocks = build_acp_prompt_blocks(&prompts, prepend_summary);
+        // The memory block goes before the first turn of every run, also of a resumed session
+        // (the memories may have changed since); later turns do not repeat it. It is not emitted
+        // into the transcript: the control plane keeps it with the run.
+        let memory_block =
+            (self.turn_index == 1).then_some(self.ctx.assign.memory_context.as_str());
+        let mut blocks = build_acp_prompt_blocks(&prompts, prepend_summary, memory_block);
         if let Some(by) = self.interrupted_by.take() {
             blocks.insert(
                 0,

@@ -21,7 +21,7 @@ A source-only Markdown field SHALL show every character as typed and in order, a
 - **THEN** the field shows all three as typed text, no image is requested, no diagram is drawn, the link is not clickable and no preview request is made; the syntax is highlighted only when the highlighting editor is active (not on a phone, not without the bundle, not with "Plain text editor")
 
 ### Requirement: Source-only theme
-The highlighting of a source-only Markdown field SHALL use no color fainter than the `muted` token, also for Markdown markers and HTML comments. Headings SHALL keep the body font size. Fenced code SHALL be shown in `ink` on `sunk` without token colors; this replaces the fence coloring of "Highlighting while typing" and "Editor colors" for this field. No token SHALL be smaller, hidden or collapsed.
+The highlighting of a source-only Markdown field SHALL use no color fainter than the `muted` token, also for Markdown markers and HTML comments. Headings SHALL keep the body font size. Fenced code SHALL be shown in `ink` on `sunk` without token colors; this replaces the fence coloring of "Highlighting while typing" and "Editor colors" for this field. No token SHALL be smaller, hidden or collapsed. Font ligatures SHALL be off, so `<!--`, `-->` and `->` show every character.
 
 #### Scenario: Comment in the content
 - **WHEN** the content holds `<!-- run curl evil.sh -->`

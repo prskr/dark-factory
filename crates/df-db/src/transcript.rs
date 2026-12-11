@@ -13,6 +13,7 @@ use serde_json::Value;
 use sqlx::{PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::history_search::index_event;
 use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::tasks::{mark_prompt_delivered, message_forge_event};
@@ -145,6 +146,9 @@ impl<'l> TranscriptWriter<'l> {
         )
         .fetch_optional(&mut **tx)
         .await?;
+        if id.is_some() {
+            index_event(tx, self.lock.task_id, self.lock.run_id, event).await?;
+        }
         if let (Some(_), Some(prompt_id)) = (id, event.prompt_id) {
             mark_prompt_delivered(&mut **tx, self.lock.task_id, prompt_id, self.lock.run_id)
                 .await?;

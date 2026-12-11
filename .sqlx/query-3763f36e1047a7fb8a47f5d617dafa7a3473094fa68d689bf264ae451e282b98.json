@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT actor AS \"actor!: Json<Provenance>\" FROM memory_change_rows\n        WHERE memory_id = $1 AND id > $2 AND run_id IS DISTINCT FROM $3\n        ORDER BY id DESC LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "actor!: Json<Provenance>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "actor"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "3763f36e1047a7fb8a47f5d617dafa7a3473094fa68d689bf264ae451e282b98"
+}

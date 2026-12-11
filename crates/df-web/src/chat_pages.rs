@@ -43,6 +43,10 @@ pub(crate) fn routes() -> Router<WebState> {
             "/chats/{key}/messages/{id}",
             patch(message_edit).delete(message_remove),
         )
+        .route(
+            "/chats/{key}/runs/{run}/memory-block",
+            get(crate::task_pages::memory_block),
+        )
         .route("/chats/{key}/title", post(chat_rename))
         .route("/chats/{key}/stop", post(task_stop))
         .route("/chats/{key}/interrupt", post(task_interrupt))

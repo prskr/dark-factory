@@ -426,6 +426,7 @@ fn run(number: i64) -> RunView {
         usage: vec![],
         unknown_usage_requests: 0,
         mcp_calls: vec![],
+        memory: None,
     }
 }
 
@@ -491,14 +492,9 @@ fn queued(n: usize) -> Vec<TaskMessageRow> {
             id: df_core::PromptId::new(),
             task_id: df_core::TaskId::new(),
             author: Principal::human(df_core::UserId::new(), "Peter"),
-            content: vec![df_proto::transcript::v1::ContentBlock {
-                kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-                    df_proto::transcript::v1::TextContent {
-                        text: format!("message {i}"),
-                    },
-                )),
-                hidden: false,
-            }],
+            content: vec![df_proto::transcript::v1::ContentBlock::text(format!(
+                "message {i}"
+            ))],
             queued_at: Timestamp::UNIX_EPOCH,
             delivered_run_id: None,
             delivered_at: None,
@@ -616,14 +612,9 @@ fn queued_stack_shows_hidden_text_only_with_the_option() {
 
 #[test]
 fn queued_stack_skips_messages_with_only_hidden_blocks_unless_the_option_is_on() {
-    use df_proto::transcript::v1::{ContentBlock, TextContent, content_block};
+    use df_proto::transcript::v1::ContentBlock;
     let mut hidden_only = queued(1).remove(0);
-    hidden_only.content = vec![ContentBlock {
-        kind: Some(content_block::Kind::Text(TextContent {
-            text: "secret text".into(),
-        })),
-        hidden: true,
-    }];
+    hidden_only.content = vec![ContentBlock::hidden_text("secret text")];
     let shown = queued(1).remove(0);
     let both = [hidden_only, shown];
     let off =

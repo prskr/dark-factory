@@ -64,14 +64,11 @@ fn prompts_body(prompts: Vec<Prompt>) -> control_message::Body {
 
 /// A prompt by `author_name` with one visible text block and no id.
 fn authored_prompt(author_name: &str, text: &str) -> Prompt {
-    use df_proto::transcript::v1::{ContentBlock, TextContent, content_block};
+    use df_proto::transcript::v1::ContentBlock;
 
     Prompt {
         author_name: author_name.into(),
-        content: vec![ContentBlock {
-            kind: Some(content_block::Kind::Text(TextContent { text: text.into() })),
-            hidden: false,
-        }],
+        content: vec![ContentBlock::text(text)],
         ..Default::default()
     }
 }
@@ -199,6 +196,7 @@ pub(crate) struct RunScenario {
     tools: Vec<ToolDescriptor>,
     budgets: Option<Budgets>,
     continuation: Option<Continuation>,
+    memory_context: String,
     release_up_front: bool,
     timeouts: Timeouts,
     confinement: Confinement,
@@ -244,6 +242,7 @@ impl RunScenario {
             tools: Vec::new(),
             budgets: None,
             continuation: None,
+            memory_context: String::new(),
             release_up_front: false,
             timeouts: Timeouts::default(),
             confinement: Confinement::new(df_sandbox_contract::LandlockMode::Disabled),
@@ -318,6 +317,12 @@ impl RunScenario {
         self
     }
 
+    /// The memory block of the run (`Assign.memory_context`).
+    pub(crate) fn memory_context(mut self, block: &str) -> Self {
+        self.memory_context = block.to_string();
+        self
+    }
+
     /// Queue a `Release` before the run starts so the idle wait ends after the last turn.
     pub(crate) fn release_up_front(mut self) -> Self {
         self.release_up_front = true;
@@ -378,6 +383,7 @@ impl RunScenario {
             tools: self.tools.clone(),
             budgets: self.budgets,
             continuation: self.continuation.clone(),
+            memory_context: self.memory_context.clone(),
         };
         let initial_prompt = self.prompt.as_deref().map_or_else(
             || id_prompt("prompt-1"),

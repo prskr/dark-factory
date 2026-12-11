@@ -30,8 +30,9 @@ pub use actions::{
     submit_button,
 };
 pub use badges::{
-    DotSize, StatusDot, Tone, attached_badge, chip, count_label, count_pill, filter_chip,
-    harness_label, needs_you_dot, status_badge, status_dot, tone_badge,
+    DotSize, StatusDot, Tone, attached_badge, change_label_badge, change_label_text, chip,
+    count_label, count_pill, filter_chip, harness_label, needs_you_dot, status_badge, status_dot,
+    tone_badge,
 };
 pub(crate) use detail_head::detail_head;
 pub use dialog::{

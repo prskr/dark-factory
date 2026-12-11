@@ -232,12 +232,7 @@ async fn queueing_message_on_waiting_or_failed_or_rate_limited_task() {
     let _ = rx.recv().await.unwrap(); // task_changed from the status change
 
     let author = Principal::human(UserId::new(), "Peter");
-    let content = vec![ContentBlock {
-        kind: Some(content_block::Kind::Text(TextContent {
-            text: "also add a test for X".into(),
-        })),
-        hidden: false,
-    }];
+    let content = vec![ContentBlock::text("also add a test for X")];
     let follow_up = queue_message(&pool, task.id, author.clone(), content)
         .await
         .unwrap();
@@ -600,10 +595,7 @@ pub(crate) async fn insert_run(pool: &PgPool, task: TaskId) -> RunId {
 }
 
 pub(crate) fn text(t: &str) -> Vec<ContentBlock> {
-    vec![ContentBlock {
-        kind: Some(content_block::Kind::Text(TextContent { text: t.into() })),
-        hidden: false,
-    }]
+    vec![ContentBlock::text(t)]
 }
 
 pub(crate) fn human() -> Principal {

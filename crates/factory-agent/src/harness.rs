@@ -302,10 +302,14 @@ pub async fn setup_session(
     })
 }
 
-/// Builds ACP prompt content blocks with an author line before each message.
+/// Builds ACP prompt content blocks with an author line before each message. `prepend_summary` is
+/// the continuation summary and `memory_block` the run's memory block (`Assign.memory_context`);
+/// both only for the first turn of a run: the summary first, then the memory block, each as its own
+/// block before the prompts.
 pub fn build_acp_prompt_blocks(
     prompts: &[Prompt],
     prepend_summary: Option<&str>,
+    memory_block: Option<&str>,
 ) -> Vec<AcpContentBlock> {
     let mut blocks = Vec::new();
 
@@ -315,6 +319,11 @@ pub fn build_acp_prompt_blocks(
         blocks.push(AcpContentBlock::Text(AcpTextContent::new(format!(
             "Context from previous run:\n{sum}"
         ))));
+    }
+    if let Some(memory) = memory_block
+        && !memory.trim().is_empty()
+    {
+        blocks.push(AcpContentBlock::Text(AcpTextContent::new(memory)));
     }
 
     for prompt in prompts {

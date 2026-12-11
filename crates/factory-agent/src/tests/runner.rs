@@ -287,14 +287,9 @@ sessions:
                     body: Some(control_message::Body::ToolCallResult(ToolCallResult {
                         call_id: req.call_id.clone(),
                         is_error: false,
-                        content: vec![df_proto::transcript::v1::ContentBlock {
-                            kind: Some(df_proto::transcript::v1::content_block::Kind::Text(
-                                df_proto::transcript::v1::TextContent {
-                                    text: "Task marked completed".to_string(),
-                                },
-                            )),
-                            hidden: false,
-                        }],
+                        content: vec![df_proto::transcript::v1::ContentBlock::text(
+                            "Task marked completed",
+                        )],
                         structured_content_json: String::new(),
                         end_run_after_turn: true,
                         await_input_after_turn: false,
@@ -580,6 +575,7 @@ async fn run_with_workspace(
             tools: vec![],
             budgets: None,
             continuation: None,
+            memory_context: String::new(),
         },
         initial_prompts: vec![],
         cancel_requested: false,

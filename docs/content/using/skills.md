@@ -15,11 +15,14 @@ to one repository (build commands, code style) stay in its `AGENTS.md`.
 
 ## Built-in skills
 
-Every run gets `dark-factory-basics`. It ships with Dark Factory, is read-only and holds the working
-rules of agents: one task and one branch, commits, rejected pushes, pull requests, artifacts,
-questions and approval requests, finishing a task, delegating and escalating. Its version is the
-Dark Factory version. It cannot be removed from a persona or project, and no instance skill may
-start with `dark-factory-`.
+Every run gets two built-in skills, `dark-factory-basics` and `dark-factory-memory`. They ship with
+Dark Factory and are read-only. `dark-factory-basics` holds the working rules of agents: one task
+and one branch, commits, rejected pushes, pull requests, artifacts, questions and approval
+requests, finishing a task, delegating and escalating, and a short section on memory.
+`dark-factory-memory` holds the rules of [agent memory](agent-memory.md): what to remember and what
+to leave out, how to treat the memory block, when to replace or forget. Their version is the Dark
+Factory version. They cannot be removed from a persona or project, and no instance skill may start
+with `dark-factory-`.
 
 The system prompt of a run tells the agent to load `dark-factory-basics` before its first action. In
 a chat, the chat instructions come first: the sections of the skill about branches, commits, pushes,
@@ -76,8 +79,8 @@ under the box says when the call failed.
 
 An instance skill reaches a run through its persona or its project:
 
-- **Personas → persona → Skills** lists every skill as a checkbox. `dark-factory-basics` is shown
-  checked and disabled ("every run").
+- **Personas → persona → Skills** lists every skill as a checkbox. `dark-factory-basics` and
+  `dark-factory-memory` are shown checked and disabled ("every run").
 - **Projects → project → Skills** lists the instance skills only; built-in skills reach every run
   and are not listed.
 

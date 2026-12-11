@@ -3,6 +3,10 @@
 //
 // Without this script the field is a plain labelled textarea: the view switch is `x-cloak`.
 //
+// Source-only layout (`markdownField({"sourceOnly": true})`, `Preview::SourceOnly`): one view, no
+// tabs, no switch, no preview panel; `select()` and `refresh()` do nothing, so no preview request
+// is ever made. The highlighting editor attaches in its strict source-only theme.
+//
 // Plain tabs layout (`markdownField({"plain": true})`, `Preview::PlainTabs`): "Write" and "Preview"
 // are WAI-ARIA tabs (same keys as the switch), the view is `editor` or `preview`, and the
 // highlighting editor is never initialised, so its bundle is never requested.
@@ -68,7 +72,7 @@
   }
 
   document.addEventListener('alpine:init', () => {
-    Alpine.data('markdownField', (options: { split?: boolean; plain?: boolean }) => ({
+    Alpine.data('markdownField', (options: { split?: boolean; plain?: boolean; sourceOnly?: boolean }) => ({
       // The view switch row shows once the component runs (`x-show="enhanced"`).
       enhanced: true,
       view: 'editor' as View,
@@ -158,7 +162,10 @@
         // The state may have changed while the bundle loaded.
         if (this.editor || !this.canEdit || !this.highlighting) return;
         const hint = this.root?.querySelector<HTMLElement>('[data-indent-hint]');
-        this.editor = window.DfMarkdownEditor.attach(textarea, { describedBy: hint ? [hint.id] : [] });
+        this.editor = window.DfMarkdownEditor.attach(textarea, {
+          describedBy: hint ? [hint.id] : [],
+          sourceOnly: Boolean(options.sourceOnly),
+        });
         this.editing = true;
       },
 
@@ -177,7 +184,8 @@
       },
 
       select(view: View): void {
-        if (this.view === view) return;
+        // The source-only layout has one view and never asks for a preview.
+        if (options.sourceOnly || this.view === view) return;
         this.view = view;
         if (this.root) this.root.dataset.view = view;
         window.clearTimeout(this.timer);
@@ -223,6 +231,7 @@
       // Requests the preview unless the one shown is of the same text. One request at a time: a
       // newer one aborts the older, so a response of an older text never replaces a newer one.
       async refresh(force = false): Promise<void> {
+        if (options.sourceOnly) return;
         const text = this.text();
         if (!force && this.status === 'ok' && text === this.rendered) return;
         this.pending?.abort();

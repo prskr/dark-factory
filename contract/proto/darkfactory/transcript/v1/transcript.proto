@@ -442,7 +442,18 @@ message BlobData {
 message FactoryActivity {
   oneof kind {
     ArtifactWritten artifact_written = 1;
+    MemoryLoaded memory_loaded = 2;
   }
+}
+
+// The memory block a run got at its start. Never carries the text: the run record keeps it.
+message MemoryLoaded {
+  // Pinned memories in the block, in full or as a line.
+  uint32 pinned = 1;
+  // Index lines in the block.
+  uint32 indexed = 2;
+  // Memories in the run's scopes that did not fit into the block.
+  uint32 left_out = 3;
 }
 
 // An artifact stored by write_artifact. Never carries the content.

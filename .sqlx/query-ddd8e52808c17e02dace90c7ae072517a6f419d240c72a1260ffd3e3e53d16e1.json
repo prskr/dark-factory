@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH q AS (SELECT websearch_to_tsquery('english', $2) AS query)\n        SELECT source AS \"source!\", task_key AS \"task_key!\", task_kind AS \"task_kind!\",\n               title AS \"title!\", at AS \"at!\", author AS \"author!\", run_number, text AS \"text!\"\n        FROM (\n            SELECT 'message' AS source, t.key AS task_key, t.kind AS task_kind, t.title,\n                   m.occurred_at AS at,\n                   CASE m.kind\n                       WHEN 'user' THEN COALESCE(m.author #>> '{human,displayName}',\n                                                 m.author #>> '{agent,displayName}',\n                                                 'Dark Factory')\n                       ELSE p.display_name\n                   END AS author,\n                   r.number AS run_number, m.text, ts_rank(m.search, q.query) AS rank\n            FROM transcript_messages m\n            JOIN tasks t ON t.id = m.task_id\n            JOIN runs r ON r.id = m.run_id\n            JOIN personas p ON p.id = t.persona_id\n            CROSS JOIN q\n            WHERE t.project_id = $1 AND m.search @@ q.query\n            UNION ALL\n            SELECT 'task', t.key, t.kind, t.title, t.created_at,\n                   COALESCE(t.created_by ->> 'display_name', 'Dark Factory'),\n                   NULL::bigint,\n                   CASE WHEN t.description = '' THEN t.title ELSE t.title || E'\\n' || t.description END,\n                   ts_rank(t.search, q.query)\n            FROM tasks t\n            CROSS JOIN q\n            WHERE t.project_id = $1 AND t.search @@ q.query\n        ) hits\n        ORDER BY rank DESC, at DESC\n        LIMIT $3\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "source!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "task_key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "task_kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "author!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "run_number",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "text!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ddd8e52808c17e02dace90c7ae072517a6f419d240c72a1260ffd3e3e53d16e1"
+}

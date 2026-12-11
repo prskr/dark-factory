@@ -1,0 +1,30 @@
+# Script of the agent memory scenario of the e2e suite (project `ME`, no webhook). The first
+# prompt of every run of the project starts with the memory block, whose heading is "Memory of
+# project ME". The task names the summary to save in a marker `[summary=<value>]`, so the memory
+# of every run of the suite has a summary of its own and the scenario repeats against the same
+# database.
+#
+# 1. The agent says that the memory block is in its first prompt (the `when` step plays only for a
+#    prompt that holds the heading).
+# 2. `[memory]` saves a memory with `remember`; the turn ends and the task waits.
+sessions:
+  new:
+    - &turn
+      - when:
+          prompt_contains: "Memory of project ME"
+          steps:
+            - say: "The memory block is in my first prompt."
+      - when:
+          prompt_contains: "[memory]"
+          steps:
+            - mcp:
+                server: factory
+                tool: remember
+                args:
+                  scope: project
+                  summary: "${summary}"
+                  content: "Saved by the e2e agent."
+            - say: "Saved the memory."
+      - end: end_turn
+  loaded:
+    - *turn

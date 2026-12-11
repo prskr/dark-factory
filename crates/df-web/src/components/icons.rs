@@ -108,6 +108,10 @@ pub enum Icon {
     BookOpen,
     /// Save a form (Lucide `save`).
     Save,
+    /// A pinned memory (Lucide `pin`).
+    Pin,
+    /// Undo the memory changes of a run (Lucide `undo-2`).
+    Undo,
 }
 
 impl Icon {
@@ -171,6 +175,8 @@ impl Icon {
         Self::CircleAlert,
         Self::BookOpen,
         Self::Save,
+        Self::Pin,
+        Self::Undo,
     ];
 
     /// Inner SVG elements of the 24x24 icon, from `icons/<name>.svg` (Lucide, same inner markup
@@ -226,6 +232,8 @@ impl Icon {
             Self::CircleAlert => include_str!("icons/circle_alert.svg"),
             Self::BookOpen => include_str!("icons/book_open.svg"),
             Self::Save => include_str!("icons/save.svg"),
+            Self::Pin => include_str!("icons/pin.svg"),
+            Self::Undo => include_str!("icons/undo.svg"),
             Self::SquareCheck => include_str!("icons/square_check.svg"),
             Self::Brain => include_str!("icons/brain.svg"),
             Self::Webhook => include_str!("icons/webhook.svg"),

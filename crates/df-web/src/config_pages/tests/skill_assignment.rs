@@ -209,7 +209,7 @@ async fn the_project_page_has_a_skills_tab_last_listing_instance_skills_only() {
 
     let html = text(app.get("/projects/DF?tab=skills", &cookie).await).await;
 
-    assert_eq!(tab_labels(&html).last(), Some(&"Skills"));
+    assert_eq!(tab_labels(&html).iter().rev().nth(1), Some(&"Skills"));
     assert_eq!(open_tab(&html), "skills");
     assert!(html.contains("Every run of a task in this project gets the checked skills, whatever its persona. Built-in skills reach every run."));
     assert!(html.contains("release-notes") && html.contains("Description of release-notes."));

@@ -41,6 +41,8 @@ const inlineCode = Tag.define();
 export interface AttachOptions {
   /** Ids of elements that describe the field besides the ones of the textarea (the indent hint). */
   describedBy?: string[];
+  /** The strict source-only theme (`Preview::SourceOnly`): see `SOURCE_ONLY_STYLE`. */
+  sourceOnly?: boolean;
 }
 
 export interface Attached {
@@ -132,11 +134,29 @@ const THEME = EditorView.theme({
   },
 });
 
+/** The source-only style (`markdown-editor` D7a, for text that must be read as typed): nothing
+ * fainter than `muted`, no size change (a heading is only semibold), no code theme colors. A fence
+ * body has no language parser here, so it is plain code: `ink` on `sunk`. */
+const SOURCE_ONLY_STYLE = HighlightStyle.define([
+  { tag: tags.heading, fontWeight: '600' },
+  { tag: tags.strong, fontWeight: '600' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: [tags.processingInstruction, tags.contentSeparator, tags.url, tags.labelName, tags.comment, tags.quote], color: 'var(--muted)' },
+  { tag: tags.link, color: 'var(--accent-strong)' },
+  { tag: [tags.monospace, inlineCode], color: 'var(--text)', backgroundColor: 'var(--sunk)' },
+]);
+
+/** The theme of the source-only editor: ligatures off, so `<!--`, `-->` and `->` show every character. */
+const SOURCE_ONLY_THEME = EditorView.theme({
+  '.cm-content': { fontVariantLigatures: 'none', fontFeatureSettings: '"liga" 0, "calt" 0' },
+});
+
 /** The keys of the editor: the default ones without Escape, which a dialog around the field needs. */
 const KEYS = defaultKeymap.filter((binding) => binding.key !== 'Escape');
 
 /** The Markdown editor: Markdown structure, with the languages of fenced code. */
 function attach(textarea: HTMLTextAreaElement, options: AttachOptions = {}): Attached {
+  if (options.sourceOnly) return attachSource(textarea, options);
   return mount(textarea, options, [
     markdown({
       base: markdownLanguage,
@@ -145,6 +165,21 @@ function attach(textarea: HTMLTextAreaElement, options: AttachOptions = {}): Att
     }),
     syntaxHighlighting(MARKDOWN_STYLE),
     syntaxHighlighting(CODE_STYLE),
+  ]);
+}
+
+/** The source-only Markdown editor: Markdown syntax highlighted in [`SOURCE_ONLY_STYLE`], fences
+ * without language parsers, links not clickable and nothing loaded or drawn (CodeMirror shows the
+ * text; it renders no image, no diagram, no link target). */
+function attachSource(textarea: HTMLTextAreaElement, options: AttachOptions): Attached {
+  return mount(textarea, options, [
+    markdown({
+      base: markdownLanguage,
+      codeLanguages: [],
+      extensions: { props: [styleTags({ InlineCode: inlineCode })] },
+    }),
+    syntaxHighlighting(SOURCE_ONLY_STYLE),
+    SOURCE_ONLY_THEME,
   ]);
 }
 

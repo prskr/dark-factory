@@ -70,6 +70,8 @@ regions! {
     ConfigList => "config-list",
     Form => "form",
     ProjectEgress => "project-egress",
+    // The panel of the Memory tab of a project: every answer of the tab replaces it.
+    MemoryPanel => "memory-panel",
     ArchiveBody => "archive-body",
     // Where the page of an OAuth credential shows why a connect was refused.
     ConnectRefusal => "connect-refusal",

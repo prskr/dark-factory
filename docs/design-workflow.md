@@ -70,6 +70,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Tasks - Details Sidebar | Details runs: details collapsed (full screen); many runs, run usage, runs collapsed (partial boards: details only) |
 | Tasks - Phone | Phone task list, sort, tasks of one project, new task, details sheet, profile menu (main component `Profile menu`) |
 | Tasks - Phone, run control | Phone transcript, tool groups, stop from composer, stop and cancel; rate limited, reset workspace (partial boards: details sheet only); confirmations (dialog only) |
+| Tasks - Memory | Memory part of a run card and its phone sheet, stored memory block (modal only), memory-loaded indicator (transcript only) |
 | Tasks - Artifacts | Artifacts of a task: details tab with cards, task list collapsed (full screen); split view Preview, Source, image (partial boards: transcript and collapsed details); bookmarkable artifact page; phone details sheet (sheet only) and artifact page |
 | Tasks - Subtasks | Task tree: Subtasks tab with progress and per-subtask chips, done/total chip on task rows |
 | Tasks - Filter and new task | New task (full screen); project filter, sort tooltip and menu (partial boards: task list and menu); new task options and branch held (dialog only) |
@@ -89,6 +90,8 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Config - Model providers | Model providers: two-line list rows (full screen); new provider modal per credential scheme (modal only); provider settings page general, models, model errors (main column only) |
 | Config - Factory minion | Factory minion panel on the model providers list: off (full screen), on with reasoning effort suggestions (main column only), invalid effort (panel only); phone panel |
 | Config - MCP Servers | MCP servers: two-line list rows (full screen); new server modal per credential scheme with errors, edit (modal only); project tab MCP servers (full screen), none registered (panel only); phone project tab and form sheet; OAuth connection states (main column only) |
+| Config - Project memory | Memory tab of the project settings page (full screen); empty, memory off (main column only); edit and new memory modals (modal only); delete confirmation (dialog only); phone |
+| Config - Project memory undo | Memory tab filtered by a run (main column only); undo confirmation (dialog only); undo result with skipped memories (main column only) |
 | Empty states | One board per empty state |
 | Network | Egress rules: table with task entries (full screen); deny rule listed, search (partial boards: main column only); new and edit modals (modal only) |
 | Network - Graph | Traffic view: live traffic (full screen); node hover (graph panel and popover); allow modals (modal only); deny always (events panel only) |
@@ -210,6 +213,10 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Tasks - Transcript / Desktop · rate limited, resumes | `/tasks/<id>` | manual seed (not built): task `rate_limited` with resume time 04:30, resume count 2 of `runs.maxAutoResumes` 3, run #2 `rate_limited`. Partial board: transcript and details | 1440 |
 | Request Inbox / Requests · inbox | `/requests` | manual seed (not built): pending `push-check-exception` request (DF-17, two findings), pending `network-access` approval, blocking single-choice question | 1440 |
 | Request Inbox / Requests · deny always | `/requests` | manual seed (not built): pending `network-access` request of DF-7 for `http-intake.logs.us5.datadoghq.com:443` | 1440 |
+| Tasks - Memory / Run details · memory section | `/tasks/<key>`, `/chats/<key>` | run that got 1 pinned and 2 indexed memories, created `m57` and deleted `m50`. Partial board: Runs section only | 1440 |
+| Tasks - Memory / Run details · memory block | `/tasks/<key>`, `/chats/<key>` | as Run details · memory section (block of DF-31 run 2); "Show block" clicked. Partial board: modal only | 1440 |
+| Tasks - Memory / Transcript · memory loaded | `/tasks/<key>` | run 2 with a memory-loaded event (1 pinned, 37 in index). Partial board: transcript only | 1440 |
+| Tasks - Memory / Phone · details sheet, memory | `/tasks/<key>` | as Run details · memory section; details sheet open. Partial board: Runs section only | 390 |
 | Tasks - Phone / Phone · task list | `/tasks` | fixture tasks (not built) | 390 |
 | Tasks - Phone, run control / Phone · stop and cancel | `/tasks/<id>` | as Desktop · stop and cancel; details sheet and Status menu open | 390 |
 | Tasks - Phone, run control / Phone · cancel task confirmation | `/tasks/<id>` | as Desktop · stop and cancel; "Cancel task…" chosen. Partial board: dialog only | 390 |
@@ -246,6 +253,16 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Config - Project egress / Projects · settings page, egress, empty | `/projects/<key>?tab=egress` | project without own rules; instance rules as above. Partial board: main column only | 1440 |
 | Config - Project egress / Projects · settings page, egress, make global | `/projects/<key>?tab=egress` | as Projects · settings page, egress; "Make global" of `registry.npmjs.org` clicked. Partial board: main column only | 1440 |
 | Config - Project egress / Phone · project settings page, egress | `/projects/<key>?tab=egress` | as Projects · settings page, egress | 390 |
+| Config - Project memory / Memory · tab | `/projects/<key>?tab=memory` | project `DF`, login as admin; memories `m55` (project, replaced by DF-40 run 1, created by DF-12-CHAT run 4), `m57` (persona `linus`, DF-31 run 2), `m42` (project, pinned, Peter Kurfer), `m53` (persona `woz`, edited by Peter Kurfer, created by DF-12-CHAT run 3) | 1440 |
+| Config - Project memory / Memory · empty | `/projects/<key>?tab=memory` | project without memories. Partial board: main column only | 1440 |
+| Config - Project memory / Memory · memory off | `/projects/<key>?tab=memory` | as Memory · tab; "Memory on" switched off. Partial board: main column only | 1440 |
+| Config - Project memory / Memory · edit | `/projects/<key>?tab=memory` | as Memory · tab; row `m55` clicked; editor bundle embedded. Partial board: modal only | 1440 |
+| Config - Project memory / Memory · new, secret found | `/projects/<key>?tab=memory` | "New memory" clicked, summary "Deploy key for the staging cluster", content with an OpenSSH private key, "Create" clicked. Partial board: modal only | 1440 |
+| Config - Project memory / Memory · delete confirmation | `/projects/<key>?tab=memory` | as Memory · edit; "Delete" clicked. Partial board: dialog only | 1440 |
+| Config - Project memory / Phone · project settings page, memory | `/projects/<key>?tab=memory` | as Memory · tab | 390 |
+| Config - Project memory undo / Memory · run filter | `/projects/<key>?tab=memory&run=<run id>` | run 1 of `DF-40` (persona `linus`) created `m60`, replaced `m55`, deleted `m50` (persona scope). Partial board: main column only | 1440 |
+| Config - Project memory undo / Memory · undo confirmation | `/projects/<key>?tab=memory&run=<run id>` | as Memory · run filter; "Undo memory changes of this run" clicked. Partial board: dialog only | 1440 |
+| Config - Project memory undo / Memory · undo result, skipped | `/projects/<key>?tab=memory&run=<run id>` | as Memory · run filter, plus run 1 of `DF-41` replaced `m55` later and the persona scope of `linus` filled to 200; undo confirmed. Partial board: main column only | 1440 |
 | Config - Projects / Phone · projects | `/projects` | projects (not built) | 390 |
 | Tasks - Filter and new task / Desktop · task list sort | `/tasks` | fixture tasks (not built); pointer on the sort button (tooltip). Partial board: task list and tooltip | 1440 |
 | Tasks - Filter and new task / Desktop · task list sort open | `/tasks` | as above; sort button clicked. Partial board: task list and menu | 1440 |

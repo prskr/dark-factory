@@ -711,6 +711,78 @@ fn artifact_written(id: i64, name: &str, mime_type: &str) -> StoredEvent {
 }
 
 #[test]
+fn a_memory_loaded_event_is_an_activity_row_with_the_counts_and_a_link_to_the_runs_memory_section()
+{
+    let folder = fold(&[stored(
+        1,
+        "",
+        json!({"factoryActivity": {"memoryLoaded": {"pinned": 1, "indexed": 37}}}),
+    )]);
+
+    let html = render_item(folder.items().last().unwrap()).into_string();
+
+    assert!(html.contains("id=\"ev-1\""), "{html}");
+    assert!(
+        html.contains("Memory loaded: 1 pinned, 37 in index"),
+        "{html}"
+    );
+    assert!(html.contains("href=\"#run-memory-1\""), "{html}");
+    assert!(html.contains(">Show in run #1<"), "{html}");
+    assert!(html.contains("data-memory-loaded"), "{html}");
+    assert!(
+        !html.contains("data-author=\"user\""),
+        "not a message: {html}"
+    );
+    assert!(!html.contains("left out"), "{html}");
+}
+
+#[test]
+fn a_memory_loaded_event_names_the_memories_left_out_of_the_block() {
+    let folder = fold(&[stored(
+        1,
+        "",
+        json!({"factoryActivity": {"memoryLoaded": {"pinned": 2, "indexed": 40, "leftOut": 4}}}),
+    )]);
+
+    let html = render_item(folder.items().last().unwrap()).into_string();
+
+    assert!(
+        html.contains("Memory loaded: 2 pinned, 40 in index, 4 left out"),
+        "{html}"
+    );
+}
+
+#[test]
+fn the_memory_loaded_row_follows_the_run_separator_and_comes_before_the_first_message() {
+    let folder = fold(&[
+        stored(
+            1,
+            "",
+            json!({"factoryActivity": {"memoryLoaded": {"pinned": 1, "indexed": 2}}}),
+        ),
+        stored(
+            2,
+            "t1",
+            json!({"userMessage": {"promptId": "p1",
+            "author": {"human": {"userId": "u1", "displayName": "Peter"}},
+            "content": [{"text": {"text": "go"}}]}}),
+        ),
+    ]);
+
+    let kinds: Vec<&str> = folder
+        .items()
+        .iter()
+        .map(|item| match item.kind {
+            ItemKind::RunStart { .. } => "run",
+            ItemKind::MemoryLoaded { .. } => "memory",
+            ItemKind::User { .. } => "user",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["run", "memory", "user"]);
+}
+
+#[test]
 fn an_artifact_written_event_renders_the_artifact_row_with_the_label_of_its_mime_type() {
     let folder = fold(&[artifact_written(1, "findings.md", "text/markdown")]);
 

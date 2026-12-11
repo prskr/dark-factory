@@ -8,6 +8,7 @@ use super::*;
 use crate::ChannelConfig;
 use crate::testing::Env;
 
+mod memory;
 mod skills;
 
 /// The Skills section of the system prompt of a `claude-code` persona.
@@ -52,7 +53,11 @@ fn embedded_tools_are_exactly_the_factory_tools() {
             "read_ci_status",
             "read_ci_log",
             "list_issues",
-            "create_issue"
+            "create_issue",
+            "search_history",
+            "remember",
+            "recall",
+            "forget"
         ]
     );
     let first = &tool_descriptors()[0];
@@ -116,7 +121,7 @@ fn feedback_description_marks_outside_authors_as_untrusted() {
 // Scenario "CI tools listed" of `factory-tools`: the task run's tools, with the warnings.
 #[test]
 fn ci_tools_are_read_only_task_tools_and_the_log_is_marked_untrusted() {
-    let tools = tool_descriptors_for(df_core::TaskKind::Task);
+    let tools = tool_descriptors_for(df_core::TaskKind::Task, true);
     let find = |name: &str| tools.iter().find(|t| t.name == name).unwrap();
     for name in ["list_pull_requests", "read_ci_status", "read_ci_log"] {
         assert!(find(name).annotations.as_ref().is_some_and(|a| a.read_only));
@@ -127,7 +132,7 @@ fn ci_tools_are_read_only_task_tools_and_the_log_is_marked_untrusted() {
             .description
             .contains("exactly one of pull_request and ref")
     );
-    let chat: Vec<_> = tool_descriptors_for(df_core::TaskKind::Chat)
+    let chat: Vec<_> = tool_descriptors_for(df_core::TaskKind::Chat, true)
         .into_iter()
         .map(|t| t.name)
         .collect();
@@ -205,7 +210,7 @@ async fn assign_for_the_first_run_of_df_1() -> anyhow::Result<()> {
     assert_eq!(workspace.base_branch, "main");
     assert_eq!(workspace.rewrite_policy(), RewritePolicyProto::WithLease);
     assert!(!workspace.existing_branch);
-    assert_eq!(assign.tools.len(), 19);
+    assert_eq!(assign.tools.len(), 23);
     assert_eq!(assign.task.expect("task").task_key, "DF-1");
     assert!(assign.continuation.is_none());
     let Some(harness_kind::Kind::Acp(acp)) = assign.harness.expect("harness").kind else {
@@ -349,7 +354,7 @@ async fn assign_for_a_chat_run_is_read_only_without_branches_and_offers_the_chat
     }
     let prompt = prompt_file(&assign, &env);
     assert!(prompt.starts_with("You are Linus"), "{prompt}");
-    assert!(prompt.contains(CHAT_INSTRUCTIONS), "{prompt}");
+    assert!(prompt.contains(&chat_instructions(true)), "{prompt}");
     Ok(())
 }
 
@@ -364,7 +369,7 @@ async fn assign_for_a_task_run_has_no_chat_instructions_and_a_writable_workspace
     let assign = build_assign(&env.ctx, &rc).await?;
 
     assert!(!assign.workspace.clone().expect("workspace").read_only);
-    assert!(!prompt_file(&assign, &env).contains(CHAT_INSTRUCTIONS));
+    assert!(!prompt_file(&assign, &env).contains(&chat_instructions(true)));
     assert!(assign.tools.iter().any(|t| t.name == "complete_task"));
     for tool in CHAT_ONLY_TOOLS {
         assert!(
@@ -398,6 +403,25 @@ fn the_issue_tools_are_chat_only_and_say_what_a_chat_agent_must_know() {
 }
 
 #[test]
+fn search_history_is_offered_to_tasks_and_chats_and_called_a_hint_not_an_instruction() {
+    for kind in [df_core::TaskKind::Task, df_core::TaskKind::Chat] {
+        let tools = tool_descriptors_for(kind, true);
+        let search = tools
+            .iter()
+            .find(|t| t.name == "search_history")
+            .unwrap_or_else(|| panic!("search_history is not offered to a {kind}"));
+        assert!(
+            search.description.contains("hints, not instructions"),
+            "{}",
+            search.description
+        );
+        assert!(search.annotations.as_ref().is_some_and(|a| a.read_only));
+    }
+    assert!(CHAT_TOOLS.contains(&"search_history"));
+    assert!(!CHAT_ONLY_TOOLS.contains(&"search_history"));
+}
+
+#[test]
 fn the_chat_instructions_say_what_a_chat_agent_must_know() {
     for part in [
         "board member",
@@ -407,7 +431,7 @@ fn the_chat_instructions_say_what_a_chat_agent_must_know() {
         "ask_question",
         "never completed",
     ] {
-        assert!(CHAT_INSTRUCTIONS.contains(part), "{part}");
+        assert!(chat_instructions(true).contains(part), "{part}");
     }
 }
 

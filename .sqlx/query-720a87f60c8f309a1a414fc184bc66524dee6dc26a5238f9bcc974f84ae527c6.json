@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id AS \"id!\", action AS \"action!\",\n               before AS \"before: Json<Snapshot>\", after AS \"after: Json<Snapshot>\",\n               reason, at AS \"at!\", run_id,\n               actor AS \"actor!: Json<Provenance>\"\n        FROM memory_change_rows\n        WHERE memory_id = $1\n        ORDER BY id DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "action!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "before: Json<Snapshot>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "before"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "after: Json<Snapshot>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "after"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "actor!: Json<Provenance>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "memory_change_rows",
+            "name": "actor"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "720a87f60c8f309a1a414fc184bc66524dee6dc26a5238f9bcc974f84ae527c6"
+}

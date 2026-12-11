@@ -28,6 +28,8 @@ use crate::responses::{internal_error, not_found};
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct PageQuery {
     tab: Option<String>,
+    /// The run filter of the Memory tab.
+    run: Option<String>,
 }
 
 /// `GET /projects/{key}?tab=`: the page. An unknown or forbidden `tab` opens General.
@@ -52,6 +54,7 @@ pub(super) async fn page(
         &credentials,
         editing,
         query.tab.as_deref(),
+        query.run.as_deref(),
     )
     .await
     {
@@ -102,6 +105,7 @@ pub(super) async fn saved(
         credentials,
         Editing::of(true, user),
         Some(tab),
+        None,
     )
     .await
     {
@@ -123,6 +127,7 @@ async fn form_of(
     credentials: &[CredentialRef],
     editing: Editing,
     tab: Option<&str>,
+    memory_run: Option<&str>,
 ) -> Result<Markup, Box<Response>> {
     let policy = df_db::push_checks::push_policy(&state.pool, project.id)
         .await
@@ -141,6 +146,7 @@ async fn form_of(
             project: Some(project),
             tab: tab.unwrap_or_default(),
             skills: Some(&choice),
+            memory_run,
         },
     ))
 }

@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT block, memory_ids, memory_on, pinned, indexed, left_out\n           FROM run_memory_context WHERE run_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "block",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "run_memory_context",
+            "name": "block"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "memory_ids",
+        "type_info": "Int8Array",
+        "origin": {
+          "Table": {
+            "table": "run_memory_context",
+            "name": "memory_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "memory_on",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "run_memory_context",
+            "name": "memory_on"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "pinned",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "run_memory_context",
+            "name": "pinned"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "indexed",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "run_memory_context",
+            "name": "indexed"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "left_out",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "run_memory_context",
+            "name": "left_out"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "8d9f39cb3aeec2ae47f298a08f2e1db4d3f327e9a089963a0cb9f9ceff2aa583"
+}

@@ -207,6 +207,12 @@ of the run's persona identity (`design/agent-run.md` §12).
   `<repository_skill_dirs entry>/<name>` that has the name of a delivered skill, one notice per
   hit (the runtime changes nothing in the workspace); `skills.unsupported` (level `WARNING`) lists
   the skills of an `Assign` whose `skills_dir` is empty: no skill file is written.
+- **Memory block.** `Assign.memory_context` is the text of the memory block the control plane
+  rendered once for the run (the same text in every `Assign` of the run). On the first turn of the
+  run (`turn_index` 1), also of a resumed session, the runtime puts it as one text block into the
+  first prompt, after the continuation summary and before the prompts of the turn. An empty
+  `memory_context` adds no block. Later turns add nothing. The runtime writes no transcript event
+  for it: the control plane records `FactoryActivity.memory_loaded` (counts only, never the text).
 - **`context_compacted` notice.** When the runtime starts a new harness session seeded with a
   non-empty `Assign.continuation.summary` (the previous session could not be resumed, or there was
   none to resume), it emits the notice `context_compacted` (level `INFO`, the summary as message)

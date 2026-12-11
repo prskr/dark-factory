@@ -3,11 +3,10 @@
 //! each of them changes, and the blobs they add.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use df_core::secrets::escape;
 use df_core::signing_key::{SplitCommit, split_commit};
-use gix::bstr::BStr;
 use gix::diff::tree::recorder::Change;
 use gix::diff::tree::{Recorder, State};
 use gix::objs::TreeRefIter;
@@ -132,28 +131,6 @@ pub fn push_view(
         .collect::<Result<Vec<_>, _>>()?;
     let blobs = added_blobs(objects, &commits)?;
     Ok(PushView { commits, blobs })
-}
-
-/// `bytes` as text that maps distinct byte strings to distinct strings: `\` as `\\`, control
-/// characters and bytes that are not UTF-8 as `\xNN`.
-pub(crate) fn escape(bytes: &BStr) -> String {
-    let mut out = String::with_capacity(bytes.len());
-    for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            if c == '\\' {
-                out.push_str("\\\\");
-            } else if c.is_control() {
-                let mut utf8 = [0; 4];
-                c.encode_utf8(&mut utf8)
-                    .bytes()
-                    .for_each(|b| push_hex(&mut out, b));
-            } else {
-                out.push(c);
-            }
-        }
-        chunk.invalid().iter().for_each(|&b| push_hex(&mut out, b));
-    }
-    out
 }
 
 /// Walks from `tip` and stops at every commit reachable from a mirror ref that counts as upstream.
@@ -347,11 +324,6 @@ fn added_blobs(
             blob
         })
         .collect())
-}
-
-fn push_hex(out: &mut String, byte: u8) {
-    // Writing to a `String` cannot fail.
-    write!(out, "\\x{byte:02x}").ok();
 }
 
 fn check_interrupt(interrupt: &AtomicBool) -> Result<(), ViewError> {

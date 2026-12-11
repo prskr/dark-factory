@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO run_memory_context (run_id, block, memory_ids, memory_on, pinned, indexed, left_out)\n        VALUES ($1, $2, $3, $4, $5, $6, $7)\n        ON CONFLICT (run_id) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int8Array",
+        "Bool",
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aa8db75fa90ba5e5f353048589867a051040c61a8c4f7c68da62f6a21d83daea"
+}

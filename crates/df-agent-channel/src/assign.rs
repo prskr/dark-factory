@@ -13,6 +13,7 @@ use df_core::skill::{
 };
 use df_core::{Principal, RewritePolicy, RunOutcome, TaskId};
 use df_db::mcp_servers::project_mcp_server_ids;
+use df_db::memories::ensure_run_memory_context;
 use df_db::model_providers::ModelProviderRecord;
 use df_db::push_checks::push_policy;
 use df_db::runs::previous_harness_session_id;
@@ -85,21 +86,38 @@ pub(crate) fn tool_input_schemas()
         .map(|t| (t.name.as_str(), &t.input_schema))
 }
 
-/// What every chat run is told after the persona's system prompt.
-pub const CHAT_INSTRUCTIONS: &str = "\
+/// What every chat run is told after the persona's system prompt, up to the sentence about what
+/// outlives the chat.
+const CHAT_HEAD: &str = "\
 ## Chat
 
 You are in a chat with a board member, who reads your replies as they come. \
 The checkout of the repository is read-only and reset to the base branch at the start of every run: \
 anything you change in it is gone with the run, and pushes are rejected. \
 Work that needs a branch or a pull request goes into tasks: create them with `create_task` for a persona \
-(its handle, from `list_personas`), and follow up with `send_message`. \
-Results that should outlive the chat belong in artifacts or tasks. \
+(its handle, from `list_personas`), and follow up with `send_message`.";
+
+/// What outlives the chat; the memory clause only for a run that has the memory tools.
+const OUTLIVE: &str = "Results that should outlive the chat belong in artifacts or tasks";
+const OUTLIVE_MEMORY_CLAUSE: &str = ", and what later runs need belongs in memory (`remember`)";
+
+/// The rest of the chat instructions, after the sentence about what outlives the chat.
+const CHAT_TAIL: &str = "\
 Set a short topic for the chat with `set_task_title` in your first reply. \
 Ask a choice, or a decision the board member should see in the inbox, with `ask_question`; answer conversation in plain replies. \
 A chat is never completed: there is no `complete_task`, you just answer and wait for the next message. \
 These chat instructions take precedence over `dark-factory-basics`: its sections about branches, commits, pushes, \
 pull requests and `complete_task` do not apply in a chat.";
+
+/// The chat instructions of a run: without the memory clause when memory was off for the project at
+/// the run's first `Assign`, so they never name a tool the run does not have.
+pub fn chat_instructions(memory_on: bool) -> String {
+    let memory_clause = if memory_on { OUTLIVE_MEMORY_CLAUSE } else { "" };
+    format!("{CHAT_HEAD} {OUTLIVE}{memory_clause}. {CHAT_TAIL}")
+}
+
+/// The tools only a run that started with memory on is offered and may call.
+pub const MEMORY_TOOLS: &[&str] = &["remember", "recall", "forget"];
 
 /// The tools a chat run is offered. A call to any other tool is rejected.
 pub const CHAT_TOOLS: &[&str] = &[
@@ -115,6 +133,10 @@ pub const CHAT_TOOLS: &[&str] = &[
     "read_artifact",
     "list_issues",
     "create_issue",
+    "search_history",
+    "remember",
+    "recall",
+    "forget",
 ];
 
 /// Tools offered and accepted only in a chat. Removed, with the two checks that read it
@@ -126,11 +148,15 @@ pub fn tool_descriptors() -> Vec<ToolDescriptor> {
     tool_descriptors_where(|_| true)
 }
 
-/// The tools of a run: all but [`CHAT_ONLY_TOOLS`], or only [`CHAT_TOOLS`] for a chat.
-fn tool_descriptors_for(kind: df_core::TaskKind) -> Vec<ToolDescriptor> {
-    tool_descriptors_where(|name| match kind {
-        df_core::TaskKind::Task => !CHAT_ONLY_TOOLS.contains(&name),
-        df_core::TaskKind::Chat => CHAT_TOOLS.contains(&name),
+/// The tools of a run: all but [`CHAT_ONLY_TOOLS`], or only [`CHAT_TOOLS`] for a chat; the
+/// [`MEMORY_TOOLS`] only if memory was on for the project at the run's first `Assign`.
+fn tool_descriptors_for(kind: df_core::TaskKind, memory_on: bool) -> Vec<ToolDescriptor> {
+    tool_descriptors_where(|name| {
+        (memory_on || !MEMORY_TOOLS.contains(&name))
+            && match kind {
+                df_core::TaskKind::Task => !CHAT_ONLY_TOOLS.contains(&name),
+                df_core::TaskKind::Chat => CHAT_TOOLS.contains(&name),
+            }
     })
 }
 
@@ -184,6 +210,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
         .await?
         .is_empty();
     let skills = run_skills(ctx, rc).await?;
+    let memory = ensure_run_memory_context(&ctx.pool, rc.run.id).await?;
     if rc.project.mounts_harness() {
         // Paths into the harness image: absent with the project's own adapter.
         env.extend(
@@ -228,7 +255,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
                 command,
                 env,
                 model: Some(rc.persona.model.clone()),
-                files: harness_files(ctx, rc, profile, &hidden_paths, &skills),
+                files: harness_files(ctx, rc, profile, &hidden_paths, &skills, memory.memory_on),
                 mcp_endpoint: if has_mcp_servers {
                     mcp_endpoint_url(&config.git_proxy)
                 } else {
@@ -240,7 +267,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
                 other_home_skill_dirs: strings(profile.other_home_skill_dirs),
             })),
         }),
-        tools: tool_descriptors_for(rc.kind()),
+        tools: tool_descriptors_for(rc.kind(), memory.memory_on),
         budgets: Some(Budgets {
             max_wall_clock: Some(Duration {
                 seconds: i64::try_from(ctx.orch.config.runs.max_wall_clock_seconds)
@@ -250,6 +277,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
             max_turns: None,
         }),
         continuation: continuation(&ctx.pool, rc).await?,
+        memory_context: memory.block,
     })
 }
 
@@ -352,12 +380,13 @@ fn harness_files(
     profile: &HarnessProfile,
     hidden_paths: &[String],
     skills: &[RunSkill],
+    memory_on: bool,
 ) -> Vec<HarnessFile> {
     let mut files = Vec::new();
     let persona_prompt = [
         Some(rc.persona.system_prompt.clone()),
         skills_section(profile, skills),
-        rc.is_chat().then(|| CHAT_INSTRUCTIONS.to_string()),
+        rc.is_chat().then(|| chat_instructions(memory_on)),
     ]
     .into_iter()
     .flatten()

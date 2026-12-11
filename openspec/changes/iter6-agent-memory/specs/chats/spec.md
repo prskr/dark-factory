@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Chat instructions
-Every run of a chat SHALL receive the persona's system prompt followed by fixed chat instructions from the control plane. The instructions SHALL state that the agent talks to a board member, that the checkout is read-only, that work needing a branch goes into tasks created with `create_task`, that facts later runs need belong in memory (`remember`) unless memory was off for the project at the run's first `Assign`, and that the chat is never completed.
+Every run of a chat SHALL receive the persona's system prompt followed by fixed chat instructions from the control plane. The instructions SHALL state that the agent talks to a board member, that the checkout is read-only, that work needing a branch goes into tasks created with `create_task`, that what later runs need belongs in memory (`remember`) unless memory was off for the project at the run's first `Assign`, and that the chat is never completed.
 
 #### Scenario: System prompt of a chat run
 - **WHEN** a run of `DF-25-CHAT` with persona Grace connects

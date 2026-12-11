@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use df_core::secrets::SecretMatch;
 use df_core::signing_key::{VerifyError, verify};
 use df_proto::gateway::v1::{CheckMode, MaskedSecret, PushCheck, PushPolicy};
 use df_sandbox_contract::glob::{GlobError, hidden_glob_set, protected_glob};
@@ -151,17 +152,6 @@ impl CheckPolicy {
         let glob = self.globs.get(first)?;
         Some((self.protected_mode, glob))
     }
-}
-
-/// A secret in a blob, as the secret matcher reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SecretMatch {
-    /// Id of the rule that matched.
-    pub rule: String,
-    /// 1-based line of the match.
-    pub line: u32,
-    /// The match with all but its first characters masked.
-    pub masked: String,
 }
 
 /// Reading a blob for the secret scan failed.

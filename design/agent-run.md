@@ -401,7 +401,7 @@ Status: **implemented** (iteration 2, `openspec/changes/iter2-push-checks`; sett
 
   | Check | Reason | Mode |
   |---|---|---|
-  | Secret scan: every added blob, binary ones included, against the vendored rule set (`crates/df-gateway/rules/secrets.yml`, no live validation) | `df:secret-scan` | project setting (default `approval`) |
+  | Secret scan: every added blob, binary ones included, against the vendored rule set (`crates/df-core/rules/secrets.yml`, no live validation) | `df:secret-scan` | project setting (default `approval`) |
   | Commit identity: author and committer email equal the commit email of the run's persona (`GitRoute.commit_email`, frozen on the run when it is created, [ADR-0062](../docs/adr/0062-persona-identity.md)); commits of another persona, a human or a bot, also when rewritten by a rebase, are rejected | `df:identity` | always `reject` |
   | Commit signature: every added commit carries an SSH signature (namespace `git`) that verifies against the current public signing key of the run's persona (`GitRoute.signing_public_key`, read live from the persona, [ADR-0063](../docs/adr/0063-generated-per-persona-signing-keys.md)); the detail says "missing signature", "signed by another key" or "invalid signature", and the `push.rejected` message tells the agent to re-sign | `df:signature` | always `reject` |
   | Protected paths: added, changed, deleted or renamed paths matching a glob (default `.forgejo/workflows/**`, `.github/workflows/**`, `.gitea/workflows/**`, `CODEOWNERS`) | `df:protected-path` | project setting (default `approval`); `.dark-factory/**` always `reject` |

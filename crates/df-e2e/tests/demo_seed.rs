@@ -298,6 +298,28 @@ async fn demo_profile_writes_the_artifacts_of_the_report_task() -> Result<()> {
 }
 
 #[tokio::test]
+async fn demo_profile_writes_three_memories_for_the_storefront_once() -> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&MIGRATOR).await;
+
+    demo::run(&pool).await?;
+    demo::run(&pool).await?;
+
+    assert_eq!(
+        scalar(
+            &pool,
+            "SELECT count(*) FROM memories m JOIN projects p ON p.id = m.project_id WHERE p.key = 'WEB'"
+        )
+        .await?,
+        3
+    );
+    assert_eq!(
+        scalar(&pool, "SELECT count(*) FROM memories WHERE pinned").await?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn second_demo_run_changes_nothing() -> Result<()> {
     let pool = df_test_postgres::migrated_pool(&MIGRATOR).await;
     demo::run(&pool).await?;
@@ -336,14 +358,14 @@ async fn demo_profile_leaves_the_e2e_fixtures_unchanged() -> Result<()> {
         anyhow::Ok(rows)
     };
     let before = fixtures(pool.clone()).await?;
-    assert_eq!(before.len(), 21 + 1 + 2);
+    assert_eq!(before.len(), 22 + 1 + 2);
 
     demo::run(&pool).await?;
 
     assert_eq!(fixtures(pool.clone()).await?, before);
     assert_eq!(
         scalar(&pool, "SELECT count(*) FROM projects").await?,
-        21 + 3
+        22 + 3
     );
     Ok(())
 }

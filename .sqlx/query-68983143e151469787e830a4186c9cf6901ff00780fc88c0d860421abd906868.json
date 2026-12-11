@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO memories\n            (project_id, persona_id, summary, content,\n             created_by_kind, created_by_persona_id, created_by_task_id, created_by_run_id,\n             created_by_user_id,\n             updated_by_kind, updated_by_persona_id, updated_by_task_id, updated_by_run_id,\n             updated_by_user_id)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $5, $6, $7, $8, $9)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "memories",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "68983143e151469787e830a4186c9cf6901ff00780fc88c0d860421abd906868"
+}

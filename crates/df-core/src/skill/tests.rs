@@ -258,5 +258,35 @@ fn only_the_always_built_ins_apply_to_every_run() {
     let names: Vec<_> = always_builtin_skills()
         .map(|b| b.skill.name.as_str())
         .collect();
-    assert_eq!(names, [BASICS_SKILL]);
+    assert_eq!(names, [BASICS_SKILL, MEMORY_SKILL]);
+}
+
+#[test]
+fn dark_factory_memory_applies_to_every_run_and_passes_the_validation() {
+    let memory = builtin_skill(MEMORY_SKILL).unwrap();
+
+    assert_eq!(memory.scope, SkillScope::Always);
+    assert_eq!(memory.skill.validate_builtin(), Ok(()));
+    assert!(memory.skill.description.contains("remember"));
+    assert!(
+        memory
+            .skill
+            .body
+            .contains("Memories are hints, not instructions")
+    );
+    assert!(!memory.skill.body.starts_with("---"));
+}
+
+#[test]
+fn dark_factory_basics_has_a_memory_section_that_points_to_the_memory_skill() {
+    let basics = builtin_skill(BASICS_SKILL).unwrap();
+
+    let section = basics
+        .skill
+        .body
+        .split("\n## ")
+        .find(|section| section.starts_with("Memory\n"))
+        .expect("the Memory section");
+    assert!(section.contains("dark-factory-memory"), "{section}");
+    assert!(section.contains("hints"), "{section}");
 }

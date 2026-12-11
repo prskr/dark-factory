@@ -66,9 +66,13 @@ A chat run differs from a task run:
   branch and no pull request.
 - **Chat instructions.** The persona's system prompt is followed by fixed instructions that say
   this: it talks to a board member, the checkout is read-only, work that needs a branch goes into
-  tasks, and the chat is never completed.
+  tasks, what later runs need belongs in [memory](agent-memory.md) (`remember`), and the chat is
+  never completed. A chat run that started while memory was off for the project gets the
+  instructions without the memory clause, because it has no memory tools.
 - **Tools.** A chat run is offered `set_task_title`, `report_progress`, `create_task`,
-  `list_personas`, `send_message`, `ask_question`, `request_approval`, `list_issues`, `create_issue` and the
+  `list_personas`, `send_message`, `ask_question`, `request_approval`, `list_issues`, `create_issue`,
+  `search_history`, the [memory](agent-memory.md) tools `remember`, `recall` and `forget` (not when
+  memory was off for the project at the start of the run) and the
   [artifact](artifacts.md) tools ([issue tools](#file-and-list-issues) are offered in chats only).
   It is not offered `complete_task`, `update_pull_request`, `comment_on_issue` and the pull request
   tools; a call to one is answered with an error and changes nothing.
@@ -119,6 +123,14 @@ and never goes to the issue.
 
 The agent links the new issue to a task by passing its number to `create_task` with `issue`
 ([Delegation](delegation.md#link-an-issue)).
+
+## Memory
+
+A chat run gets the [memory block](agent-memory.md#what-a-run-gets) of its project and persona in
+its first prompt, and its agent can use `remember`, `recall` and `forget`, with the same limits and
+protection as a task run. A project memory written in a chat reaches the next run of every persona
+of the project. The chat page shows the same **Memory** section in the run details as the task
+page, and the Memory tab can undo the memory changes of a chat run.
 
 ## Delegate work
 

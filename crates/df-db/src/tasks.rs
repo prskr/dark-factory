@@ -8,7 +8,7 @@ use df_core::{
     is_satisfied, placeholder_title, sanitize_title, system_reason, title_too_long,
 };
 use df_proto::prost::Message;
-use df_proto::transcript::v1::{ContentBlock, TextContent, WebhookReceived, content_block};
+use df_proto::transcript::v1::{ContentBlock, WebhookReceived, content_block};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
@@ -227,9 +227,10 @@ fn assignment_blocks(
 
 /// A text content block, hidden from the transcript view when `hidden`.
 pub fn text_block(text: String, hidden: bool) -> ContentBlock {
-    ContentBlock {
-        kind: Some(content_block::Kind::Text(TextContent { text })),
-        hidden,
+    if hidden {
+        ContentBlock::hidden_text(text)
+    } else {
+        ContentBlock::text(text)
     }
 }
 

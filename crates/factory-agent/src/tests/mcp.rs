@@ -9,9 +9,7 @@
 async fn test_scenario_mcp_server_initialize_tools_list_and_call() {
     use crate::runtime_socket::{RuntimeHandler, RuntimeSocketServer};
     use df_proto::agent::v1::{ToolAnnotations, ToolCallResult, ToolDescriptor};
-    use df_proto::transcript::v1::{
-        ContentBlock, TextContent, content_block::Kind as ContentBlockKind,
-    };
+    use df_proto::transcript::v1::ContentBlock;
     use rmcp::ServiceExt;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -96,12 +94,7 @@ async fn test_scenario_mcp_server_initialize_tools_list_and_call() {
                     Ok(ToolCallResult {
                         call_id,
                         is_error: true,
-                        content: vec![ContentBlock {
-                            kind: Some(ContentBlockKind::Text(TextContent {
-                                text: "this task has no linked issue".to_string(),
-                            })),
-                            hidden: false,
-                        }],
+                        content: vec![ContentBlock::text("this task has no linked issue")],
                         structured_content_json: String::new(),
                         end_run_after_turn: false,
                         await_input_after_turn: false,
@@ -112,12 +105,7 @@ async fn test_scenario_mcp_server_initialize_tools_list_and_call() {
                     Ok(ToolCallResult {
                         call_id,
                         is_error: false,
-                        content: vec![ContentBlock {
-                            kind: Some(ContentBlockKind::Text(TextContent {
-                                text: "task completed successfully".to_string(),
-                            })),
-                            hidden: false,
-                        }],
+                        content: vec![ContentBlock::text("task completed successfully")],
                         structured_content_json: r#"{"status":"completed"}"#.to_string(),
                         end_run_after_turn: true,
                         await_input_after_turn: false,
@@ -227,7 +215,7 @@ async fn test_scenario_mcp_image_result_reaches_the_harness_as_image_content() {
         ) -> Result<ToolCallResult, String> {
             let block = |kind| ContentBlock {
                 kind: Some(kind),
-                hidden: false,
+                ..Default::default()
             };
             Ok(ToolCallResult {
                 call_id: uuid::Uuid::now_v7().to_string(),

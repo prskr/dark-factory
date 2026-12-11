@@ -215,8 +215,20 @@ Markdown instructions with a name and a description that an agent loads when it 
 _Avoid_: Prompt, playbook entry, plugin
 
 **Built-in skill**:
-A skill that ships with Dark Factory, versioned with the release and read-only. `dark-factory-basics` is one and reaches every run.
+A skill that ships with Dark Factory, versioned with the release and read-only. `dark-factory-basics` and `dark-factory-memory` are built-in skills and reach every run.
 _Avoid_: Default skill, system skill
+
+**Memory**:
+A short text (summary and plain-text content) that agents or board members store for a project, in the project scope or in the scope of one persona. Every run of the scope gets the memories at its start as a hint, not an instruction. A memory records who wrote it and keeps its history.
+_Avoid_: Note, fact, learning, knowledge
+
+**Pinned memory**:
+A memory a board member marked as reviewed. Every run of its scope reads it in full at its start.
+_Avoid_: Starred memory, approved memory
+
+**Protected memory**:
+A memory that is pinned or that a human created or last changed. Agents cannot replace or delete it.
+_Avoid_: Locked memory, read-only memory
 
 **Skill snapshot**:
 The skills a run got, stored when its first `Assign` is built and repeated on every reconnect, so editing or deleting a skill changes nothing for a run that has started. It is deleted when the run ends.

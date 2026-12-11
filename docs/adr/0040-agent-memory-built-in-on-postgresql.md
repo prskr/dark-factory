@@ -14,7 +14,7 @@ Options were PostgreSQL with pgvector, dedicated vector databases (Qdrant, Chrom
 
 ## Decision
 
-- **Built into Dark Factory, stored in PostgreSQL.** Scope, provenance, review and deletion are enforced by the control plane. Storage sits behind a small trait where it's consumed; it becomes a WIT world (ADR-0028) only once a second backend is needed.
+- **Built into Dark Factory, stored in PostgreSQL.** Scope, provenance, review and deletion are enforced by the control plane. Storage sits behind a small trait where it's consumed (amended 2026-12-10: plain `df-db` functions instead, see below); it becomes a WIT world (ADR-0028) only once a second backend is needed.
 - **Scopes:** `project` (shared by all personas of the project) and `project + persona` (one persona within one project, like chats, ADR-0026). Nothing crosses project boundaries; no instance scope. The control plane derives the scope from the run binding; agents choose only between the two, never the project or persona.
 - **Two levels of trust:**
   - *Memories* are written by agents and treated as hints, not instructions. Each records its provenance (run, task, persona, time) and is visible, editable and deletable in the UI.
@@ -25,6 +25,15 @@ Options were PostgreSQL with pgvector, dedicated vector databases (Qdrant, Chrom
   2. Explicit memories: factory tools `remember`, `recall`, `forget`; full-text search; pinned memories injected into the first prompt of every run in scope; memory writes pass the same secret scanning as pushes; the run record lists the memories injected into it.
   3. Better retrieval and curation, chosen when phase 2 shows the need: a curator persona running as a routine (consolidate duplicates, replace contradicted memories, expire stale ones) and selection of relevant memories either by embeddings (pgvector, hybrid with full-text search) or by a small selection model on a local provider through the inference gateway.
   4. Entity/relation memory only if phase 3 shows the need, as relational tables queried with recursive CTEs.
+- **Amended 2026-12-10 (change `iter6-agent-memory`, phases 1 and 2 built):**
+  - *Index in the run-start block (deviation).* The block holds pinned memories in full and a one-line index of all others, labeled "not reviewed", at most 16 KiB; pinned memories take at most 8 KiB. Accepted trade-off: unreviewed agent text (up to 200 characters per line) reaches every run of the project. The block is rendered once per run and stored with it; the transcript shows only a "memory loaded" line with the counts.
+  - *Protection.* A memory is protected when it is pinned or when a human created or last changed it; agents cannot replace or delete a protected memory. Only board members pin.
+  - *`forget` deletes for real.* The history (`memory_changes`) keeps the last content, and "Undo memory changes of this run" on the Memory tab reverts the changes of a poisoned run (skipping what anyone else changed since).
+  - *No review gate.* New memories enter the index at once; pinning marks reviewed ones.
+  - *Memory off per project.* A switch on the Memory tab, default on.
+  - *Text search* uses the `english` configuration; a setting per instance is backlog work.
+  - *No storage trait (deviation).* Tools and UI call `df-db` functions directly, like every other table (`AGENTS.md`, "Database access"); the trait that "Storage sits behind a small trait where it's consumed" asks for follows when a second backend is needed, like the WIT world.
+  - *Phase 1 builds the full-text index (deviation).* ADR-0040 assumed an existing index over tasks and transcripts; `search_history` came with its own index of task titles, descriptions and whole transcript messages (`history_search`).
 - **External memory systems** stay attachable over MCP through the gateway (ADR-0032) as ordinary tools, without the guarantees above.
 
 ## Consequences

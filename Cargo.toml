@@ -184,6 +184,7 @@ tower-test = "0.4"
 tracing = "0.1"
 tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+unicode-general-category = "1"
 url = "2"
 uuid = { version = "1", features = ["v7", "serde"] }
 wasip2 = "2"

@@ -1253,12 +1253,13 @@ async fn snapshot_has_the_stored_push_policy_and_the_exceptions_of_the_task() ->
 /// find a change under the added glob.
 #[tokio::test]
 async fn a_saved_push_policy_reaches_the_snapshot_and_the_next_push_check() -> Result<()> {
+    use df_core::secrets::SecretMatch;
     use df_core::{Principal, UserId};
     use df_db::catalog::{Actor, ProjectInput, get_project_by_key, update_project_checked};
     use df_db::push_checks::PushPolicy;
 
     use df_gateway::git::checks::{
-        Check, CheckPolicy, Identity, ScanError, SecretMatch, SecretMatcher, Target, check_push,
+        Check, CheckPolicy, Identity, ScanError, SecretMatcher, Target, check_push,
     };
     use df_gateway::git::view::{AddedBlob, AddedCommit, PathChange, PushView};
 
