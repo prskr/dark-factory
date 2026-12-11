@@ -454,12 +454,18 @@ pub fn select_field_with_hint(
         name,
         errors,
         hint,
+        // The native arrow ignores `padding-right`: hide it and draw the chevron.
         html! {
-            select id=(name) name=(name) class=(INPUT_CLASS)
-                aria-invalid=[invalid(name, errors)] aria-describedby=[described_by(name, hint.is_some(), errors)] {
-                @if let Some(empty) = empty_label { option value="" selected[selected.is_empty()] { (empty) } }
-                @for (value, text) in options {
-                    option value=(value) selected[value == selected] { (text) }
+            div class="relative" {
+                select id=(name) name=(name) class={(INPUT_CLASS) " cursor-pointer appearance-none pr-9"}
+                    aria-invalid=[invalid(name, errors)] aria-describedby=[described_by(name, hint.is_some(), errors)] {
+                    @if let Some(empty) = empty_label { option value="" selected[selected.is_empty()] { (empty) } }
+                    @for (value, text) in options {
+                        option value=(value) selected[value == selected] { (text) }
+                    }
+                }
+                span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-muted" {
+                    (icon(Icon::ChevronDown))
                 }
             }
         },
