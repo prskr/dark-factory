@@ -153,7 +153,7 @@ Without entries the page SHALL show "No egress rules yet" with the explanation t
 - **THEN** the empty state is shown instead of the table, with both actions
 
 ### Requirement: Deny rules
-Board members SHALL list, add and remove deny rules. A deny rule SHALL name one host, validated like an `http-host` entry (exact name or a single leading `*.`), and SHALL apply to every port and always at instance scope. A deny rule SHALL NOT change which connections the gateway allows. It SHALL NOT be checked against allow rules, and both MAY exist for overlapping hosts.
+Board members SHALL list, add and remove deny rules. A deny rule SHALL name one host, validated like an `http-host` entry (exact name or a single leading `*.`), and SHALL apply to every port and always at instance scope. A deny rule SHALL NOT change which connections the gateway allows; it only stops the gateway from holding requests to matching hosts. It SHALL NOT be checked against allow rules, and both MAY exist for overlapping hosts.
 
 #### Scenario: Wildcard deny rule
 - **WHEN** a board member adds deny rule `*.datadoghq.com`
@@ -172,7 +172,7 @@ Creating, editing or deleting a deny rule SHALL write an audit entry (`egress_de
 
 #### Scenario: Deny rule added
 - **WHEN** a board member adds deny rule `*.datadoghq.com`
-- **THEN** an audit entry `egress_deny_rule.create` naming the board member and the host exists
+- **THEN** an audit entry `egress_deny_rule.create` naming the board member and the host exists and an `egress_policy` notification is published
 
 #### Scenario: Deny rule edited
 - **WHEN** a board member changes deny rule `*.datadoghq.co` to `*.datadoghq.com`
