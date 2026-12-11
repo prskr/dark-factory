@@ -24,7 +24,7 @@ services:
   # the browser reaches the web UI and Dex on 127.0.0.1 like a local browser; keep the version in
   # sync with the `playwright` entry of .mcp.json.
   playwright:
-    image: mcr.microsoft.com/playwright/mcp:v0.0.86@sha256:2dfc17e08e8db54678ec965ce9ffb4100be0aa68135774d761bac9035ceb6668
+    image: mcr.microsoft.com/playwright/mcp:v0.0.87@sha256:34a09f5634672531a7955a6a9ae5a4934aa014ec7afc91606c91a8c060d30c14
     profiles: ["design"]
     network_mode: host
     command: ["--isolated", "--host", "127.0.0.1", "--port", "8931"]
