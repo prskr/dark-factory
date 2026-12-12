@@ -7,7 +7,8 @@ A **task** is a unit of work for one persona in one project. A **run** is one sa
 works on a task: it starts when the task has something to do (a new task, a message, a resume time
 that passed) and ends when the agent is done, waits too long for an answer, or is stopped. A task
 usually has several runs. Its code lives in Git, on the branch `factory/task/<KEY>`; the task volume
-only caches the checkout between runs.
+only caches the checkout between runs. A task with a [read-only workspace](#read-only-workspaces)
+(a chat) has no volume.
 
 ## One run
 
@@ -25,7 +26,7 @@ sequenceDiagram
     participant F as Forge
 
     UI->>CP: task queued (new task or message)
-    CP->>K: task volume task-<key>, sandbox pod, NetworkPolicy
+    CP->>K: task volume task-<key> (writable workspaces only), sandbox pod, NetworkPolicy
     K-->>CP: pod started (pod IP)
     R->>CP: connect (mTLS), Hello
     CP->>R: Assign (gateway URL, placeholder key), Prompts
@@ -71,7 +72,8 @@ sequenceDiagram
    tick (`scheduling.tickMillis`, 5 s by default), so a due task starts within one tick.
 2. **Provisioning.** For a run of a task with a [base task](../using/delegation.md#base-task)
    the control plane first creates the base task's branch through the forge, unless it exists; a
-   refusal ends the run `failed` with `base branch: <reason>`. It ensures the task volume exists,
+   refusal ends the run `failed` with `base branch: <reason>`. For a writable workspace it ensures
+   the task volume exists; a [read-only workspace](#read-only-workspaces) gets no volume. It
    creates the sandbox pod (the
    project's image with the runtime and harness mounted read-only, the configured runtime class) and a
    NetworkPolicy for the run.
@@ -80,11 +82,12 @@ sequenceDiagram
    branches, the project's hidden paths, the commit identity (the run's persona identity: display name and commit email, copied onto the run when it is created; a run without one is not started and the runtime fails an `Assign` that has none), system prompt (with a `Sandbox` section when paths are hidden), harness settings, the harness environment (the gateway's
    [inference endpoint](../security/inference-endpoint.md) as base URL, a placeholder API key and the
    instance CA; no credential), budgets and the continuation of earlier runs (harness session id and
-   a transcript summary). The `Assign` also carries the run's [skills](../using/skills.md) and the
-   harness's skill directories. The first `Assign` of a run stores the skills it selects (the
-   built-in skills that apply to every run and the skills of the persona and the project) as the
-   run's snapshot, and every later `Assign` of the run repeats the snapshot, so an edit during the
-   run changes nothing. Skills over 4 MiB end the run `FAILED` before the harness starts.
+   a transcript summary; for a read-only workspace also the stored session state). The `Assign`
+   also carries the run's [skills](../using/skills.md) and the harness's skill directories. The
+   first `Assign` of a run stores the skills it selects (the built-in skills that apply to every
+   run and the skills of the persona and the project) as the run's snapshot, and every later
+   `Assign` of the run repeats the snapshot, so an edit during the run changes nothing. Skills over
+   4 MiB end the run `FAILED` before the harness starts.
 4. **Preparing.** The runtime clones or updates the workspace through the Git proxy and writes its
    own `.git/config` and sparse checkout patterns; files below [hidden
    paths](../using/hidden-paths.md) are left out or removed. A task branch without commits of its
@@ -103,7 +106,8 @@ sequenceDiagram
 6. **Waiting.** Between turns the run waits for messages. A message queued in the UI reaches the
    agent at the next turn boundary without a new run. Messages released together arrive in one
    `Prompts` control message, including after reconnects, so they start one turn. After
-   `runs.keepAliveSeconds` (default 600) without a message, the control plane releases the run.
+   `runs.keepAliveSeconds` (default 600) without a message, the control plane releases the run; a
+   chat run waits `runs.chatKeepAliveSeconds` (default 1800) instead.
    **Interrupting a turn.** A board member can end the current turn without ending the run (see
    [Interrupt](../using/tasks.md#interrupt-stop-mark-done-cancel)). Only a run in state `running`
    whose last persisted turn event is a `TurnStarted` qualifies: between the persisted `TurnEnded`
@@ -132,9 +136,11 @@ sequenceDiagram
        running --> finalizing: Stop run, Cancel, Release
        awaiting_input --> finalizing: Stop run, Cancel, Release
    ```
-7. **Finalizing.** The runtime stops the harness, pushes the task branch, writes a WIP snapshot of
-   uncommitted files to `factory/wip/<KEY>` and reports the outcome. The control plane deletes the
-   pod; the task volume stays for the next run.
+7. **Finalizing.** The runtime stops the harness (and the process group it started), pushes the
+   task branch, writes a WIP snapshot of uncommitted files to `factory/wip/<KEY>` and reports the
+   outcome. A run with a read-only workspace pushes nothing and packs the files of its harness
+   session into the report instead. The control plane deletes the pod; the task volume of a
+   writable workspace stays for the next run.
 
 ## How a run ends
 
@@ -235,15 +241,74 @@ Behavior to know:
 
 Every run after the first gets the harness session id of the previous run and a summary of the
 task's transcript: title, description, user messages, agent messages and one line per tool call,
-capped in size. A harness that can resume its session (Claude Code) continues it; others start from
-the summary. The workspace comes from the task branch, the WIP snapshot and the cached checkout on
-the task volume.
+capped in size. A harness that can resume its session (Claude Code, OpenCode) continues it; others
+start from the summary. The workspace comes from the task branch, the WIP snapshot and the cached
+checkout on the task volume. A read-only workspace has none of these: its session comes from the
+[stored session state](#read-only-workspaces).
+
+## Read-only workspaces
+
+Whether a task's workspace is read-only is a property of the task (`read_only_workspace`), set when
+it is created. Today exactly the [chats](../using/chats.md) have one; the Git proxy, the `Assign`,
+the data volume and the session state all follow the property, not the key. A run with a read-only
+workspace:
+
+- has **no volume**: `/data` is an `emptyDir` on the node's disk with the size limit
+  `sandbox.readOnlyDataSizeLimit` (default `10Gi`), so the run starts without waiting for storage,
+  and no PVC and no `volume.provisioned` or `volume.destroyed` event exist for it. The `emptyDir`
+  counts toward the pod's ephemeral storage; a pod above the limit is evicted and the run ends as a
+  lost sandbox. See [Sandbox nodes and resources](../operations/sandbox-nodes-and-resources.md);
+- checks out the base branch afresh whenever its pod is new (a blobless clone), pushes nothing and
+  has no task branch and no WIP branch;
+- keeps the **harness session** across runs as a **session state**: a zstd-compressed tar archive
+  of the directories the harness profile declares (`AcpHarness.session_state_dirs`:
+  `.claude/projects` for Claude Code, `.local/share/opencode` for OpenCode, relative to `HOME`).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant CP as Control plane
+    participant DB as Database
+    participant R as Runtime (sandbox)
+    participant H as Harness
+
+    Note over CP,R: run N
+    R->>H: stop (and kill its process group)
+    R->>R: pack the declared directories
+    R->>CP: RunReport (harness session id, session state)
+    CP->>DB: store the state of the task (replaces the old one)
+    Note over CP,R: run N+1, new pod, empty /data
+    CP->>DB: state of the task
+    CP->>R: Assign (session state, session id; empty id without a state)
+    R->>R: restore into HOME once
+    R->>H: start, session/load (or a new session with the summary)
+```
+
+The control plane stores the archive as an opaque `BYTEA` in `task_session_states`, one row per
+task, deleted with the task, at most 8 MiB. It never decodes it. What a report does:
+
+| `RunReport.session_state` | Stored state |
+| --- | --- |
+| not set (no turn started in the run, or the harness declares no directories) | stays |
+| set, empty (nothing found, over a limit, packing failed) | deleted |
+| set, above 8 MiB | deleted (the control plane logs a warning) |
+| set, within the limit | replaces the stored state |
+
+A run gets the stored state in its `Assign` unless a later run of the task started a turn and was
+lost before it reported (its turns are not in the state). Then, and when there is no state, the
+`Assign` has no session id either: the runtime starts a new session with the summary of the
+transcript and the transcript shows a `context_compacted` notice. A run never depends on a
+`session/load` for a session it does not have.
+
+Packing and restoring run in the runtime, outside Landlock, on files the agent controls. See
+[Sandbox](../security/sandbox.md#session-state-of-a-read-only-workspace) for the rules.
 
 ## Task volumes
 
-Each task has one volume (`task-<key>`), mounted at `/data`. It is a cache: committed work is in
-Git, uncommitted work in the WIP snapshot. Volumes of tasks closed for 7 days, or idle for 30 days,
-are deleted hourly (`volumes.retainAfterCloseSeconds`, `volumes.idleTtlSeconds`; an archived chat
-counts as closed from the time it was archived), the volume of a
-task whose pull request was merged at the next hourly check; **Reset workspace**
-in a task's status menu deletes one on demand. The next run re-clones.
+Each task with a writable workspace has one volume (`task-<key>`), mounted at `/data`. It is a
+cache: committed work is in Git, uncommitted work in the WIP snapshot. Volumes of tasks closed for 7
+days, or idle for 30 days, are deleted hourly (`volumes.retainAfterCloseSeconds`,
+`volumes.idleTtlSeconds`), the volume of a task whose pull request was merged at the next hourly
+check; **Reset workspace** in a task's status menu deletes one on demand. The next run re-clones.
+A task with a [read-only workspace](#read-only-workspaces) has no volume: retention never touches it
+and its status menu has no **Reset workspace**.

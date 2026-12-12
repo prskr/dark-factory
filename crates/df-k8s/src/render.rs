@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-use df_core::seams::RunSandboxSpec;
+use df_core::seams::{DataVolume, RunSandboxSpec};
 use df_core::{RunId, TaskKey, TaskVolumeSpec};
 use k8s_openapi::api::core::v1::{
     CSIVolumeSource, Capabilities, Container, EmptyDirVolumeSource, EnvVar, HostAlias,
@@ -298,14 +298,7 @@ fn agent_volumes(
     }
 
     volumes.push(tls_volume(config));
-    volumes.push(Volume {
-        name: "task-data".to_string(),
-        persistent_volume_claim: Some(PersistentVolumeClaimVolumeSource {
-            claim_name: spec.task_key.volume_name(),
-            ..Default::default()
-        }),
-        ..Default::default()
-    });
+    volumes.push(data_volume(&spec.data_volume));
     volumes.push(Volume {
         name: "tmpfs".to_string(),
         empty_dir: Some(EmptyDirVolumeSource {
@@ -315,6 +308,29 @@ fn agent_volumes(
         ..Default::default()
     });
     Ok((volume_mounts, volumes))
+}
+
+/// The volume `task-data` that is mounted at `/data`.
+fn data_volume(data_volume: &DataVolume) -> Volume {
+    let mut volume = Volume {
+        name: "task-data".to_string(),
+        ..Default::default()
+    };
+    match data_volume {
+        DataVolume::Pvc { claim_name } => {
+            volume.persistent_volume_claim = Some(PersistentVolumeClaimVolumeSource {
+                claim_name: claim_name.clone(),
+                ..Default::default()
+            });
+        }
+        DataVolume::EmptyDir { size_limit } => {
+            volume.empty_dir = Some(EmptyDirVolumeSource {
+                size_limit: Some(Quantity(size_limit.clone())),
+                ..Default::default()
+            });
+        }
+    }
+    volume
 }
 
 /// A volume that mounts an OCI image.

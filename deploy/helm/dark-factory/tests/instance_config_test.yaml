@@ -217,6 +217,42 @@ tests:
           pattern: 'runs:\n  keepAliveSeconds: 600\n'
         documentIndex: 0
 
+  - it: renders the keep-alive window of chat runs and defaults it to 30 minutes
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'keepAliveSeconds: 600\n  chatKeepAliveSeconds: 1800\n'
+        documentIndex: 0
+
+  - it: renders a custom keep-alive window of chat runs
+    template: configmap.yaml
+    set:
+      runs.chatKeepAliveSeconds: 0
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chatKeepAliveSeconds: 0\n'
+        documentIndex: 0
+
+  - it: renders the size limit of the data volume of read-only workspaces and defaults it to 10Gi
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'pvcSize: "20Gi"\n  readOnlyDataSizeLimit: "10Gi"\n'
+        documentIndex: 0
+
+  - it: renders a custom size limit of the data volume of read-only workspaces
+    template: configmap.yaml
+    set:
+      sandboxNamespace.readOnlyDataSizeLimit: 500Mi
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'readOnlyDataSizeLimit: "500Mi"\n'
+        documentIndex: 0
+
   - it: renders the concurrency limit and the resume cap of runs
     template: configmap.yaml
     set:

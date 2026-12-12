@@ -279,6 +279,11 @@ message AcpHarness {
   // Further directories relative to HOME the harness reads global skills from; the runtime
   // empties them and writes nothing there.
   repeated string other_home_skill_dirs = 10;
+  // Directories relative to HOME that hold the harness session of a read-only workspace (no PVC).
+  // Empty: the runtime packs and restores nothing. Otherwise it restores
+  // `Continuation.session_state` into them before the harness starts and packs them into
+  // `RunReport.session_state` when the run ends.
+  repeated string session_state_dirs = 11;
 }
 
 // A skill of a run (`iter4-skills`).
@@ -341,6 +346,9 @@ message Continuation {
   // Seeded into a new session when resuming isn't possible. Empty on a task's
   // first run.
   string summary = 2;
+  // Zstd-compressed tar archive of the harness session files (`AcpHarness.session_state_dirs`),
+  // as the previous run reported it. Empty: none, no `session/load` is possible.
+  bytes session_state = 3;
 }
 
 // A queued message for the harness (D16). The runtime delivers prompts
@@ -451,6 +459,17 @@ message RunReport {
   // Harness session to resume in the next run (Continuation).
   string harness_session_id = 4;
   WorkspaceState workspace = 5;
+  // The harness session files of a run with `session_state_dirs`. Unset: the session was not
+  // touched (no turn started in this run), the control plane keeps its stored state. Set with an
+  // empty `archive`: packing produced nothing usable, the control plane deletes its state. Set
+  // with a non-empty `archive`: the new state.
+  SessionState session_state = 6;
+}
+
+// Opaque to the control plane.
+message SessionState {
+  // Zstd-compressed tar archive, at most 8 MiB.
+  bytes archive = 1;
 }
 
 enum RunOutcome {

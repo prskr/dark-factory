@@ -145,8 +145,8 @@ With the instance setting `network.allowPlainHttp` on, the control plane SHALL b
 - **WHEN** `network.allowPlainHttp` is off and a project's repository is `http://forgejo-http.forgejo.svc:3000/factory/demo`
 - **THEN** the run gets no Git route and the gateway answers its clone with `403` (`df: no repository for this task`)
 
-### Requirement: Chat runs can't push
-The proxy SHALL reject every ref update pushed by the sandbox of a chat run with reason `df:read-only`, without contacting upstream. Fetching SHALL work as for tasks.
+### Requirement: Read-only runs can't push
+The proxy SHALL reject every ref update pushed by the sandbox of a run whose task has a read-only workspace with reason `df:read-only`, without contacting upstream. The control plane SHALL take this from the task's read-only workspace property, not from the task key. Fetching SHALL work as for other tasks.
 
 #### Scenario: Push from a chat
 - **WHEN** the sandbox of `DF-12-CHAT` pushes `refs/heads/factory/task/DF-12-CHAT`
@@ -155,6 +155,10 @@ The proxy SHALL reject every ref update pushed by the sandbox of a chat run with
 #### Scenario: Fetch from a chat
 - **WHEN** the sandbox of `DF-12-CHAT` fetches `main`
 - **THEN** the fetch succeeds
+
+#### Scenario: Route from the property
+- **WHEN** the gateway snapshot is built for a run whose task has the read-only workspace property
+- **THEN** its Git route is read-only with no task and no WIP branch, whatever the task key
 
 ### Requirement: OAuth access token as forge credential
 When a project's forge credential is a connected Forgejo OAuth credential whose issuer is the API URL of the project's Forgejo route, the proxy SHALL send its current access token as the password with the instance's Git user name. For any other route the policy snapshot SHALL carry no credential for that route and SHALL log a warning naming the credential and both URLs, so an operator can diagnose the failed Git request.

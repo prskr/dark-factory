@@ -16,7 +16,7 @@ use crate::artifact_path::prepare_write_artifact;
 use crate::runtime_socket::RuntimeHandler;
 
 /// Upper bound for a factory tool call to be answered by the control plane.
-const TOOL_CALL_TIMEOUT: Duration = Duration::from_mins(30);
+pub(crate) const TOOL_CALL_TIMEOUT: Duration = Duration::from_mins(30);
 
 /// The Dark Factory tool calls of the harness that wait for the control plane's result, and
 /// whether the turn was interrupted: one lock covers both, so a call registered while the turn

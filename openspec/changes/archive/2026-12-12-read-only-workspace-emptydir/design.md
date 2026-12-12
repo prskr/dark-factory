@@ -13,7 +13,7 @@
   - Columns `tasks.volume_provisioned_at` and `tasks.volume_deleted_at`. `POST /tasks/{key}/reset-workspace` calls `df_db::volumes::reset_workspace`.
 - **Read-only workspace in the runtime**: `prepare_read_only` clones if needed, checks out `origin/<base>` detached, `reset --hard`, `clean -fdx`. `finalize_workspace` pushes nothing. The runtime only looks at `Assign.workspace.read_only`, never at the key.
 - **Resume** (`setup_session`, `crates/factory-agent/src/harness.rs`): with a non-empty `continuation.harness_session_id` the runtime sends `session/load`. On error it emits `harness.session_resume_failed`, creates a new session and prepends the summary (`context_compacted` notice). The session id goes back in `RunReport.harness_session_id`. The control plane stores it on `runs` and `tasks`; `Assign.continuation` takes the newest earlier run with a non-empty id.
-- **Session files**: Claude Code writes `~/.claude/projects/<cwd slug>/<session>.jsonl`. Its auto-memory is also below `~/.claude/projects/<cwd slug>/memory/` (to verify, task 1.1). OpenCode keeps `opencode.db` (SQLite) below `$XDG_DATA_HOME/opencode`, default `~/.local/share/opencode`. `HOME` is `/data/home`, the cwd is always `/data/repo`.
+- **Session files**: Claude Code writes `~/.claude/projects/<cwd slug>/<session>.jsonl`. Its auto-memory is also below `~/.claude/projects/<cwd slug>/memory/` (documented location; not observed in task 1.1, because Kata pods allow no `kubectl exec`). OpenCode keeps `opencode.db` (SQLite) below `$XDG_DATA_HOME/opencode`, default `~/.local/share/opencode`. `HOME` is `/data/home`, the cwd is always `/data/repo`.
 - **Harness profiles** are constants in `crates/df-core/src/harness.rs` (`CLAUDE_CODE`, `OPENCODE`). `AcpHarness.files` (proto) already carries files the runtime writes below `HOME`.
 - **gRPC**: the server limits messages to 16 MiB in both directions (`MAX_MESSAGE_BYTES`, `df-agent-channel/src/server.rs`). Artifacts travel as `ToolCallRequest.attachment` (max 8 MiB) and are stored as `BYTEA`. There is no object storage in the project.
 - **Keep-alive**: after a turn the run waits `runs.keepAliveSeconds` (default 600) for a message, in the same pod. Idle time counts toward `runs.maxWallClockSeconds` (default 7200). Under slot pressure the longest idle chat run is released (`release_idle_chat_run`).
@@ -35,7 +35,7 @@
 - Memory across runs and tasks: agent memory (ADR-0040), iteration 6.
 - Changing the summary fallback: separate change (backlog DF-141, "Context compaction plugins").
 - `emptyDir` for writable workspaces: rejected; they need their uncommitted work and the WIP flow.
-- Resource requests for sandbox pods: the proposed change `sandbox-scheduling-resources` (instance-wide `sandbox.resources`); values per run kind in the backlog row "Sandbox pod resources".
+- Resource requests for sandbox pods: the proposed change `sandbox-scheduling-resources` (instance-wide `sandbox.resources`); values per run kind in backlog DF-212, "Sandbox pod resources per run kind".
 - A file-system write block for read-only workspaces: rejected; the gateway and the reset already keep them read-only.
 
 ## Decisions
@@ -75,14 +75,18 @@ A zstd-compressed tar (ustar) archive (one zstd frame), built and read with the 
 
 Why `ruzstd`: the runtime decompresses and parses an archive whose content the agent controls, in a process outside Landlock. A pure Rust decoder keeps that parsing memory-safe. A C dependency as such is no obstacle: `ring` already brings C and assembly into every static musl binary through `toolchains_musl` (ADR-0058), and `zstd-sys` would build the same way.
 
-Compression level: `ruzstd` implements only its `Fastest` level today (about zstd level 1). That is enough. Measured on the planning session of this change (several runs over three days, many design rounds; `~/.claude/projects` as tar, 2026-11-23): 4.17 MB raw, 839 KB with gzip -6 (128 ms), 1.06 MB with gzip -1. zstd level 1 is typically about the size of gzip -6, so about 10–12 % of the 8 MiB limit. Higher levels typically save another 10–30 % on JSON text (estimate, not measured); a session would have to grow 8–10 times before that matters.
+Compression level (original plan: `ruzstd` implements only its `Fastest` level, about zstd level 1; replaced, see the decision below). Measured on the planning session of this change (several runs over three days, many design rounds; `~/.claude/projects` as tar, 2026-11-23): 4.17 MB raw, 839 KB with gzip -6 (128 ms), 1.06 MB with gzip -1. zstd level 1 is typically about the size of gzip -6, so about 10–12 % of the 8 MiB limit. Higher levels typically save another 10–30 % on JSON text (estimate, not measured); a session would have to grow 8–10 times before that matters.
+
+Decision (2026-12-11, Peter Kurfer, after the measurement below): the compressor is the `zstd` crate (C, `default-features = false`) at level 9 with `window_log(23)` set explicitly (8 MiB, never long mode), so the window stays within the restore check. Decoding stays on `ruzstd`. The runtime builds the whole tar stream in memory (at most 64 MiB, enforced while it is written) and compresses it afterwards. Tests: `the_window_the_encoder_declares_is_accepted_by_the_restore_check`, `a_highly_compressible_large_session_fits_under_the_limit` and the pack to restore round trip.
+
+Measured on the Claude Code developer sessions in the implementation sandbox (task 1.1, byte counts only, `tar | zstd -1` of one session file, not the ruzstd encoder and not a Dark Factory chat in a harness image): 20 sessions, median 5.7 MB raw and 0.97 MB compressed (17 %), 90th percentile 8.2 MB and 2.3 MB, largest 11.7 MB and 2.9 MB (35 % of 8 MiB). These are long, tool-heavy sessions; the largest is above the 25 % threshold below. The measurement did not use the harness images, `session/load` or `~/.claude` outside the single session files, The compressor was switched as decided above. The manual check of task 1.1 (2026-12-12, dev cluster) resumed Claude Code and OpenCode chats in new pods with only the declared directories restored.
 
 Switching the compressor later needs no migration: the level is not part of the format, and every zstd decoder reads frames of every level. If measurements (task 1.1) or later runs show sessions close to the limit (above about 25 % of it), compress with the `zstd` crate (C) at a higher level and keep `ruzstd` for decompression, so parsing of agent-controlled data stays memory-safe. That is a code change only. The window must stay within the restore check (at most 8 MiB): use level 19 or lower, or set `window_log(23)` or lower explicitly, and never long mode. zstd's defaults for inputs over 256 KB use windowLog 19 at level 1, 21–22 at levels 3–16, exactly 23 (8 MiB) at levels 17–19, and 25–27 at levels 20–22 and in long mode, which restore would always reject.
 
 There is one format from the start and no format marker: a later codec change (not a level change) would need a content check to tell old snapshots from new ones.
 
 Codecs considered (gzip measured as above; the others are typical values for JSON text, not measured):
-- **zstd** (chosen): at low levels as small as gzip -6 and faster, at high levels about 10–30 % smaller. Encoder `ruzstd` (`Fastest`) now; the `zstd` crate later if needed (see above).
+- **zstd** (chosen): at low levels as small as gzip -6 and faster, at high levels about 10–30 % smaller. Encoder: the `zstd` crate (level 9, `window_log(23)`), decoder `ruzstd` (see above).
 - **gzip** (`flate2`, already in the graph): rejected; slower than zstd at the same ratio, and switching later means a format check.
 - **brotli** (already in the graph through `tower-http`): about as small as zstd at high quality, but much slower to compress at that quality.
 - **snappy**: rejected; built for speed, its ratio is worse than gzip, which counts against the 8 MiB limit.
@@ -110,16 +114,16 @@ Alternative: a protobuf list of `{path, content}`. Simpler to validate (no entry
 
 ### D5 — Transport
 
-New fields of existing messages carry placeholder numbers (`= <n1>`, `= <n2>`, `= <n3>`). The final numbers are assigned when the change is implemented: the next free numbers of each message at that time, checked against its `reserved` entries, so parallel changes don't claim the same numbers. The field of the new message `SessionState` is numbered.
+The new fields take the next free number of their message, checked against its `reserved` entries when the change was implemented: `RunReport.session_state = 6`, `Continuation.session_state = 3`, `AcpHarness.session_state_dirs = 11`. The field of the new message `SessionState` is numbered 1.
 
-- **Run end**: `RunReport` gets `SessionState session_state = <n1>`, a message `SessionState { bytes archive = 1; }`. Presence carries the meaning:
+- **Run end**: `RunReport` gets `SessionState session_state = 6`, a message `SessionState { bytes archive = 1; }`. Presence carries the meaning:
   - field unset: the session wasn't touched, because no turn started in this run (Landlock check, prepare, spawn or cancel before `Assign` end through `end_run_early` or `collected.fail`; a session driver error before the first turn reaches `finalize_run` but still has no turn), or the list of directories is empty. The runtime packs only after at least one `TurnStarted`;
   - field set, `archive` empty: packing was tried and produced nothing usable (too large, nothing found, failed);
   - field set, `archive` non-empty: the new snapshot.
 
   The runtime fills it in `finalize_run` after the harness has stopped, also for cancelled and failed runs that reach finalize. The report already goes through the outbox in `/data/runtime` and is resent until acknowledged; the pod lives until then, so the `emptyDir` lasts long enough.
-- **Run start**: `Continuation` gets `bytes session_state = <n2>`. Plain `bytes`: an empty archive is never valid, so empty means "none".
-- **Harness**: `AcpHarness` gets `repeated string session_state_dirs = <n3>`.
+- **Run start**: `Continuation` gets `bytes session_state = 3`. Plain `bytes`: an empty archive is never valid, so empty means "none".
+- **Harness**: `AcpHarness` gets `repeated string session_state_dirs = 11`.
 
 Message limits: the server allows 16 MiB both ways (`MAX_MESSAGE_BYTES`). The runtime's client (`connect_channel`, `factory-agent/src/connection.rs`) sets no limit, so tonic's default of 4 MiB for received messages applies; an `Assign` with a 4–8 MiB snapshot would fail on every connect. The runtime client therefore sets `max_decoding_message_size(16 MiB)` (the test client already sets 32 MiB). A 285 KB snapshot transfers in well under a second.
 
@@ -150,7 +154,7 @@ PostgreSQL over object storage: the project has no object storage, artifacts alr
 
 ### D7 — Which snapshot a run gets
 
-`Assign.continuation` of a run with a read-only workspace carries the stored snapshot unless a run of the task newer than the row's `run_id` has a persisted `turn_started` transcript event (`transcript_events.kind = 'turn_started'`, `KIND_TURN_STARTED` in `df-db/src/transcript.rs`). Then `harness_session_id` is the snapshot's id.
+`Assign.continuation` of a run with a read-only workspace carries the stored snapshot unless a run of the task that is earlier than the run being assigned and newer than the row's `run_id` has a persisted `turn_started` transcript event (the asked run's own turns never count, so a reconnect gets the same `Assign`; `transcript_events.kind = 'turn_started'`, `KIND_TURN_STARTED` in `df-db/src/transcript.rs`). Then `harness_session_id` is the snapshot's id.
 
 Control plane and runtime use the same signal: the runtime sets `RunReport.session_state` only after a turn started (D5), and the report follows that `TurnStarted` in the outbox sequence, so a received report with the field set implies a persisted `turn_started`. `runs.state` can't serve: it holds only the current state, and a run lost after its first turn ends `failed`. Runs without a turn (early failure, session driver error before the first turn) don't count and keep the row (D6).
 
@@ -171,6 +175,14 @@ Otherwise (a later run was lost after its first turn, a persisted `turn_started`
 ### D10 — Existing chat PVCs
 
 No automatic cleanup. For tasks with a read-only workspace the migration sets `volume_deleted_at` and clears `volume_provisioned_at`, as `delete_volume` does, so the columns read as "no volume". The upgrade notes tell operators to list the instance's PVCs by label (`app.kubernetes.io/managed-by=dark-factory`, `dark-factory.io/instance`, with the `dark-factory.io/task-key` column), check the rows whose task key ends in `-CHAT`, and delete exactly those. Selecting by name suffix alone could hit an unrelated PVC in a shared namespace. Pre-MVP, no installation needs a migration path.
+
+### D11 — Tech debt fixed with the change
+
+Three entries in code this change already touches:
+
+- **TD-141**: `build_assign` handles a `persona_model` error like the 4 MiB skill limit: the run ends `FAILED` through `df_orchestrator::runs::finish_run` with a reason naming the model, and the stream is closed with `FAILED_PRECONDITION`. The runtime then gets no `Assign` and starts no harness.
+- **TD-6**: `CommandFilter` expires tool-call entries after `TOOL_CALL_TIMEOUT` (30 min), as it already does for credential requests. Nothing waits for such a result anymore, so a re-sent call could only run the tool again.
+- **TD-3**: while `prepare_diverged` is set, `push_after_turn` and the task-branch push at finalize are skipped; the WIP snapshot is still written. Trade-off: if the agent resolves the divergence during the run, its commits reach the remote only when the next run prepares the workspace, which pushes local commits missing on the remote.
 
 ## Risks / Trade-offs
 
@@ -203,7 +215,7 @@ Decided by Peter Kurfer on 2026-11-22:
 8. **Reset for read-only workspaces**: the action is not shown (D8).
 9. **Read-only property**: a task column with a `CHECK` tied to the kind; the follow-up relaxes the check (D1).
 10. **Protobuf field numbers**: placeholders in the proposal; the final numbers are set at implementation (D5).
-11. **Archive compression** (2026-11-23): zstd from the start, so no later format migration is needed. `ruzstd` at `Fastest` for memory-safe decoding; the compressor may move to the `zstd` crate later without migration if measured sessions get close to the limit (D4).
+11. **Archive compression** (2026-11-23): zstd from the start, so no later format migration is needed. `ruzstd` for memory-safe decoding; the compressor moved to the `zstd` crate on 2026-12-11 without a migration, after measured sessions got close to the limit (D4).
 
 Review DF-21 round 2 (2026-11-23): one signal for "the session was touched" on both sides, a persisted `turn_started` event (D5, D7); restore limits applied while packing, reads bounded by `st_size` (D4); cleanup by fd, `O_NOCTTY | O_CLOEXEC`.
 

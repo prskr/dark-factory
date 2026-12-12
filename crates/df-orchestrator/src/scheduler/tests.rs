@@ -6,10 +6,16 @@ use crate::testing::{Env, task_resume_state};
 use df_core::config::RunsConfig;
 use df_core::run_transition::cancel_deadline;
 use df_core::testing::SandboxCall;
-use df_core::{ProviderError, SecretStore, TaskStatus};
+use df_core::{DataVolume, ProviderError, SecretStore, TaskStatus};
 use df_db::runs::{get_run, list_overdue_runs};
 use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
+
+pub(super) fn pvc(claim_name: &str) -> DataVolume {
+    DataVolume::Pvc {
+        claim_name: claim_name.to_string(),
+    }
+}
 
 /// One pass of the production code: start and provision what is queued, then enforce
 /// timeouts.
@@ -155,7 +161,9 @@ async fn deleted_volume_is_recreated_before_the_next_run_and_the_marker_cleared(
 
     let calls = env.provider.calls();
     assert!(matches!(&calls[0], SandboxCall::EnsureTaskVolume(v) if v.volume_name == "task-df-1"));
-    assert!(matches!(&calls[1], SandboxCall::Provision(spec) if spec.volume_name == "task-df-1"));
+    assert!(
+        matches!(&calls[1], SandboxCall::Provision(spec) if spec.data_volume == pvc("task-df-1"))
+    );
     assert_eq!(volume_deleted_at(&pool, &env).await, None);
 }
 
@@ -210,7 +218,9 @@ async fn the_next_run_after_a_workspace_reset_recreates_the_volume() {
     let calls = env.provider.calls();
     assert!(matches!(&calls[0], SandboxCall::DeleteTaskVolume(v) if v.volume_name == "task-df-1"));
     assert!(matches!(&calls[1], SandboxCall::EnsureTaskVolume(v) if v.volume_name == "task-df-1"));
-    assert!(matches!(&calls[2], SandboxCall::Provision(spec) if spec.volume_name == "task-df-1"));
+    assert!(
+        matches!(&calls[2], SandboxCall::Provision(spec) if spec.data_volume == pvc("task-df-1"))
+    );
     assert_eq!(volume_deleted_at(&pool, &env).await, None);
 }
 

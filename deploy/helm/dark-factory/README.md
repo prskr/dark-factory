@@ -89,6 +89,7 @@ Every key in `values.yaml` is documented below:
 | `sandboxNamespace.name` | `string` | `"dark-factory-sandboxes"` | Name of the Kubernetes namespace where sandboxes and task PVCs run. Must differ from the release namespace; the render fails otherwise. |
 | `sandboxNamespace.storageClass` | `string` | `""` | StorageClass of task PVCs. Empty uses the cluster's default StorageClass. |
 | `sandboxNamespace.pvcSize` | `string` | `"20Gi"` | Storage request of task PVCs. |
+| `sandboxNamespace.readOnlyDataSizeLimit` | `string` | `"10Gi"` | Size limit of the `emptyDir` that serves as `/data` for a read-only workspace (chats have no PVC). A pod above it is evicted. A Kubernetes quantity above zero (`sandbox.readOnlyDataSizeLimit` of the instance config). |
 | `sandboxNamespace.issuerName` | `string` | `""` | cert-manager issuer for sandbox client certificates. Empty uses the chart's issuer (see `tls.ca`). Must be a `ClusterIssuer`. |
 | `sandboxNamespace.issuerKind` | `string` | `""` | Kind of that issuer. Empty uses the chart's issuer kind. |
 | `sandboxNamespace.issuerGroup` | `string` | `"cert-manager.io"` | API group of that issuer. |
@@ -149,6 +150,7 @@ Every key in `values.yaml` is documented below:
 | `plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may reach over HTTPS besides its forge, without the credential: `host` or `*.suffix`. Written to the instance config only when set. |
 | `plugins.<name>.authScheme` | `string` | unset (`token`) | `token` or `bearer`: how the control plane sends the forge credential (`Authorization: token …` / `Bearer …`). Written to the instance config only when set. |
 | `runs.keepAliveSeconds` | `int` | `600` | Seconds a run stays up after a normal turn end before the control plane releases it (`runs.keepAliveSeconds` of the instance config). `0` releases right after the turn. |
+| `runs.chatKeepAliveSeconds` | `int` | `1800` | The same for runs of chats, which wait for a human (`runs.chatKeepAliveSeconds` of the instance config). `runs.keepAliveSeconds` stays for every other task. `0` releases right after the turn. |
 | `volumes.retainAfterCloseSeconds` | `int` | `604800` | Seconds after the last run of a `completed` or `cancelled` task until its volume is deleted (`volumes.retainAfterCloseSeconds` of the instance config); the volume of a task with a merged pull request is deleted at the next hourly check. At most `9007199254740991`, which means never. |
 | `volumes.idleTtlSeconds` | `int` | `2592000` | Seconds after the last run of any task without an active run until its volume is deleted (`volumes.idleTtlSeconds` of the instance config). At most `9007199254740991`, which means never. |
 | `runs.maxConcurrent` | `int` | `4` | Runs that may be active at the same time across all replicas (`runs.maxConcurrent` of the instance config). Further due tasks wait. |

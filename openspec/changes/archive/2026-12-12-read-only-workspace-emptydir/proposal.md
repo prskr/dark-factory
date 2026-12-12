@@ -28,17 +28,22 @@ Today only chats have a read-only workspace. The next user is a follow-up change
   - Strict unpacking: regular files and directories only, no symlinks or links, relative paths without `..` below a declared directory, no-follow writes, sizes checked before and during unpacking.
   - Without declared directories, without a usable snapshot, or when unpacking fails, the run starts a new session with the existing summary fallback (`crates/df-agent-channel/src/summary.rs`), unchanged.
 - **Chat keep-alive**: new option `runs.chatKeepAliveSeconds` (default 1800) replaces `runs.keepAliveSeconds` (default 600) for chat runs. It follows the kind, not the read-only property. A pod that stays alive between messages needs no provisioning and no restore. Idle chat runs still give up their slot under pressure.
+- **Tech debt fixed on the way** (code this change already touches, design D11):
+  - TD-141: a run whose persona selects a missing model provider, or a model its provider doesn't list, ends `FAILED` at its first `Assign` with a reason naming the model, as the skill limit does. Today the channel answers `Status::internal` and the run hangs until its budget ends.
+  - TD-6: the runtime stops re-sending a tool call once its 30-minute wait (`TOOL_CALL_TIMEOUT`) has ended, as it already does for credential requests.
+  - TD-3: a workspace found diverged at prepare is not pushed after turns or at finalize. The divergence is reported once, by `workspace.diverged` and `RunReport.workspace.diverged`.
 - **Docs**: chats, architecture (agent runs, task volumes), OpenCode session resume, configuration reference (`sandbox.readOnlyDataSizeLimit`, `runs.chatKeepAliveSeconds`), Helm README, lifecycle events, backup, security and upgrade notes.
 
 Out of scope:
 - **Read-only review subtasks** (`create_task` with `read_only: true` and `base_task`, review checkout of the reviewed branch): the follow-up change that reuses this mechanism. Backlog (proposed at archive), as the next user of this mechanism. This change doesn't touch `create_task`.
-- **Deleting snapshots** with their tasks and chats (retention): the planned task retention and deletion change; the backlog task proposed at archive names it. This change deletes no snapshot by retention; the foreign key only cascades.
+- **Deleting snapshots** with their tasks and chats (retention): the planned task retention and deletion change, backlog DF-211. This change deletes no snapshot by retention; the foreign key only cascades.
 - **Memory files in `/data/home`** outside the declared directories are lost at the end of each run. Memory shared across runs and tasks comes with agent memory (ADR-0040), `openspec/changes/iter6-agent-memory`.
 - **Better summary fallback**: a separate change (backlog DF-141, "Context compaction plugins"). This change doesn't touch `summary.rs`.
 - **Session state for tasks with a writable workspace**: rejected. Their PVC keeps the session.
 - **Snapshots after every turn** (protects a pod lost in the keep-alive window): rejected; snapshots are taken only at run end.
-- **Sandbox pod resources** (CPU, memory, ephemeral storage): instance-wide `sandbox.resources` in the proposed change `sandbox-scheduling-resources`; values per run kind in the backlog row "Sandbox pod resources".
+- **Sandbox pod resources** (CPU, memory, ephemeral storage): instance-wide `sandbox.resources` in the proposed change `sandbox-scheduling-resources`; values per run kind in backlog DF-212, "Sandbox pod resources per run kind".
 - **Harness registry entries with `session_state`** for Generic ACP: backlog DF-27, "Harness registry and Generic ACP". This change only adds the profile field and the `Assign` field it will use.
+- **Other tech debt in touched files**: TD-10 and TD-17 (shutdown and drain budgets of the channel; this change doesn't touch shutdown handling). TD-49 (reason and scope enums: a refactor across three crates; this change only replaces `is_chat()` in `snapshot.rs`). TD-76 (warning tests for outbox and lock release; unrelated to this change). TD-92 (the summary reads every earlier event; `summary.rs` stays unchanged, the fix belongs to DF-141). TD-116 (`tasks.rs` and `task_events.rs` depend on each other: a module restructure; this change only adds a column).
 
 ## Capabilities
 
@@ -53,8 +58,10 @@ None.
 - `git-proxy`: the push rejection follows the read-only property.
 - `chats`: a chat has a read-only workspace and keeps only its session state between runs.
 - `opencode-harness`: OpenCode session state of a read-only workspace comes from the snapshot.
-- `workspace-lifecycle`: a read-only workspace always starts on an empty data volume.
+- `workspace-lifecycle`: a read-only workspace always starts on an empty data volume; a diverged workspace is not pushed.
 - `lifecycle-events`: no volume events for tasks with a read-only workspace.
+- `agent-channel`: a run with an unknown persona model fails at its first `Assign`.
+- `runtime-connection`: timed-out tool calls are not re-sent.
 
 `sandbox-filesystem-isolation` is unchanged.
 
@@ -67,8 +74,9 @@ None.
 - `crates/df-gateway-control`: `GitRoute.read_only` from `ActiveRun.read_only`.
 - `crates/df-k8s`: `agent_volumes` renders an `emptyDir` from the data volume choice.
 - `crates/df-orchestrator`: `RunContext::read_only_workspace()`; the scheduler skips `ensure_task_volume` for read-only workspaces.
-- `crates/df-agent-channel`: `Assign` carries `read_only`, the dirs and the snapshot; `record_run_report` stores the snapshot; the chat keep-alive deadline.
-- `crates/factory-agent`: pack at finalize, unpack before harness start (new module `session_state.rs`); uses `tar` (already in `Cargo.lock`) and `ruzstd` (new, pure Rust: memory-safe decoding of agent-controlled data).
+- `crates/df-agent-channel`: `Assign` carries `read_only`, the dirs and the snapshot; `record_run_report` stores the snapshot; the chat keep-alive deadline; a run with an unknown persona model ends `FAILED` (TD-141).
+- `crates/factory-agent`: pack at finalize, unpack before harness start (new module `session_state.rs`); uses `tar` (already in `Cargo.lock`), the `zstd` crate for compression (new, level 9, `window_log(23)`) and `ruzstd` for decoding (new, pure Rust: memory-safe decoding of agent-controlled data). `CommandFilter` expires timed-out tool calls (TD-6); no task-branch push while the workspace is diverged (TD-3).
+- `docs/tech-debt/`: TD-3, TD-6 and TD-141 are deleted.
 - `deploy/helm`: `sandboxNamespace.readOnlyDataSizeLimit`, `runs.chatKeepAliveSeconds`.
 - `crates/fake-acp-agent`, `crates/df-e2e`: a fake session state directory and a chat that resumes after its pod was released.
-- Backlog: one task for this change, proposed at archive (skill `backlog`).
+- Backlog: follow-ups DF-211 (task retention and deletion) and DF-212 (sandbox pod resources per run kind); the read-only review subtasks follow-up is tracked by the user.

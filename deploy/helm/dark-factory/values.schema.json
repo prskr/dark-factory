@@ -196,6 +196,7 @@
         "name": { "type": "string", "minLength": 1 },
         "storageClass": { "type": "string" },
         "pvcSize": { "type": "string" },
+        "readOnlyDataSizeLimit": { "type": "string", "minLength": 1 },
         "issuerName": { "type": "string" },
         "issuerKind": { "type": "string", "enum": ["", "ClusterIssuer"] },
         "issuerGroup": { "type": "string" },
@@ -282,6 +283,7 @@
       "type": "object",
       "properties": {
         "keepAliveSeconds": { "type": "integer", "minimum": 0 },
+        "chatKeepAliveSeconds": { "type": "integer", "minimum": 0 },
         "maxConcurrent": { "type": "integer", "minimum": 1 },
         "maxConcurrentChats": { "type": "integer", "minimum": 1 },
         "maxAutoResumes": { "type": "integer", "minimum": 0 }

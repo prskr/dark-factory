@@ -104,6 +104,25 @@ async fn chat_create_allows_several_chats_with_one_persona() {
 }
 
 #[tokio::test]
+async fn a_chat_has_a_read_only_workspace_and_a_task_has_a_writable_one() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (project_id, persona_id) = seeded(&pool).await;
+    let (chat, _) = create_chat(&pool, chat_input(project_id, persona_id, "Hello"))
+        .await
+        .unwrap();
+    let (task, _) = create_task(&pool, new_task(project_id, persona_id, Some("T")))
+        .await
+        .unwrap();
+
+    assert!(chat.read_only_workspace);
+    assert!(!task.read_only_workspace);
+    for (created, expected) in [(&chat, true), (&task, false)] {
+        let stored = get_task(&pool, created.id).await.unwrap().unwrap();
+        assert_eq!(stored.read_only_workspace, expected, "{}", stored.key);
+    }
+}
+
+#[tokio::test]
 async fn a_chat_has_no_branch_and_is_no_base_task() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let (project_id, persona_id) = seeded(&pool).await;
@@ -227,13 +246,14 @@ async fn chat_schema_rejects_a_task_with_a_chat_key_and_a_chat_without_one() {
         async move {
             sqlx::query(
                 "INSERT INTO tasks (id, project_id, number, key, title, persona_id, kind, created_by,
-                    title_source)
-                 VALUES (gen_random_uuid(), $1, 7, $2, 't', $3, $4, '{}'::jsonb, 'user')",
+                    title_source, read_only_workspace)
+                 VALUES (gen_random_uuid(), $1, 7, $2, 't', $3, $4, '{}'::jsonb, 'user', $5)",
             )
             .bind(project_id.as_uuid())
             .bind(key)
             .bind(persona_id.as_uuid())
             .bind(kind)
+            .bind(kind == "chat")
             .execute(&pool)
             .await
         }

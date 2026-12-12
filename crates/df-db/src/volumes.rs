@@ -58,6 +58,7 @@ pub async fn lock_task(
 /// `any_cutoff` to every task (`None`: never); a task with a merged PR is due at once
 /// (`iter3-webhooks` design D4). A task without runs never had a volume and never matches.
 /// `only` narrows the result to one task, to check again that it is still due under its lock.
+/// A task with a read-only workspace has no volume and is never due; its session state stays.
 pub async fn due_for_retention(
     executor: impl PgExecutor<'_>,
     closed_cutoff: Option<Timestamp>,
@@ -68,6 +69,7 @@ pub async fn due_for_retention(
         r#"
         SELECT t.id, t.key FROM tasks t
         WHERE t.volume_deleted_at IS NULL
+          AND NOT t.read_only_workspace
           AND NOT EXISTS (
               SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state <> ALL($4))
           AND (SELECT MAX(COALESCE(r.ended_at, r.started_at)) FROM runs r WHERE r.task_id = t.id)

@@ -266,10 +266,15 @@ async fn test_push_succeeds_once_the_forge_is_back() {
     let setup = push_setup(&[("push", &["503", "503"])]);
     let mut last_pushed = None;
 
-    let report = push_after_turn(&setup.git, &workspace(&setup.upstream), &mut last_pushed)
-        .await
-        .unwrap()
-        .expect("a push report");
+    let report = push_after_turn(
+        &setup.git,
+        &workspace(&setup.upstream),
+        &mut last_pushed,
+        false,
+    )
+    .await
+    .unwrap()
+    .expect("a push report");
 
     assert_eq!(report.status, PushStatus::Ok as i32);
     assert_eq!(calls(&setup.fake_dir, "push"), 3);
@@ -281,10 +286,15 @@ async fn test_push_fails_after_the_retries_are_used_up() {
     let setup = push_setup(&[("push", &["503", "503", "503", "503"])]);
     let mut last_pushed = None;
 
-    let report = push_after_turn(&setup.git, &workspace(&setup.upstream), &mut last_pushed)
-        .await
-        .unwrap()
-        .expect("a push report");
+    let report = push_after_turn(
+        &setup.git,
+        &workspace(&setup.upstream),
+        &mut last_pushed,
+        false,
+    )
+    .await
+    .unwrap()
+    .expect("a push report");
 
     assert_eq!(report.status, PushStatus::Failed as i32);
     assert_eq!(calls(&setup.fake_dir, "push"), 4);
@@ -295,10 +305,15 @@ async fn test_push_rejected_upstream_credential_is_not_retried() {
     let setup = push_setup(&[("push", &["502"])]);
     let mut last_pushed = None;
 
-    let report = push_after_turn(&setup.git, &workspace(&setup.upstream), &mut last_pushed)
-        .await
-        .unwrap()
-        .expect("a push report");
+    let report = push_after_turn(
+        &setup.git,
+        &workspace(&setup.upstream),
+        &mut last_pushed,
+        false,
+    )
+    .await
+    .unwrap()
+    .expect("a push report");
 
     assert_eq!(report.status, PushStatus::Failed as i32);
     assert_eq!(calls(&setup.fake_dir, "push"), 1);
@@ -310,10 +325,15 @@ async fn test_rejected_push_is_not_retried() {
     let setup = push_setup(&[("push", &["rejected"])]);
     let mut last_pushed = None;
 
-    let report = push_after_turn(&setup.git, &workspace(&setup.upstream), &mut last_pushed)
-        .await
-        .unwrap()
-        .expect("a push report");
+    let report = push_after_turn(
+        &setup.git,
+        &workspace(&setup.upstream),
+        &mut last_pushed,
+        false,
+    )
+    .await
+    .unwrap()
+    .expect("a push report");
 
     assert_ne!(report.status, PushStatus::Ok as i32);
     assert!(report.detail.contains("df:ref-not-allowed"), "{report:?}");
@@ -325,10 +345,15 @@ async fn test_push_with_response_lost_after_the_ref_update_counts_as_ok() {
     let setup = push_setup(&[("push", &["lost"])]);
     let mut last_pushed = None;
 
-    let report = push_after_turn(&setup.git, &workspace(&setup.upstream), &mut last_pushed)
-        .await
-        .unwrap()
-        .expect("a push report");
+    let report = push_after_turn(
+        &setup.git,
+        &workspace(&setup.upstream),
+        &mut last_pushed,
+        false,
+    )
+    .await
+    .unwrap()
+    .expect("a push report");
 
     assert_eq!(report.status, PushStatus::Ok as i32);
     assert_eq!(remote_sha(&setup.upstream, "factory/task/DF-1"), report.sha);

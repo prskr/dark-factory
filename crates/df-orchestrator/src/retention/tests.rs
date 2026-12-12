@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use df_core::testing::{FakeSandboxProvider, SandboxCall};
-use df_core::{ProviderError, TaskId};
+use df_core::{DataVolume, ProviderError, TaskId};
 use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
 use tokio::task::JoinSet;
@@ -94,38 +94,29 @@ async fn closed_tasks_lose_their_volume_after_the_grace_period_once() {
 }
 
 #[tokio::test]
-async fn an_archived_chat_loses_its_volume_after_the_grace_period_and_an_open_chat_keeps_it() {
+async fn an_archived_chat_past_the_grace_period_is_not_due_and_keeps_its_session_state() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
-    let env = Env::new(pool.clone()).await;
+    let env = Env::new(pool.clone()).await.with_events();
     let archived = env.chat().await;
-    let open = env.chat().await;
-    for chat in [&archived, &open] {
-        set_status(&pool, chat.id, "waiting").await;
-        ended_run(&env, chat.id, 1, days_ago(8)).await;
-    }
+    set_status(&pool, archived.id, "waiting").await;
+    ended_run(&env, archived.id, 1, days_ago(8)).await;
+    let run: uuid::Uuid = sqlx::query_scalar("SELECT id FROM runs WHERE task_id = $1")
+        .bind(archived.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    df_db::task_session_states::store(
+        &pool,
+        archived.id,
+        df_core::RunId::from_uuid(run),
+        "session-1",
+        b"archive",
+    )
+    .await
+    .unwrap();
     sqlx::query("UPDATE tasks SET archived_at = $2, archived_by = '{}'::jsonb WHERE id = $1")
         .bind(archived.id.as_uuid())
         .bind(days_ago(8).to_sqlx())
-        .execute(&pool)
-        .await
-        .unwrap();
-    let retention = Retention::new(env.ctx.clone());
-
-    assert_eq!(retention.scan(Timestamp::now()).await.unwrap(), 1);
-
-    assert_eq!(deleted_volumes(&env.provider), ["task-df-2-chat"]);
-    assert!(volume_deleted_at(&pool, open.id).await.is_none());
-}
-
-#[tokio::test]
-async fn a_chat_archived_recently_keeps_its_volume_whatever_its_last_run_age() {
-    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
-    let env = Env::new(pool.clone()).await;
-    let chat = env.chat().await;
-    set_status(&pool, chat.id, "waiting").await;
-    ended_run(&env, chat.id, 1, days_ago(8)).await;
-    sqlx::query("UPDATE tasks SET archived_at = now(), archived_by = '{}'::jsonb WHERE id = $1")
-        .bind(chat.id.as_uuid())
         .execute(&pool)
         .await
         .unwrap();
@@ -137,6 +128,15 @@ async fn a_chat_archived_recently_keeps_its_volume_whatever_its_last_run_age() {
             .unwrap(),
         0
     );
+
+    assert!(deleted_volumes(&env.provider).is_empty());
+    assert!(volume_deleted_at(&pool, archived.id).await.is_none());
+    let events = crate::testing::recorded_events(&pool).await;
+    assert!(events.is_empty(), "no lifecycle event: {events:?}");
+    let stored = df_db::task_session_states::for_assign(&pool, archived.id, 2)
+        .await
+        .unwrap();
+    assert!(stored.is_some(), "the session state stays");
 }
 
 #[tokio::test]
@@ -252,7 +252,8 @@ async fn idle_task_loses_its_volume_and_the_next_message_runs_on_a_fresh_one() {
     let calls = env.provider.calls();
     assert!(matches!(&calls[0], SandboxCall::DeleteTaskVolume(v) if v.volume_name == "task-df-1"));
     assert!(matches!(&calls[1], SandboxCall::EnsureTaskVolume(v) if v.volume_name == "task-df-1"));
-    assert!(matches!(&calls[2], SandboxCall::Provision(spec) if spec.volume_name == "task-df-1"));
+    assert!(matches!(&calls[2], SandboxCall::Provision(spec)
+        if spec.data_volume == (DataVolume::Pvc { claim_name: "task-df-1".into() })));
     assert_eq!(run_count(&pool).await, 2);
     assert_eq!(volume_deleted_at(&pool, env.task.id).await, None);
 }

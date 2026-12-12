@@ -1028,6 +1028,40 @@ fn valid_tolerations_are_accepted() {
 }
 
 #[test]
+fn the_data_size_options_default_to_20gi_and_10gi_and_chats_keep_alive_to_30_minutes() {
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_DB).unwrap();
+    assert_eq!(cfg.sandbox.provisioning.pvc_size, "20Gi");
+    assert_eq!(cfg.sandbox.provisioning.read_only_data_size_limit, "10Gi");
+    assert_eq!(cfg.runs.chat_keep_alive_seconds, 1800);
+    assert_eq!(cfg.runs.keep_alive_seconds, 600);
+}
+
+#[test]
+fn the_data_size_options_and_the_chat_keep_alive_are_read_from_yaml() {
+    let yaml = format!(
+        "{MINIMAL_DB}runs:\n  chatKeepAliveSeconds: 0\nsandbox:\n  readOnlyDataSizeLimit: 500Mi\n  pvcSize: 1.5G\n"
+    );
+    let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
+    assert_eq!(cfg.runs.chat_keep_alive_seconds, 0);
+    assert_eq!(cfg.sandbox.provisioning.read_only_data_size_limit, "500Mi");
+    assert_eq!(cfg.sandbox.provisioning.pvc_size, "1.5G");
+}
+
+#[test]
+fn an_invalid_data_size_is_rejected_at_startup_naming_the_option() {
+    for (option, value) in [
+        ("readOnlyDataSizeLimit", "lots"),
+        ("readOnlyDataSizeLimit", "\"0\""),
+        ("readOnlyDataSizeLimit", "10GB"),
+        ("pvcSize", "-1Gi"),
+        ("pvcSize", "\"\""),
+    ] {
+        let err = sandbox_error(&format!("  {option}: {value}\n"));
+        assert!(err.contains(&format!("`sandbox.{option}`")), "{err}");
+    }
+}
+
+#[test]
 fn invalid_resource_quantities_and_names_are_rejected_naming_map_and_entry() {
     for (map, name, quantity) in [
         ("limits", "memory", "4 GB"),

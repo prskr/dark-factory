@@ -16,8 +16,10 @@ use crate::runner::{Confinement, RunDriverParams, RunExecutionResult, Timeouts, 
 
 mod branch_rewrite;
 mod cli;
+mod command_filter;
 mod confinement;
 mod connection;
+mod connection_limits;
 mod git;
 mod git_retry;
 mod git_sign;
@@ -29,7 +31,11 @@ mod push_rejections;
 mod runner;
 mod runner_idle;
 mod runner_runtime;
+mod runner_session_state;
+mod session_pack;
+mod session_restore;
 mod skills;
+mod stop_harness;
 mod transcript;
 mod workspace;
 mod workspace_base;
@@ -196,6 +202,9 @@ pub(crate) struct RunScenario {
     tools: Vec<ToolDescriptor>,
     budgets: Option<Budgets>,
     continuation: Option<Continuation>,
+    /// `AcpHarness.session_state_dirs` and the archive of `Continuation.session_state`.
+    session_state_dirs: Vec<String>,
+    session_state: Vec<u8>,
     memory_context: String,
     release_up_front: bool,
     timeouts: Timeouts,
@@ -242,6 +251,8 @@ impl RunScenario {
             tools: Vec::new(),
             budgets: None,
             continuation: None,
+            session_state_dirs: Vec::new(),
+            session_state: Vec::new(),
             memory_context: String::new(),
             release_up_front: false,
             timeouts: Timeouts::default(),
@@ -313,7 +324,16 @@ impl RunScenario {
         self.continuation = Some(Continuation {
             harness_session_id: session_id.to_string(),
             summary: summary.to_string(),
+            ..Default::default()
         });
+        self
+    }
+
+    /// The harness declares `dirs` (below `HOME`) as its session state; `archive`, if not empty,
+    /// is the stored state of the previous run (`Continuation.session_state`).
+    pub(crate) fn session_state(mut self, dirs: &[&str], archive: &[u8]) -> Self {
+        self.session_state_dirs = dirs.iter().map(ToString::to_string).collect();
+        self.session_state = archive.to_vec();
         self
     }
 
@@ -377,12 +397,18 @@ impl RunScenario {
                     model: None,
                     files: vec![],
                     mcp_endpoint: String::new(),
+                    session_state_dirs: self.session_state_dirs.clone(),
                     ..Default::default()
                 })),
             }),
             tools: self.tools.clone(),
             budgets: self.budgets,
-            continuation: self.continuation.clone(),
+            continuation: (!self.session_state.is_empty())
+                .then(|| Continuation {
+                    session_state: self.session_state.clone().into(),
+                    ..self.continuation.clone().unwrap_or_default()
+                })
+                .or_else(|| self.continuation.clone()),
             memory_context: self.memory_context.clone(),
         };
         let initial_prompt = self.prompt.as_deref().map_or_else(

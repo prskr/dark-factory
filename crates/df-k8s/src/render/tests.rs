@@ -6,6 +6,7 @@
 )]
 
 use super::*;
+use df_core::DataVolume;
 use df_core::ids::{PersonaId, ProjectId, RunId};
 use df_core::keys::{ProjectKey, TaskKey};
 use std::net::Ipv4Addr;
@@ -66,9 +67,47 @@ fn test_spec() -> RunSandboxSpec {
         persona_id: PersonaId::from_uuid(Uuid::from_u128(20)),
         image: "test-project:latest".to_string(),
         harness: Some(df_core::CLAUDE_CODE_HARNESS.to_string()),
-        volume_name: "task-df-1".to_string(),
+        data_volume: DataVolume::Pvc {
+            claim_name: "task-df-1".to_string(),
+        },
         labels: BTreeMap::new(),
     }
+}
+
+fn task_data_volume(spec: &RunSandboxSpec) -> Volume {
+    let pod = render_pod(spec, &[], &test_config()).unwrap();
+    pod.spec
+        .unwrap()
+        .volumes
+        .unwrap()
+        .into_iter()
+        .find(|volume| volume.name == "task-data")
+        .expect("a task-data volume")
+}
+
+#[test]
+fn an_empty_dir_data_volume_renders_an_empty_dir_with_a_size_limit_and_no_claim() {
+    let spec = RunSandboxSpec {
+        data_volume: DataVolume::EmptyDir {
+            size_limit: "10Gi".to_string(),
+        },
+        ..test_spec()
+    };
+    let volume = task_data_volume(&spec);
+    assert_eq!(volume.persistent_volume_claim, None);
+    let empty_dir = volume.empty_dir.expect("an emptyDir");
+    assert_eq!(empty_dir.size_limit, Some(Quantity("10Gi".to_string())));
+    assert_eq!(empty_dir.medium, None, "node disk, not memory");
+}
+
+#[test]
+fn a_pvc_data_volume_renders_the_named_claim() {
+    let volume = task_data_volume(&test_spec());
+    assert_eq!(volume.empty_dir, None);
+    assert_eq!(
+        volume.persistent_volume_claim.unwrap().claim_name,
+        "task-df-1"
+    );
 }
 
 #[test]

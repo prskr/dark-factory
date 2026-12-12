@@ -195,7 +195,7 @@ async fn a_chat_that_commits_pushes_nothing_per_turn_or_at_the_end() {
     let workspace = s.workspace_of();
 
     let mut last_pushed = None;
-    let per_turn = push_after_turn(&s.git, &workspace, &mut last_pushed)
+    let per_turn = push_after_turn(&s.git, &workspace, &mut last_pushed, false)
         .await
         .expect("per turn");
     std::fs::write(s.local.join("loose.txt"), "uncommitted").expect("write");

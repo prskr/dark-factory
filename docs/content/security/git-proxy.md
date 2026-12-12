@@ -60,8 +60,11 @@ Anything else (another branch, a tag, a force-push under the `never` policy, ano
 branch, the key's own `factory/task/<KEY>` while the task works on an existing branch) rejects the
 whole push before the forge is contacted. Git prints the reason, prefixed with `df:`.
 
-The sandbox of a [chat](../using/chats.md) may not push at all: every ref update of a chat run is
-rejected with `df:read-only`, whatever the ref. Fetching works as for a task.
+The sandbox of a task with a
+[read-only workspace](../architecture/agent-runs.md#read-only-workspaces) (today a
+[chat](../using/chats.md)) may not push at all: every ref update of such a run is rejected with
+`df:read-only`, whatever the ref. The property of the task decides, not its key, and such a run has
+neither a task branch nor a WIP branch. Fetching works as for a task.
 
 Under `with-lease` the proxy does not check ancestry: it forwards the update with the old value
 the client sent, and the forge rejects it if the branch moved since (`--force-with-lease`). The

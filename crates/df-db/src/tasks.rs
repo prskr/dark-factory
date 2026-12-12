@@ -148,6 +148,9 @@ pub struct TaskRow {
     pub base_branch: Option<String>,
     /// The PR was opened outside the factory; the factory never changes it.
     pub pr_attached: bool,
+    /// Whether the workspace is read-only: no volume, no push, no WIP branch. Today exactly the
+    /// chats.
+    pub read_only_workspace: bool,
     /// When a chat was archived; always `None` for a task.
     pub archived_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -463,6 +466,8 @@ pub(crate) async fn insert_task(
     };
     let task_id = TaskId::new();
     let key_str = task_key.to_string();
+    // The workspace of a chat is read-only (the schema checks that the two agree).
+    let task_key_is_chat = task_key.is_chat();
     let created_by = serde_json::to_value(&input.created_by)?;
 
     let row = sqlx::query!(
@@ -470,10 +475,10 @@ pub(crate) async fn insert_task(
         INSERT INTO tasks (
             id, project_id, number, key, title, title_source, description,
             persona_id, issue_number, status, created_by, parent_id, base_task_id,
-            branch, base_branch, pr_number, pr_url, pr_attached, kind
+            branch, base_branch, pr_number, pr_url, pr_attached, kind, read_only_workspace
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-                $19)
+                $19, $20)
         RETURNING
             id, project_id, number, key, title, title_source, description,
             persona_id, issue_number, status, status_line,
@@ -498,7 +503,8 @@ pub(crate) async fn insert_task(
         attached.map(|pr| pr.number),
         attached.map(|pr| pr.url.as_str()),
         attached.is_some(),
-        if task_key.is_chat() { "chat" } else { "task" }
+        if task_key_is_chat { "chat" } else { "task" },
+        task_key_is_chat
     )
     .fetch_one(&mut **tx)
     .await
@@ -528,6 +534,7 @@ pub(crate) async fn insert_task(
         branch,
         base_branch: attached.map(|pr| pr.base.clone()),
         pr_attached: attached.is_some(),
+        read_only_workspace: task_key_is_chat,
         archived_at: None,
         created_at: row.created_at.into(),
         updated_at: row.updated_at.into(),
@@ -821,7 +828,8 @@ pub async fn get_task(
             persona_id, issue_number, status, status_line,
             pr_number, pr_url, pr_title, pr_body,
             diverged, harness_session_id, created_by, parent_id, base_task_id,
-            branch, base_branch, pr_attached, archived_at, created_at, updated_at
+            branch, base_branch, pr_attached, read_only_workspace, archived_at, created_at,
+            updated_at
         FROM tasks
         WHERE id = $1
         "#,
@@ -867,6 +875,7 @@ pub async fn get_task(
             branch: r.branch,
             base_branch: r.base_branch,
             pr_attached: r.pr_attached,
+            read_only_workspace: r.read_only_workspace,
             archived_at: r.archived_at.map(Into::into),
             created_at: r.created_at.into(),
             updated_at: r.updated_at.into(),

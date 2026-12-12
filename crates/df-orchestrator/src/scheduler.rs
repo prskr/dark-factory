@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use df_core::{
-    CAPACITY_DETAIL, ProjectKey, ProviderError, RunId, RunOutcome, RunSandboxSpec, RunState,
-    SandboxEvent, TaskVolumeSpec,
+    CAPACITY_DETAIL, DataVolume, ProjectKey, ProviderError, RunId, RunOutcome, RunSandboxSpec,
+    RunState, SandboxEvent, TaskVolumeSpec,
 };
 use df_db::Notification;
 use futures::StreamExt;
@@ -340,10 +340,18 @@ impl Scheduler {
         sync_signing_key(&self.ctx.pool, &self.ctx.secrets, rc.persona.id.as_uuid()).await?;
         ensure_base_branch(&self.ctx, &rc).await?;
 
-        let volume = TaskVolumeSpec::for_task(rc.task.key.clone());
-        let volume_name = volume.volume_name.clone();
-        provider.ensure_task_volume(&volume).await?;
-        df_db::volumes::volume_ensured(&self.ctx.pool, events, rc.task.id, run_id).await?;
+        let data_volume = if rc.read_only_workspace() {
+            DataVolume::EmptyDir {
+                size_limit: self.ctx.config.read_only_data_size_limit.clone(),
+            }
+        } else {
+            let volume = TaskVolumeSpec::for_task(rc.task.key.clone());
+            provider.ensure_task_volume(&volume).await?;
+            df_db::volumes::volume_ensured(&self.ctx.pool, events, rc.task.id, run_id).await?;
+            DataVolume::Pvc {
+                claim_name: volume.volume_name,
+            }
+        };
 
         let project_key = ProjectKey::new(rc.project.key.clone())
             .map_err(|e| OrchestratorError::InvalidData(e.to_string()))?;
@@ -359,7 +367,7 @@ impl Scheduler {
                 .project
                 .mounts_harness()
                 .then(|| rc.persona.harness.clone()),
-            volume_name,
+            data_volume,
             labels: BTreeMap::from([
                 ("dark-factory.io/run-id".to_string(), run_id.to_string()),
                 (

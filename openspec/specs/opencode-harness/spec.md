@@ -61,11 +61,15 @@ OpenCode's project configuration SHALL stay enabled, so the repository's `AGENTS
 - **THEN** OpenCode's model request contains both
 
 ### Requirement: Session state on the task volume
-OpenCode's session state SHALL live below `HOME` on the task volume, so the next run of the task resumes the session with `session/load`.
+OpenCode's session state SHALL live below `HOME`, in `.local/share/opencode`. For a task with a writable workspace it is on the task volume; for a task with a read-only workspace it is carried to the next run as the task's session state. In both cases the next run resumes the session with `session/load`.
 
 #### Scenario: Resume after a run
 - **WHEN** run 1 of an `opencode` task ended and run 2 starts with run 1's harness session id
 - **THEN** `session/load` succeeds and replays run 1's conversation
+
+#### Scenario: Resume a read-only workspace in a new pod
+- **WHEN** run 1 of an `opencode` chat ended and run 2 starts in a new pod with run 1's session state and harness session id
+- **THEN** `.local/share/opencode` is restored before OpenCode starts and `session/load` replays run 1's conversation
 
 ### Requirement: OpenCode skill directories
 An `opencode` run SHALL get OpenCode's own global skill directory (`.config/opencode/skills`) as `skills_dir`, the other global skill directories OpenCode reads (`.claude/skills`, `.agents/skills`) as `other_home_skill_dirs`, and every workspace directory it reads project skills from (`.opencode/skills`, `.claude/skills`, `.agents/skills`) as `repository_skill_dirs`. The paths are those observed with OpenCode 2.4.6 (spike 1.2 of `iter4-skills`).
