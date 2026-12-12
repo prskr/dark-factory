@@ -611,13 +611,16 @@ pub fn is_secret_file(path_str: &str) -> bool {
     false
 }
 
-/// Pushes the task branch if HEAD has advanced since `last_pushed_sha`.
+/// Pushes the task branch if HEAD has advanced since `last_pushed_sha`. Not in a read-only
+/// workspace, and not in one that prepare found `diverged`: such a push is rejected every time
+/// and the divergence is already reported once.
 pub async fn push_after_turn(
     git: &Git,
     workspace: &Workspace,
     last_pushed_sha: &mut Option<String>,
+    diverged: bool,
 ) -> anyhow::Result<Option<PushReport>> {
-    if workspace.read_only {
+    if workspace.read_only || diverged {
         return Ok(None);
     }
     let current_sha = git.current_head().await?;
@@ -818,6 +821,7 @@ pub async fn finalize_workspace(
                 detail: params.detail.to_string(),
                 retry_after: None,
                 harness_session_id: params.harness_session_id.to_string(),
+                session_state: None,
                 workspace: Some(WorkspaceState {
                     size_bytes: compute_dir_size(params.repo_dir),
                     ..WorkspaceState::default()
@@ -829,7 +833,7 @@ pub async fn finalize_workspace(
     }
 
     // 2. Push task branch if needed
-    if let Some(report) = push_after_turn(git, workspace, last_pushed_sha).await? {
+    if let Some(report) = push_after_turn(git, workspace, last_pushed_sha, params.diverged).await? {
         push_reports.push(report);
     }
     let task_branch_sha = git.current_head().await.unwrap_or_default();
@@ -851,6 +855,7 @@ pub async fn finalize_workspace(
         detail: params.detail.to_string(),
         retry_after: None,
         harness_session_id: params.harness_session_id.to_string(),
+        session_state: None,
         workspace: Some(WorkspaceState {
             task_branch_sha,
             wip_sha: wip.sha,

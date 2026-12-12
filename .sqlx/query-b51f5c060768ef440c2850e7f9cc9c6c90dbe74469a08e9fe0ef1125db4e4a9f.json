@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS run_id, r.pod_ip AS \"pod_ip!\", t.id AS task_id, t.key AS task_key, r.number AS run_number, p.id AS project_id,\n                  p.key AS project_key, t.persona_id, p.repo_url,\n                  eb.branch AS \"base_branch!\", t.branch AS task_branch,\n                  p.branch_rewrite_policy, r.commit_name, r.commit_email,\n                  pe.signing_public_key,\n                  c.id AS \"credential_id?\", c.name AS \"credential_name?\",\n                  c.kind AS \"credential_kind?\", c.secret_ref AS \"secret_ref?\",\n                  c.github_app_id, c.github_installation_id, c.github_api_url,\n                  oc.issuer AS \"oauth_issuer?\", oc.resource AS \"oauth_resource?\"\n           FROM runs r\n           JOIN tasks t ON t.id = r.task_id\n           JOIN projects p ON p.id = t.project_id\n           JOIN personas pe ON pe.id = t.persona_id\n           -- The effective base branch, as `tasks::base_branch` resolves it.\n           CROSS JOIN LATERAL (\n               WITH RECURSIVE chain AS (\n                   SELECT id, base_task_id, base_branch, 0 AS depth FROM tasks WHERE id = t.id\n                   UNION ALL\n                   SELECT b.id, b.base_task_id, b.base_branch, c.depth + 1\n                   FROM chain c JOIN tasks b ON b.id = c.base_task_id\n                   WHERE b.status = 'completed'\n               )\n               SELECT COALESCE(open_base.branch, last.base_branch, p.base_branch) AS branch\n               FROM (SELECT * FROM chain ORDER BY depth DESC LIMIT 1) last\n               LEFT JOIN tasks open_base ON open_base.id = last.base_task_id\n           ) eb\n           LEFT JOIN credential_refs c ON c.id = p.forge_credential_id\n           LEFT JOIN oauth_clients oc ON oc.credential_ref_id = c.id\n           WHERE r.pod_ip IS NOT NULL\n             AND r.state <> ALL($1)\n           ORDER BY r.started_at, r.id",
+  "query": "SELECT r.id AS run_id, r.pod_ip AS \"pod_ip!\", t.id AS task_id, t.key AS task_key, r.number AS run_number, p.id AS project_id,\n                  p.key AS project_key, t.persona_id, p.repo_url,\n                  eb.branch AS \"base_branch!\", t.branch AS task_branch,\n                  t.read_only_workspace,\n                  p.branch_rewrite_policy, r.commit_name, r.commit_email,\n                  pe.signing_public_key,\n                  c.id AS \"credential_id?\", c.name AS \"credential_name?\",\n                  c.kind AS \"credential_kind?\", c.secret_ref AS \"secret_ref?\",\n                  c.github_app_id, c.github_installation_id, c.github_api_url,\n                  oc.issuer AS \"oauth_issuer?\", oc.resource AS \"oauth_resource?\"\n           FROM runs r\n           JOIN tasks t ON t.id = r.task_id\n           JOIN projects p ON p.id = t.project_id\n           JOIN personas pe ON pe.id = t.persona_id\n           -- The effective base branch, as `tasks::base_branch` resolves it.\n           CROSS JOIN LATERAL (\n               WITH RECURSIVE chain AS (\n                   SELECT id, base_task_id, base_branch, 0 AS depth FROM tasks WHERE id = t.id\n                   UNION ALL\n                   SELECT b.id, b.base_task_id, b.base_branch, c.depth + 1\n                   FROM chain c JOIN tasks b ON b.id = c.base_task_id\n                   WHERE b.status = 'completed'\n               )\n               SELECT COALESCE(open_base.branch, last.base_branch, p.base_branch) AS branch\n               FROM (SELECT * FROM chain ORDER BY depth DESC LIMIT 1) last\n               LEFT JOIN tasks open_base ON open_base.id = last.base_task_id\n           ) eb\n           LEFT JOIN credential_refs c ON c.id = p.forge_credential_id\n           LEFT JOIN oauth_clients oc ON oc.credential_ref_id = c.id\n           WHERE r.pod_ip IS NOT NULL\n             AND r.state <> ALL($1)\n           ORDER BY r.started_at, r.id",
   "describe": {
     "columns": [
       {
@@ -121,6 +121,17 @@
       },
       {
         "ordinal": 11,
+        "name": "read_only_workspace",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "read_only_workspace"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "branch_rewrite_policy",
         "type_info": "Text",
         "origin": {
@@ -131,7 +142,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "commit_name",
         "type_info": "Text",
         "origin": {
@@ -142,7 +153,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "commit_email",
         "type_info": "Text",
         "origin": {
@@ -153,7 +164,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "signing_public_key",
         "type_info": "Text",
         "origin": {
@@ -164,7 +175,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "credential_id?",
         "type_info": "Uuid",
         "origin": {
@@ -175,7 +186,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "credential_name?",
         "type_info": "Text",
         "origin": {
@@ -186,7 +197,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "credential_kind?",
         "type_info": "Text",
         "origin": {
@@ -197,7 +208,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "secret_ref?",
         "type_info": "Text",
         "origin": {
@@ -208,7 +219,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "github_app_id",
         "type_info": "Int8",
         "origin": {
@@ -219,7 +230,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "github_installation_id",
         "type_info": "Int8",
         "origin": {
@@ -230,7 +241,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "github_api_url",
         "type_info": "Text",
         "origin": {
@@ -241,7 +252,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "oauth_issuer?",
         "type_info": "Text",
         "origin": {
@@ -252,7 +263,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "oauth_resource?",
         "type_info": "Text",
         "origin": {
@@ -283,6 +294,7 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       false,
@@ -295,5 +307,5 @@
       true
     ]
   },
-  "hash": "0487ed450e26343c23398b171be9a442e61d8ca824d9600a5a58293a43c2fdb9"
+  "hash": "b51f5c060768ef440c2850e7f9cc9c6c90dbe74469a08e9fe0ef1125db4e4a9f"
 }

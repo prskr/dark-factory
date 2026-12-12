@@ -164,7 +164,7 @@ async fn test_scenario_push_after_turn_with_commits_and_rejection() {
     git.run_cmd(&["add", "c2.txt"]).await.unwrap();
     git.run_cmd(&["commit", "-m", "commit 2"]).await.unwrap();
 
-    let res = push_after_turn(&git, &workspace, &mut last_pushed_sha)
+    let res = push_after_turn(&git, &workspace, &mut last_pushed_sha, false)
         .await
         .expect("push after turn");
 
@@ -175,7 +175,7 @@ async fn test_scenario_push_after_turn_with_commits_and_rejection() {
     assert_eq!(report.commits_ahead_of_base, 2);
 
     // Calling again without new commits returns None
-    let res2 = push_after_turn(&git, &workspace, &mut last_pushed_sha)
+    let res2 = push_after_turn(&git, &workspace, &mut last_pushed_sha, false)
         .await
         .expect("push after turn no commits");
     assert!(res2.is_none());
@@ -209,7 +209,7 @@ async fn test_scenario_push_after_turn_with_commits_and_rejection() {
     git.run_cmd(&["commit", "-m", "commit 3"]).await.unwrap();
 
     // Push after turn must be rejected as non-fast-forward
-    let res3 = push_after_turn(&git, &workspace, &mut last_pushed_sha)
+    let res3 = push_after_turn(&git, &workspace, &mut last_pushed_sha, false)
         .await
         .expect("push after turn rejected");
 

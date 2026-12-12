@@ -20,6 +20,7 @@ pub mod db;
 pub mod env;
 pub mod fixture;
 pub mod forgejo;
+pub mod kube;
 pub mod kube_secrets;
 pub mod seed;
 pub mod setup;

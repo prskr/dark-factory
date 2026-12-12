@@ -289,7 +289,7 @@ async fn cancel_tasks(world: &World, teardown: &mut Teardown) {
             return;
         }
         for key in fresh {
-            // A chat can't be cancelled and its runs end with their turn (`keepAliveSeconds: 0`):
+            // A chat can't be cancelled and its runs end with their turn (`chatKeepAliveSeconds: 0`):
             // it is only looked at for the tasks it created.
             let cancelled = if df_core::is_chat_key(&key) {
                 Ok(())

@@ -139,6 +139,9 @@ pub struct ActiveRun {
     pub signing_public_key: Option<String>,
     /// The project's forge credential, if it has one.
     pub forge_credential: Option<CredentialRef>,
+    /// The task's workspace is read-only (`tasks.read_only_workspace`): the Git route rejects
+    /// pushes.
+    pub read_only: bool,
 }
 
 /// The scope of an `http-host` entry.
@@ -230,6 +233,7 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
         r#"SELECT r.id AS run_id, r.pod_ip AS "pod_ip!", t.id AS task_id, t.key AS task_key, r.number AS run_number, p.id AS project_id,
                   p.key AS project_key, t.persona_id, p.repo_url,
                   eb.branch AS "base_branch!", t.branch AS task_branch,
+                  t.read_only_workspace,
                   p.branch_rewrite_policy, r.commit_name, r.commit_email,
                   pe.signing_public_key,
                   c.id AS "credential_id?", c.name AS "credential_name?",
@@ -296,6 +300,7 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
                     email: row.commit_email,
                 },
                 signing_public_key: row.signing_public_key,
+                read_only: row.read_only_workspace,
             })
         })
         .collect()
@@ -1195,6 +1200,51 @@ mod tests {
             ("fix/cve", "release/1.2")
         );
         assert_eq!(runs[0].rewrite_policy, RewritePolicy::Never);
+    }
+
+    #[tokio::test]
+    async fn an_active_run_of_a_chat_has_a_read_only_workspace_and_one_of_a_task_has_not() {
+        let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+        let key: df_core::ProjectKey = "DF".parse().unwrap();
+        let (project_id, persona_id) =
+            crate::tasks::tests::seed_project_and_persona(&pool, &key, "Grace")
+                .await
+                .unwrap();
+        let (chat, _) = crate::chats::create_chat(
+            &pool,
+            crate::chats::NewChat {
+                project_id,
+                persona_id,
+                author: df_core::Principal::human(df_core::UserId::new(), "Ada"),
+                text: "Plan".into(),
+            },
+        )
+        .await
+        .unwrap();
+        let (task, _) = crate::create_task(
+            &pool,
+            crate::tasks::tests::new_task(project_id, persona_id, Some("T")),
+        )
+        .await
+        .unwrap();
+        for (number, task_id) in [(1, chat.id), (1, task.id)] {
+            sqlx::query(
+                "INSERT INTO runs (id, task_id, number, state, pod_ip)
+                 VALUES ($1, $2, $3, 'running', '10.1.0.7')",
+            )
+            .bind(Uuid::now_v7())
+            .bind(task_id.as_uuid())
+            .bind(number)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        let runs = active_runs(&pool).await.unwrap();
+
+        let read_only = |key: &str| runs.iter().find(|r| r.task_key == key).map(|r| r.read_only);
+        assert_eq!(read_only(&chat.key.to_string()), Some(true));
+        assert_eq!(read_only(&task.key.to_string()), Some(false));
     }
 
     #[tokio::test]

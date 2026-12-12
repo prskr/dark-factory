@@ -22,8 +22,7 @@ use tonic::{Request, Response, Status, Streaming};
 
 use crate::{ChannelContext, session};
 
-/// Largest accepted message (ADR-0027: transcript events may carry images).
-pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+use df_sandbox_contract::MAX_MESSAGE_BYTES;
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Outbound buffer per stream; a stalled runtime applies backpressure to its own session only.

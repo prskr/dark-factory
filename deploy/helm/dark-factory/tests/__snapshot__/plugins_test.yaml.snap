@@ -36,6 +36,7 @@ renders the instance config the same way twice:
         serviceAccountName: "dark-factory-sandbox"
         storageClass: ""
         pvcSize: "20Gi"
+        readOnlyDataSizeLimit: "10Gi"
         runtimeClassName: ""
         issuerName: "NAMESPACE-RELEASE-NAME-dark-factory-ca-issuer"
         issuerKind: "ClusterIssuer"
@@ -56,6 +57,7 @@ renders the instance config the same way twice:
             "memory": "4Gi"
       runs:
         keepAliveSeconds: 600
+        chatKeepAliveSeconds: 1800
         maxConcurrent: 4
         maxConcurrentChats: 2
         maxAutoResumes: 3

@@ -741,6 +741,7 @@ async fn message_queued_while_the_run_ends_is_not_stranded() {
                 wip_sha: String::new(),
                 diverged: false,
                 task_branch_pushed: false,
+                session_state: None,
             };
             end_run(&pool, &end, &config()).await
         }

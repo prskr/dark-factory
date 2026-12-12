@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use df_core::config::{RunsConfig, SchedulingConfig, VolumesConfig};
+use df_core::config::{RunsConfig, SandboxProvisioningConfig, SchedulingConfig, VolumesConfig};
 use df_core::{DefaultSecretStore, ForgeClient, InstanceConfig, SandboxProvider};
 use df_db::Notifier;
 use df_db::lifecycle_events::EventSinks;
@@ -45,7 +45,7 @@ pub use retention::Retention;
 pub use scheduler::Scheduler;
 
 /// The sections of the instance configuration the orchestration reads.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct OrchestratorConfig {
     pub runs: RunsConfig,
     pub volumes: VolumesConfig,
@@ -53,6 +53,21 @@ pub struct OrchestratorConfig {
     pub events: EventSinks,
     /// The scheduler's tick and the resume backoff.
     pub scheduling: SchedulingConfig,
+    /// Size limit of the `/data` volume of a read-only workspace (`sandbox.readOnlyDataSizeLimit`).
+    pub read_only_data_size_limit: String,
+}
+
+impl Default for OrchestratorConfig {
+    fn default() -> Self {
+        Self {
+            runs: RunsConfig::default(),
+            volumes: VolumesConfig::default(),
+            events: EventSinks::default(),
+            scheduling: SchedulingConfig::default(),
+            read_only_data_size_limit: SandboxProvisioningConfig::default()
+                .read_only_data_size_limit,
+        }
+    }
 }
 
 impl From<&InstanceConfig> for OrchestratorConfig {
@@ -62,6 +77,7 @@ impl From<&InstanceConfig> for OrchestratorConfig {
             volumes: cfg.volumes.clone(),
             events: EventSinks::new(&cfg.lifecycle_events),
             scheduling: cfg.scheduling,
+            read_only_data_size_limit: cfg.sandbox.provisioning.read_only_data_size_limit.clone(),
         }
     }
 }

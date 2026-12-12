@@ -80,10 +80,20 @@ The reference table is in [Agent channel configuration](../reference/agent-chann
 
 ## Session resume
 
-OpenCode keeps its session state below `HOME` (`/data/home`), which is on the task volume. The next
-run of the task starts with the harness session id of the previous run and loads the session, so
-OpenCode continues with its conversation. If it cannot, the run starts a new session and the
-control plane passes a summary of the earlier runs, as for Claude Code.
+OpenCode keeps its session state below `HOME` (`/data/home`), in `.local/share/opencode` (a SQLite
+database). The next run of the task starts with the harness session id of the previous run and loads
+the session, so OpenCode continues with its conversation. If it cannot, the run starts a new session
+and the control plane passes a summary of the earlier runs, as for Claude Code.
+
+Where the files come from depends on the workspace:
+
+- **Writable workspace** (a task): they are on the task volume, which survives between runs.
+- **Read-only workspace** (a chat): there is no volume. The runtime packs `.local/share/opencode`
+  when the run ends, the control plane stores it with the chat, and the next run restores it before
+  OpenCode starts. The stored session is limited to 8 MiB compressed. A run without a stored
+  session, or whose restore failed, starts a new session with the summary and does not call
+  `session/load`. See
+  [Read-only workspaces](../architecture/agent-runs.md#read-only-workspaces).
 
 ## Troubleshooting
 

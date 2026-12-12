@@ -25,7 +25,8 @@ An empty string for `storageClass` or `runtimeClassName` counts as unset.
 | `sandbox.instanceNamespace` | no | `dark-factory` | Namespace of the control plane release (Lease, Service lookups, Secrets). |
 | `sandbox.serviceAccountName` | no | `dark-factory-sandbox` | ServiceAccount of sandbox pods (`automountServiceAccountToken: false`). |
 | `sandbox.storageClass` | no | unset | StorageClass of task PVCs. Unset: no `storageClassName` is rendered and the cluster's default StorageClass applies. |
-| `sandbox.pvcSize` | no | `20Gi` | Storage request of task PVCs. |
+| `sandbox.pvcSize` | no | `20Gi` | Storage request of task PVCs. A Kubernetes quantity above zero; anything else is rejected at startup. |
+| `sandbox.readOnlyDataSizeLimit` | no | `10Gi` | Size limit of the `emptyDir` that serves as `/data` of a run with a read-only workspace (a chat): the pod has no PVC, and `RunSandboxSpec.data_volume` is `EmptyDir { size_limit }` instead of `Pvc { claim_name }`. Same value rules as `pvcSize`. |
 | `sandbox.runtimeClassName` | no | unset | Runtime class of sandbox pods. Unset: no `runtimeClassName` is rendered and the cluster's default runtime applies. Set `kata` for microVM isolation. |
 | `sandbox.nodeSelector` | no | `{}` | Labels (key to value) a node must carry to run a sandbox pod; set as the pod's `nodeSelector`. Empty: no `nodeSelector`. Keys and values are validated at startup. |
 | `sandbox.tolerations` | no | `[]` | Taints sandbox pods tolerate, as Kubernetes tolerations (`key`, `operator` `Equal` or `Exists`, `value`, `effect`, `tolerationSeconds`), in order. Empty: no tolerations. Unknown fields and invalid combinations fail startup. |

@@ -111,7 +111,8 @@ of the run's persona identity (`design/agent-run.md` §12).
   `END_TURN`. If the turn had a blocking request (a `ToolCallResult` with `await_input_after_turn`,
   `ask_question` with `blocking: true`), `Release` ends the run `BLOCKED` instead; the budget end
   still gives `END_TURN`. `complete_task` in the same turn wins and ends the run `COMPLETED`. The runtime has no idle timer of its own: the control plane decides when to send
-  `Release` (`runs.keepAliveSeconds`). A lost stream does not end the wait; the runtime reconnects.
+  `Release` (`runs.keepAliveSeconds`, `runs.chatKeepAliveSeconds` for a chat). A lost stream does
+  not end the wait; the runtime reconnects.
 - **Interrupt.** `Interrupt { by, turn_id }` ends the current turn only. `by` is the display name
   of the board member, `turn_id` the id of the turn the control plane saw open (`turn_N`, the
   `turn_id` of its `TurnStarted`). The runtime ignores an `Interrupt` for any other turn, outside a
@@ -227,6 +228,39 @@ of the run's persona identity (`design/agent-run.md` §12).
   snapshot; the `RunReport` carries empty branch and WIP SHAs. The Git proxy rejects every push of
   the run with `df:read-only` regardless, so a harness that pushes by itself fails. Results of a
   chat that should last belong into artifacts or tasks created with `create_task`.
+- **Session state.** With a non-empty `Assign.harness.acp.session_state_dirs` (a run with a
+  read-only workspace, which has no volume) the runtime keeps the harness session across runs:
+  - *Validation.* Each directory is relative to `HOME`: no leading `/`, no empty, `.` or `..`
+    component (checked on the raw string split at `/`). An invalid one fails the run before the
+    harness starts.
+  - *Restore.* After the workspace is prepared and before the harness starts, a non-empty
+    `Assign.continuation.session_state` is restored into `HOME`, once. It is skipped when a declared
+    directory exists already. A failed restore removes what it wrote, emits the notice
+    `harness.session_restore_failed` (level `WARNING`, the reason as message) and skips
+    `session/load`: a new session starts with the summary.
+  - *Pack.* After the harness and its process group are stopped, a run in which at least one turn
+    started packs the declared directories into `RunReport.session_state` (a zstd-compressed tar
+    archive, at most 8 MiB). The field stays unset for a run in which no turn started (a failure
+    before the first turn, a cancel before `Assign`, a session driver error), so the control plane
+    keeps its stored state. It is set with an empty `archive` when packing produced nothing usable
+    (nothing found, over a limit, or packing failed). Symbolic links, hard-linked files, devices,
+    FIFOs and sockets are left out (notice `harness.session_state_skipped` with the count). A file
+    that changes size while it is read ends packing with an empty archive and the same notice,
+    naming the file. Above 64 MiB of tar stream, 10,000 entries or 8 MiB compressed the archive is
+    empty and the notice `harness.session_state_too_large` names the size.
+
+  | Notice code | Level | When |
+  | --- | --- | --- |
+  | `harness.session_state_skipped` | `WARNING` | Entries were left out of the archive, or packing failed (a file changed while it was read, a read error, a compression error, a failed packing task) and the archive is empty. |
+  | `harness.session_state_too_large` | `WARNING` | The session files are over a limit; the archive is empty. |
+  | `harness.session_restore_failed` | `WARNING` | The stored state could not be restored; the run starts a new session with the summary. |
+
+  The rules for packing and restoring files the agent controls are in
+  [Sandbox filesystem isolation](../../security/sandbox.md#session-state-of-a-read-only-workspace).
+  The runtime's channel client accepts messages of up to 16 MiB, as the server does: an `Assign`
+  with a session state can be several MiB.
+- **Process group.** The harness starts as the leader of its own process group; when it is stopped
+  the runtime kills the group, so a background process of the agent does not outlive the run.
 - **Git retries.** A clone, fetch or push whose output shows HTTP 503 (`returned error: 503`) or a
   connection error (`Failed to connect to`, `Connection refused`, `Connection reset by peer`,
   `Empty reply from server`, and mid-transfer `Operation timed out`,

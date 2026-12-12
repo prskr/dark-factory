@@ -9,40 +9,39 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::schema::{
-    CancelNotification, ContentBlock, PromptRequest, PromptResponse, RequestPermissionRequest,
-    RequestPermissionResponse, SessionId, SessionNotification, SessionUpdate, TextContent,
+    RequestPermissionRequest, RequestPermissionResponse, SessionNotification, SessionUpdate,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{ByteStreams, Client};
 use std::ffi::OsString;
 
 use df_proto::agent::v1::{
-    AgentMessage, Assign, ControlMessage, Interrupt, PhaseChanged, Prompt, PushReport, PushStatus,
-    RunOutcome, RunPhase, RunReport, RuntimeOperation, RuntimeTiming, Workspace, agent_message,
+    AgentMessage, Assign, ControlMessage, Interrupt, PhaseChanged, Prompt, PushReport, RunOutcome,
+    RunPhase, RunReport, RuntimeOperation, RuntimeTiming, Workspace, agent_message,
     control_message,
 };
 use df_proto::time::to_proto;
-use df_proto::transcript::v1::{Notice, NoticeLevel, StopReason};
+use df_proto::transcript::v1::{Notice, NoticeLevel};
 use df_sandbox_contract::LandlockMode;
 use jiff::SignedDuration;
 use tokio::sync::{Mutex, Notify, broadcast, mpsc};
 
 use crate::git::Git;
 use crate::harness::{
-    BudgetTracker, ExtRelay, PromptQueue, RateLimitInfo, RunOutcomeDecision, SessionSetupResult,
-    TokioAsyncReadCompat, TokioAsyncWriteCompat, TurnOutcomeInput, approve_permission,
-    build_acp_prompt_blocks, determine_run_outcome, harness_command, parse_rate_limit,
-    prepare_harness_environment, setup_session,
+    ExtRelay, PromptQueue, SessionSetupResult, TokioAsyncReadCompat, TokioAsyncWriteCompat,
+    approve_permission, harness_command, prepare_harness_environment, setup_session,
 };
 use crate::outbox::Outbox;
-use crate::run_control::{ControlOutcome, RunControl, SharedControl};
+use crate::run_control::{RunControl, SharedControl};
 use crate::runtime_handler::{DriverRuntimeHandler, OpenToolCalls, SharedToolCalls};
 use crate::runtime_socket::RuntimeSocketServer;
 use crate::sandbox::probe::{KernelProbe, LandlockProbe};
-use crate::transcript::{
-    TranscriptTranslator, acp_to_proto_stop_reason, notice_event, truncate_utf8,
-};
-use crate::workspace::{FinalizeParams, PrepareResult, finalize_workspace, push_after_turn};
+use crate::transcript::{TranscriptTranslator, notice_event, truncate_utf8};
+use crate::workspace::{FinalizeParams, PrepareResult, finalize_workspace};
+
+mod session_files;
+mod turns;
+use turns::Turns;
 
 /// Maximum bytes of a variable-size field in the log: a tool call's raw input or a chunk's text.
 pub(crate) const LOG_FIELD_MAX_BYTES: usize = 512;
@@ -288,12 +287,15 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
                 .await);
         }
     };
-    let HarnessProcess {
-        mut child,
-        transport,
-        started,
-    } = match spawn_harness(&ctx, &mut collected).await {
-        Ok(process) => process,
+    let (
+        HarnessProcess {
+            mut child,
+            transport,
+            started,
+        },
+        skip_load,
+    ) = match start_harness(&ctx, &mut collected).await {
+        Ok(started) => started,
         Err(detail) => {
             return Ok(collected
                 .fail(&ctx.outbound_tx, detail, String::new())
@@ -301,27 +303,38 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
         }
     };
 
+    let session = SessionStart {
+        harness_started: started,
+        skip_load,
+    };
     let driver_result =
-        drive_session(&ctx, &shared, cancel_rx, &prepare_res, transport, started).await;
+        drive_session(&ctx, &shared, cancel_rx, &prepare_res, transport, session).await;
     stop_harness(&mut child, ctx.timeouts.harness_exit_grace).await;
 
-    // `push_after_turn` keeps the outbox state current, so it is right even after a driver error
-    let outbox_last_pushed_sha = ctx.outbox.lock().await.run_state().last_pushed_sha.clone();
-    let loop_outcome = match driver_result {
-        Ok(out) => out,
-        Err(e) => TurnLoopOutcome {
-            session_id: String::new(),
-            last_pushed_sha: outbox_last_pushed_sha,
-            end: LoopEnd::new(RunOutcome::Failed, format!("Run driver error: {e}")),
-            notices: Vec::new(),
-        },
-    };
+    let loop_outcome = loop_outcome_of(&ctx, driver_result).await;
 
     collected
         .push_reports
         .extend(shared.push_reports.lock().await.drain(..));
     collected.notices.extend(loop_outcome.notices.clone());
     Ok(finalize_run(&ctx, collected, prepare_res.diverged, loop_outcome).await)
+}
+
+/// The outcome of the turn loop; after a driver error a failed one that knows nothing but the last
+/// pushed commit (`push_after_turn` keeps the outbox state current, so that one is right).
+async fn loop_outcome_of(
+    ctx: &RunContext,
+    driver_result: Result<TurnLoopOutcome, agent_client_protocol::Error>,
+) -> TurnLoopOutcome {
+    let last_pushed_sha = ctx.outbox.lock().await.run_state().last_pushed_sha.clone();
+    driver_result.unwrap_or_else(|error| TurnLoopOutcome {
+        session_id: String::new(),
+        last_pushed_sha,
+        end: LoopEnd::new(RunOutcome::Failed, format!("Run driver error: {error}")),
+        notices: Vec::new(),
+        // Unknown after a driver error: the stored state stays.
+        started_a_turn: false,
+    })
 }
 
 /// Helper RAII guard that aborts a task when dropped (Finding 10).
@@ -408,6 +421,7 @@ async fn end_run_early(
         retry_after: None,
         harness_session_id,
         workspace: None,
+        session_state: None,
     };
     send_body(
         outbound_tx,
@@ -747,6 +761,16 @@ async fn check_confinement(ctx: &RunContext, collected: &mut Collected) -> Resul
     Err(message)
 }
 
+/// Restores the stored session state, then spawns the harness. The flag says that the restore
+/// failed and `session/load` must be skipped. The error is the failure detail of the run.
+async fn start_harness(
+    ctx: &RunContext,
+    collected: &mut Collected,
+) -> Result<(HarnessProcess, bool), String> {
+    let skip_load = session_files::restore_state(ctx, collected).await?;
+    Ok((spawn_harness(ctx, collected).await?, skip_load))
+}
+
 /// Builds the harness environment and spawns the harness.
 /// The error is the failure detail of the run.
 async fn spawn_harness(
@@ -775,6 +799,8 @@ async fn spawn_harness(
     command
         .args(&args)
         .current_dir(&ctx.repo_dir)
+        // A process group of its own, which `stop_harness` kills as a whole.
+        .process_group(0)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit());
@@ -822,9 +848,21 @@ async fn spawn_harness(
 
 /// Stops the harness subprocess: the ACP connection (and with it the harness' stdin) is closed
 /// by now, so it gets time to flush its session state before it is killed.
-async fn stop_harness(child: &mut tokio::process::Child, grace: Duration) {
+///
+/// The harness leads its own process group, and the group is killed last: a background process it
+/// left behind must neither outlive the run nor change the session files while they are packed.
+/// Best effort: a process that left the group itself still runs.
+pub(crate) async fn stop_harness(child: &mut tokio::process::Child, grace: Duration) {
+    let group = child
+        .id()
+        .and_then(|pid| i32::try_from(pid).ok())
+        .and_then(rustix::process::Pid::from_raw);
     if tokio::time::timeout(grace, child.wait()).await.is_err() {
         child.kill().await.ok();
+    }
+    if let Some(group) = group {
+        // `ESRCH`: nothing is left in the group.
+        rustix::process::kill_process_group(group, rustix::process::Signal::KILL).ok();
     }
 }
 
@@ -834,6 +872,9 @@ struct TurnLoopOutcome {
     last_pushed_sha: Option<String>,
     end: LoopEnd,
     notices: Vec<Notice>,
+    /// At least one turn started: the session files changed, and the control plane has a
+    /// `turn_started` event for them (`RunReport.session_state`).
+    started_a_turn: bool,
 }
 
 /// Why the turn loop ended.
@@ -860,7 +901,7 @@ async fn drive_session(
     cancel_rx: broadcast::Receiver<String>,
     prepare: &PrepareResult,
     transport: HarnessTransport,
-    harness_started: Instant,
+    session: SessionStart,
 ) -> Result<TurnLoopOutcome, agent_client_protocol::Error> {
     let translator = Arc::new(Mutex::new(TranscriptTranslator::new("")));
     // `session/load` replays the whole conversation as updates before it answers. That history
@@ -891,15 +932,25 @@ async fn drive_session(
         );
 
     let last_pushed_sha = record_initial_pushed_sha(ctx, prepare).await;
+    let prepare_diverged = prepare.diverged;
     let ctx = Arc::clone(ctx);
     let shared = shared.clone();
     client
         .connect_with(transport, async move |cx| {
-            let setup = setup_harness_session(&cx, &ctx, &session_ready, harness_started).await?;
+            let setup = setup_harness_session(&cx, &ctx, &session_ready, session).await?;
             let notices = setup.notices.clone();
-            let mut turns = Turns::new(ctx, shared, translator, cancel_rx, last_pushed_sha, setup);
+            let mut turns = Turns::new(
+                ctx,
+                shared,
+                translator,
+                cancel_rx,
+                last_pushed_sha,
+                prepare_diverged,
+                setup,
+            );
             let end = turns.run(&cx).await;
             Ok(TurnLoopOutcome {
+                started_a_turn: turns.started_a_turn(),
                 session_id: turns.session_id,
                 last_pushed_sha: turns.last_pushed_sha,
                 end,
@@ -948,17 +999,33 @@ async fn record_initial_pushed_sha(ctx: &RunContext, prepare: &PrepareResult) ->
     sha
 }
 
+/// How the harness session starts.
+#[derive(Clone, Copy)]
+struct SessionStart {
+    /// When the harness start began; the `HarnessStart` timing ends once the session is set up.
+    harness_started: Instant,
+    /// The restore of the session state failed: no `session/load`, a new session with the summary.
+    skip_load: bool,
+}
+
 /// Establishes the ACP session, reports its notices and persists the session id in the outbox.
 async fn setup_harness_session(
     cx: &ConnectionTo<AcpAgent>,
     ctx: &RunContext,
     session_ready: &AtomicBool,
-    harness_started: Instant,
+    session: SessionStart,
 ) -> Result<SessionSetupResult, agent_client_protocol::Error> {
+    // Without the files of the previous session there is nothing to load: the summary takes over.
+    let continuation = ctx.assign.continuation.clone().map(|mut continuation| {
+        if session.skip_load {
+            continuation.harness_session_id.clear();
+        }
+        continuation
+    });
     let result = setup_session(
         cx,
         &ctx.repo_dir,
-        ctx.assign.continuation.as_ref(),
+        continuation.as_ref(),
         &ctx.runtime_exe,
         &ctx.runtime_sock_path,
         ExtRelay::of(&ctx.assign),
@@ -967,7 +1034,7 @@ async fn setup_harness_session(
     send_timing(
         &ctx.outbound_tx,
         RuntimeOperation::HarnessStart,
-        harness_started,
+        session.harness_started,
         result.is_ok(),
     )
     .await;
@@ -990,396 +1057,6 @@ async fn setup_harness_session(
         tracing::warn!(error = %error, "failed to persist the harness session id");
     }
     Ok(setup)
-}
-
-/// How a turn ended, as input for the run outcome.
-struct TurnResult {
-    rate_limited: Option<RateLimitInfo>,
-    harness_crashed: bool,
-    stop_reason: Option<StopReason>,
-    wall_clock_exceeded: bool,
-}
-
-/// The turn loop of one harness session.
-struct Turns {
-    ctx: Arc<RunContext>,
-    shared: RunShared,
-    translator: Arc<Mutex<TranscriptTranslator>>,
-    cancel_rx: Option<broadcast::Receiver<String>>,
-    last_pushed_sha: Option<String>,
-    session_id: String,
-    is_resumed: bool,
-    budget: BudgetTracker,
-    turn_index: u32,
-    /// Who interrupted the turn that ended last; the next turn's input says so.
-    interrupted_by: Option<String>,
-}
-
-impl Turns {
-    fn new(
-        ctx: Arc<RunContext>,
-        shared: RunShared,
-        translator: Arc<Mutex<TranscriptTranslator>>,
-        cancel_rx: broadcast::Receiver<String>,
-        last_pushed_sha: Option<String>,
-        setup: SessionSetupResult,
-    ) -> Self {
-        let budget = BudgetTracker::new(ctx.assign.budgets.as_ref());
-        Self {
-            ctx,
-            shared,
-            translator,
-            cancel_rx: Some(cancel_rx),
-            last_pushed_sha,
-            session_id: setup.session_id,
-            is_resumed: setup.is_resumed,
-            budget,
-            turn_index: 0,
-            interrupted_by: None,
-        }
-    }
-
-    /// Runs turns until the run ends: a budget, a cancel, an empty queue, a release or the
-    /// outcome of a turn.
-    async fn run(&mut self, cx: &ConnectionTo<AcpAgent>) -> LoopEnd {
-        // The control plane keeps the run `preparing` until told otherwise; a turn needs `running`
-        // (Interrupt, the live state of the page). Later turns follow an idle wake, which says so.
-        send_phase(&self.ctx.outbound_tx, RunPhase::Running).await;
-        loop {
-            if let Some(end) = self.pre_turn_end().await {
-                return end;
-            }
-            let turn = self.run_turn(cx).await;
-            let commanded = self.shared.control.get().turn_outcome();
-            let input = TurnOutcomeInput {
-                cancelled: commanded == Some(ControlOutcome::Cancelled),
-                interrupted: self.interrupted_by.is_some(),
-                end_run_after_turn: commanded == Some(ControlOutcome::Completed),
-                rate_limited: turn.rate_limited,
-                wall_clock_exceeded: turn.wall_clock_exceeded,
-                stop_reason: turn.stop_reason,
-                harness_crashed: turn.harness_crashed,
-                has_queued_prompts: self.shared.prompt_queue.lock().await.has_queued(),
-                turn_limit_reached: self.budget.is_turn_limit_reached(),
-            };
-            match determine_run_outcome(&input) {
-                RunOutcomeDecision::ContinueNextTurn => {}
-                RunOutcomeDecision::AwaitInput => {
-                    if let Some(end) = self.idle_until_next_prompt().await {
-                        return end;
-                    }
-                }
-                RunOutcomeDecision::Finalize {
-                    outcome,
-                    detail,
-                    retry_after,
-                } => {
-                    return LoopEnd {
-                        outcome,
-                        detail,
-                        retry_after,
-                    };
-                }
-            }
-        }
-    }
-
-    /// The pre-turn checks: budgets, cancel and an empty prompt queue end the run.
-    async fn pre_turn_end(&self) -> Option<LoopEnd> {
-        let (outcome, detail) = if self.budget.is_wall_clock_exceeded() {
-            (RunOutcome::LimitReached, "Wall clock budget exceeded")
-        } else if self.budget.is_turn_limit_reached() {
-            (RunOutcome::LimitReached, "Turn budget reached")
-        } else if self.shared.control.get().is_cancelled() {
-            (RunOutcome::Cancelled, "Run cancelled by control plane")
-        } else if self.shared.prompt_queue.lock().await.is_empty() {
-            (
-                RunOutcome::EndTurn,
-                "Turn ended normally with no queued prompts",
-            )
-        } else {
-            return None;
-        };
-        Some(LoopEnd::new(outcome, detail))
-    }
-
-    /// Runs one turn: sends the queued prompts, waits for the answer, records how the turn ended
-    /// and pushes new commits.
-    async fn run_turn(&mut self, cx: &ConnectionTo<AcpAgent>) -> TurnResult {
-        // Subscribe before the turn-start events go out: the control plane may send `Interrupt`
-        // as soon as it has persisted them, and an interrupt outside a turn reaches nobody.
-        let interrupt_rx = self.shared.interrupt_tx.subscribe();
-        let blocks = self.begin_turn().await;
-        let turn_started = Instant::now();
-        let (prompt_res, wall_clock_exceeded) = self.await_prompt(cx, blocks, interrupt_rx).await;
-        self.shared.pending_tool_calls.lock().await.end_interrupt();
-        send_timing(
-            &self.ctx.outbound_tx,
-            RuntimeOperation::Turn,
-            turn_started,
-            prompt_res.is_ok(),
-        )
-        .await;
-        let mut turn = self.record_turn_end(prompt_res).await;
-        turn.wall_clock_exceeded = wall_clock_exceeded;
-        self.push_new_commits().await;
-        turn
-    }
-
-    /// Takes the queued prompts into a new turn and returns the ACP prompt blocks.
-    async fn begin_turn(&mut self) -> Vec<ContentBlock> {
-        self.shared.control.update(RunControl::on_turn_start);
-        self.turn_index += 1;
-        let turn_id = format!("turn_{}", self.turn_index);
-        self.translator.lock().await.set_turn_id(&turn_id);
-
-        let (prompts, start_events) = self.shared.prompt_queue.lock().await.start_turn(&turn_id);
-        for ev in start_events {
-            send_body(
-                &self.ctx.outbound_tx,
-                agent_message::Body::TranscriptEvent(ev),
-            )
-            .await;
-        }
-        let prepend_summary = if self.turn_index == 1 && !self.is_resumed {
-            self.ctx
-                .assign
-                .continuation
-                .as_ref()
-                .map(|c| c.summary.as_str())
-        } else {
-            None
-        };
-        // The memory block goes before the first turn of every run, also of a resumed session
-        // (the memories may have changed since); later turns do not repeat it. It is not emitted
-        // into the transcript: the control plane keeps it with the run.
-        let memory_block =
-            (self.turn_index == 1).then_some(self.ctx.assign.memory_context.as_str());
-        let mut blocks = build_acp_prompt_blocks(&prompts, prepend_summary, memory_block);
-        if let Some(by) = self.interrupted_by.take() {
-            blocks.insert(
-                0,
-                ContentBlock::Text(TextContent::new(format!(
-                    "Your previous turn was interrupted by {by}."
-                ))),
-            );
-        }
-        blocks
-    }
-
-    /// Sends the prompt and waits for the response, a cancel or the wall-clock deadline. A cancel
-    /// or the deadline sends `session/cancel` and waits a short time for the response. The flag is
-    /// true if the deadline ended the wait.
-    async fn await_prompt(
-        &mut self,
-        cx: &ConnectionTo<AcpAgent>,
-        blocks: Vec<ContentBlock>,
-        interrupt_rx: broadcast::Receiver<Interrupt>,
-    ) -> (Result<PromptResponse, agent_client_protocol::Error>, bool) {
-        let prompt_fut = cx
-            .send_request(PromptRequest::new(
-                SessionId::new(&*self.session_id),
-                blocks,
-            ))
-            .block_task();
-        tokio::pin!(prompt_fut);
-
-        let mut interrupt_rx = Some(interrupt_rx);
-        let remaining_wall_clock = self.budget.remaining_wall_clock().unwrap_or(NO_DEADLINE);
-        let deadline = tokio::time::sleep(remaining_wall_clock);
-        tokio::pin!(deadline);
-
-        // A closed cancel channel only stops the cancel branch; the deadline stays active.
-        let mut wall_clock_exceeded = false;
-        let mut needs_cancel = false;
-        let mut prompt_res = None;
-        while prompt_res.is_none() && !needs_cancel {
-            tokio::select! {
-                // A response that is ready wins over a cancel or an interrupt that arrives with it.
-                biased;
-                res = &mut prompt_fut => {
-                    prompt_res = Some(res);
-                }
-                recv_res = recv_broadcast(&mut self.cancel_rx) => match recv_res {
-                    Ok(_reason) => {
-                        self.shared.control.update(RunControl::on_cancel);
-                        needs_cancel = true;
-                    }
-                    Err(broadcast::error::RecvError::Closed) => {
-                        self.cancel_rx = None;
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        needs_cancel = self.shared.control.get().is_cancelled();
-                    }
-                },
-                recv_res = recv_broadcast(&mut interrupt_rx) => match recv_res {
-                    // An interrupt names the turn the board member saw; one for another turn
-                    // (its own has ended) is stale.
-                    Ok(interrupt) if interrupt.turn_id == format!("turn_{}", self.turn_index) => {
-                        self.shared.pending_tool_calls.lock().await.interrupt(&interrupt.by);
-                        self.interrupted_by = Some(interrupt.by);
-                        needs_cancel = true;
-                    }
-                    Err(broadcast::error::RecvError::Closed) => interrupt_rx = None,
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                },
-                () = &mut deadline => {
-                    wall_clock_exceeded = true;
-                    needs_cancel = true;
-                }
-            }
-        }
-
-        let res = if let Some(res) = prompt_res {
-            res
-        } else {
-            cx.send_notification(CancelNotification::new(SessionId::new(&*self.session_id)))
-                .ok();
-            if let Ok(res) =
-                tokio::time::timeout(self.ctx.timeouts.cancel_response, &mut prompt_fut).await
-            {
-                res
-            } else {
-                let mut err = agent_client_protocol::Error::internal_error();
-                err.message = "timed out waiting for prompt response after cancel".into();
-                Err(err)
-            }
-        };
-        (res, wall_clock_exceeded)
-    }
-
-    /// Records the `TurnEnded` event of the turn.
-    async fn record_turn_end(
-        &mut self,
-        prompt_res: Result<PromptResponse, agent_client_protocol::Error>,
-    ) -> TurnResult {
-        let mut turn = TurnResult {
-            rate_limited: None,
-            harness_crashed: false,
-            stop_reason: None,
-            wall_clock_exceeded: false,
-        };
-        let (stop_reason, detail) = match prompt_res {
-            Ok(resp) => {
-                let proto_stop_reason = acp_to_proto_stop_reason(resp.stop_reason);
-                turn.stop_reason = Some(proto_stop_reason);
-                // Ordering: the ACP dispatch loop runs each notification handler to completion
-                // before it routes the next message, so every chunk of this turn was already
-                // queued to `outbound_tx` before `prompt_res` resolved. TurnEnded cannot overtake
-                // them.
-                self.budget.record_turn();
-                // Only a harness that took the cancel (stop reason `Cancelled`) was interrupted;
-                // a turn that completed first keeps its real stop reason and ends as usual.
-                match &self.interrupted_by {
-                    Some(by) if proto_stop_reason == StopReason::Cancelled => {
-                        (StopReason::Cancelled, format!("Interrupted by {by}"))
-                    }
-                    _ => {
-                        self.interrupted_by = None;
-                        (proto_stop_reason, String::new())
-                    }
-                }
-            }
-            Err(e) => {
-                // The harness did not end the turn cleanly (an error, or no answer to
-                // `session/cancel` in time): the transcript does not claim an interrupt.
-                self.interrupted_by = None;
-                let (stop_reason, detail) = if let Some(rl) = parse_rate_limit(&e) {
-                    let detail = rl.detail.clone();
-                    turn.rate_limited = Some(rl);
-                    (StopReason::RateLimited, detail)
-                } else {
-                    turn.harness_crashed = true;
-                    (StopReason::Error, e.message)
-                };
-                (stop_reason, detail)
-            }
-        };
-        let event = self
-            .translator
-            .lock()
-            .await
-            .translate_turn_ended_with_stop_reason(
-                stop_reason,
-                &detail,
-                self.interrupted_by.as_deref(),
-            );
-        send_body(
-            &self.ctx.outbound_tx,
-            agent_message::Body::TranscriptEvent(event),
-        )
-        .await;
-        turn
-    }
-
-    /// Pushes the task branch after a turn if commits were created.
-    async fn push_new_commits(&mut self) {
-        let tx = &self.ctx.outbound_tx;
-        let push_started = Instant::now();
-        let push_result = push_after_turn(
-            &self.ctx.git,
-            &self.ctx.workspace,
-            &mut self.last_pushed_sha,
-        )
-        .await;
-        // Nothing to push is not an operation worth a sample.
-        if let Some(ok) = match &push_result {
-            Ok(Some(pr)) => Some(pr.status() == PushStatus::Ok),
-            Ok(None) => None,
-            Err(_) => Some(false),
-        } {
-            send_timing(tx, RuntimeOperation::Push, push_started, ok).await;
-        }
-        if let Ok(Some(pr)) = push_result {
-            if let Err(error) = self
-                .ctx
-                .outbox
-                .lock()
-                .await
-                .set_last_pushed_sha(self.last_pushed_sha.clone())
-            {
-                tracing::warn!(error = %error, "failed to persist the last pushed sha");
-            }
-            self.shared.push_reports.lock().await.push(pr.clone());
-            send_body(tx, agent_message::Body::PushReport(pr)).await;
-        }
-    }
-
-    /// Waits (harness session kept up) for the next prompt after a normal turn end. `None` means
-    /// a prompt arrived; otherwise the run ends.
-    async fn idle_until_next_prompt(&mut self) -> Option<LoopEnd> {
-        send_phase(&self.ctx.outbound_tx, RunPhase::AwaitingInput).await;
-        let woke = wait_for_input(
-            IdleSignals {
-                prompt_queue: &self.shared.prompt_queue,
-                wake: &self.shared.input_wake,
-                control: &self.shared.control,
-            },
-            &mut self.cancel_rx,
-            self.budget.remaining_wall_clock(),
-        )
-        .await;
-        let (outcome, detail) = match woke {
-            IdleWake::Prompt => {
-                send_phase(&self.ctx.outbound_tx, RunPhase::Running).await;
-                return None;
-            }
-            IdleWake::Cancel => (RunOutcome::Cancelled, "Run cancelled by control plane"),
-            IdleWake::Release => match self.shared.control.get().release_outcome() {
-                ControlOutcome::Blocked => (
-                    RunOutcome::Blocked,
-                    "Nobody answered the blocking question in time",
-                ),
-                _ => (RunOutcome::EndTurn, "Released while waiting for input"),
-            },
-            // No work was cut off, so this is not LimitReached.
-            IdleWake::BudgetEnded => (
-                RunOutcome::EndTurn,
-                "Wall clock budget ended while waiting for input",
-            ),
-        };
-        Some(LoopEnd::new(outcome, detail))
-    }
 }
 
 /// Reports a phase change of the run.
@@ -1450,7 +1127,9 @@ async fn finalize_run(
         tracing::warn!(error = %error, "failed to persist the last pushed sha");
     }
 
-    let run_report = final_run_report(finalize_res.run_report, &loop_outcome);
+    let mut run_report = final_run_report(finalize_res.run_report, &loop_outcome);
+    // The harness has stopped: the session files do not change anymore.
+    run_report.session_state = session_files::pack_state(ctx, &mut collected, &loop_outcome).await;
     collected
         .push_reports
         .extend(finalize_res.push_reports.clone());

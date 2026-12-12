@@ -83,9 +83,15 @@ impl RunContext {
         self.task.key.wip_branch()
     }
 
-    /// Whether the run is a chat's: a read-only checkout of the base branch.
+    /// Whether the run is a chat's: chat tools and instructions, chat slots, the chat keep-alive.
     pub fn is_chat(&self) -> bool {
         self.task.key.is_chat()
+    }
+
+    /// Whether the workspace is a read-only checkout of the base branch: no volume, no push, no
+    /// WIP branch, and the harness session travels as a session state.
+    pub fn read_only_workspace(&self) -> bool {
+        self.task.read_only_workspace
     }
 
     /// What the run's task is.
@@ -167,6 +173,30 @@ mod tests {
             rewrite_policy: RewritePolicy::WithLease,
             agent_branch_globs: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn the_read_only_workspace_comes_from_the_task_row_not_from_the_key() {
+        use crate::testing::Env;
+        use df_db::runs::get_run;
+
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let env = Env::new(pool.clone()).await;
+        let chat = env.chat().await;
+        let mut contexts = Vec::new();
+        for (task, read_only) in [(&env.task, false), (&chat, true)] {
+            let run_id = env.insert_run(task.id, 1, "running").await;
+            let run = get_run(&pool, run_id).await.unwrap().unwrap();
+            let rc = load_run_context(&pool, run).await.unwrap();
+            assert_eq!(rc.read_only_workspace(), read_only, "{}", task.key);
+            contexts.push(rc);
+        }
+
+        // The key no longer decides: the flag of the loaded row does.
+        let mut rc = contexts.remove(0);
+        rc.task.read_only_workspace = true;
+        assert!(rc.read_only_workspace());
+        assert!(!rc.is_chat());
     }
 
     #[test]

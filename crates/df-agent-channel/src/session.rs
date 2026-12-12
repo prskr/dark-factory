@@ -147,7 +147,7 @@ struct Session {
     /// Set once this session persisted the run's `RunReport`.
     ended: bool,
     /// When the idle run is to be released: last persisted `TurnEnded` plus
-    /// `runs.keepAliveSeconds`. `None` unless the run is `awaiting_input` and no prompt is in
+    /// `runs.keepAliveSeconds` (`runs.chatKeepAliveSeconds` for a chat). `None` unless the run is `awaiting_input` and no prompt is in
     /// flight.
     idle_at: Option<Instant>,
     /// The command this stream got for the run's `finalize_reason`, so it is sent once per
@@ -379,7 +379,14 @@ impl Session {
         let Some(turn_end) = last_turn_end(&self.ctx.pool, self.rc.run.id).await? else {
             return Ok(());
         };
-        self.idle_at = idle_instant(turn_end, self.ctx.orch.config.runs.keep_alive_seconds);
+        let runs = &self.ctx.orch.config.runs;
+        // A chat waits for a human, a task does not.
+        let keep_alive_seconds = if self.rc.is_chat() {
+            runs.chat_keep_alive_seconds
+        } else {
+            runs.keep_alive_seconds
+        };
+        self.idle_at = idle_instant(turn_end, keep_alive_seconds);
         Ok(())
     }
 
@@ -960,6 +967,10 @@ fn run_end(rc: &RunContext, report: &RunReport) -> RunEnd {
         wip_sha: workspace.wip_sha,
         diverged: workspace.diverged,
         task_branch_pushed: workspace.task_branch_pushed,
+        session_state: report
+            .session_state
+            .as_ref()
+            .map(|state| state.archive.to_vec()),
     }
 }
 
@@ -968,6 +979,10 @@ mod command_tests;
 #[cfg(test)]
 mod interrupt_tests;
 #[cfg(test)]
+mod keep_alive_tests;
+#[cfg(test)]
 mod release_idle_tests;
+#[cfg(test)]
+mod run_report_tests;
 #[cfg(test)]
 mod tests;
