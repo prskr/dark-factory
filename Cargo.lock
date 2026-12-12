@@ -2442,7 +2442,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3888,7 +3888,6 @@ checksum = "15f1ce686646e7f1e19bf7d5533fe443a45dbfb990e00629110797578b42fb19"
 dependencies = [
  "aho-corasick",
  "bstr",
- "log",
  "regex-automata",
  "regex-syntax",
 ]
@@ -6705,7 +6704,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7069,9 +7068,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-agent"
-version = "0.30.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0cda5c0bdd2a37cca09729d31d654d6e12352ea5d80b0d696d73773c6fe71d7"
+checksum = "0dec21c0ba5f0035a511b09901fd8b4ff54812301d164f7f64034cedfb5dedb5"
 dependencies = [
  "async-trait",
  "futures",
@@ -7088,9 +7087,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-ai"
-version = "0.30.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "737bdee8f29143307b0605a5e670e19d5f5b50d35dfdb78894c42da84127052f"
+checksum = "0fc49fb412226b24f7b12aafbaeee41a25711424cc3dc82a2bf8818c08a52bf5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7098,6 +7097,7 @@ dependencies = [
  "eventsource-stream",
  "futures",
  "jsonschema 0.18.3",
+ "memchr",
  "regex",
  "reqwest",
  "rpi-telemetry",
@@ -7113,9 +7113,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-plugin-sdk"
-version = "0.30.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c35adc32f705926997ce19fd090f6b6d05c80c025fcce8f32c86a6f9c659a1a8"
+checksum = "cca1ae9c9dedde18cb507db143d376263d74d8d8933e3a6f403bfa2b0eb921c3"
 dependencies = [
  "libc",
  "serde_json",
@@ -7124,9 +7124,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-telemetry"
-version = "0.30.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0990672e94af3a4f930168f5697707f7c1742f7173d5ac047b6f2b4a6f732058"
+checksum = "0638d22cebb57228ac834f02d526278caf83e53503a3bfb513e0f7fdd0a50c78"
 dependencies = [
  "async-trait",
  "serde",
@@ -7136,9 +7136,9 @@ dependencies = [
 
 [[package]]
 name = "rpi-tools"
-version = "0.30.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60352fd9f3f39a7833e0e5576496dee63520332470b603a42b2ac53be54e1ea3"
+checksum = "1d23f94eea12404fc3c9a26c7013869a5dc23874051c729671e90e4eca529f5f"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7148,9 +7148,9 @@ dependencies = [
  "fast_image_resize",
  "fs2",
  "futures",
- "globset",
  "image",
  "jsonschema 0.18.3",
+ "memchr",
  "nix 0.29.0",
  "regex",
  "rpi-agent",
@@ -7289,7 +7289,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7357,7 +7357,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8418,7 +8418,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9900,7 +9900,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
