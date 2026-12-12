@@ -47,11 +47,15 @@ On stream failure the runtime SHALL reconnect with exponential backoff (capped a
 - **THEN** the harness keeps working, events queue in the outbox and are delivered after reconnect
 
 ### Requirement: Idempotent command handling
-The runtime SHALL ignore duplicate `Assign`, `Prompt` (same prompt id) and `ToolCallResult` messages, and SHALL re-send pending tool-call requests with the same ids after reconnecting.
+The runtime SHALL ignore duplicate `Assign`, `Prompt` (same prompt id) and `ToolCallResult` messages, and SHALL re-send pending tool-call requests with the same ids after reconnecting. A tool call whose 30-minute wait for a result has ended SHALL NOT be re-sent.
 
 #### Scenario: Prompt re-sent after reconnect
 - **WHEN** the control plane re-sends a prompt the runtime already holds
 - **THEN** it is delivered to the harness once
+
+#### Scenario: Timed-out tool call
+- **WHEN** a tool call got no result within 30 minutes and the stream reconnects afterwards
+- **THEN** the call is not re-sent
 
 ### Requirement: Final report delivery
 After finalize the runtime SHALL keep reconnecting with the usual backoff until every outbox message including the `RunReport` is acknowledged, for up to 10 minutes, and only then exit. If the window passes, it SHALL exit with the unacknowledged messages left in the outbox. The window does not extend the run's wall-clock budget: the control plane's timeout enforcement applies unchanged.
