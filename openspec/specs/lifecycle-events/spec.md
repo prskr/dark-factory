@@ -6,7 +6,7 @@ Notifies external systems, after the fact and at least once, when a task's volum
 ## Requirements
 
 ### Requirement: Volume provisioned event
-The control plane SHALL emit `volume.provisioned` exactly once per volume creation, when a run is scheduled and the task's volume does not exist. A volume created again after `volume.destroyed` SHALL emit it again. The event SHALL carry the run whose scheduling created the volume.
+The control plane SHALL emit `volume.provisioned` exactly once per volume creation, when a run of a task with a writable workspace is scheduled and the task's volume does not exist. A volume created again after `volume.destroyed` SHALL emit it again. The event SHALL carry the run whose scheduling created the volume.
 
 #### Scenario: First run creates the volume
 - **WHEN** the first run of task `DF-42` is scheduled and the volume `task-df-42` does not exist yet
@@ -131,3 +131,14 @@ Delivery outcome SHALL NOT influence any run or task. A failing or slow receiver
 #### Scenario: Receiver times out
 - **WHEN** every receiver times out
 - **THEN** runs are provisioned and torn down as without subscriptions
+
+### Requirement: No volume events for read-only workspaces
+The control plane SHALL NOT emit `volume.provisioned` or `volume.destroyed` for a task with a read-only workspace, because such a task has no task volume. `sandbox.*` events SHALL be emitted for its runs as for other runs.
+
+#### Scenario: Chat run scheduled
+- **WHEN** the first run of `DF-12-CHAT` is scheduled
+- **THEN** a `sandbox.provisioning` event is emitted and no `volume.provisioned` event
+
+#### Scenario: Chat run torn down
+- **WHEN** a run of `DF-12-CHAT` ends and its pod is deleted
+- **THEN** no `volume.destroyed` event is emitted

@@ -245,7 +245,7 @@ A task SHALL carry an optional resume time (when the scheduler may start its nex
 - **THEN** `DF-2` becomes `queued` with no resume time and resume count 0, and its next run starts within 5 seconds
 
 ### Requirement: Volume retention
-Once per hour the control plane SHALL delete the volumes of tasks without a non-terminal run that are `completed` or `cancelled` with their last run older than `volumes.retainAfterCloseSeconds` (default 7 days), or whose last run is older than `volumes.idleTtlSeconds` (default 30 days), and SHALL remember the deletion so it is not repeated.
+Once per hour the control plane SHALL delete the volumes of tasks with a writable workspace without a non-terminal run that are `completed` or `cancelled` with their last run older than `volumes.retainAfterCloseSeconds` (default 7 days), or whose last run is older than `volumes.idleTtlSeconds` (default 30 days), and SHALL remember the deletion so it is not repeated. It SHALL skip tasks with a read-only workspace and SHALL NOT delete their stored session state.
 
 #### Scenario: Closed task after the grace period
 - **WHEN** `DF-1` has been `completed` for 8 days
@@ -259,8 +259,12 @@ Once per hour the control plane SHALL delete the volumes of tasks without a non-
 - **WHEN** a task matches the idle TTL but has a run in `running`
 - **THEN** its volume is kept
 
+#### Scenario: Archived chat
+- **WHEN** `DF-12-CHAT` was archived 8 days ago and has a stored session state
+- **THEN** the retention scan deletes nothing for it and emits no lifecycle event
+
 ### Requirement: Reset workspace
-A board member SHALL be able to delete the volume of a task without a non-terminal run. The action SHALL write an audit entry `task.reset_workspace` and SHALL be rejected while a run is active.
+A board member SHALL be able to delete the volume of a task with a writable workspace and without a non-terminal run. The action SHALL write an audit entry `task.reset_workspace` and SHALL be rejected while a run is active. The action SHALL NOT be shown for a task with a read-only workspace.
 
 #### Scenario: Reset a waiting task
 - **WHEN** a board member resets the workspace of `DF-3` in status `waiting`
@@ -269,6 +273,10 @@ A board member SHALL be able to delete the volume of a task without a non-termin
 #### Scenario: Reset rejected while running
 - **WHEN** a board member resets the workspace of a task with a run in `preparing`
 - **THEN** the action is rejected and the volume is kept
+
+#### Scenario: No reset for a read-only workspace
+- **WHEN** a board member opens `DF-12-CHAT`
+- **THEN** no "Reset workspace" action is shown
 
 ### Requirement: Merged PR completes the task
 When the forge reports the task's PR as merged, the task SHALL become `completed` unless it is `completed` or `cancelled`, SHALL remember the merge time, and SHALL stop its active run. An audit entry `task.done` SHALL name the system principal with reason `pr.merged` and the merging login. Undelivered messages stay queued, as for a task marked done by hand.
@@ -361,3 +369,18 @@ When creating a task enqueues a `task-title` job, its assignment prompt SHALL NO
 #### Scenario: Minion makes the title
 - **WHEN** a task with a description is created without a title while the minion is on
 - **THEN** its assignment prompt contains no hidden block and a `task-title` job is enqueued
+
+### Requirement: Read-only workspace property
+Every task SHALL have a read-only workspace property, stored on the task. It SHALL be true for every chat and false for every other task. The Git route of a run, `Assign.workspace.read_only`, the data volume of the run's pod and the session state SHALL follow this property, not the task key or kind.
+
+#### Scenario: Chat
+- **WHEN** a board member starts `DF-25-CHAT`
+- **THEN** its read-only workspace property is true
+
+#### Scenario: Task
+- **WHEN** a task `DF-26` is created
+- **THEN** its read-only workspace property is false
+
+#### Scenario: Existing chats after the upgrade
+- **WHEN** the migration runs on an instance with chat `DF-12-CHAT` and task `DF-1`
+- **THEN** `DF-12-CHAT` has a read-only workspace and `DF-1` doesn't
