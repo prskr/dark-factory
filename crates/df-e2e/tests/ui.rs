@@ -25,7 +25,6 @@ use playwright_rs::protocol::{
 use playwright_rs::{Viewport, expect, expect_page};
 
 /// Rows of the events table of the traffic page.
-const ROWS: &str = "#flows tbody tr";
 /// Divider between the graph and the events table of the traffic page.
 const DIVIDER: &str = "[role=separator]";
 /// Width change of an arrow key on the divider (`divKey` in `scripts/egress-log.ts`).
@@ -1280,7 +1279,9 @@ async fn phone_sort_menu_body(world: Arc<World>) -> Result<()> {
 }
 
 /// egress-log: pause and resume, the divider (keyboard, reset, drag, remembered width) and the
-/// details panel, on the live events of a task whose fetch the proxy keeps denying.
+/// details panel, on the live events of a task whose fetch the proxy keeps refusing: the test
+/// denies the task's `network-access` request, so the held attempts end at once and every retry
+/// of the script (once a second) is refused without a hold.
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
 async fn traffic_page_pauses_resizes_and_opens_details() -> Result<()> {
@@ -1293,18 +1294,24 @@ async fn traffic_page_pauses_resizes_and_opens_details() -> Result<()> {
 
 async fn traffic_page_body(world: Arc<World>) -> Result<()> {
     let (env, session) = (&world.env, &world.session);
-    // The script retries the denied fetch once a second until the request is decided.
     let key = session
         .create_task(env, data::NETWORK_PROJECT_KEY, "Live traffic.", None)
         .await?;
     session.expect_text(data::NETWORK_NEED, RUN_TIMEOUT).await?;
+    // The gateway holds the fetch while the request is pending, which records no event. Denying
+    // the request ends the hold and refuses the retries of the script at once.
+    let request = eventually("a network-access request", RUN_TIMEOUT, || async {
+        db::network_request(&world.pool, &key, data::NETWORK_HOST, data::NETWORK_PORT).await
+    })
+    .await?;
+    session.deny_request(env, &request.id.to_string()).await?;
     let url = format!("{}/egress/log?task={key}", env.base_url);
     // Wide enough for the graph to grow next to the 520 px events table.
     session.page.set_viewport_size(DESKTOP).await?;
-    // Reloaded until the backlog holds the first denied fetch.
+    // Reloaded until the backlog holds the first refused fetch.
     eventually("the first event of the task", RUN_TIMEOUT, || async {
         session.page.goto(&url, None).await?;
-        Ok((rows(session).await? > 0).then_some(()))
+        Ok((session.flow_rows().await? > 0).then_some(()))
     })
     .await?;
 
@@ -1314,14 +1321,10 @@ async fn traffic_page_body(world: Arc<World>) -> Result<()> {
     Ok(())
 }
 
-async fn rows(session: &Session) -> Result<usize> {
-    Ok(session.page.locator(ROWS).count().await?)
-}
-
 /// Waits until the events table has at least `count` rows; returns the number it has then.
 async fn wait_for_rows(session: &Session, count: usize) -> Result<usize> {
     eventually(&format!("at least {count} rows"), RUN_TIMEOUT, || async {
-        let rows = rows(session).await?;
+        let rows = session.flow_rows().await?;
         Ok((rows >= count).then_some(rows))
     })
     .await
@@ -1361,17 +1364,21 @@ async fn pause_and_resume(session: &Session, env: &E2eEnv, url: &str) -> Result<
         .evaluate_value("document.getElementById('sse-slot').children.length")
         .await?;
     assert_eq!(streams, "0", "Pause removes the stream element");
-    let paused = rows(session).await?;
+    let paused = session.flow_rows().await?;
 
-    // The denied retries go on (up to 240 s after the task started, far longer than this takes).
+    // The refused retries go on (up to 240 s after the task started, far longer than this takes).
     let watcher = Session::start_logged_in(env).await?;
     let buffered = eventually("an event after the pause", RUN_TIMEOUT, || async {
         watcher.page.goto(url, None).await?;
-        let count = rows(&watcher).await?;
+        let count = watcher.flow_rows().await?;
         Ok((count > paused).then_some(count))
     })
     .await?;
-    assert_eq!(rows(session).await?, paused, "rows changed while paused");
+    assert_eq!(
+        session.flow_rows().await?,
+        paused,
+        "rows changed while paused"
+    );
 
     button(&session.page, "Resume").click(None).await?;
     expect(badge).to_contain_text("Live").await?;

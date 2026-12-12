@@ -13,7 +13,7 @@ rules** page and watch the traffic on the **Network traffic** page.
 | --- | --- | --- |
 | Host (`http-host`) | `CONNECT` to a host name (`registry.npmjs.org`) or all subdomains (`*.npmjs.org`) on one port (default 443; 80 only when set) | instance ("Everywhere"), project, task |
 | Cluster service (`cluster-service`) | direct connections to a Kubernetes Service, for example a build cache; reachable by its DNS name without DNS (`hostAliases`) | instance, project |
-| Deny rule | nothing; it silences requests for a host that should never be allowed (below) | instance |
+| Deny rule | nothing; it silences requests for a host that should never be allowed and keeps the gateway from holding connections to it (below) | instance |
 
 A run may use the union of the instance rules, its project's rules and its task's rules. A new rule
 applies to the next connection of running sandboxes within about a second; no restart needed.
@@ -25,11 +25,36 @@ When an agent hits a blocked host, the gateway reports it and a `network-access`
 the **Requests** inbox, with the host and port. Three ways to allow it:
 
 1. **From the request**: approve it and pick the scope (task, project or everywhere). The agent gets
-   the decision as a message; its retry succeeds.
+   the decision as a message; its retry succeeds. While the gateway holds the connection (next
+   section), the original call succeeds without a retry.
 2. **From the traffic view**: on a blocked row or graph node choose **Allow**, then the scope.
 3. **On the Egress rules page** (**Settings → Egress rules**): **New egress rule**, host, port and scope.
 
 Any new or edited host rule settles the pending requests it covers.
+
+## Held connections
+
+The gateway does not refuse a connection to an unknown host at once. For up to
+`gateway.holdSeconds` (default 60 s, `0` turns holding off, at most 300) it holds a `CONNECT`, or a
+plain HTTP request to port 80, while the `network-access` request is pending:
+
+- **Approved during the hold:** the connection goes through as if the host had been allowed from the
+  start. The agent sees a slow request and no error. It still gets the `request.decided` message.
+- **Denied, or nothing happens:** the client gets `403` when the request is denied (within about a
+  second) or when the hold ends.
+- **Countdown:** while a connection is held, the pending card in the transcript and in the inbox
+  shows **The agent is waiting · 0:47**, counting down to the end of the hold, or until the run
+  ends. Afterwards the card
+  looks as before, with its approve and deny actions. Each new attempt after a timed-out hold
+  starts a new countdown.
+- **Not held** (the client gets `403` at once): hosts matching a deny rule, a host and port you
+  denied for the task, hosts that are not an exact name, and requests beyond 32 held connections of
+  one sandbox per gateway pod.
+
+Clients with a short timeout give up before the hold ends: pip waits 15 s by default, so an
+approval after that only helps the next attempt. Set the value with the chart value
+`gateway.holdSeconds`, see the
+[chart README](https://github.com/prskr/dark-factory/blob/main/deploy/helm/dark-factory/README.md#values-reference).
 
 ## Edit a rule
 
@@ -100,11 +125,11 @@ What a deny rule does:
 
 | Case | Result |
 |---|---|
-| A run connects to the host | Still blocked (`not-allowlisted`). The gateway is unchanged. |
+| A run connects to the host | Still blocked (`not-allowlisted`), and not held: the gateway answers 403 at once. |
 | The gateway reports the denial | No request is raised. |
 | An agent asks for the host (`request_approval`) | The agent gets "denied by instance policy" and nothing is stored. |
 | Pending requests for matching hosts exist | They are denied on creation, as the system principal, with a comment naming the rule. |
-| An allow rule for the host exists | The allow rule still wins: the deny rule only silences requests. |
+| An allow rule for the host exists | The allow rule still wins: the deny rule only silences requests and stops holds. |
 | Traffic page | Matching rows show "Deny rule" and offer no actions. Open pages pick up a new rule when the stream reconnects. |
 
 Deleting the rule makes the host raise requests again. Creating, editing and deleting are audited as

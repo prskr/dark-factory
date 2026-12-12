@@ -2,11 +2,15 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use df_proto::gateway::v1::gateway_events_server::{GatewayEvents, GatewayEventsServer};
 use df_proto::gateway::v1::gateway_policy_server::{GatewayPolicy, GatewayPolicyServer};
-use df_proto::gateway::v1::{HostRule, PolicyUpdate, PolicyWatchRequest, SandboxEntry, Snapshot};
+use df_proto::gateway::v1::{
+    Denial, HostRule, PolicyUpdate, PolicyWatchRequest, ReportDenialResponse, SandboxEntry,
+    Snapshot,
+};
 use futures::{Stream, StreamExt};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tokio_stream::wrappers::{BroadcastStream, TcpListenerStream};
 use tonic::{Request, Response, Status};
@@ -106,10 +110,14 @@ struct Running {
 }
 
 async fn start_gateway(control_plane: SocketAddr) -> Result<Running> {
-    start_gateway_with(control_plane, Arc::default()).await
+    start_gateway_with(control_plane, Arc::default(), Duration::ZERO).await
 }
 
-async fn start_gateway_with(control_plane: SocketAddr, metrics: Arc<Metrics>) -> Result<Running> {
+async fn start_gateway_with(
+    control_plane: SocketAddr,
+    metrics: Arc<Metrics>,
+    hold: Duration,
+) -> Result<Running> {
     let health = TcpListener::bind("127.0.0.1:0").await?;
     let proxy = TcpListener::bind("127.0.0.1:0").await?;
     let tail = TcpListener::bind("127.0.0.1:0").await?;
@@ -121,6 +129,7 @@ async fn start_gateway_with(control_plane: SocketAddr, metrics: Arc<Metrics>) ->
         buffer_size: 100,
         buffer_max_age: Duration::from_secs(3600),
         blocked_cidrs: vec![],
+        hold,
         retry: Duration::from_millis(50),
         control_plane_name: None,
         metrics,
@@ -267,7 +276,7 @@ async fn the_applied_policy_version_is_exported() -> Result<()> {
     drop(free);
     let _control_plane = serve_control_plane(control_plane, snapshot(7, &["api.anthropic.com"]));
     let metrics = Arc::new(Metrics::new(&probe.meter()));
-    let gateway = start_gateway_with(control_plane, metrics).await?;
+    let gateway = start_gateway_with(control_plane, metrics, Duration::ZERO).await?;
 
     wait_for_policy(&gateway, |policy| {
         policy.as_ref().is_some_and(|policy| policy.version == 7)
@@ -277,6 +286,55 @@ async fn the_applied_policy_version_is_exported() -> Result<()> {
     assert_eq!(probe.total("df.gateway.policy_version", &[]), 7.0);
     gateway.shutdown.cancel();
     gateway.task.await??;
+    Ok(())
+}
+
+/// Forwards every reported denial to the test.
+struct FakeEvents(mpsc::UnboundedSender<Denial>);
+
+#[tonic::async_trait]
+impl GatewayEvents for FakeEvents {
+    async fn report_denial(
+        &self,
+        request: Request<Denial>,
+    ) -> Result<Response<ReportDenialResponse>, Status> {
+        // The test may have stopped listening; the report is not needed then.
+        self.0.send(request.into_inner()).ok();
+        Ok(Response::new(ReportDenialResponse::default()))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_answers_a_held_request_with_503() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let control_plane = listener.local_addr()?;
+    let (reports, mut reported) = mpsc::unbounded_channel();
+    let policy = FakeControlPlane {
+        initial: snapshot(1, &["api.anthropic.com"]),
+        updates: broadcast::channel(8).0,
+        stop: CancellationToken::new(),
+    };
+    let server = tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(GatewayPolicyServer::new(policy))
+            .add_service(GatewayEventsServer::new(FakeEvents(reports)))
+            .serve_with_incoming(TcpListenerStream::new(listener)),
+    );
+    let gateway =
+        start_gateway_with(control_plane, Arc::default(), Duration::from_secs(60)).await?;
+    wait_for_policy(&gateway, Option::is_some).await?;
+
+    let client = tokio::spawn(connect_status(gateway.proxy, "example.com"));
+    let held = tokio::time::timeout(Duration::from_secs(5), reported.recv())
+        .await?
+        .context("the hold was reported")?;
+    assert!(held.hold_until.is_some(), "{held:?}");
+    gateway.shutdown.cancel();
+
+    let status = tokio::time::timeout(Duration::from_secs(5), client).await???;
+    assert_eq!(status, "503");
+    gateway.task.await??;
+    server.abort();
     Ok(())
 }
 
@@ -292,6 +350,7 @@ async fn gateway_rejects_bad_blocked_cidrs() -> Result<()> {
             buffer_size: 1,
             buffer_max_age: Duration::from_secs(3600),
             blocked_cidrs: vec!["nonsense".into()],
+            hold: Duration::ZERO,
             retry: Duration::from_secs(1),
             control_plane_name: None,
             metrics: Arc::default(),

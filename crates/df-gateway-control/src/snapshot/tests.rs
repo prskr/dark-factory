@@ -56,10 +56,30 @@ fn assemble_routed(
     git: &GitSettings,
     push: &PushData,
 ) -> PolicyUpdate {
-    super::assemble(
+    assemble_refusing(
         version,
         runs,
         entries,
+        &Refusals::default(),
+        routes,
+        git,
+        push,
+    )
+}
+
+fn assemble_refusing(
+    version: u64,
+    runs: &[ActiveRun],
+    entries: &[HostEntry],
+    refusals: &Refusals,
+    routes: &RoutingTable,
+    git: &GitSettings,
+    push: &PushData,
+) -> PolicyUpdate {
+    super::assemble(
+        version,
+        runs,
+        &Egress { entries, refusals },
         &Routing { git, routes },
         push,
         &HashMap::new(),
@@ -265,6 +285,50 @@ fn a_sandbox_gets_the_exceptions_of_its_task_only() {
     let sandboxes = update.snapshot.unwrap().sandboxes;
     assert_eq!(sandboxes[0].exceptions, ["path:CODEOWNERS"]);
     assert!(sandboxes[1].exceptions.is_empty());
+}
+
+#[test]
+fn deny_rules_are_in_the_snapshot_and_refused_pairs_in_the_sandboxes_of_their_task() {
+    let project = Uuid::now_v7();
+    let (first, second) = (run(project, "DF"), run(project, "DF"));
+    let refusals = Refusals {
+        deny_rules: vec!["*.datadoghq.com".into()],
+        refused: HashMap::from([(
+            first.task_id,
+            vec![
+                ("example.com".to_string(), 443),
+                ("a.example.org".into(), 8443),
+            ],
+        )]),
+    };
+
+    let update = assemble_refusing(
+        1,
+        &[first, second],
+        &[],
+        &refusals,
+        &RoutingTable::default(),
+        &settings(),
+        &PushData::default(),
+    );
+
+    let snapshot = update.snapshot.unwrap();
+    assert_eq!(snapshot.deny_rules, ["*.datadoghq.com"]);
+    let pairs = |sandbox: &SandboxEntry| -> Vec<(String, u32)> {
+        sandbox
+            .refused
+            .iter()
+            .map(|pair| (pair.host.clone(), pair.port))
+            .collect()
+    };
+    assert_eq!(
+        pairs(&snapshot.sandboxes[0]),
+        [
+            ("example.com".to_string(), 443),
+            ("a.example.org".into(), 8443)
+        ]
+    );
+    assert!(snapshot.sandboxes[1].refused.is_empty());
 }
 
 use std::sync::Arc;

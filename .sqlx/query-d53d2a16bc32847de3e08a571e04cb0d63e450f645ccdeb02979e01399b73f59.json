@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, r.task_id, r.run_id, r.kind, r.approval_type, r.payload, r.reason,\n                r.blocking, r.state, r.decision, r.decided_by, r.decided_at, r.close_reason,\n                r.created_at, t.key AS task_key, t.title AS task_title\n         FROM agent_requests r JOIN tasks t ON t.id = r.task_id\n         WHERE r.state = 'pending' ORDER BY r.created_at DESC",
+  "query": "INSERT INTO agent_requests\n             (id, task_id, run_id, kind, approval_type, payload, reason, blocking, fingerprint)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n         RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,\n                   state, decision, decided_by, decided_at, close_reason, created_at, held_until",
   "describe": {
     "columns": [
       {
@@ -159,29 +159,28 @@
       },
       {
         "ordinal": 14,
-        "name": "task_key",
-        "type_info": "Text",
+        "name": "held_until",
+        "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "tasks",
-            "name": "key"
-          }
-        }
-      },
-      {
-        "ordinal": 15,
-        "name": "task_title",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "tasks",
-            "name": "title"
+            "table": "agent_requests",
+            "name": "held_until"
           }
         }
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Bool",
+        "Text"
+      ]
     },
     "nullable": [
       false,
@@ -198,9 +197,8 @@
       true,
       true,
       false,
-      false,
-      false
+      true
     ]
   },
-  "hash": "57f4d0998428896da1a9b78960a25060cde59e9a13ee7d5337b6bda3ed163ce2"
+  "hash": "d53d2a16bc32847de3e08a571e04cb0d63e450f645ccdeb02979e01399b73f59"
 }

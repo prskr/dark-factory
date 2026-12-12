@@ -435,6 +435,9 @@ gateway:
   bufferSize: 10000
   # Flow events older than this many seconds leave the buffers (open connections stay visible).
   bufferMaxAgeSeconds: 3600
+  # Seconds the gateway holds a connection to a host that is not allowlisted while a board member
+  # can still approve the request, before it answers 403. 0 holds nothing. At most 300.
+  holdSeconds: 60
   # Pod and Service CIDRs of the cluster that the proxy must never connect to, on top of the
   # built-in private, loopback, link-local, CGNAT and unique-local ranges. The same list restricts
   # the control plane's requests for MCP server OAuth credentials (metadata, registration, token)

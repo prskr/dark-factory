@@ -112,6 +112,8 @@ pub enum Icon {
     Pin,
     /// Undo the memory changes of a run (Lucide `undo-2`).
     Undo,
+    /// The agent waits for a decision (Lucide `hourglass`).
+    Hourglass,
 }
 
 impl Icon {
@@ -177,6 +179,7 @@ impl Icon {
         Self::Save,
         Self::Pin,
         Self::Undo,
+        Self::Hourglass,
     ];
 
     /// Inner SVG elements of the 24x24 icon, from `icons/<name>.svg` (Lucide, same inner markup
@@ -234,6 +237,7 @@ impl Icon {
             Self::Save => include_str!("icons/save.svg"),
             Self::Pin => include_str!("icons/pin.svg"),
             Self::Undo => include_str!("icons/undo.svg"),
+            Self::Hourglass => include_str!("icons/hourglass.svg"),
             Self::SquareCheck => include_str!("icons/square_check.svg"),
             Self::Brain => include_str!("icons/brain.svg"),
             Self::Webhook => include_str!("icons/webhook.svg"),

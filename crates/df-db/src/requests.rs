@@ -193,6 +193,16 @@ pub struct RequestRow {
     pub decided_at: Option<Timestamp>,
     pub close_reason: Option<String>,
     pub created_at: Timestamp,
+    /// While the gateway holds a connection for this `network-access` request: when it gives up.
+    /// Never cleared; an elapsed deadline means nothing is held.
+    pub held_until: Option<Timestamp>,
+}
+
+/// The task a request belongs to, as the request views show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRef {
+    pub key: String,
+    pub title: String,
 }
 
 impl RequestRow {
@@ -270,6 +280,14 @@ pub trait ApprovalType: Send + Sync {
         scope: Scope,
         decider: Actor<'_>,
     ) -> Result<(), RequestError>;
+    /// What a denial does besides storing it, in the decision's transaction.
+    async fn denied(
+        &self,
+        _tx: &mut Transaction<'_, Postgres>,
+        _request: &RequestRow,
+    ) -> Result<(), DbError> {
+        Ok(())
+    }
     /// Text for the UI card and the decision message.
     fn describe(&self, request: &RequestRow) -> String;
 }
@@ -534,7 +552,7 @@ async fn record_decision(
          SET state = $2, decision = $3, decided_by = $4, decided_at = now()
          WHERE id = $1
          RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                   state, decision, decided_by, decided_at, close_reason, created_at",
+                   state, decision, decided_by, decided_at, close_reason, created_at, held_until",
         request_id.as_uuid(),
         state.as_str(),
         &stored,
@@ -543,6 +561,9 @@ async fn record_decision(
     .fetch_one(&mut **tx)
     .await?;
     let decided: RequestRow = record.try_into()?;
+    if let (RequestState::Denied, Some(approval_type)) = (state, approval_type) {
+        approval_type.denied(tx, &decided).await?;
+    }
 
     let entry = NewAuditEntry::new(
         decider.principal.clone(),
@@ -594,7 +615,7 @@ pub(crate) async fn lock_request(
     let record = sqlx::query_as!(
         RequestRecord,
         "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                state, decision, decided_by, decided_at, close_reason, created_at
+                state, decision, decided_by, decided_at, close_reason, created_at, held_until
          FROM agent_requests WHERE id = $1 FOR UPDATE",
         request_id.as_uuid(),
     )
@@ -759,7 +780,7 @@ pub async fn get_request(pool: &PgPool, id: RequestId) -> Result<Option<RequestR
     sqlx::query_as!(
         RequestRecord,
         "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                state, decision, decided_by, decided_at, close_reason, created_at
+                state, decision, decided_by, decided_at, close_reason, created_at, held_until
          FROM agent_requests WHERE id = $1",
         id.as_uuid(),
     )
@@ -769,12 +790,12 @@ pub async fn get_request(pool: &PgPool, id: RequestId) -> Result<Option<RequestR
     .transpose()
 }
 
-/// All pending requests with their task key and title, newest first.
-pub async fn list_pending(pool: &PgPool) -> Result<Vec<(RequestRow, String, String)>, DbError> {
+/// All pending requests with their task, newest first.
+pub async fn list_pending(pool: &PgPool) -> Result<Vec<(RequestRow, TaskRef)>, DbError> {
     let rows = sqlx::query!(
         "SELECT r.id, r.task_id, r.run_id, r.kind, r.approval_type, r.payload, r.reason,
                 r.blocking, r.state, r.decision, r.decided_by, r.decided_at, r.close_reason,
-                r.created_at, t.key AS task_key, t.title AS task_title
+                r.created_at, r.held_until, t.key AS task_key, t.title AS task_title
          FROM agent_requests r JOIN tasks t ON t.id = r.task_id
          WHERE r.state = 'pending' ORDER BY r.created_at DESC",
     )
@@ -797,8 +818,13 @@ pub async fn list_pending(pool: &PgPool) -> Result<Vec<(RequestRow, String, Stri
                 decided_at: r.decided_at,
                 close_reason: r.close_reason,
                 created_at: r.created_at.into(),
+                held_until: r.held_until,
             };
-            Ok((RequestRow::try_from(record)?, r.task_key, r.task_title))
+            let task = TaskRef {
+                key: r.task_key,
+                title: r.task_title,
+            };
+            Ok((RequestRow::try_from(record)?, task))
         })
         .collect()
 }
@@ -808,7 +834,7 @@ pub async fn list_for_task(pool: &PgPool, task_id: TaskId) -> Result<Vec<Request
     sqlx::query_as!(
         RequestRecord,
         "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                state, decision, decided_by, decided_at, close_reason, created_at
+                state, decision, decided_by, decided_at, close_reason, created_at, held_until
          FROM agent_requests WHERE task_id = $1 ORDER BY created_at, id",
         task_id.as_uuid(),
     )
@@ -925,7 +951,7 @@ pub(crate) async fn raise_in(
     let existing = sqlx::query_as!(
         RequestRecord,
         "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                state, decision, decided_by, decided_at, close_reason, created_at
+                state, decision, decided_by, decided_at, close_reason, created_at, held_until
          FROM agent_requests
          WHERE task_id = $1 AND kind = $2 AND COALESCE(approval_type, '') = COALESCE($3, '')
            AND fingerprint = $4 AND state = 'pending'",
@@ -957,7 +983,7 @@ pub(crate) async fn raise_in(
              (id, task_id, run_id, kind, approval_type, payload, reason, blocking, fingerprint)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                   state, decision, decided_by, decided_at, close_reason, created_at",
+                   state, decision, decided_by, decided_at, close_reason, created_at, held_until",
         id.as_uuid(),
         new.from.task_id.as_uuid(),
         new.from.run_id.map(|r| r.as_uuid()),
@@ -1031,6 +1057,7 @@ struct RequestRecord {
     decided_at: Option<jiff_sqlx::Timestamp>,
     close_reason: Option<String>,
     created_at: Timestamp,
+    held_until: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<RequestRecord> for RequestRow {
@@ -1061,6 +1088,7 @@ impl TryFrom<RequestRecord> for RequestRow {
             decided_at: r.decided_at.map(Into::into),
             close_reason: r.close_reason,
             created_at: r.created_at,
+            held_until: r.held_until.map(Into::into),
         })
     }
 }

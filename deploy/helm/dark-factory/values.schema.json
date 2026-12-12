@@ -426,6 +426,7 @@
         },
         "bufferSize": { "type": "integer", "minimum": 1 },
         "bufferMaxAgeSeconds": { "type": "integer", "minimum": 1 },
+        "holdSeconds": { "type": "integer", "minimum": 0, "maximum": 300 },
         "blockedCidrs": { "type": "array", "items": { "type": "string" } },
         "resources": { "type": "object" }
       }

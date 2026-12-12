@@ -18,6 +18,7 @@ use df_core::{
     ExistingBranch, PersonaId, ProjectId, PromptId, TITLE_MAX_CHARS, TaskId, TaskKey, TaskKind,
     sanitize_title, title_too_long,
 };
+use df_db::requests::TaskRef;
 use df_db::task_views::{Dependencies, RunView, TaskDetail};
 use df_db::volumes::VolumeError;
 use df_db::{NewTask, TaskPlacement};
@@ -334,11 +335,14 @@ async fn task_detail(
         Ok(data) => data,
         Err(e) => return internal_error(&e),
     };
-    let requests =
-        match crate::requests::task_cards(&state, id, &data.task.key, &data.task.title).await {
-            Ok(requests) => requests,
-            Err(e) => return internal_error(&e),
-        };
+    let task = TaskRef {
+        key: data.task.key.clone(),
+        title: data.task.title.clone(),
+    };
+    let requests = match crate::requests::task_cards(&state, id, &task).await {
+        Ok(requests) => requests,
+        Err(e) => return internal_error(&e),
+    };
     let artifacts = match crate::artifacts::load_cards(&state, id).await {
         Ok(artifacts) => artifacts,
         Err(e) => return internal_error(&e),

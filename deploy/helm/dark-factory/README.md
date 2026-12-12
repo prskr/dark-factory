@@ -195,6 +195,7 @@ Every key in `values.yaml` is documented below:
 | `gateway.ports.health` | `int` | `8080` | Gateway health HTTP port (`/healthz`, `/readyz`; ready after the first policy snapshot). |
 | `gateway.bufferSize` | `int` | `10000` | Flow events of the live egress log kept in memory per gateway pod. |
 | `gateway.bufferMaxAgeSeconds` | `int` | `3600` | Maximum age of the flow events in the gateway and control plane buffers. Minimum 1: the chart schema rejects 0 (outside the chart, the runtime raises 0 to 1 s). |
+| `gateway.holdSeconds` | `int` | `60` | Seconds the gateway holds a `CONNECT` or port-80 HTTP request to a host that is not allowlisted while a board member can approve it, before it answers 403. `0` holds nothing (rollback); the chart schema rejects values above `300`. Rendered into the config of the gateway and the control plane. |
 | `gateway.logLevel` | `string` | `info` | `RUST_LOG` of the gateway. |
 | `gateway.blockedCidrs` | `list` | `[]` | Pod and Service CIDRs the proxy refuses as destinations, on top of the built-in private, loopback, link-local, CGNAT and unique-local ranges. |
 | `gateway.resources.requests.cpu` | `string` | `"100m"` | Gateway CPU request. |
