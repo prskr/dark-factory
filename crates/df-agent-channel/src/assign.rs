@@ -18,6 +18,7 @@ use df_db::model_providers::ModelProviderRecord;
 use df_db::push_checks::push_policy;
 use df_db::runs::previous_harness_session_id;
 use df_db::skills::{RunSkill, RunSkills, snapshot_run_skills};
+use df_db::task_session_states::for_assign;
 use df_db::{TaskMessageRow, claim_held_back_messages, list_undelivered_messages};
 use df_orchestrator::OrchestratorError;
 use df_orchestrator::run_context::RunContext;
@@ -211,6 +212,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
         .is_empty();
     let skills = run_skills(ctx, rc).await?;
     let memory = ensure_run_memory_context(&ctx.pool, rc.run.id).await?;
+    let read_only = rc.read_only_workspace();
     if rc.project.mounts_harness() {
         // Paths into the harness image: absent with the project's own adapter.
         env.extend(
@@ -228,28 +230,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
             project_key: rc.project.key.clone(),
             title: rc.task.title.clone(),
         }),
-        workspace: Some(Workspace {
-            repo_url: proxy_repo_url(&config.git_proxy, &rc.task.key.to_string()),
-            base_branch: rc.base_branch().to_owned(),
-            // Empty for a chat, which has no branch: its checkout is read-only.
-            task_branch: rc.task_branch().to_owned(),
-            wip_branch: rc.wip_branch().unwrap_or_default(),
-            read_only: rc.is_chat(),
-            commit_identity: Some(CommitIdentity {
-                name: rc.run.commit_identity.name.clone(),
-                email: rc.run.commit_identity.email.clone(),
-            }),
-            git_hooks: Vec::new(),
-            git_config: Vec::new(),
-            hidden_paths: hidden_paths.clone(),
-            rewrite_policy: match rc.project.rewrite_policy {
-                RewritePolicy::Never => RewritePolicyProto::Never,
-                RewritePolicy::WithLease => RewritePolicyProto::WithLease,
-            }
-            .into(),
-            existing_branch: rc.task.on_existing_branch(),
-            signing_public_key: rc.persona.signing_public_key.clone().unwrap_or_default(),
-        }),
+        workspace: Some(workspace_of(ctx, rc, hidden_paths.clone())),
         harness: Some(Harness {
             kind: Some(harness_kind::Kind::Acp(AcpHarness {
                 command,
@@ -265,6 +246,12 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
                 repository_skill_dirs: strings(profile.repository_skill_dirs),
                 skills: proto_skills(profile, &skills),
                 other_home_skill_dirs: strings(profile.other_home_skill_dirs),
+                // A writable workspace keeps the files on its volume.
+                session_state_dirs: if read_only {
+                    strings(profile.session_state)
+                } else {
+                    Vec::new()
+                },
             })),
         }),
         tools: tool_descriptors_for(rc.kind(), memory.memory_on),
@@ -279,6 +266,37 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
         continuation: continuation(&ctx.pool, rc).await?,
         memory_context: memory.block,
     })
+}
+
+/// The workspace of the run. A read-only workspace has no task branch and no WIP branch (a chat has
+/// no branch either): nothing is pushed.
+fn workspace_of(ctx: &ChannelContext, rc: &RunContext, hidden_paths: Vec<String>) -> Workspace {
+    let read_only = rc.read_only_workspace();
+    Workspace {
+        repo_url: proxy_repo_url(&ctx.config.git_proxy, &rc.task.key.to_string()),
+        base_branch: rc.base_branch().to_owned(),
+        task_branch: if read_only {
+            String::new()
+        } else {
+            rc.task_branch().to_owned()
+        },
+        wip_branch: rc.wip_branch().filter(|_| !read_only).unwrap_or_default(),
+        read_only,
+        commit_identity: Some(CommitIdentity {
+            name: rc.run.commit_identity.name.clone(),
+            email: rc.run.commit_identity.email.clone(),
+        }),
+        git_hooks: Vec::new(),
+        git_config: Vec::new(),
+        hidden_paths,
+        rewrite_policy: match rc.project.rewrite_policy {
+            RewritePolicy::Never => RewritePolicyProto::Never,
+            RewritePolicy::WithLease => RewritePolicyProto::WithLease,
+        }
+        .into(),
+        existing_branch: rc.task.on_existing_branch(),
+        signing_public_key: rc.persona.signing_public_key.clone().unwrap_or_default(),
+    }
 }
 
 /// The skills of the run: the snapshot of its first `Assign`, or, for the first one, the built-in
@@ -306,11 +324,18 @@ async fn run_skills(ctx: &ChannelContext, rc: &RunContext) -> Result<Vec<RunSkil
                 bytes.div_ceil(MIB),
                 MAX_RUN_SKILLS_BYTES / MIB
             );
-            // The runtime would reconnect forever on an internal error: end the run here.
-            let end = RunEnd::failure(rc.run.id, RunOutcome::Failed, reason.clone());
-            finish_run(&ctx.orch, &end).await?;
-            Err(ChannelError::SkillsOverLimit(reason))
+            Err(fail_run(ctx, rc, reason).await)
         }
+    }
+}
+
+/// Ends the run `FAILED` with `reason` and returns the error that closes the stream. The runtime
+/// would reconnect forever on an internal error, so the run ends here.
+async fn fail_run(ctx: &ChannelContext, rc: &RunContext, reason: String) -> ChannelError {
+    let end = RunEnd::failure(rc.run.id, RunOutcome::Failed, reason.clone());
+    match finish_run(&ctx.orch, &end).await {
+        Ok(_) => ChannelError::RunFailed(reason),
+        Err(error) => error.into(),
     }
 }
 
@@ -447,21 +472,23 @@ async fn persona_model(
     ctx: &ChannelContext,
     rc: &RunContext,
 ) -> Result<(ModelProviderRecord, ProviderModel), ChannelError> {
-    let provider =
-        df_db::model_providers::get_model_provider(&ctx.pool, rc.persona.model_provider_id)
-            .await?
-            .ok_or_else(|| {
-                OrchestratorError::InvalidData(format!(
-                    "model provider of persona {} is missing",
-                    rc.persona.display_name
-                ))
-            })?;
-    let model = provider.model(&rc.persona.model).cloned().ok_or_else(|| {
-        OrchestratorError::InvalidData(format!(
-            "model {} of persona {} is not a model of provider {}",
+    let Some(provider) =
+        df_db::model_providers::get_model_provider(&ctx.pool, rc.persona.model_provider_id).await?
+    else {
+        let reason = format!(
+            "The model provider of persona {} is missing. Select another model for the persona.",
+            rc.persona.display_name
+        );
+        return Err(fail_run(ctx, rc, reason).await);
+    };
+    let Some(model) = provider.model(&rc.persona.model).cloned() else {
+        let reason = format!(
+            "The model {} of persona {} is not a model of provider {}. Select another model for \
+             the persona.",
             rc.persona.model, rc.persona.display_name, provider.input.name
-        ))
-    })?;
+        );
+        return Err(fail_run(ctx, rc, reason).await);
+    };
     Ok((provider, model))
 }
 
@@ -542,10 +569,23 @@ async fn continuation(
     if rc.run.number <= 1 {
         return Ok(None);
     }
-    let previous = previous_harness_session_id(pool, rc.task.id, rc.run.number).await?;
+    let (harness_session_id, session_state) = if rc.read_only_workspace() {
+        // Its files live only in the stored state: without one there is no session to load, and
+        // no id to fail on (design D7).
+        for_assign(pool, rc.task.id, rc.run.number)
+            .await?
+            .map_or_default(|state| (state.harness_session_id, state.data))
+    } else {
+        let previous = previous_harness_session_id(pool, rc.task.id, rc.run.number).await?;
+        (
+            previous.unwrap_or_else(|| rc.task.harness_session_id.clone()),
+            Vec::new(),
+        )
+    };
     Ok(Some(Continuation {
-        harness_session_id: previous.unwrap_or_else(|| rc.task.harness_session_id.clone()),
+        harness_session_id,
         summary: crate::summary::continuation_summary(pool, rc).await?,
+        session_state: session_state.into(),
     }))
 }
 

@@ -124,6 +124,10 @@ pub struct RunEnd {
     pub diverged: bool,
     /// The runtime pushed the task branch (`WorkspaceState`).
     pub task_branch_pushed: bool,
+    /// The harness session files of a read-only workspace as the runtime reported them
+    /// (`RunReport.session_state`). `None`: untouched, the stored state stays. `Some` and empty:
+    /// packing produced nothing usable, the stored state goes. Otherwise the new state.
+    pub session_state: Option<Vec<u8>>,
 }
 
 impl RunEnd {
@@ -139,6 +143,7 @@ impl RunEnd {
             wip_sha: String::new(),
             diverged: false,
             task_branch_pushed: false,
+            session_state: None,
         }
     }
 }

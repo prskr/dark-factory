@@ -841,16 +841,19 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
                                 class={(item) " text-text hover:bg-sunk"} { "Stop run" }
                         }
                     }
-                    li {
-                        @if active_run {
-                            button type="button" disabled
-                                class="flex min-h-11 w-full cursor-not-allowed flex-col items-start justify-center rounded-lg px-2 py-1 text-left text-sm font-normal text-faint lg:min-h-9" {
-                                "Reset workspace…"
-                                span class="text-xs text-muted" { "Stop the run first" }
+                    // A read-only workspace has no volume to reset.
+                    @if !task.read_only_workspace {
+                        li {
+                            @if active_run {
+                                button type="button" disabled
+                                    class="flex min-h-11 w-full cursor-not-allowed flex-col items-start justify-center rounded-lg px-2 py-1 text-left text-sm font-normal text-faint lg:min-h-9" {
+                                    "Reset workspace…"
+                                    span class="text-xs text-muted" { "Stop the run first" }
+                                }
+                            } @else {
+                                button type="button" "x-on:click"="open = false; $refs.resetDialog.showModal()"
+                                    class={(item) " text-text hover:bg-sunk"} { "Reset workspace…" }
                             }
-                        } @else {
-                            button type="button" "x-on:click"="open = false; $refs.resetDialog.showModal()"
-                                class={(item) " text-text hover:bg-sunk"} { "Reset workspace…" }
                         }
                     }
                     @if task.status.can_cancel() {
@@ -861,7 +864,7 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
                     }
                 }
             }
-            @if !active_run { (reset_dialog(task)) }
+            @if !active_run && !task.read_only_workspace { (reset_dialog(task)) }
             @if task.status.can_cancel() { (cancel_dialog(task, cancel)) }
         }
     }

@@ -46,7 +46,7 @@ fn report(outcome: WireOutcome) -> agent_message::Body {
 
 /// Runs a session over a fixed list of inbound messages that are all available at once, so
 /// they form a single batch.
-async fn run_session(
+pub(super) async fn run_session(
     env: &Env,
     run_id: df_core::RunId,
     messages: Vec<AgentMessage>,

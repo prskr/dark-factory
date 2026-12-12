@@ -69,7 +69,7 @@ async fn run_context(env: &Env, task: TaskId, number: i64) -> (RunId, RunContext
     (run_id, load_run_context(&env.ctx.pool, run).await.unwrap())
 }
 
-fn acp(assign: Assign) -> AcpHarness {
+pub(super) fn acp(assign: Assign) -> AcpHarness {
     let Some(harness_kind::Kind::Acp(acp)) = assign.harness.and_then(|h| h.kind) else {
         panic!("expected ACP harness");
     };

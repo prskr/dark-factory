@@ -1,11 +1,18 @@
 //! What the control plane and the sandbox runtime share about the sandbox: its filesystem paths,
-//! the path globs of the push policy, the path rules of skill delivery and the Landlock mode.
+//! the path globs of the push policy, the path rules of skill delivery, the session state limit
+//! and directory rule, and the Landlock mode.
 //! Kept small so that the runtime does not depend on the control plane's domain crate.
 
 use serde::{Deserialize, Serialize};
 
+/// Largest message of the agent channel, in both directions: the server accepts and sends it, the
+/// runtime's client accepts it (tonic's default is 4 MiB). Transcript events may carry images
+/// (ADR-0027) and an `Assign` a session state of up to `session_state::SESSION_STATE_MAX_BYTES`.
+pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+
 pub mod glob;
 pub mod paths;
+pub mod session_state;
 pub mod skill_paths;
 
 /// Landlock confinement of the harness (instance-wide).

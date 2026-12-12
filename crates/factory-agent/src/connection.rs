@@ -16,6 +16,7 @@ use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity
 
 use crate::config::RuntimeConfig;
 use crate::outbox::Outbox;
+use crate::runtime_handler::TOOL_CALL_TIMEOUT;
 
 /// In-memory TLS certificates and private key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +90,9 @@ pub async fn connect_channel(
 ) -> anyhow::Result<AgentChannelClient<Channel>> {
     let endpoint = build_endpoint(addr, server_name, tls_files)?;
     let channel = endpoint.connect().await?;
-    Ok(AgentChannelClient::new(channel))
+    // The server's limit: an `Assign` carries a session state of up to 8 MiB, tonic's default is 4.
+    Ok(AgentChannelClient::new(channel)
+        .max_decoding_message_size(df_sandbox_contract::MAX_MESSAGE_BYTES))
 }
 
 /// Upper bound for each connection setup step (connect, stream open, Hello/HelloAck).
@@ -127,7 +130,10 @@ pub struct CommandFilter {
     pub assigned_runs: std::collections::HashSet<String>,
     pub seen_prompt_ids: std::collections::HashSet<String>,
     pub seen_tool_results: std::collections::HashSet<String>,
-    pub pending_tool_calls: std::collections::HashMap<String, df_proto::agent::v1::ToolCallRequest>,
+    /// Tool calls sent and not answered yet, with the time they were sent: after
+    /// `TOOL_CALL_TIMEOUT` nothing waits for the result anymore.
+    pending_tool_calls:
+        std::collections::HashMap<String, (Instant, df_proto::agent::v1::ToolCallRequest)>,
 }
 
 impl CommandFilter {
@@ -168,15 +174,19 @@ impl CommandFilter {
     pub fn track_outgoing_request(&mut self, msg: &AgentMessage) {
         if let Some(agent_message::Body::ToolCallRequest(req)) = &msg.body {
             self.pending_tool_calls
-                .insert(req.call_id.clone(), req.clone());
+                .insert(req.call_id.clone(), (Instant::now(), req.clone()));
         }
     }
 
-    /// Returns pending tool call requests to be re-sent after reconnect.
+    /// Returns pending tool call requests to be re-sent after reconnect. A call older than
+    /// `TOOL_CALL_TIMEOUT` is dropped instead: the runner stopped waiting for it, and a re-sent
+    /// call could only run the tool again.
     pub fn pending_requests_to_resend(&mut self) -> Vec<AgentMessage> {
         self.pending_tool_calls
+            .retain(|_, (sent_at, _)| sent_at.elapsed() < TOOL_CALL_TIMEOUT);
+        self.pending_tool_calls
             .values()
-            .map(|req| AgentMessage {
+            .map(|(_, req)| AgentMessage {
                 seq: 0,
                 body: Some(agent_message::Body::ToolCallRequest(req.clone())),
             })

@@ -129,7 +129,7 @@ impl Fixture {
     }
 
     async fn push_turn(&self, workspace: &Workspace) -> PushReport {
-        push_after_turn(&self.git, workspace, &mut None)
+        push_after_turn(&self.git, workspace, &mut None, false)
             .await
             .expect("push")
             .expect("a report")
@@ -347,7 +347,7 @@ async fn the_remote_sha_is_never_written_through_a_planted_symlink() {
 }
 
 #[tokio::test]
-async fn after_a_diverged_prepare_a_rewrite_without_the_humans_commit_is_rejected() {
+async fn a_rewrite_without_the_humans_commit_is_rejected_by_the_lease() {
     let f = Fixture::new(Some(BRANCH));
     let ws = f.workspace(BRANCH, RewritePolicy::WithLease, false);
     f.prepare(&ws).await.expect("prepare");
@@ -362,6 +362,80 @@ async fn after_a_diverged_prepare_a_rewrite_without_the_humans_commit_is_rejecte
 
     assert_eq!(report.status(), PushStatus::RejectedNonFastForward);
     assert_eq!(f.remote_head(BRANCH), human);
+}
+
+/// A workspace that prepare found diverged: the human's commit is on the remote, the local
+/// branch was rewritten.
+async fn diverged_workspace(f: &Fixture, ws: &Workspace) -> String {
+    f.prepare(ws).await.expect("prepare");
+    commit(&f.local, "a.txt");
+    assert_eq!(f.push_turn(ws).await.status(), PushStatus::Ok);
+    let human = f.human_pushes(BRANCH);
+    f.rewrite_last_commit();
+    assert!(f.prepare(ws).await.expect("prepare again").diverged);
+    human
+}
+
+#[tokio::test]
+async fn a_turn_with_a_new_commit_in_a_diverged_workspace_pushes_nothing() {
+    let f = Fixture::new(Some(BRANCH));
+    let ws = f.workspace(BRANCH, RewritePolicy::WithLease, false);
+    let human = diverged_workspace(&f, &ws).await;
+    commit(&f.local, "b.txt");
+
+    let report = push_after_turn(&f.git, &ws, &mut None, true)
+        .await
+        .expect("push after turn");
+
+    assert!(report.is_none(), "no PushReport for the task branch");
+    assert_eq!(f.remote_head(BRANCH), human);
+}
+
+#[tokio::test]
+async fn finalizing_a_diverged_workspace_pushes_no_task_branch_but_writes_the_wip_snapshot() {
+    let f = Fixture::new(Some(BRANCH));
+    let ws = f.workspace(BRANCH, RewritePolicy::WithLease, false);
+    let human = diverged_workspace(&f, &ws).await;
+    commit(&f.local, "b.txt");
+    std::fs::write(f.local.join("loose.txt"), "uncommitted").expect("write");
+    let mut last_pushed = None;
+
+    let finalized = crate::workspace::finalize_workspace(
+        &f.git,
+        &crate::workspace::FinalizeParams {
+            repo_dir: &f.local,
+            runtime_dir: &f.runtime,
+            workspace: &ws,
+            run_id: "run-1",
+            outcome: df_proto::agent::v1::RunOutcome::EndTurn,
+            detail: "",
+            harness_session_id: "session",
+            hooks_path: &f.hooks,
+            ssl_ca_info: None,
+            wip_size_cap_bytes: 10 * 1024 * 1024,
+            diverged: true,
+        },
+        &mut last_pushed,
+    )
+    .await
+    .expect("finalize");
+
+    assert_eq!(f.remote_head(BRANCH), human);
+    assert!(
+        finalized
+            .push_reports
+            .iter()
+            .all(|r| r.target() != df_proto::agent::v1::PushTarget::TaskBranch),
+        "{:?}",
+        finalized.push_reports
+    );
+    let state = finalized.run_report.workspace.expect("workspace state");
+    assert!(!state.task_branch_pushed);
+    assert!(
+        !state.wip_sha.is_empty(),
+        "the WIP snapshot is still written"
+    );
+    assert_eq!(f.remote_head("factory/wip/DF-1"), state.wip_sha);
 }
 
 #[tokio::test]

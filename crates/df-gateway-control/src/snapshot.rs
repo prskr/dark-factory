@@ -245,14 +245,15 @@ fn git_route(run: &ActiveRun, routing: &Routing<'_>) -> Option<GitRoute> {
     Some(GitRoute {
         upstream_url: run.repo_url.clone(),
         base_branch: format!("refs/heads/{}", run.base_branch),
-        // A chat has no task branch (empty) and may not push.
+        // A read-only workspace (a chat) has no task and no WIP branch and may not push.
         task_branch: Some(run.task_branch.as_str())
-            .filter(|branch| !branch.is_empty())
+            .filter(|branch| !run.read_only && !branch.is_empty())
             .map_or_default(|branch| format!("refs/heads/{branch}")),
         wip_branch: key
             .wip_branch()
+            .filter(|_| !run.read_only)
             .map_or_default(|branch| format!("refs/heads/{branch}")),
-        read_only: key.is_chat(),
+        read_only: run.read_only,
         credential_ref: fitting_credential(run, routing.routes)
             .map_or_default(|reference| reference.id.to_string()),
         commit_name: run.commit_identity.name.clone(),

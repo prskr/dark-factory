@@ -1,6 +1,7 @@
 //! Task volumes and the sandbox lifecycle: provision, existence check, teardown.
 
 use super::*;
+use df_core::DataVolume;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -34,7 +35,9 @@ async fn test_provider_live_cluster_integration() {
     let spec = RunSandboxSpec {
         run_id,
         task_key: task.task_key.clone(),
-        volume_name: task.volume_name.clone(),
+        data_volume: DataVolume::Pvc {
+            claim_name: task.volume_name.clone(),
+        },
         ..df1_run_spec(None)
     };
 

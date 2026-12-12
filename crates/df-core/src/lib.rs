@@ -67,9 +67,9 @@ pub use question::{
 pub use seams::{
     ApiUrl, ApiUrlError, Author, AuthorRole, AuthorizationNeededReason, CiCheck, CiJobLog, CiState,
     CiStatus, Comment, CredentialKind, CredentialKindName, CredentialRef, CredentialToken,
-    CredentialTokenError, CredentialTokens, Feedback, ForgeClient, IntegrationError, Issue,
-    IssueFilter, IssuePage, IssueRef, IssueState, IssueStateFilter, ListedPullRequest, MintRetry,
-    NewIssue, NewPullRequest, PeerIdentity, PrComment, ProviderError, PullRequest,
+    CredentialTokenError, CredentialTokens, DataVolume, Feedback, ForgeClient, IntegrationError,
+    Issue, IssueFilter, IssuePage, IssueRef, IssueState, IssueStateFilter, ListedPullRequest,
+    MintRetry, NewIssue, NewPullRequest, PeerIdentity, PrComment, ProviderError, PullRequest,
     PullRequestFilter, PullRequestRef, PullRequestState, PullRequestUpdate, RateLimit, RepoRef,
     Review, ReviewComment, ReviewThread, ReviewVerdict, RunSandboxSpec, SandboxEvent,
     SandboxProvider, SecretError, SecretStore, TaskVolumeSpec, UpstreamError, random_hex_secret,

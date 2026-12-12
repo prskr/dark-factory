@@ -242,6 +242,46 @@ async fn ending_a_started_run_emits_destroyed_with_outcome_and_times() {
 }
 
 #[tokio::test]
+async fn a_chat_run_is_announced_and_torn_down_with_sandbox_events_only() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = env(&pool).await;
+    sqlx::query("UPDATE tasks SET status = 'waiting' WHERE id = $1")
+        .bind(env.task.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    env.chat().await;
+    let scheduler = Scheduler::new(env.ctx.clone());
+    tick(&scheduler).await;
+    let run_id = only_run_id(&pool).await;
+    scheduler
+        .handle_event(SandboxEvent::Started {
+            run_id,
+            pod_ip: "10.0.0.7".parse().unwrap(),
+        })
+        .await
+        .unwrap();
+
+    end_run(
+        &pool,
+        &RunEnd::failure(run_id, RunOutcome::Completed, ""),
+        config_of(&env),
+    )
+    .await
+    .unwrap();
+
+    let events = recorded_events(&pool).await;
+    assert_eq!(
+        types(&events),
+        [
+            "sandbox.provisioning",
+            "sandbox.provisioned",
+            "sandbox.destroyed"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_run_cancelled_while_provisioning_is_destroyed_without_a_start() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = env(&pool).await;

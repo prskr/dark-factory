@@ -24,6 +24,7 @@ fn run(project: Uuid, key: &str) -> ActiveRun {
         },
         signing_public_key: None,
         forge_credential: None,
+        read_only: false,
     }
 }
 
@@ -146,6 +147,7 @@ fn a_chat_run_gets_a_read_only_git_route_without_task_and_wip_branches() {
     let mut chat = run(Uuid::now_v7(), "DF");
     chat.task_key = "DF-12-CHAT".into();
     chat.task_branch = String::new();
+    chat.read_only = true;
 
     let update = assemble(1, &[chat, run(Uuid::now_v7(), "DF")], &[]);
 
@@ -156,6 +158,23 @@ fn a_chat_run_gets_a_read_only_git_route_without_task_and_wip_branches() {
     assert_eq!(chat_route.wip_branch, "");
     assert_eq!(chat_route.base_branch, "refs/heads/main");
     assert!(!sandboxes[1].git.clone().unwrap().read_only);
+}
+
+#[test]
+fn a_read_only_workspace_gets_a_read_only_route_whatever_its_key_says() {
+    let mut read_only = run(Uuid::now_v7(), "DF");
+    read_only.read_only = true;
+    // A key and a stored branch of a writable task: only the property decides.
+    assert_eq!(read_only.task_key, "DF-1");
+    assert_eq!(read_only.task_branch, "factory/task/DF-1");
+
+    let update = assemble(1, &[read_only], &[]);
+
+    let route = update.snapshot.unwrap().sandboxes[0].git.clone().unwrap();
+    assert!(route.read_only);
+    assert_eq!(route.task_branch, "");
+    assert_eq!(route.wip_branch, "");
+    assert_eq!(route.base_branch, "refs/heads/main");
 }
 
 #[test]

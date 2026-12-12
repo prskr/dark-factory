@@ -38,6 +38,7 @@ async fn test_scenario_harness_resume_success() {
                 let continuation = Continuation {
                     harness_session_id: "sess-existing-123".to_string(),
                     summary: "Context from previous run".to_string(),
+                    ..Default::default()
                 };
 
                 let res = setup_session(
@@ -131,6 +132,7 @@ async fn test_scenario_harness_resume_fails_falls_back_to_new() {
                 let continuation = Continuation {
                     harness_session_id: "nonexistent-sess".to_string(),
                     summary: "Summary of earlier progress".to_string(),
+                    ..Default::default()
                 };
 
                 let res = setup_session(
@@ -241,6 +243,7 @@ async fn a_new_session_seeded_with_a_summary_notices_context_compacted_once() {
     let seeded = notice_codes_of_a_new_session(Some(Continuation {
         harness_session_id: String::new(),
         summary: "Earlier work".into(),
+        ..Default::default()
     }))
     .await;
     assert_eq!(seeded, ["context_compacted"]);
@@ -250,6 +253,7 @@ async fn a_new_session_seeded_with_a_summary_notices_context_compacted_once() {
     let nothing_to_seed = notice_codes_of_a_new_session(Some(Continuation {
         harness_session_id: String::new(),
         summary: String::new(),
+        ..Default::default()
     }))
     .await;
     assert!(nothing_to_seed.is_empty(), "{nothing_to_seed:?}");
@@ -386,6 +390,7 @@ sessions:
     let continuation = Continuation {
         harness_session_id: session_id.clone(),
         summary: "Previous summary".to_string(),
+        ..Default::default()
     };
 
     let repo_dir_2 = repo_dir.clone();
@@ -926,6 +931,7 @@ mod ext_relay {
         let continuation = Continuation {
             harness_session_id: "sess-1".into(),
             summary: String::new(),
+            ..Default::default()
         };
 
         registered(agent.clone(), Some(continuation), true).await;

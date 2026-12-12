@@ -24,6 +24,15 @@ This document captures the behavior, constraints, and integration specifics of `
 ### `session/load` & Resumption
 - When `Assign.continuation.harness_session_id` is present, `factory-agent` attempts `session/load`.
 - If the adapter returns an error or does not support `session/load`, `factory-agent` falls back to `session/new`, prepending `Assign.continuation.summary` to the first prompt, and emits a `harness.session_resume_failed` notice to the control plane.
+- **Read-only workspaces (no volume).** Claude Code keeps its session in
+  `~/.claude/projects/<working directory slug>/<session>.jsonl`, so `/data/home/.claude/projects`
+  is the session state directory of the profile (`Assign.harness.acp.session_state_dirs`). With a
+  non-empty list `factory-agent` restores `Assign.continuation.session_state` into the fresh home
+  before the adapter starts, then calls `session/load` as above. Without a stored state the control
+  plane sends no session id, so `session/load` is not called and the run starts a new session with
+  the summary. After a failed restore (notice `harness.session_restore_failed`) `session/load` is
+  skipped as well. When the run ends, `factory-agent` packs the directory into
+  `RunReport.session_state`. See `configuration.md`, "Session state".
 
 ### `context_compacted` notice
 - Whenever a run starts a new session seeded with a non-empty `Assign.continuation.summary` (the previous session could not be resumed, or there was none to resume), `factory-agent` emits a notice with code `context_compacted`, level `INFO` and the summary as its message. It comes before the first prompt of the run, applies to tasks and chats alike, and the web UI shows it as one line, expandable to the summary.

@@ -1094,7 +1094,9 @@ mod tests {
             persona_id: PersonaId::new(),
             image: "harbor.example.test/df/project:latest".into(),
             harness: None,
-            volume_name: vol_spec.volume_name.clone(),
+            data_volume: crate::DataVolume::Pvc {
+                claim_name: vol_spec.volume_name.clone(),
+            },
             labels: BTreeMap::new(),
         };
         provider.provision(&sandbox_spec).await.unwrap();

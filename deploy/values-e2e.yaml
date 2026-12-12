@@ -23,8 +23,10 @@ network:
   allowPlainHttp: true
 
 # A run ends with its turn, so a follow-up message starts run 2 (the `loaded` session of the script).
+# Chats have their own idle window.
 runs:
   keepAliveSeconds: 0
+  chatKeepAliveSeconds: 0
 
 plugins:
   forgejo:

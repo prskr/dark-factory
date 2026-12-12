@@ -192,6 +192,54 @@ The setting is instance-wide; there is no per-project switch. With `disabled`:
 The control plane passes the value to every sandbox pod as `DF_LANDLOCK`
 (see the [runtime reference](../reference/sandbox-runtime/configuration.md)).
 
+## Session state of a read-only workspace
+
+A run with a [read-only workspace](../architecture/agent-runs.md#read-only-workspaces) has no
+volume. The runtime packs the harness session files into the `RunReport` when the run ends and
+restores them in the next run. This is runtime code outside the domain working on files the harness
+controls (it can plant symbolic links, FIFOs, hard links and huge or sparse files, and race a
+background process against the packing), so it follows fixed rules. The control plane never reads
+the archive.
+
+**Packing**, after the harness has stopped:
+
+- The harness runs as the leader of its own process group, and the runtime kills the group before it
+  packs (best effort: a process that left the group itself can still run, so the rules below do not
+  rely on it).
+- Only the directories of the harness profile below `HOME` are read (`.claude/projects` for Claude
+  Code, `.local/share/opencode` for OpenCode). The runtime validates each declared directory on the
+  raw string: no leading `/`, no empty, `.` or `..` component. An invalid one fails the run before
+  the harness starts.
+- It works on file descriptors, never on paths: every directory is opened from its parent
+  descriptor with `O_NOFOLLOW`, every file with `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY`. A symbolic
+  link fails to open and a FIFO does not block. Type and link count come from `fstat` on the open
+  descriptor: directories and regular files with one link are packed; symbolic links, hard-linked
+  files, devices, FIFOs and sockets are left out, and one notice
+  `harness.session_state_skipped` names how many.
+- A file is read through its reported size: one that shrinks while it is read ends packing with an
+  empty archive and the same notice, naming the file. A sparse file of any size is not read when it
+  does not fit.
+- Limits: 64 MiB of uncompressed tar stream (headers, padded data and end blocks), 10,000 entries
+  and 8 MiB compressed. Above one of them the archive is empty and the notice
+  `harness.session_state_too_large` names the size; the control plane then drops its state.
+- Entries carry mode bits only (`0600` files, `0700` directories), no owner and no times.
+
+**Restoring**, once, before the harness starts, only when none of the declared directories exists
+below `HOME` (a fresh volume):
+
+- The archive is refused above 8 MiB, and a zstd frame that declares a window above 8 MiB (exactly
+  8 MiB is fine) is refused before it is decoded. The whole decompressed stream, PAX and GNU
+  long-name headers included, is capped at 65 MiB; at most 10,000 entries are read.
+- Each entry must be a regular file or a directory with a relative path without an empty, `.` or
+  `..` component, below a declared directory. Symbolic links, hard links, devices and anything
+  else fail the whole restore.
+- Directories and files are created from the `HOME` descriptor with every component opened with
+  `O_NOFOLLOW`, files with `O_CREAT | O_EXCL`. A symbolic link above or at a declared path is not
+  written through.
+- A failed restore removes what it wrote (by descriptor, without following links), adds the notice
+  `harness.session_restore_failed` with the reason and starts a new session with the summary instead
+  of calling `session/load`.
+
 ## Skills
 
 [Skills](../using/skills.md) the control plane delivers are written by board members (or ship with

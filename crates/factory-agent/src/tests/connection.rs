@@ -1132,6 +1132,7 @@ fn flush_test_report() -> AgentMessage {
                 retry_after: None,
                 harness_session_id: String::new(),
                 workspace: None,
+                session_state: None,
             },
         )),
     }

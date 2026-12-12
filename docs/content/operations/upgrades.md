@@ -42,6 +42,39 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Chats without volumes
+
+Chats have a [read-only workspace](../architecture/agent-runs.md#read-only-workspaces): their
+sandbox gets an `emptyDir` instead of a PVC, and the harness session travels with the control
+plane.
+
+- The migration adds `tasks.read_only_workspace` (true for every chat) and the table
+  `task_session_states`, and marks the volumes of existing chats as deleted. It deletes nothing in
+  the cluster. New settings: `sandboxNamespace.readOnlyDataSizeLimit` (default `10Gi`) and
+  `runs.chatKeepAliveSeconds` (default 1800; chats no longer use `runs.keepAliveSeconds`). Both have
+  defaults; set `runs.chatKeepAliveSeconds` if you tuned `runs.keepAliveSeconds` for chats. The
+  chart and the instance configuration check `sandbox.pvcSize` and
+  `sandbox.readOnlyDataSizeLimit` at startup: a value that is no Kubernetes quantity above zero
+  (`10GB`, `0`, `-1Gi`) now stops the control plane with an error that names the option.
+- The first run of an existing chat has no stored session: it starts a new session with the summary
+  of the transcript (one `context_compacted` notice). Its files are stored when the run ends, and
+  the run after it resumes the session.
+- **Delete the old chat PVCs by hand.** Nothing removes them. Select them by label, not by name: a
+  name ending in `-chat` could belong to something else in a shared namespace. First list the PVCs
+  of the instance with the task key as a column, and check that the rows whose task key ends in
+  `-CHAT` are the old chat volumes:
+
+  ```bash
+  kubectl get pvc -n <sandbox namespace> \
+    -l app.kubernetes.io/managed-by=dark-factory,dark-factory.io/instance=<instanceName> \
+    -L dark-factory.io/task-key
+  ```
+
+  Then delete exactly those names, for example `kubectl delete pvc -n <sandbox namespace>
+  task-df-12-chat task-df-30-chat`.
+- Rolling back: restore the database backup as always. A control plane of the old release creates a
+  PVC for a chat again on its next run, and the chat starts once with the summary.
+
 ### Skills
 
 - The migration adds the tables `skills`, `skill_versions`, `persona_skills`, `project_skills` and

@@ -3,7 +3,7 @@
 use super::*;
 use crate::testing::Env;
 use df_core::testing::SandboxCall;
-use df_core::{TaskId, TaskStatus};
+use df_core::{DataVolume, TaskId, TaskStatus};
 use df_db::chats::{archive_chat, unarchive_chat};
 use sqlx::PgPool;
 
@@ -34,9 +34,9 @@ async fn runs_of(pool: &PgPool, task: TaskId) -> i64 {
 }
 
 #[tokio::test]
-async fn a_queued_chat_gets_a_run_and_a_volume_named_after_its_key() {
+async fn a_queued_chat_gets_a_run_with_an_empty_dir_and_creates_no_volume() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
-    let env = Env::new(pool.clone()).await;
+    let env = Env::new(pool.clone()).await.with_events();
     set_status(&pool, env.task.id, "waiting").await;
     let chat = env.chat().await;
 
@@ -45,7 +45,49 @@ async fn a_queued_chat_gets_a_run_and_a_volume_named_after_its_key() {
     assert_eq!(runs_of(&pool, chat.id).await, 1);
     let calls = env.provider.calls();
     assert!(
-        matches!(&calls[0], SandboxCall::EnsureTaskVolume(v) if v.volume_name == "task-df-2-chat"),
+        matches!(&calls[..], [SandboxCall::Provision(spec)]
+            if spec.data_volume == (DataVolume::EmptyDir { size_limit: "10Gi".into() })),
+        "{calls:?}"
+    );
+    let marker: Option<jiff_sqlx::Timestamp> =
+        sqlx::query_scalar("SELECT volume_provisioned_at FROM tasks WHERE id = $1")
+            .bind(chat.id.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(marker, None);
+    let events = crate::testing::recorded_events(&pool).await;
+    assert!(
+        events
+            .iter()
+            .all(|event| event["type"] != "volume.provisioned"),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "sandbox.provisioning"),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_empty_dir_size_limit_is_the_configured_one() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let mut env = Env::new(pool.clone()).await;
+    env.ctx.config = Arc::new(crate::OrchestratorConfig {
+        read_only_data_size_limit: "500Mi".into(),
+        ..(*env.ctx.config).clone()
+    });
+    set_status(&pool, env.task.id, "waiting").await;
+    env.chat().await;
+
+    tick(&Scheduler::new(env.ctx.clone())).await;
+
+    let calls = env.provider.calls();
+    assert!(
+        matches!(&calls[..], [SandboxCall::Provision(spec)]
+            if spec.data_volume == (DataVolume::EmptyDir { size_limit: "500Mi".into() })),
         "{calls:?}"
     );
 }

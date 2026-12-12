@@ -3,9 +3,9 @@
 use super::*;
 use crate::provider::K8sSandboxProvider;
 use crate::render::ResolvedClusterTarget;
-use df_core::TaskVolumeSpec;
 use df_core::ids::RunId;
 use df_core::seams::{RunSandboxSpec, SandboxProvider};
+use df_core::{DataVolume, TaskVolumeSpec};
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
 use kube::runtime::reflector;
 use std::collections::BTreeMap;
@@ -99,7 +99,9 @@ async fn test_reconciliation_live_cluster() {
         persona_id: df_core::PersonaId::new(),
         image: "alpine:latest".to_string(),
         harness: None,
-        volume_name: task.volume_name.clone(),
+        data_volume: DataVolume::Pvc {
+            claim_name: task.volume_name.clone(),
+        },
         labels: BTreeMap::new(),
     };
 
@@ -188,7 +190,9 @@ async fn policy_loop_live_reverts_manual_edit_and_adds_new_target() {
         persona_id: df_core::PersonaId::new(),
         image: "alpine:latest".to_string(),
         harness: None,
-        volume_name: task.volume_name.clone(),
+        data_volume: DataVolume::Pvc {
+            claim_name: task.volume_name.clone(),
+        },
         labels: BTreeMap::new(),
     };
 

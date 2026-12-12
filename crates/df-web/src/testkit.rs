@@ -1375,6 +1375,7 @@ pub(crate) fn task_detail(key: &str) -> df_db::task_views::TaskDetail {
         pr_url: None,
         pr_title: None,
         pr_attached: false,
+        read_only_workspace: false,
         archived_at: None,
         has_pending_approval: false,
         branch: format!("factory/task/{key}"),

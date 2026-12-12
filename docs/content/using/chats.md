@@ -64,6 +64,18 @@ A chat run differs from a task run:
   branch at the start of every run. Edits and untracked files of an earlier run are gone, and the
   Git proxy rejects every push of a chat run (`df:read-only`). There is no task branch, no WIP
   branch and no pull request.
+- **No volume.** A chat has no PersistentVolumeClaim. `/data` of its sandbox is scratch space on
+  the node's disk that ends with the pod, limited by `sandbox.readOnlyDataSizeLimit` (default
+  `10Gi`; a pod above it is evicted). A run starts without waiting for storage, and clones the
+  repository again when it starts in a new pod. A run that starts within the keep-alive window of
+  the run before reuses its pod.
+- **The session is restored.** When a run ends, the runtime packs the files of the harness session
+  and the control plane stores them with the chat. The next run restores them into its fresh home
+  directory before the harness starts and resumes the session, so the conversation continues with
+  its full history. What the control plane stores is the harness session of the last run only, up
+  to 8 MiB compressed; the files in your repository checkout are not part of it. Between runs you
+  lose the checkout (it is cloned again), files the agent wrote outside the session directories,
+  and everything in `/tmp`.
 - **Chat instructions.** The persona's system prompt is followed by fixed instructions that say
   this: it talks to a board member, the checkout is read-only, work that needs a branch goes into
   tasks, what later runs need belongs in [memory](agent-memory.md) (`remember`), and the chat is
@@ -85,7 +97,12 @@ A chat run differs from a task run:
 - **Context.** When a run cannot resume the harness session of the run before and starts a new one
   with the summary of the transcript, the transcript shows a **context_compacted** notice (a bot
   icon, one line). Expand it to read the summary the session started with. Tasks show the same
-  notice.
+  notice. A chat run starts with the summary when it has no stored session: the first run after an
+  upgrade from a version with chat volumes, a run before it lost its pod or its sandbox before its
+  files were reported (the session is stored only when a run ends), a session over 8 MiB, or an
+  archive that could not be restored. The runtime then adds a notice with the reason
+  (`harness.session_restore_failed`, `harness.session_state_too_large`,
+  `harness.session_state_skipped`).
 
 ## File and list issues
 
@@ -156,10 +173,11 @@ possible while the chat is `queued` or `running`, or has an open approval reques
 disabled and says why.
 
 - **A run in its keep-alive window is released.** If the agent still waits for your next message,
-  archiving ends that run and frees its chat slot, as an expired keep-alive does. Archiving keeps
-  the status, but a message queued while the chat is archived (a finished subtask, for example)
-  changes it: an archived chat whose idle run is still connected shows `running` until the
-  released run ends, then `queued`. No run starts until you unarchive it, and that run starts a
+  archiving ends that run and frees its chat slot, as an expired keep-alive does. The run reports
+  its session files when it ends, so they are stored and a later unarchive resumes the session.
+  Archiving keeps the status, but a message queued while the chat is archived (a finished subtask,
+  for example) changes it: an archived chat whose idle run is still connected shows `running` until
+  the released run ends, then `queued`. No run starts until you unarchive it, and that run starts a
   new sandbox.
 - **Subtasks are not touched.** A running subtask keeps running. When one ends, its message is
   still queued on the archived chat, but no run starts.
@@ -173,13 +191,17 @@ disabled and says why.
 persona and messages) with persona, topic, key, last message, number of artifacts and archive
 date. Selecting a chat turns the list into a sidebar next to the chat's **Transcript** (read-only)
 and **Artifacts** (cards, several per row; opening one shows it rendered, with a way back to the
-cards). **Unarchive** closes the modal and opens the chat. The volume of an archived chat is
-deleted after `volumes.retainAfterCloseSeconds`, like that of a closed task.
+cards). **Unarchive** closes the modal and opens the chat. The stored session state of an archived
+chat stays, whatever `volumes.retainAfterCloseSeconds` says: that setting only concerns task
+volumes.
 
 ## Limits
 
 Chat runs count against `runs.maxConcurrentChats` (default 2), not against `runs.maxConcurrent`: a
-chat does not wait behind long task runs. When a chat is queued and both chat slots are taken, the
-chat run that has been idle the longest after a turn is released. Its chat keeps its status and the
-next message starts a new run, which resumes the harness session. See the
-[configuration reference](../reference/agent-channel/configuration.md).
+chat does not wait behind long task runs. After a turn the run waits `runs.chatKeepAliveSeconds`
+(default 1800, 30 minutes) for your next message, in the same pod, before the control plane
+releases it; `runs.keepAliveSeconds` stays for every other task. The window is bounded by
+`runs.maxWallClockSeconds`, which counts idle time. When a chat is queued and both chat slots are
+taken, the chat run that has been idle the longest after a turn is released. Its chat keeps its
+status and the next message starts a new run, which resumes the harness session from the stored
+files. See the [configuration reference](../reference/agent-channel/configuration.md).

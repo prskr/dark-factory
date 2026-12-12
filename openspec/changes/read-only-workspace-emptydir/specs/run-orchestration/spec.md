@@ -98,7 +98,7 @@ When the `RunReport` of a run with a read-only workspace sets `session_state` wi
 - **THEN** nothing is stored, the earlier session state is deleted and a warning is logged
 
 ### Requirement: Session state in Assign
-`Assign.continuation.session_state` of a run whose task has a read-only workspace SHALL carry the stored session state unless a run of the task newer than the one that reported it has a persisted `turn_started` transcript event; then `harness_session_id` SHALL be the id stored with it. Otherwise both SHALL be empty, without a fallback to an earlier run's or the task's session id. `session_state` SHALL be empty for runs with a writable workspace.
+`Assign.continuation.session_state` of a run whose task has a read-only workspace SHALL carry the stored session state unless a run of the task earlier than the assigned run and newer than the one that reported it has a persisted `turn_started` transcript event; then `harness_session_id` SHALL be the id stored with it. Otherwise both SHALL be empty, without a fallback to an earlier run's or the task's session id. `session_state` SHALL be empty for runs with a writable workspace.
 
 #### Scenario: Next run resumes
 - **WHEN** run 2 of `DF-12-CHAT` stored session state with session id S and run 3 connects
@@ -115,6 +115,10 @@ When the `RunReport` of a run with a read-only workspace sets `session_state` wi
 #### Scenario: Lost run in between
 - **WHEN** run 2 stored session state, run 3 has a `turn_started` event and was lost without a report, and run 4 connects
 - **THEN** run 4's `Assign.continuation` has an empty `session_state` and an empty `harness_session_id`, and its summary includes the events of runs 1 to 3
+
+#### Scenario: Reconnect of the run that started a turn
+- **WHEN** run 3 started a turn, its stream reconnects and its `Assign` is built again
+- **THEN** the turns of run 3 itself do not count and the `Assign` is the same as before
 
 #### Scenario: No snapshot, no session id
 - **WHEN** an existing chat without a stored session state gets its first run after the upgrade

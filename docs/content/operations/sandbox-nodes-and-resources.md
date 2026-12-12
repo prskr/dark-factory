@@ -176,6 +176,36 @@ node memory pressure the kubelet evicts sandboxes first.
 A task that keeps ending `OOMKilled` becomes `failed` after the resume limit: raise
 `sandbox.resources.limits.memory` and send the task a new message.
 
+## Ephemeral storage for read-only workspaces
+
+A run with a [read-only workspace](../architecture/agent-runs.md#read-only-workspaces) (a chat) has
+no PVC: `/data` is an `emptyDir` on the node's disk, limited by `sandbox.readOnlyDataSizeLimit`
+(default `10Gi`, a Kubernetes quantity above zero; the control plane refuses to start with
+anything else). What counts and what to set:
+
+- The `emptyDir` at `/data` counts toward the pod's ephemeral storage, together with the writable
+  layer of the container (including `/tmp`) and its logs.
+- `sandbox.readOnlyDataSizeLimit` alone already protects the node: the kubelet evicts a pod whose
+  `/data` grows above it (`Usage of EmptyDir volume "task-data" exceeds the limit`), and the run
+  ends as a lost sandbox.
+- `sandbox.resources.requests.ephemeral-storage` lets the scheduler place sandboxes only on nodes
+  with enough free disk. It applies to **every** sandbox pod, also to tasks with a PVC, so size it
+  for the typical use of a read-only run (the clone plus the session files), not for the size limit.
+- A `sandbox.resources.limits.ephemeral-storage` must be at least `sandbox.readOnlyDataSizeLimit`
+  plus room for `/tmp` and the writable layer. Otherwise the limit of the container evicts the pod
+  before the limit of the `emptyDir` applies. Without a strong reason, set no limit.
+
+```yaml
+sandbox:
+  readOnlyDataSizeLimit: 10Gi
+  resources:
+    requests:
+      ephemeral-storage: 2Gi
+```
+
+Values per run kind (a different request for chats and for tasks) are a backlog item ("Sandbox pod
+resources"); the values above are the same for every sandbox pod.
+
 ## Spread control plane and gateway replicas
 
 Both Deployments carry a pod anti-affinity against the pods of their own component, release and
@@ -208,6 +238,7 @@ surge pod on an eligible node.
 | `sandbox.tolerations` | no | `[]` | Tolerations (`key`, `operator` `Equal` or `Exists`, `value`, `effect` `NoSchedule`, `PreferNoSchedule` or `NoExecute`, `tolerationSeconds`) of sandbox pods, in order. `Exists` takes no `value`; `tolerationSeconds` needs `NoExecute`. |
 | `sandbox.affinity` | no | `{}` | Kubernetes `affinity` of sandbox pods. Top-level keys `nodeAffinity`, `podAffinity`, `podAntiAffinity`. Empty: none. |
 | `sandbox.resources.requests`, `sandbox.resources.limits` | no | `cpu: 250m`, `memory: 512Mi` and `cpu: "2"`, `memory: 4Gi` | Requests and limits of the agent container; resource name to quantity. Merged per key, `null` removes. |
+| `sandboxNamespace.readOnlyDataSizeLimit` | no | `10Gi` | Size limit of the `emptyDir` that serves as `/data` for a read-only workspace; see [above](#ephemeral-storage-for-read-only-workspaces). Rendered as `sandbox.readOnlyDataSizeLimit`. |
 | `sandbox.runtimeClassName`, `sandbox.serviceAccountName`, `sandbox.imagePullSecrets` | no | `""`, `dark-factory-sandbox`, `[]` | Runtime class, ServiceAccount and image pull secrets ([how-to](private-sandbox-images.md)) of sandbox pods. |
 | `controlPlane.podAntiAffinity`, `gateway.podAntiAffinity` | no | `soft` | `soft`, `hard` or `none`; see above. |
 | `controlPlane.affinity`, `gateway.affinity` | no | `{}` | A Kubernetes `affinity` that replaces the preset when not empty. |
