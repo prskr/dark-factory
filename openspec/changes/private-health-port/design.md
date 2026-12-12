@@ -98,6 +98,28 @@ Decided by Peter Kurfer on 2026-12-10.
 - **Q2. Gateway health port `8081`? Yes.** Both binaries use `8081` (D2). There is no technical reason; one number prevents operator mistakes, and the chart renders the probes, the config and the HTTPRoute, so the risk of a broken deployment is low. **Breaking value change** (pre-MVP, accepted): the default of `gateway.ports.health` and `gateway.healthPort` changes from `8080` to `8081`. `8081` clashes with no other gateway port: proxy `3128`, Git `8443`, internal gRPC `9444`, metrics `9464`. The values schema needs no change (`gateway.ports.health` is already required, any port is valid), and the NetworkPolicy gets no rule for it (D4).
 - **Q3. NetworkPolicy value for probe sources? No.** No `networkPolicy.probeSources` (a list of `ipBlock`s) for CNIs that filter node traffic; the docs name the CNI setting instead (D4).
 
+### D8. TD-17: tool-call timeouts and one drain budget
+
+Checked on 2026-12-12: `FORGE_TIMEOUT` no longer exists; `session.rs` has `DRAIN_TIMEOUT` (60 s), `server.rs` `SESSION_DRAIN` (20 s), `main.rs` `SHUTDOWN_GRACE` (30 s), the chart `terminationGracePeriodSeconds: 40`. The drain of a session believes it has 60 s, `stop_sessions` aborts it after 20 s.
+
+- Every tool-call handler runs under a named timeout (`TOOL_CALL_TIMEOUT`). On expiry the call's row gets an error result ("timed out after …"), so a re-sent call reads that error instead of "still in progress".
+- One budget: `SESSION_DRAIN` stays the outer bound below `SHUTDOWN_GRACE`; `DRAIN_TIMEOUT` is derived from it (smaller, so the session stores its results before `stop_sessions` aborts it). A call still running when the drain ends is aborted and stores an error result ("interrupted by shutdown"). The effect may have happened; the agent sees an error instead of losing the result silently.
+- TD-9 (user decision 2026-12-12): after a `RunReport` the session spawns `runs::teardown` into its task set instead of awaiting it, so the next messages are read and acked at once; the drain covers it like the tool calls.
+- Minion outbox (user decision 2026-12-12): on shutdown the dispatcher cancels its in-flight job and releases the job's lease, so the next leader retries at once instead of after the 120 s lease. A repeated model call (billed twice) stays possible; the job's write is conditional, so the result is written once. Rejected: a longer `SHUTDOWN_GRACE` that fits a 90 s call (slow rollouts for every pod).
+
+### D9. TD-34: the crate owns the defaults
+
+User decision 2026-12-12. A default lives in one place:
+
+- Values that depend on the release cannot have a correct crate default: `sandbox.provisioning.runtimeImage` (follows `appVersion`) and `issuerName` (follows the release name). They lose their default and are required; a config without them fails to load and names the key. The chart renders both already.
+- The secret store plugin limits (`callTimeoutSeconds` 30, `memoryMib` 64) and `dataKey` (`id` 1, `algorithm` `xchacha20poly1305`) keep their default in `df-core` only. `values.yaml` and `values.schema.json` drop the defaults (the keys stay documented and optional), `_helpers.tpl` drops `| default 30` / `| default 64`, and `configmap.yaml` renders a key only when the operator sets it.
+- Tests that built on `Default::default()` set the two required values explicitly (a test helper may provide them).
+- Rejected: the chart owns every default (every rendered key required in the crate; bigger change, no gain) and generating values and schema from the crate (tooling for a handful of keys).
+
+### D10. TD-137: test binaries mark themselves
+
+User decision 2026-12-12. A test binary under `crates/df-e2e/tests/` that `just e2e-local` must not run starts with the line `//! e2e-local: skip: <reason>`. `discover_tests` in `deploy/e2e/e2e-local.sh` reads the first line of each file instead of the `excluded_tests` list, which is removed. Today's three entries (`seed`, `demo_seed`, `unlanded_lookup`) move to markers with their reasons. Skill `e2e` and `docs/demo.md` name the marker where they mention exclusions. Rejected: a file name prefix (renames touch CI, docs and `cargo test --test` calls).
+
 ## Risks / Trade-offs
 
 - [A CNI or cluster policy filters node traffic, so probes fail and pods never become ready] → Visible at once on install (pods not ready, probe events). Docs name the Cilium setting (D4). Same risk exists today for the gateway, without reports.
