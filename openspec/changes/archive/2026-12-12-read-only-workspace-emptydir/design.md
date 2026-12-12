@@ -35,7 +35,7 @@
 - Memory across runs and tasks: agent memory (ADR-0040), iteration 6.
 - Changing the summary fallback: separate change (backlog DF-141, "Context compaction plugins").
 - `emptyDir` for writable workspaces: rejected; they need their uncommitted work and the WIP flow.
-- Resource requests for sandbox pods: the proposed change `sandbox-scheduling-resources` (instance-wide `sandbox.resources`); values per run kind in the backlog row "Sandbox pod resources".
+- Resource requests for sandbox pods: the proposed change `sandbox-scheduling-resources` (instance-wide `sandbox.resources`); values per run kind in backlog DF-212, "Sandbox pod resources per run kind".
 - A file-system write block for read-only workspaces: rejected; the gateway and the reset already keep them read-only.
 
 ## Decisions

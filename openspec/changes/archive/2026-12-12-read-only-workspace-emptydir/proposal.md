@@ -36,12 +36,12 @@ Today only chats have a read-only workspace. The next user is a follow-up change
 
 Out of scope:
 - **Read-only review subtasks** (`create_task` with `read_only: true` and `base_task`, review checkout of the reviewed branch): the follow-up change that reuses this mechanism. Backlog (proposed at archive), as the next user of this mechanism. This change doesn't touch `create_task`.
-- **Deleting snapshots** with their tasks and chats (retention): the planned task retention and deletion change; the backlog task proposed at archive names it. This change deletes no snapshot by retention; the foreign key only cascades.
+- **Deleting snapshots** with their tasks and chats (retention): the planned task retention and deletion change, backlog DF-211. This change deletes no snapshot by retention; the foreign key only cascades.
 - **Memory files in `/data/home`** outside the declared directories are lost at the end of each run. Memory shared across runs and tasks comes with agent memory (ADR-0040), `openspec/changes/iter6-agent-memory`.
 - **Better summary fallback**: a separate change (backlog DF-141, "Context compaction plugins"). This change doesn't touch `summary.rs`.
 - **Session state for tasks with a writable workspace**: rejected. Their PVC keeps the session.
 - **Snapshots after every turn** (protects a pod lost in the keep-alive window): rejected; snapshots are taken only at run end.
-- **Sandbox pod resources** (CPU, memory, ephemeral storage): instance-wide `sandbox.resources` in the proposed change `sandbox-scheduling-resources`; values per run kind in the backlog row "Sandbox pod resources".
+- **Sandbox pod resources** (CPU, memory, ephemeral storage): instance-wide `sandbox.resources` in the proposed change `sandbox-scheduling-resources`; values per run kind in backlog DF-212, "Sandbox pod resources per run kind".
 - **Harness registry entries with `session_state`** for Generic ACP: backlog DF-27, "Harness registry and Generic ACP". This change only adds the profile field and the `Assign` field it will use.
 - **Other tech debt in touched files**: TD-10 and TD-17 (shutdown and drain budgets of the channel; this change doesn't touch shutdown handling). TD-49 (reason and scope enums: a refactor across three crates; this change only replaces `is_chat()` in `snapshot.rs`). TD-76 (warning tests for outbox and lock release; unrelated to this change). TD-92 (the summary reads every earlier event; `summary.rs` stays unchanged, the fix belongs to DF-141). TD-116 (`tasks.rs` and `task_events.rs` depend on each other: a module restructure; this change only adds a column).
 
@@ -79,4 +79,4 @@ None.
 - `docs/tech-debt/`: TD-3, TD-6 and TD-141 are deleted.
 - `deploy/helm`: `sandboxNamespace.readOnlyDataSizeLimit`, `runs.chatKeepAliveSeconds`.
 - `crates/fake-acp-agent`, `crates/df-e2e`: a fake session state directory and a chat that resumes after its pod was released.
-- Backlog: one task for this change, proposed at archive (skill `backlog`).
+- Backlog: follow-ups DF-211 (task retention and deletion) and DF-212 (sandbox pod resources per run kind); the read-only review subtasks follow-up is tracked by the user.
