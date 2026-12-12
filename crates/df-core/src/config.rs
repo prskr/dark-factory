@@ -16,6 +16,7 @@ use thiserror::Error;
 use crate::secret_ref::SecretRef;
 
 mod data_key;
+mod quantity;
 mod sandbox_pod;
 mod secret_store;
 
@@ -451,6 +452,9 @@ pub struct SandboxProvisioningConfig {
     #[serde(deserialize_with = "empty_string_is_none")]
     pub storage_class: Option<String>,
     pub pvc_size: String,
+    /// Size limit of the `emptyDir` that serves as `/data` for a read-only workspace (a
+    /// Kubernetes quantity). A pod above it is evicted.
+    pub read_only_data_size_limit: String,
     #[serde(deserialize_with = "empty_string_is_none")]
     pub runtime_class_name: Option<String>,
     pub issuer_name: String,
@@ -481,6 +485,11 @@ pub struct SandboxProvisioningConfig {
 
 impl SandboxProvisioningConfig {
     fn validate(&self) -> Result<(), ConfigError> {
+        quantity::validate_positive_quantity("sandbox.pvcSize", &self.pvc_size)?;
+        quantity::validate_positive_quantity(
+            "sandbox.readOnlyDataSizeLimit",
+            &self.read_only_data_size_limit,
+        )?;
         if let Some(name) = self
             .image_pull_secrets
             .iter()
@@ -549,6 +558,7 @@ impl Default for SandboxProvisioningConfig {
             service_account_name: "dark-factory-sandbox".to_string(),
             storage_class: None,
             pvc_size: "20Gi".to_string(),
+            read_only_data_size_limit: "10Gi".to_string(),
             runtime_class_name: None,
             issuer_name: "dark-factory-ca-issuer".to_string(),
             issuer_kind: "ClusterIssuer".to_string(),
@@ -749,6 +759,9 @@ pub struct RunsConfig {
     /// `0` releases right after the turn.
     #[serde(default = "default_keep_alive")]
     pub keep_alive_seconds: u64,
+    /// The same for runs of chats, which wait for a human. `0` releases right after the turn.
+    #[serde(default = "default_chat_keep_alive")]
+    pub chat_keep_alive_seconds: u64,
     /// Runs that may be non-terminal at the same time, across all replicas. Further due tasks
     /// wait in their status until a slot frees.
     #[serde(default = "default_max_concurrent")]
@@ -770,6 +783,7 @@ impl Default for RunsConfig {
             connect_timeout_seconds: default_connect_timeout(),
             cancel_grace_seconds: default_cancel_grace(),
             keep_alive_seconds: default_keep_alive(),
+            chat_keep_alive_seconds: default_chat_keep_alive(),
             max_concurrent: default_max_concurrent(),
             max_concurrent_chats: default_max_concurrent_chats(),
             max_auto_resumes: default_max_auto_resumes(),
@@ -1223,6 +1237,10 @@ fn default_cancel_grace() -> u64 {
 
 fn default_keep_alive() -> u64 {
     10 * 60
+}
+
+fn default_chat_keep_alive() -> u64 {
+    30 * 60
 }
 
 fn default_retain_after_close() -> u64 {

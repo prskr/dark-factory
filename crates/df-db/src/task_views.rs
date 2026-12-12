@@ -220,6 +220,8 @@ pub struct TaskDetail {
     pub pr_title: Option<String>,
     /// The PR was opened outside the factory.
     pub pr_attached: bool,
+    /// The workspace is read-only: it has no volume to reset.
+    pub read_only_workspace: bool,
     /// When a chat was archived.
     pub archived_at: Option<Timestamp>,
     /// The task has an approval request that is still pending.
@@ -265,6 +267,7 @@ struct TaskDetailRow {
     pr_url: Option<String>,
     pr_title: Option<String>,
     pr_attached: bool,
+    read_only_workspace: bool,
     archived_at: Option<jiff_sqlx::Timestamp>,
     has_pending_approval: bool,
     branch: String,
@@ -306,6 +309,7 @@ impl TryFrom<TaskDetailRow> for TaskDetail {
             pr_url: row.pr_url,
             pr_title: row.pr_title,
             pr_attached: row.pr_attached,
+            read_only_workspace: row.read_only_workspace,
             archived_at: row.archived_at.map(Into::into),
             has_pending_approval: row.has_pending_approval,
             branch: row.branch,
@@ -595,7 +599,8 @@ pub async fn get_task_detail_by_key(
             ps.handle AS persona_handle, ps.display_name AS persona_display_name,
             ps.harness AS persona_harness, ps.model AS persona_model,
             ps.description AS persona_description, t.issue_number, t.status,
-            t.status_line, t.pr_number, t.pr_url, t.pr_title, t.pr_attached, t.archived_at,
+            t.status_line, t.pr_number, t.pr_url, t.pr_title, t.pr_attached,
+            t.read_only_workspace, t.archived_at,
             EXISTS (SELECT 1 FROM agent_requests r
                     WHERE r.task_id = t.id AND r.state = $2 AND r.kind = $3)
                 AS "has_pending_approval!",
@@ -633,7 +638,8 @@ pub async fn get_task_detail(pool: &PgPool, id: TaskId) -> Result<Option<TaskDet
             ps.handle AS persona_handle, ps.display_name AS persona_display_name,
             ps.harness AS persona_harness, ps.model AS persona_model,
             ps.description AS persona_description, t.issue_number, t.status,
-            t.status_line, t.pr_number, t.pr_url, t.pr_title, t.pr_attached, t.archived_at,
+            t.status_line, t.pr_number, t.pr_url, t.pr_title, t.pr_attached,
+            t.read_only_workspace, t.archived_at,
             EXISTS (SELECT 1 FROM agent_requests r
                     WHERE r.task_id = t.id AND r.state = $2 AND r.kind = $3)
                 AS "has_pending_approval!",

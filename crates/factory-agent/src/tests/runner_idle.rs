@@ -919,7 +919,11 @@ sessions:
         return;
     };
     // The session of the previous run, as the harness keeps it under HOME.
-    let sessions = scenario.home_dir().join(".fake-acp").join("sessions");
+    let sessions = scenario
+        .home_dir()
+        .join(".claude")
+        .join("projects")
+        .join("fake-acp-agent");
     std::fs::create_dir_all(&sessions).unwrap();
     std::fs::write(sessions.join("sess-1"), "").unwrap();
     let mut run = launch(

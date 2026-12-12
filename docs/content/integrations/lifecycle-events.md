@@ -89,12 +89,12 @@ Values are a snapshot at the time of the event: a later rename does not change e
 
 | Type | When | Extra fields in `data` |
 |---|---|---|
-| `sandbox.provisioning` | The scheduler starts provisioning a run, before volume and sandbox are created. Once per run. | none |
-| `volume.provisioned` | The task volume (`task-<key>`) was created for the first time. Once per task; again after the volume was deleted. Carries the run that created it. | none |
+| `sandbox.provisioning` | The scheduler starts provisioning a run, before volume and sandbox are created (a run with a read-only workspace has no volume). Once per run. | none |
+| `volume.provisioned` | The task volume (`task-<key>`) was created for the first time. Once per task; again after the volume was deleted. Carries the run that created it. Never for a task with a [read-only workspace](../architecture/agent-runs.md#read-only-workspaces) (a chat), which has no volume. | none |
 | `sandbox.provisioned` | The provider reports the run's pod as running. Does not wait for the agent to connect. | none |
 | `sandbox.provisioning_failed` | Creating the volume or the sandbox failed. No `sandbox.destroyed` follows for the run. | `error` (text) |
 | `sandbox.destroyed` | A run whose provisioning began ended and its teardown was issued. | `outcome`, `started_at` (when the pod came up, `null` if it never did), `ended_at` |
-| `volume.destroyed` | The task volume was deleted. | `reason`: `retention` or `reset` |
+| `volume.destroyed` | The task volume was deleted. Never for a task with a read-only workspace. | `reason`: `retention` or `reset` |
 
 `outcome` is one of `completed`, `end_turn`, `blocked`, `limit_reached`, `rate_limited`, `cancelled`, `failed`, `connect_timeout`, `sandbox_lost`. A run cancelled while still provisioning gets `cancelled` with `started_at: null`.
 

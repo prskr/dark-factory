@@ -1,6 +1,7 @@
 //! Tests of the Kubernetes sandbox provider: shared fixtures, one module per topic.
 
 use super::*;
+use df_core::DataVolume;
 use k8s_openapi::api::core::v1::PodStatus;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::runtime::reflector;
@@ -50,7 +51,9 @@ fn df1_run_spec(harness: Option<String>) -> RunSandboxSpec {
         persona_id: df_core::ids::PersonaId::new(),
         image: "alpine:latest".to_string(),
         harness,
-        volume_name: task.volume_name,
+        data_volume: DataVolume::Pvc {
+            claim_name: task.volume_name,
+        },
         labels: BTreeMap::new(),
     }
 }

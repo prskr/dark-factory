@@ -150,18 +150,7 @@ fn types() -> ApprovalTypes {
 }
 
 async fn task(pool: &PgPool) -> TaskRow {
-    let (project_id, persona_id) = (ProjectId::new(), PersonaId::new());
-    sqlx::query("INSERT INTO projects (id, key, name, repo_url, image, base_branch) VALUES ($1, 'DF', 'P', 'https://x.test/r.git', 'img', 'main')")
-        .bind(project_id.as_uuid())
-        .execute(pool)
-        .await
-        .unwrap();
-    crate::model_providers::tests::seed_provider(pool).await;
-    sqlx::query("INSERT INTO personas (id, display_name, handle, commit_email, system_prompt, harness, model, model_provider_id) VALUES ($1, 'Linus', 'linus', 'linus@example.org', 's', 'claude-code', 'test-model', (SELECT id FROM model_providers LIMIT 1))")
-        .bind(persona_id.as_uuid())
-        .execute(pool)
-        .await
-        .unwrap();
+    let (project_id, persona_id) = seed_project_and_persona(pool).await;
     create_task(
         pool,
         NewTask {
@@ -178,6 +167,30 @@ async fn task(pool: &PgPool) -> TaskRow {
     .await
     .unwrap()
     .0
+}
+
+/// A task in a schema from before `tasks.read_only_workspace`, where `create_task` cannot write.
+async fn task_before_read_only_workspaces(pool: &PgPool) -> TaskId {
+    let (project_id, persona_id) = seed_project_and_persona(pool).await;
+    let task_id = TaskId::new();
+    sqlx::query(
+        "INSERT INTO tasks (id, project_id, number, key, title, title_source, persona_id, created_by)
+         VALUES ($1, $2, 1, 'DF-1', 'T', 'user', $3, '{\"kind\":\"system\",\"reason\":\"test\"}')",
+    )
+    .bind(task_id.as_uuid())
+    .bind(project_id.as_uuid())
+    .bind(persona_id.as_uuid())
+    .execute(pool)
+    .await
+    .unwrap();
+    task_id
+}
+
+async fn seed_project_and_persona(pool: &PgPool) -> (ProjectId, PersonaId) {
+    let key: df_core::ProjectKey = "DF".parse().unwrap();
+    crate::tasks::tests::seed_project_and_persona(pool, &key, "Linus")
+        .await
+        .unwrap()
 }
 
 fn agent(task: &TaskRow) -> Principal {
@@ -843,25 +856,25 @@ async fn question_kinds_migration_rewrites_questions_and_answers() {
         .map(|m| m.version - 1)
         .unwrap();
     crate::MIGRATOR.run_to(before, &pool).await.unwrap();
-    let task = task(&pool).await;
+    let task_id = task_before_read_only_workspaces(&pool).await;
     let from_suggestion =
-        insert_old_question(&pool, task.id, "q1", &["16", "17"], "answered", Some("17")).await;
+        insert_old_question(&pool, task_id, "q1", &["16", "17"], "answered", Some("17")).await;
     let freely =
-        insert_old_question(&pool, task.id, "q2", &["16", "17"], "answered", Some("15")).await;
+        insert_old_question(&pool, task_id, "q2", &["16", "17"], "answered", Some("15")).await;
     let without = insert_old_question(
         &pool,
-        task.id,
+        task_id,
         "q3",
         &[],
         "answered",
         Some("Yes, update the docs"),
     )
     .await;
-    let pending = insert_old_question(&pool, task.id, "q4", &["16", "17"], "pending", None).await;
-    let closed = insert_old_question(&pool, task.id, "q5", &["16"], "closed", None).await;
+    let pending = insert_old_question(&pool, task_id, "q4", &["16", "17"], "pending", None).await;
+    let closed = insert_old_question(&pool, task_id, "q5", &["16"], "closed", None).await;
     let duplicate = insert_old_question(
         &pool,
-        task.id,
+        task_id,
         "q6",
         &["same", "other", "same"],
         "answered",

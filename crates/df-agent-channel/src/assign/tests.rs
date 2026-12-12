@@ -9,6 +9,8 @@ use crate::ChannelConfig;
 use crate::testing::Env;
 
 mod memory;
+mod persona_model;
+mod read_only;
 mod skills;
 
 /// The Skills section of the system prompt of a `claude-code` persona.

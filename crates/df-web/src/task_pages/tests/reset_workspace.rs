@@ -227,6 +227,38 @@ async fn opening_the_status_menu_makes_the_phone_sheet_full_height() {
 }
 
 #[tokio::test]
+async fn a_task_with_a_read_only_workspace_offers_no_reset_workspace() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let task = new_task(&app.pool, &seed, "t").await;
+    insert_run(&app.pool, task.id, 1, "succeeded").await;
+    set_status(&app, "waiting").await;
+    // Only chats have a read-only workspace today, and task pages don't serve chats: lift the
+    // check that ties the property to the kind, as the change for read-only subtasks does.
+    sqlx::query("ALTER TABLE tasks DROP CONSTRAINT tasks_read_only_workspace_check")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET read_only_workspace = true WHERE id = $1")
+        .bind(task.id.as_uuid())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+    let dl = status_entry(&html);
+
+    assert!(
+        dl.contains(">Mark done<"),
+        "the rest of the menu stays: {dl}"
+    );
+    assert!(!dl.contains("Reset workspace"), "{dl}");
+    assert!(!dl.contains("resetDialog"), "{dl}");
+    assert!(!dl.contains("/reset-workspace"), "{dl}");
+}
+
+#[tokio::test]
 async fn reset_workspace_is_disabled_with_a_hint_while_a_run_is_active() {
     let app = TestApp::new().await;
     let cookie = app.login().await;

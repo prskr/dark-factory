@@ -35,6 +35,19 @@ sessions:
           prompt_contains: '"selected":[{"id":"split","label":"Split charts"}]'
           steps:
             - say: "The chat got the split layout."
+      # `[chat-hello]` and `[chat-again]` (crates/df-e2e/tests/chat_session.rs): one answer per
+      # run, the chat's session is loaded in the second.
+      - when:
+          prompt_contains: "[chat-hello]"
+          steps:
+            # A file outside the session directories: it must not reach the next pod.
+            - say_shell: 'echo run1 > "$HOME/notes.md" && printf "notes:written\n" || printf "notes:write-failed\n"'
+            - say: "Hello from the chat."
+      - when:
+          prompt_contains: "[chat-again]"
+          steps:
+            - say_shell: 'printf "notes:%s\n" "$([ -e "$HOME/notes.md" ] && echo yes || echo no)"'
+            - say: "Welcome back to the chat."
       - when:
           prompt_contains: "[chat]"
           steps:

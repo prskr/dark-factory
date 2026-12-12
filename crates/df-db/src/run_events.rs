@@ -306,6 +306,14 @@ async fn raise_run_ended(
     });
     let next = raise_task_event(tx, task_id, event, &Principal::system("run.ended")).await?;
     record_run_report(&mut **tx, task_id, &end.harness_session_id, end.diverged).await?;
+    crate::task_session_states::record_report(
+        tx,
+        task_id,
+        end.run_id,
+        &end.harness_session_id,
+        end.session_state.as_deref(),
+    )
+    .await?;
     Ok(next.status)
 }
 

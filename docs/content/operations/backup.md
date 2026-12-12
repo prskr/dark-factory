@@ -4,8 +4,8 @@ weight: 2
 ---
 
 All state of an instance is in its PostgreSQL database: projects, personas, credential references,
-tasks, runs, transcripts (binary content included), requests, egress rules, push records and the
-audit log. Back up the database; everything else can be recreated.
+tasks, runs, transcripts (binary content included), the session states of chats, requests, egress
+rules, push records and the audit log. Back up the database; everything else can be recreated.
 
 | What | Where | Back up? |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ audit log. Back up the database; everything else can be recreated.
 | Persona signing keys | Kubernetes Secrets `df-persona-key-<persona id>` (labels `app.kubernetes.io/managed-by=dark-factory` and `app.kubernetes.io/instance`; Secrets created before the labels changed carry `dark-factory.io/persona-key=true`) in the instance namespace | **yes**, together with the database: the database only holds each key's public half (see below) |
 | OAuth grants and registered client secrets | the database (encrypted); the data keys are the Secrets `df-db-key-<key id>` (key `key`) in the default secret store | **yes**, both together: **a database backup without the data key in the default secret store loses all OAuth grants** ([OAuth grants](oauth-grants.md)); after a lost data key every [Forgejo OAuth credential](../integrations/forges/forgejo-oauth.md#authorization-needed) and every [MCP server OAuth credential reference](../using/mcp-servers.md) must be connected again; one with client credentials has no sign-in and is saved again instead |
 | Task volumes | PVCs in the sandbox namespace | no: a cache; the next run re-clones from the task branch and the WIP snapshot |
+| Session states of chats | the table `task_session_states` (PostgreSQL), at most 8 MiB per task | with the database: the harness session of the last run of each chat lives there, because chats have no volume. Without it a chat starts its next run with the summary of its transcript |
 | Live traffic events | gateway memory | no: ephemeral by design |
 | Helm values | your `values.yaml` | keep it in version control |
 

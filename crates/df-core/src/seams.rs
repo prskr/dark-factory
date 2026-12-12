@@ -52,8 +52,19 @@ pub struct RunSandboxSpec {
     /// Harness whose image the sandbox mounts read-only at `/opt/harness/<harness>`; `None` when
     /// the project image brings its own adapter.
     pub harness: Option<String>,
-    pub volume_name: String,
+    /// What backs `/data`.
+    pub data_volume: DataVolume,
     pub labels: BTreeMap<String, String>,
+}
+
+/// The volume a sandbox pod mounts at `/data`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DataVolume {
+    /// The task's persistent volume (a writable workspace).
+    Pvc { claim_name: String },
+    /// Node-local scratch space that ends with the pod (a read-only workspace). A pod above
+    /// `size_limit` (a Kubernetes quantity) is evicted.
+    EmptyDir { size_limit: String },
 }
 
 /// Identity extracted from a sandbox peer's mTLS connection.

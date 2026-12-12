@@ -15,6 +15,10 @@ use df_sandbox_contract::skill_paths::{SkillPathError, check_skill_paths};
 /// The API key every harness gets. It is not a secret: the gateway replaces it.
 pub const PLACEHOLDER_KEY: &str = "df-placeholder";
 
+/// Largest compressed session state the control plane stores and the runtime reports (shared with
+/// the runtime through `df-sandbox-contract`).
+pub use df_sandbox_contract::session_state::SESSION_STATE_MAX_BYTES;
+
 /// Path of the inference endpoint on the gateway's Git port.
 pub const INFERENCE_PATH: &str = "/inference";
 
@@ -88,6 +92,10 @@ pub struct HarnessProfile {
     pub other_home_skill_dirs: &'static [&'static str],
     /// Directories relative to the workspace root the harness reads project skills from.
     pub repository_skill_dirs: &'static [&'static str],
+    /// Directories relative to `HOME` that hold the harness session (what `session/load` reads).
+    /// A run with a read-only workspace has no volume, so the runtime packs them at the end of the
+    /// run and restores them at the start of the next.
+    pub session_state: &'static [&'static str],
 }
 
 impl HarnessProfile {
@@ -148,6 +156,7 @@ const CLAUDE_CODE: HarnessProfile = HarnessProfile {
     skills_dir: Some(".claude/skills"),
     other_home_skill_dirs: &[],
     repository_skill_dirs: &[".claude/skills"],
+    session_state: &[".claude/projects"],
 };
 
 const OPENCODE: HarnessProfile = HarnessProfile {
@@ -178,6 +187,7 @@ const OPENCODE: HarnessProfile = HarnessProfile {
     skills_dir: Some(".config/opencode/skills"),
     other_home_skill_dirs: &[".claude/skills", ".agents/skills"],
     repository_skill_dirs: &[".opencode/skills", ".claude/skills", ".agents/skills"],
+    session_state: &[".local/share/opencode"],
 };
 
 /// Every known harness.
@@ -270,6 +280,32 @@ mod tests {
             profile.repository_skill_dirs,
             [".opencode/skills", ".claude/skills", ".agents/skills"]
         );
+    }
+
+    #[test]
+    fn every_harness_declares_the_directories_of_its_session_files() {
+        assert_eq!(claude_code().session_state, [".claude/projects"]);
+        assert_eq!(opencode().session_state, [".local/share/opencode"]);
+    }
+
+    #[test]
+    fn the_session_state_directories_of_every_profile_are_valid() {
+        for profile in PROFILES {
+            for dir in profile.session_state {
+                assert_eq!(
+                    df_sandbox_contract::session_state::check_session_state_dir(dir),
+                    Ok(()),
+                    "{}",
+                    profile.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_session_state_limit_is_8_mib_and_fits_a_grpc_message() {
+        assert_eq!(SESSION_STATE_MAX_BYTES, 8 * 1024 * 1024);
+        const { assert!(SESSION_STATE_MAX_BYTES < df_sandbox_contract::MAX_MESSAGE_BYTES) };
     }
 
     #[test]

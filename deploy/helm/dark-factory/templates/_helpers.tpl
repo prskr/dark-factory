@@ -279,6 +279,7 @@ sandbox:
   storageClass: {{ .Values.sandboxNamespace.storageClass | quote }}
   {{- end }}
   pvcSize: {{ .Values.sandboxNamespace.pvcSize | quote }}
+  readOnlyDataSizeLimit: {{ .Values.sandboxNamespace.readOnlyDataSizeLimit | quote }}
   {{- if hasKey .Values.sandbox "runtimeClassName" }}
   runtimeClassName: {{ .Values.sandbox.runtimeClassName | quote }}
   {{- end }}

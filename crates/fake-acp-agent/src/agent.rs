@@ -71,7 +71,10 @@ impl AgentState {
     )]
     pub fn default_session_dir() -> PathBuf {
         let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, PathBuf::from);
-        home.join(".fake-acp").join("sessions")
+        // Below the session state directory of the `claude-code` profile
+        // (`HarnessProfile::session_state`): a run with a read-only workspace carries these files
+        // from one run to the next, and `session/load` fails without them.
+        home.join(".claude").join("projects").join("fake-acp-agent")
     }
 }
 

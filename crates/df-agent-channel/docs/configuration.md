@@ -25,11 +25,13 @@ configuration file (`--config`, default `/etc/dark-factory/config.yaml`).
 | `runs.maxWallClockSeconds` | no | `7200` | `Assign.budgets.max_wall_clock`. Counts from the runtime's first `Hello`, not from run creation. A value too large to represent as a date means no limit. |
 | `runs.connectTimeoutSeconds` | no | `600` | Time from run creation until the runtime opens its stream; then the run fails with `connect_timeout`. |
 | `runs.cancelGraceSeconds` | no | `300` | Grace after the wall-clock budget. |
-| `runs.keepAliveSeconds` | no | `600` | How long a run waits for a follow-up after a normal turn end (`awaiting_input`) before the control plane sends `Release` and the run ends `end_turn`. `0` releases right after the turn. Idle time counts toward `maxWallClockSeconds`. |
-| `volumes.retainAfterCloseSeconds` | no | `604800` (7 days) | The volume of a `completed` or `cancelled` task, or of an archived chat, without an active run is deleted this long after its last run ended (an archived chat: after it was archived, if that is later). The volume of a task whose pull request was merged is deleted at the next check, whatever this value. The check runs once per hour on the replica holding the instance Lease (not without a cluster). `0` deletes at the next check; a value too large to represent as a date means never. |
-| `volumes.idleTtlSeconds` | no | `2592000` (30 days) | The volume of any task without an active run is deleted this long after its last run ended; same check and value rules as `retainAfterCloseSeconds`. The next run creates a fresh volume, clones again and restores the WIP snapshot. A board member can delete a volume at once with "Reset workspace" (`crates/df-web/README.md`). |
+| `runs.keepAliveSeconds` | no | `600` | How long a run of a task waits for a follow-up after a normal turn end (`awaiting_input`) before the control plane sends `Release` and the run ends `end_turn`. `0` releases right after the turn. Idle time counts toward `maxWallClockSeconds`. |
+| `runs.chatKeepAliveSeconds` | no | `1800` (30 minutes) | The same as `runs.keepAliveSeconds` for the runs of chats (task kind `chat`), which wait for a human: how long a chat run stays up after a normal turn end before the control plane sends `Release`. `0` releases right after the turn. `runs.keepAliveSeconds` applies to every other task. Idle time counts toward `maxWallClockSeconds`. Under slot pressure the chat run that has been idle longest is released regardless. |
+| `sandbox.readOnlyDataSizeLimit` | no | `10Gi` | Size limit of the `emptyDir` that is `/data` of a run with a read-only workspace (a chat; no PVC). A Kubernetes quantity above zero: the full quantity grammar is accepted (`10Gi`, `500Mi`, `1.5G`, `10e9`, `20000m`, `+5Gi`); `0`, a negative value, `10GB` or any other text is rejected at startup with an error naming the option. A pod above the limit is evicted and the run ends as a lost sandbox. `sandbox.pvcSize` is checked the same way. The chart value is `sandboxNamespace.readOnlyDataSizeLimit`. |
+| `volumes.retainAfterCloseSeconds` | no | `604800` (7 days) | The volume of a `completed` or `cancelled` task without an active run is deleted this long after its last run ended. A task with a read-only workspace (a chat) has no volume: this check never touches it or its stored session state. The volume of a task whose pull request was merged is deleted at the next check, whatever this value. The check runs once per hour on the replica holding the instance Lease (not without a cluster). `0` deletes at the next check; a value too large to represent as a date means never. |
+| `volumes.idleTtlSeconds` | no | `2592000` (30 days) | The volume of any task with a writable workspace and without an active run is deleted this long after its last run ended; same check and value rules as `retainAfterCloseSeconds`. The next run creates a fresh volume, clones again and restores the WIP snapshot. A board member can delete a volume at once with "Reset workspace" (`crates/df-web/README.md`). |
 | `runs.maxConcurrent` | no | `4` | At least 1 (0 is rejected at startup). Runs of tasks that may be non-terminal at the same time, counted across all replicas; the runs of chats count against `runs.maxConcurrentChats`. Further due tasks keep their status until a slot frees and then start oldest resume time first. |
-| `runs.maxConcurrentChats` | no | `2` | At least 1 (0 is rejected at startup). Runs of chats that may be non-terminal at the same time, counted across all replicas. Chat runs count against this limit and not against `runs.maxConcurrent`, and task runs don't count against it. When a chat is queued and no chat slot is free, the chat run that has waited longest after a turn (inside `runs.keepAliveSeconds`) is released; its chat keeps its status and the queued chat starts in the freed slot. Set both limits with the capacity of the cluster in mind: together they bound the sandboxes that run at once. |
+| `runs.maxConcurrentChats` | no | `2` | At least 1 (0 is rejected at startup). Runs of chats that may be non-terminal at the same time, counted across all replicas. Chat runs count against this limit and not against `runs.maxConcurrent`, and task runs don't count against it. When a chat is queued and no chat slot is free, the chat run that has waited longest after a turn (inside `runs.chatKeepAliveSeconds`) is released; its chat keeps its status and the queued chat starts in the freed slot. Set both limits with the capacity of the cluster in mind: together they bound the sandboxes that run at once. |
 | `runs.maxAutoResumes` | no | `3` | Consecutive automatic resumes after `sandbox_lost`, `connect_timeout` or `provisioning_failed` (backoff `scheduling.resumeBackoffSeconds` x (resumes + 1), 2 min x (resumes + 1) by default); then the task becomes `failed`. A message or a run that ends with a `RunReport` resets the count; a capacity rejection does not count. |
 | `scheduling.tickMillis` | no | `5000` | Between 1 and 60000 (anything else is rejected at startup, naming the setting). How often the scheduler looks for due tasks (resume times, freed run slots) and ends timed-out runs. A due task starts within one tick. It also paces the check for lost sandboxes after a start and the poll of the outbox dispatcher, which runs jobs whose retry delay elapsed. For test clusters: a low value (for example `500`) starts tasks sooner at the cost of CPU; production keeps the default. |
 | `scheduling.resumeBackoffSeconds` | no | `120` | Between 1 and 3600. Base of the automatic resume after `sandbox_lost`, `connect_timeout` or `provisioning_failed`: the n-th resume starts n times this long after the run ended. Also the wait after a capacity rejection (`provisioning_failed` with the detail `capacity`). A rate limit resumes at the provider's retry time and is not affected. For test clusters: a few seconds make a failed start visible sooner. |
@@ -191,7 +193,7 @@ follows from it alone, once per stream, also after a reconnect or on another rep
 
 | `finalize_reason` | Set by | Command |
 |-------------------|--------|---------|
-| `idle` | the idle deadline (`runs.keepAliveSeconds`) | `Release` |
+| `idle` | the idle deadline (`runs.keepAliveSeconds`, `runs.chatKeepAliveSeconds` for a chat) | `Release` |
 | `budget` | the wall-clock budget (`runs.maxWallClockSeconds` + `runs.cancelGraceSeconds`) | `Cancel` ("wall-clock budget exceeded") |
 | `stop` | a board member's stop, cancelling the task, or the merge of the pull request | `Cancel` ("run stopped by a board member") |
 | `done` | a board member marking the task done | `Cancel` ("task marked done") |
@@ -246,13 +248,13 @@ A board member stops the active run (`POST /tasks/{key}/stop`) or cancels the ta
 
 After a normal turn end the runtime reports `AWAITING_INPUT`: the run becomes `awaiting_input`
 and the task `waiting` (it stays `running` while a message is undelivered). The replica holding
-the stream sends `Release` at the last persisted `TurnEnded` + `runs.keepAliveSeconds`; a replica
-that takes over, or a run that reconnects after the deadline, computes the same deadline. Before it
-sends `Release` the control plane moves the run to `finalizing` with reason `idle`, and a session
-that connects later sends the command of the stored reason ([Run transitions](#run-transitions));
-no prompt is sent to a `finalizing` run, a message queued meanwhile makes the task
-`queued` and the run end starts the next run. A message for an `awaiting_input` run sets the task
-`running`, starts no run and is forwarded at once.
+the stream sends `Release` at the last persisted `TurnEnded` + `runs.keepAliveSeconds`
+(`runs.chatKeepAliveSeconds` for a chat); a replica that takes over, or a run that reconnects after
+the deadline, computes the same deadline. Before it sends `Release` the control plane moves the run
+to `finalizing` with reason `idle`, and a session that connects later sends the command of the
+stored reason ([Run transitions](#run-transitions)); no prompt is sent to a `finalizing` run, a
+message queued meanwhile makes the task `queued` and the run end starts the next run. A message for
+an `awaiting_input` run sets the task `running`, starts no run and is forwarded at once.
 
 ## Protocol behavior
 
@@ -268,6 +270,21 @@ no prompt is sent to a `finalizing` run, a message queued meanwhile makes the ta
   host>:<git port>/inference`) as base URL, the placeholder key `df-placeholder` and the instance
   CA path in the harness's variables (Claude Code also gets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`), from the first wire API of the harness that the persona's
   model provider offers. No model credential is sent to a sandbox.
+- Read-only workspaces: `tasks.read_only_workspace` (today true exactly for chats, enforced by a
+  check constraint) decides `Workspace.read_only`, the empty task and WIP branches and the data
+  volume. For such a run `AcpHarness.session_state_dirs` lists the directories of the harness
+  profile (`.claude/projects`, `.local/share/opencode`; empty for a writable workspace) and
+  `Continuation.session_state` carries the stored archive with its `harness_session_id`, unless a
+  run of the task earlier than the assigned run and newer than the one that reported the archive has
+  a persisted `turn_started` event (it was lost after its first turn, its turns are not in the
+  archive). Then, and without a stored state, `harness_session_id` is empty: the fallback to an
+  earlier id or to `tasks.harness_session_id` does not apply to these runs. The
+  `Assign` is the same for every connect of the run. `RunReport.session_state` is applied only for
+  such a run: unset keeps the stored row, an empty archive or one above 8 MiB deletes it (a warning
+  for the latter), otherwise it replaces the row of the task (`task_session_states`, keyed by task
+  id, deleted with the task). The control plane never decodes the archive. The agent channel
+  accepts messages of up to 16 MiB in both directions; the runtime's client sets the same limit for
+  what it receives.
 - Commit signing: `Assign.workspace.signing_public_key` is the persona's current public key
   (OpenSSH format; empty if the persona has none, which cannot happen for a provisioned run: the
   scheduler creates the key before it creates the sandbox). A `SignRequest` (`AgentMessage.seq` 0,
@@ -321,6 +338,12 @@ no prompt is sent to a `finalizing` run, a message queued meanwhile makes the ta
   (a trailing `.git` is optional). Secret values are never logged or stored.
 
 ## Database changes
+
+`20261211000003_read_only_workspace.sql` adds `tasks.read_only_workspace` (true for every chat,
+`CHECK (read_only_workspace = (kind = 'chat'))`), marks the volumes of existing chats as deleted
+(`volume_deleted_at` set, `volume_provisioned_at` cleared) and creates `task_session_states`
+(`task_id` primary key referencing `tasks` with `ON DELETE CASCADE`, `run_id`, `harness_session_id`,
+`data BYTEA`, `size_bytes`, `updated_at`).
 
 `20261105000004_task_dependencies.sql` adds `tasks.parent_id`, turns `tasks.created_by` into a
 JSONB principal (existing users become `human`, `NULL` becomes `system` with reason `migration`),

@@ -218,7 +218,7 @@ async fn a_check_rejection_is_reported_and_the_branch_is_pushed_again_after_the_
     let head = remote.commit("ci.yml");
     let mut last_pushed = None;
 
-    let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed)
+    let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed, false)
         .await
         .unwrap()
         .expect("a push after the turn");
@@ -231,7 +231,7 @@ async fn a_check_rejection_is_reported_and_the_branch_is_pushed_again_after_the_
     assert_eq!(remote.remote_task_branch(), "");
 
     // The next turn adds no commit: the same commits are pushed again.
-    let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed)
+    let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed, false)
         .await
         .unwrap()
         .expect("a push after the next turn");
@@ -246,14 +246,14 @@ async fn an_unavailable_audit_fails_the_push_and_it_is_pushed_again_after_the_ne
     let remote = RejectingRemote::new();
     let first = remote.commit("a.txt");
     let mut last_pushed = None;
-    push_after_turn(&remote.git, &remote.workspace, &mut last_pushed)
+    push_after_turn(&remote.git, &remote.workspace, &mut last_pushed, false)
         .await
         .unwrap();
     assert_eq!(last_pushed.as_deref(), Some(first.as_str()));
     remote.reject_next("df:audit-unavailable");
     let second = remote.commit("b.txt");
 
-    let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed)
+    let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed, false)
         .await
         .unwrap()
         .expect("a push after the turn");
@@ -263,7 +263,7 @@ async fn an_unavailable_audit_fails_the_push_and_it_is_pushed_again_after_the_ne
     assert_eq!(last_pushed.as_deref(), Some(first.as_str()));
     assert_eq!(remote.remote_task_branch(), first);
 
-    let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed)
+    let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed, false)
         .await
         .unwrap()
         .expect("a push after the next turn");
@@ -415,7 +415,7 @@ async fn a_ref_rule_rejection_is_a_non_fast_forward_and_never_forced() {
         remote.reject_next("df:non-fast-forward");
         remote.commit(turn);
 
-        let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed)
+        let report = push_after_turn(&remote.git, &remote.workspace, &mut last_pushed, false)
             .await
             .unwrap()
             .expect("a push after the turn");

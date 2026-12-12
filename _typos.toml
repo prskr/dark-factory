@@ -17,8 +17,8 @@ extend-exclude = [
 
 [default]
 # The `flate2` crate; `IIFE`s (immediately invoked function expressions) in the planning docs of
-# web-htmx-robustness.
-extend-ignore-identifiers-re = ["flate2", "IIFEs?"]
+# web-htmx-robustness; `OFlags::WRONLY` (open for writing only) of `rustix`.
+extend-ignore-identifiers-re = ["flate2", "IIFEs?", "WRONLY"]
 extend-ignore-re = [
     # Verbatim linker error message.
     "mis-aligned",

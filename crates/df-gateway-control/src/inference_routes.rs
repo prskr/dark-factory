@@ -201,6 +201,7 @@ mod tests {
             },
             signing_public_key: None,
             forge_credential: None,
+            read_only: false,
         }
     }
 
