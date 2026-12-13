@@ -474,6 +474,11 @@ impl PluginHost {
         self.capabilities
     }
 
+    /// `unsupported` if the component lacks the export `E`.
+    pub(crate) fn check<E: Export>(&self) -> Result<(), wit::Error> {
+        E::check(self.capabilities, &self.component.name)
+    }
+
     /// Runs `call` on a fresh instance. Exceeding the timeout or memory limit fails only this
     /// call; the instance is dropped afterwards.
     /// `E` is the export `call` uses; a component without it fails as `unsupported`.
@@ -485,7 +490,7 @@ impl PluginHost {
             &'a mut Store<State>,
         ) -> BoxFuture<'a, wasmtime::Result<Result<T, wit::Error>>>,
     ) -> Result<T, wit::Error> {
-        E::check(self.capabilities, &self.component.name)?;
+        self.check::<E>()?;
         self.component
             .run(spec, E::load, call)
             .await

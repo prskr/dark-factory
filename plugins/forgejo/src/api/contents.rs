@@ -26,7 +26,7 @@ impl<T: Transport, L: Log> Forgejo<T, L> {
             .into_iter()
             .map(|item| Entry {
                 size: item.listed_size(),
-                kind: entry_kind(item.kind),
+                kind: entry_kind(item.kind()),
                 name: item.name,
                 path: item.path,
                 sha: item.sha,

@@ -357,8 +357,15 @@ fn named_paths(root: &Path, text: &str) -> BTreeSet<String> {
             }
             // `plugins/forgejo` names a directory like `plugins/forgejo/`; a bare word (`x`) does
             // not, it is more often a term than a crate.
-            let token = match resolve(token, |p| root.join(p).is_dir()) {
-                Some(_) if token.contains('/') && !token.ends_with('/') => format!("{token}/"),
+            // The first existing candidate decides, so a file wins over a later directory.
+            let token = match resolve(token, |p| root.join(p).exists()) {
+                Some(found)
+                    if token.contains('/')
+                        && !token.ends_with('/')
+                        && root.join(&found).is_dir() =>
+                {
+                    format!("{token}/")
+                }
                 _ => token.to_owned(),
             };
             let is_dir = token.ends_with('/');

@@ -590,6 +590,8 @@ impl PluginForgeClient {
             + Sync,
     {
         check_route(target)?;
+        // Before the token: a missing export is `unsupported` even if the token is unavailable.
+        self.host.check::<E>().map_err(convert::from_error)?;
         let unauthorized = Arc::new(AtomicBool::new(false));
         let (result, used) = self.attempts(target, &op, &unauthorized).await;
         let is_unauthorized = matches!(result, Err(IntegrationError::Unauthorized(_)));
