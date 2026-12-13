@@ -231,6 +231,23 @@ async fn healthz_is_up_without_a_snapshot() -> Result<()> {
 }
 
 #[tokio::test]
+async fn health_listener_serves_only_the_probes() -> Result<()> {
+    let free = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let control_plane = free.local_addr()?;
+    drop(free);
+    let gateway = start_gateway(control_plane).await?;
+    let (_, response) = request(
+        gateway.health,
+        "GET /tasks HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    )
+    .await?;
+    assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+    gateway.shutdown.cancel();
+    gateway.task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn gateway_keeps_its_policy_while_the_control_plane_is_gone_and_resyncs_after_it_returns()
 -> Result<()> {
     let free = std::net::TcpListener::bind("127.0.0.1:0")?;

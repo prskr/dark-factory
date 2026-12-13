@@ -1,5 +1,5 @@
 use super::*;
-use crate::testing::Env;
+use crate::testing::{Env, wait_until};
 use df_core::testing::ForgeCall;
 use df_core::{Comment, ForgeClient, RateLimit};
 use df_db::runs::get_run;
@@ -185,6 +185,69 @@ async fn an_abandoned_claim_is_closed_with_an_error_and_never_executed() {
         env.forge.calls().is_empty(),
         "at most once: never executed after the claim"
     );
+}
+
+#[tokio::test]
+async fn a_handler_that_does_not_finish_stores_a_timeout_error_that_a_resent_call_reads() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let (env, rc) = setup(pool.clone()).await;
+    let request = call("comment_on_issue", serde_json::json!({"body": "x"}));
+    let _never_released = env.forge.hold_issue_comments();
+
+    let rc = std::sync::Arc::new(rc);
+    let running = tokio::spawn({
+        let (ctx, rc, request) = (env.ctx.clone(), rc.clone(), request.clone());
+        async move { execute(&ctx, &rc, request).await }
+    });
+    wait_until("the forge call", || !env.forge.calls().is_empty()).await;
+    // The claim is stored and the handler waits for the forge: only the call's timeout is left.
+    tokio::time::pause();
+    tokio::time::advance(TOOL_CALL_TIMEOUT + Duration::from_secs(1)).await;
+    // A paused clock jumps over the waits of the database too: store the result in real time.
+    tokio::time::resume();
+    let first = running.await.unwrap();
+
+    assert!(first.is_error);
+    assert!(message(&first).contains("timed out"), "{}", message(&first));
+    let resent = execute(&env.ctx, &rc, request).await;
+    assert_eq!(first, resent, "the re-sent call reads the stored error");
+    assert_eq!(
+        env.forge.calls().len(),
+        1,
+        "the call was not executed again"
+    );
+}
+
+#[tokio::test]
+async fn a_call_still_running_at_the_interrupt_stores_an_interrupted_by_shutdown_error() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let (env, rc) = setup(pool.clone()).await;
+    let rc = std::sync::Arc::new(rc);
+    let request = call("comment_on_issue", serde_json::json!({"body": "x"}));
+    let _never_released = env.forge.hold_issue_comments();
+    let (interrupt, interrupted) = tokio::sync::oneshot::channel::<()>();
+    let running = tokio::spawn({
+        let (ctx, rc, request) = (env.ctx.clone(), rc.clone(), request.clone());
+        async move {
+            execute_until(&ctx, &rc, request, async {
+                interrupted.await.ok();
+            })
+            .await
+        }
+    });
+    wait_until("the forge call", || !env.forge.calls().is_empty()).await;
+
+    interrupt.send(()).unwrap();
+    let first = running.await.unwrap();
+
+    assert!(first.is_error);
+    assert!(
+        message(&first).contains("interrupted by shutdown"),
+        "{}",
+        message(&first)
+    );
+    let resent = execute(&env.ctx, &rc, request).await;
+    assert_eq!(first, resent, "a re-sent call reads the stored error");
 }
 
 #[tokio::test]
@@ -541,7 +604,7 @@ async fn set_task_title_sets_a_sanitized_agent_title_once() {
         title_of(&pool, &rc).await,
         ("Stop duplicate nightly backups".into(), "agent".into())
     );
-    let changed = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+    let changed = tokio::time::timeout(Duration::from_secs(5), events.recv())
         .await
         .unwrap()
         .unwrap();

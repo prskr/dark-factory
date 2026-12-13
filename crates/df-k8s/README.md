@@ -32,12 +32,12 @@ An empty string for `storageClass` or `runtimeClassName` counts as unset.
 | `sandbox.tolerations` | no | `[]` | Taints sandbox pods tolerate, as Kubernetes tolerations (`key`, `operator` `Equal` or `Exists`, `value`, `effect`, `tolerationSeconds`), in order. Empty: no tolerations. Unknown fields and invalid combinations fail startup. |
 | `sandbox.affinity` | no | unset | Kubernetes `affinity` (`nodeAffinity`, `podAffinity`, `podAntiAffinity`) set on every sandbox pod unchanged, next to the node selector and tolerations. `{}` counts as unset. Startup fails on an unknown field, a weight outside 1-100, a missing `topologyKey`, an unknown selector operator or `values` that do not fit the operator; the API server checks the rest. |
 | `sandbox.resources` | no | empty `requests` and `limits` | Requests and limits (resource name to quantity) of the agent container. The control plane has no defaults: it sets exactly these entries, and an empty map sets none, so a LimitRange of the namespace applies. The Helm chart sets the defaults (`250m`/`512Mi` requests, `2`/`4Gi` limits). Names and quantities are validated at startup. |
-| `sandbox.issuerName` | no | `dark-factory-ca-issuer` | cert-manager issuer for sandbox client certificates. |
+| `sandbox.issuerName` | yes | none | cert-manager issuer for sandbox client certificates. The chart renders it (`dark-factory-ca-issuer`); an empty value fails startup naming the key. |
 | `sandbox.issuerKind` | no | `ClusterIssuer` | Kind of that issuer. Sandbox certificates are requested from the sandbox namespace, so this must be a `ClusterIssuer`. |
 | `sandbox.issuerGroup` | no | `cert-manager.io` | API group of that issuer. |
 | `sandbox.certificateDuration` | no | `6h` | Lifetime of sandbox client certificates. |
 | `sandbox.certificateRenewBefore` | no | `2h` | Renewal window of sandbox client certificates. |
-| `sandbox.runtimeImage` | no | `ghcr.io/prskr/dark-factory/runtime:0.1.0` | Runtime image delivered to `/opt/factory`. |
+| `sandbox.runtimeImage` | yes | none | Runtime image delivered to `/opt/factory`. It follows the release, so the chart renders it; an empty value fails startup naming the key. |
 | `sandbox.clusterDomain` | no | `cluster.local` | Cluster DNS domain for Service FQDN host aliases. |
 | `sandbox.logLevel` | no | `info` | `RUST_LOG` directive set in the sandbox runtime's environment. Passed on as is; the runtime falls back to `info` (with a warning) for an invalid value. |
 | `sandbox.controlPlaneIp` | no | resolved | ClusterIP sandboxes use to reach the agent port. Unset: resolved from the control plane Service at startup. |

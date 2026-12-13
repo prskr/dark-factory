@@ -189,6 +189,24 @@ name and a key, and the instance configuration names webhook secrets the same wa
 - Rolling back needs the database backup taken before the upgrade: the old control plane cannot
   read the new `secret_ref` column ([Rolling back](#rolling-back)).
 
+### Private health port
+
+The kubelet probes of the control plane and the gateway moved to a port of their own,
+`controlPlane.ports.health` and `gateway.ports.health`, both `8081` by default ([Health
+ports](../security/#health-ports)).
+
+- The UI port no longer serves `/healthz` and `/readyz`; they answer `404` there. Point an uptime
+  check at `/assets/logo.svg` or at the metrics instead.
+- The gateway's health port was `8080`. A check aimed at it must use `8081`.
+- The render fails when the health port equals another port of the same component, for example a
+  values file that sets `gateway.ports.proxy: 8081`. Set a different health port.
+- With a CNI that filters traffic from the node (Cilium with `--allow-localhost=policy`) allow it for the
+  health port, or the pods never become ready ([Troubleshooting](troubleshooting.md)).
+- An instance configuration outside the chart must set `sandbox.runtimeImage` and
+  `sandbox.issuerName`; they have no default any more. The chart renders `dataKey` and the limits
+  of the secret store plugin (`callTimeoutSeconds`, `memoryMib`) only when you set them; the
+  defaults are unchanged.
+
 ### Sandbox values moved, no sandbox LimitRange
 
 The chart no longer renders a `LimitRange` in the sandbox namespace. The size of sandbox pods is

@@ -26,6 +26,10 @@ use crate::seams::{
     RunSandboxSpec, SandboxEvent, SandboxProvider, TaskVolumeSpec,
 };
 
+/// The smallest valid instance configuration: the database and the two sandbox keys that have no
+/// default. Tests append the section they exercise.
+pub const MINIMAL_CONFIG_YAML: &str = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nsandbox:\n  runtimeImage: r\n  issuerName: i\n";
+
 // ---------------------------------------------------------------------------
 // FakeSandboxProvider
 // ---------------------------------------------------------------------------
@@ -48,6 +52,7 @@ struct SandboxState {
     delete_volume_results: VecDeque<Result<(), ProviderError>>,
     provision_results: VecDeque<Result<(), ProviderError>>,
     teardown_results: VecDeque<Result<(), ProviderError>>,
+    teardown_gate: Option<Arc<tokio::sync::Semaphore>>,
     exists_results: VecDeque<Result<bool, ProviderError>>,
 }
 
@@ -123,6 +128,14 @@ impl FakeSandboxProvider {
             .push_back(result);
     }
 
+    /// Makes `teardown` record the call and then wait until a permit of the returned semaphore
+    /// is added, like a slow provider.
+    pub fn hold_teardowns(&self) -> Arc<tokio::sync::Semaphore> {
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        self.state.lock().expect("lock poisoned").teardown_gate = Some(gate.clone());
+        gate
+    }
+
     /// Queues a scripted result for the next `sandbox_exists` call; without one the answer is
     /// whether a `provision` call of the run was recorded and not followed by a `teardown`.
     pub fn push_exists_result(&self, result: Result<bool, ProviderError>) {
@@ -164,8 +177,18 @@ impl SandboxProvider for FakeSandboxProvider {
     }
 
     async fn teardown(&self, run_id: RunId) -> Result<(), ProviderError> {
+        let gate = {
+            let mut state = self.state.lock().expect("lock poisoned");
+            state.calls.push(SandboxCall::Teardown(run_id));
+            state.teardown_gate.clone()
+        };
+        if let Some(gate) = gate {
+            // The semaphore is never closed.
+            if let Ok(permit) = gate.acquire().await {
+                permit.forget();
+            }
+        }
         let mut state = self.state.lock().expect("lock poisoned");
-        state.calls.push(SandboxCall::Teardown(run_id));
         state.teardown_results.pop_front().unwrap_or(Ok(()))
     }
 

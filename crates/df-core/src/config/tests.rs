@@ -1,4 +1,5 @@
 use super::*;
+use crate::testing::MINIMAL_CONFIG_YAML;
 use df_sandbox_contract::LandlockMode;
 use secrecy::ExposeSecret;
 use std::io::Write;
@@ -29,6 +30,8 @@ gateway:
 sandbox:
   namespace: dark-factory-sandboxes
   instanceNamespace: dark-factory
+  runtimeImage: ghcr.io/example/runtime:1
+  issuerName: dark-factory-ca-issuer
 ";
 
 #[test]
@@ -302,10 +305,10 @@ fn sandbox_section_defaults_leave_runtime_class_and_storage_class_unset() {
 
 #[test]
 fn harness_images_come_from_the_parsed_instance_config() {
-    let yaml = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n\
-                harness:\n  claudeCode:\n    image: registry.example/harness:1\n\
-                \x20 opencode:\n    image: registry.example/opencode:2\n";
-    let cfg = InstanceConfig::from_yaml_str(yaml).unwrap();
+    let yaml = format!(
+        "{MINIMAL_CONFIG_YAML}harness:\n  claudeCode:\n    image: registry.example/harness:1\n  opencode:\n    image: registry.example/opencode:2\n"
+    );
+    let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!(
         cfg.harness.images(),
         BTreeMap::from([
@@ -323,8 +326,7 @@ fn harness_images_come_from_the_parsed_instance_config() {
 
 #[test]
 fn opencode_defaults_and_overrides_come_from_the_instance_config() {
-    let base = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
-    let cfg = InstanceConfig::from_yaml_str(base).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert_eq!(
         cfg.harness.opencode.adapter_command,
         ["/opt/harness/opencode/bin/opencode", "acp"]
@@ -337,7 +339,7 @@ fn opencode_defaults_and_overrides_come_from_the_instance_config() {
     assert_eq!(cfg.harness.images().len(), 2);
 
     let yaml = format!(
-        "{base}harness:\n  opencode:\n    image: registry.example/oc:1\n    adapterCommand: [/bin/oc]\n    env:\n      A: b\n"
+        "{MINIMAL_CONFIG_YAML}harness:\n  opencode:\n    image: registry.example/oc:1\n    adapterCommand: [/bin/oc]\n    env:\n      A: b\n"
     );
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!(
@@ -354,9 +356,8 @@ fn opencode_defaults_and_overrides_come_from_the_instance_config() {
 
 #[test]
 fn opencode_rejects_unknown_keys() {
-    let base = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
     let err = InstanceConfig::from_yaml_str(&format!(
-        "{base}harness:\n  opencode:\n    settingsJson: x\n"
+        "{MINIMAL_CONFIG_YAML}harness:\n  opencode:\n    settingsJson: x\n"
     ))
     .unwrap_err();
     assert!(err.to_string().contains("unknown field"), "{err}");
@@ -364,9 +365,10 @@ fn opencode_rejects_unknown_keys() {
 
 #[test]
 fn blank_harness_image_counts_as_not_configured() {
-    let yaml = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n\
-                harness:\n  claudeCode:\n    image: \"  \"\n  opencode:\n    image: \"\"\n";
-    let cfg = InstanceConfig::from_yaml_str(yaml).unwrap();
+    let yaml = format!(
+        "{MINIMAL_CONFIG_YAML}harness:\n  claudeCode:\n    image: \"  \"\n  opencode:\n    image: \"\"\n"
+    );
+    let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert!(cfg.harness.images().is_empty());
 }
 
@@ -466,8 +468,9 @@ fn loads_valid_instance_config_fixture_and_reads_secret_file() {
 
 #[test]
 fn gateway_section_has_defaults_derived_from_the_instance_name() {
-    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
-    let gateway = InstanceConfig::from_yaml_str(minimal).unwrap().gateway;
+    let gateway = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML)
+        .unwrap()
+        .gateway;
     assert_eq!(gateway.buffer_size, 10_000);
     assert_eq!(gateway.buffer_max_age_seconds, 3600);
     assert!(gateway.blocked_cidrs.is_empty() && gateway.headless_service.is_none());
@@ -475,7 +478,7 @@ fn gateway_section_has_defaults_derived_from_the_instance_name() {
     assert_eq!(gateway.identity_name("df"), "df-gateway");
 
     let yaml = format!(
-        "{minimal}gateway:\n  controlPlaneHost: cp.svc\n  identity: gw\n  headlessService: gw-headless.ns.svc\n  bufferSize: 50\n  bufferMaxAgeSeconds: 120\n  blockedCidrs: [\"10.42.0.0/16\"]\n"
+        "{MINIMAL_CONFIG_YAML}gateway:\n  controlPlaneHost: cp.svc\n  identity: gw\n  headlessService: gw-headless.ns.svc\n  bufferSize: 50\n  bufferMaxAgeSeconds: 120\n  blockedCidrs: [\"10.42.0.0/16\"]\n"
     );
     let gateway = InstanceConfig::from_yaml_str(&yaml).unwrap().gateway;
     assert_eq!(gateway.control_plane_name("df"), "cp.svc");
@@ -487,7 +490,7 @@ fn gateway_section_has_defaults_derived_from_the_instance_name() {
 
 #[test]
 fn gateway_hold_seconds_defaults_to_60_and_is_limited_to_300() {
-    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
+    let minimal = MINIMAL_CONFIG_YAML;
     let gateway = InstanceConfig::from_yaml_str(minimal).unwrap().gateway;
     assert_eq!(gateway.hold_seconds, 60);
     assert_eq!(gateway.hold(), Duration::from_secs(60));
@@ -503,33 +506,49 @@ fn gateway_hold_seconds_defaults_to_60_and_is_limited_to_300() {
 }
 
 #[test]
+fn health_ports_default_to_8081_and_can_be_set() {
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
+    assert_eq!(cfg.server.health_port, 8081);
+    assert_eq!(cfg.gateway.health_port, 8081);
+    assert_eq!(ServerConfig::default().health_port, 8081);
+    assert_eq!(GatewayConfig::default().health_port, 8081);
+
+    let yaml =
+        format!("{MINIMAL_CONFIG_YAML}server:\n  healthPort: 9000\ngateway:\n  healthPort: 9001\n");
+    let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
+    assert_eq!(cfg.server.health_port, 9000);
+    assert_eq!(cfg.gateway.health_port, 9001);
+}
+
+#[test]
 fn network_section_defaults_to_https_only_and_rejects_unknown_keys() {
-    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
     assert!(
-        !InstanceConfig::from_yaml_str(minimal)
+        !InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML)
             .unwrap()
             .network
             .allow_plain_http
     );
-    let on = format!("{minimal}network:\n  allowPlainHttp: true\n");
+    let on = format!("{MINIMAL_CONFIG_YAML}network:\n  allowPlainHttp: true\n");
     assert!(
         InstanceConfig::from_yaml_str(&on)
             .unwrap()
             .network
             .allow_plain_http
     );
-    let unknown = format!("{minimal}network:\n  plainHttp: true\n");
+    let unknown = format!("{MINIMAL_CONFIG_YAML}network:\n  plainHttp: true\n");
     assert!(InstanceConfig::from_yaml_str(&unknown).is_err());
 }
 
 #[test]
 fn git_proxy_defaults_to_port_8443_on_the_gateway_name() {
-    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
-    let gateway = InstanceConfig::from_yaml_str(minimal).unwrap().gateway;
+    let gateway = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML)
+        .unwrap()
+        .gateway;
     assert_eq!(gateway.git_port, 8443);
     assert_eq!(gateway.git_host_name("df"), "df-gateway");
 
-    let yaml = format!("{minimal}gateway:\n  gitPort: 9443\n  gitHost: df-gateway.df.svc\n");
+    let yaml =
+        format!("{MINIMAL_CONFIG_YAML}gateway:\n  gitPort: 9443\n  gitHost: df-gateway.df.svc\n");
     let gateway = InstanceConfig::from_yaml_str(&yaml).unwrap().gateway;
     assert_eq!(gateway.git_port, 9443);
     assert_eq!(gateway.git_host_name("df"), "df-gateway.df.svc");
@@ -537,11 +556,10 @@ fn git_proxy_defaults_to_port_8443_on_the_gateway_name() {
 
 #[test]
 fn web_section_defaults_to_hidden_blocks_off_and_rejects_unknown_keys() {
-    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
-    let cfg = InstanceConfig::from_yaml_str(minimal).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert!(!cfg.web.show_hidden_blocks);
 
-    let on = format!("{minimal}web:\n  showHiddenBlocks: true\n");
+    let on = format!("{MINIMAL_CONFIG_YAML}web:\n  showHiddenBlocks: true\n");
     assert!(
         InstanceConfig::from_yaml_str(&on)
             .unwrap()
@@ -549,46 +567,39 @@ fn web_section_defaults_to_hidden_blocks_off_and_rejects_unknown_keys() {
             .show_hidden_blocks
     );
 
-    let unknown = format!("{minimal}web:\n  showHidden: true\n");
+    let unknown = format!("{MINIMAL_CONFIG_YAML}web:\n  showHidden: true\n");
     assert!(InstanceConfig::from_yaml_str(&unknown).is_err());
 }
 
 #[test]
 fn code_themes_default_and_can_be_set_individually() {
-    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
-    let themes = InstanceConfig::from_yaml_str(minimal)
+    let themes = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML)
         .unwrap()
         .web
         .code_theme;
     assert_eq!(themes.light, "InspiredGitHub");
     assert_eq!(themes.dark, "base16-ocean.dark");
 
-    let yaml = format!("{minimal}web:\n  codeTheme:\n    dark: Solarized (dark)\n");
+    let yaml = format!("{MINIMAL_CONFIG_YAML}web:\n  codeTheme:\n    dark: Solarized (dark)\n");
     let themes = InstanceConfig::from_yaml_str(&yaml).unwrap().web.code_theme;
     assert_eq!(themes.light, "InspiredGitHub");
     assert_eq!(themes.dark, "Solarized (dark)");
 
-    let unknown = format!("{minimal}web:\n  codeTheme:\n    mid: x\n");
+    let unknown = format!("{MINIMAL_CONFIG_YAML}web:\n  codeTheme:\n    mid: x\n");
     assert!(InstanceConfig::from_yaml_str(&unknown).is_err());
 }
 
 #[test]
 fn the_instance_commit_identity_setting_is_removed() {
-    let yaml = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n\
-                agent:\n  commitIdentity:\n    name: Bot\n    email: bot@example.org\n";
-    assert!(InstanceConfig::from_yaml_str(yaml).is_err());
+    let yaml = format!(
+        "{MINIMAL_CONFIG_YAML}agent:\n  commitIdentity:\n    name: Bot\n    email: bot@example.org\n"
+    );
+    assert!(InstanceConfig::from_yaml_str(&yaml).is_err());
 }
 
 #[test]
 fn run_orchestration_sections_have_defaults_and_can_be_overridden() {
-    let minimal = r"
-database:
-  host: pg
-  database: d
-  user: u
-  passwordFile: /p
-";
-    let cfg = InstanceConfig::from_yaml_str(minimal).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert!(cfg.agent.tls.is_none());
     assert_eq!(cfg.agent.git_username, "dark-factory");
     assert_eq!(cfg.runs.max_wall_clock_seconds, 7200);
@@ -610,7 +621,7 @@ database:
     );
 
     let custom = format!(
-        r#"{minimal}
+        r#"{MINIMAL_CONFIG_YAML}
 agent:
   tls:
     certFile: /tls/tls.crt
@@ -642,49 +653,52 @@ harness:
 
 #[test]
 fn volume_retention_defaults_to_seven_and_thirty_days_and_can_be_overridden() {
-    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
-    let cfg = InstanceConfig::from_yaml_str(minimal).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert_eq!(cfg.volumes.retain_after_close_seconds, 7 * 24 * 3600);
     assert_eq!(cfg.volumes.idle_ttl_seconds, 30 * 24 * 3600);
 
-    let custom =
-        format!("{minimal}volumes:\n  retainAfterCloseSeconds: 60\n  idleTtlSeconds: 120\n");
+    let custom = format!(
+        "{MINIMAL_CONFIG_YAML}volumes:\n  retainAfterCloseSeconds: 60\n  idleTtlSeconds: 120\n"
+    );
     let cfg = InstanceConfig::from_yaml_str(&custom).unwrap();
     assert_eq!(cfg.volumes.retain_after_close_seconds, 60);
     assert_eq!(cfg.volumes.idle_ttl_seconds, 120);
 
-    let typo = format!("{minimal}volumes:\n  idleTtl: 120\n");
+    let typo = format!("{MINIMAL_CONFIG_YAML}volumes:\n  idleTtl: 120\n");
     assert!(InstanceConfig::from_yaml_str(&typo).is_err());
 }
 
 #[test]
 fn the_chat_concurrency_limit_defaults_to_two_and_zero_is_rejected() {
-    let minimal = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
-    let cfg = InstanceConfig::from_yaml_str(minimal).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert_eq!(cfg.runs.max_concurrent_chats, 2);
-    let cfg = InstanceConfig::from_yaml_str(&format!("{minimal}runs:\n  maxConcurrentChats: 5\n"))
-        .unwrap();
+    let cfg = InstanceConfig::from_yaml_str(&format!(
+        "{MINIMAL_CONFIG_YAML}runs:\n  maxConcurrentChats: 5\n"
+    ))
+    .unwrap();
     assert_eq!(cfg.runs.max_concurrent_chats, 5);
-    let err = InstanceConfig::from_yaml_str(&format!("{minimal}runs:\n  maxConcurrentChats: 0\n"))
-        .unwrap_err();
+    let err = InstanceConfig::from_yaml_str(&format!(
+        "{MINIMAL_CONFIG_YAML}runs:\n  maxConcurrentChats: 0\n"
+    ))
+    .unwrap_err();
     assert!(err.to_string().contains("runs.maxConcurrentChats"), "{err}");
 }
 
 #[test]
 fn a_concurrency_limit_of_zero_is_rejected() {
-    let yaml = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nruns:\n  maxConcurrent: 0\n";
-    let err = InstanceConfig::from_yaml_str(yaml).unwrap_err();
+    let yaml = format!("{MINIMAL_CONFIG_YAML}runs:\n  maxConcurrent: 0\n");
+    let err = InstanceConfig::from_yaml_str(&yaml).unwrap_err();
     assert!(err.to_string().contains("runs.maxConcurrent"), "{err}");
 }
 
 #[test]
 fn typos_in_agent_and_harness_sections_are_rejected() {
-    let base = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
     for section in [
         "agent:\n  gitUserName: bot\n",
         "harness:\n  claude_code:\n    env: {}\n",
     ] {
-        let err = InstanceConfig::from_yaml_str(&format!("{base}{section}")).unwrap_err();
+        let err =
+            InstanceConfig::from_yaml_str(&format!("{MINIMAL_CONFIG_YAML}{section}")).unwrap_err();
         assert!(
             err.to_string().contains("unknown field"),
             "{section}: {err}"
@@ -708,17 +722,9 @@ database:
     );
 }
 
-const MINIMAL_DB: &str = r"
-database:
-  host: pg
-  database: d
-  user: u
-  passwordFile: /p
-";
-
 #[test]
 fn artifacts_section_defaults_when_missing() {
-    let cfg = InstanceConfig::from_yaml_str(MINIMAL_DB).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert_eq!(cfg.artifacts.max_text_bytes, 1_048_576);
     assert_eq!(cfg.artifacts.max_image_bytes, 3_932_160);
     assert_eq!(cfg.artifacts.max_per_task, 50);
@@ -726,7 +732,7 @@ fn artifacts_section_defaults_when_missing() {
 
 #[test]
 fn artifacts_options_can_be_overridden() {
-    let yaml = format!("{MINIMAL_DB}artifacts:\n  maxTextBytes: 2048\n  maxPerTask: 3\n");
+    let yaml = format!("{MINIMAL_CONFIG_YAML}artifacts:\n  maxTextBytes: 2048\n  maxPerTask: 3\n");
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!(cfg.artifacts.max_text_bytes, 2048);
     assert_eq!(cfg.artifacts.max_image_bytes, 3_932_160);
@@ -740,7 +746,7 @@ fn invalid_artifact_limits_are_rejected_naming_the_option() {
         ("maxTextBytes: 0", "artifacts.maxTextBytes"),
         ("maxImageBytes: 8388609", "artifacts.maxImageBytes"),
     ] {
-        let yaml = format!("{MINIMAL_DB}artifacts:\n  {body}\n");
+        let yaml = format!("{MINIMAL_CONFIG_YAML}artifacts:\n  {body}\n");
         let err = InstanceConfig::from_yaml_str(&yaml)
             .unwrap_err()
             .to_string();
@@ -750,7 +756,7 @@ fn invalid_artifact_limits_are_rejected_naming_the_option() {
 
 #[test]
 fn task_tree_limits_default_to_depth_5_and_10_open_subtasks() {
-    let cfg = InstanceConfig::from_yaml_str(MINIMAL_DB).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert_eq!(cfg.tasks.max_depth, 5);
     assert_eq!(cfg.tasks.max_open_subtasks, 10);
     assert_eq!(cfg.tasks, TasksConfig::default());
@@ -758,7 +764,7 @@ fn task_tree_limits_default_to_depth_5_and_10_open_subtasks() {
 
 #[test]
 fn task_tree_limits_can_be_overridden() {
-    let yaml = format!("{MINIMAL_DB}tasks:\n  maxDepth: 2\n  maxOpenSubtasks: 3\n");
+    let yaml = format!("{MINIMAL_CONFIG_YAML}tasks:\n  maxDepth: 2\n  maxOpenSubtasks: 3\n");
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!((cfg.tasks.max_depth, cfg.tasks.max_open_subtasks), (2, 3));
 }
@@ -769,7 +775,7 @@ fn a_task_tree_limit_of_zero_is_rejected_naming_the_option() {
         ("maxDepth: 0", "tasks.maxDepth"),
         ("maxOpenSubtasks: 0", "tasks.maxOpenSubtasks"),
     ] {
-        let yaml = format!("{MINIMAL_DB}tasks:\n  {body}\n");
+        let yaml = format!("{MINIMAL_CONFIG_YAML}tasks:\n  {body}\n");
         let err = InstanceConfig::from_yaml_str(&yaml)
             .unwrap_err()
             .to_string();
@@ -779,7 +785,7 @@ fn a_task_tree_limit_of_zero_is_rejected_naming_the_option() {
 
 #[test]
 fn scheduling_defaults_are_the_waits_of_the_control_plane() {
-    let cfg = InstanceConfig::from_yaml_str(MINIMAL_DB).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
 
     assert_eq!(cfg.scheduling.tick(), Duration::from_secs(5));
     assert_eq!(
@@ -793,7 +799,7 @@ fn scheduling_defaults_are_the_waits_of_the_control_plane() {
 #[test]
 fn scheduling_values_can_be_overridden() {
     let yaml = format!(
-        "{MINIMAL_DB}scheduling:\n  tickMillis: 500\n  resumeBackoffSeconds: 5\n  forgeRetryBaseSeconds: 2\n"
+        "{MINIMAL_CONFIG_YAML}scheduling:\n  tickMillis: 500\n  resumeBackoffSeconds: 5\n  forgeRetryBaseSeconds: 2\n"
     );
 
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
@@ -825,7 +831,7 @@ fn invalid_scheduling_values_are_rejected_naming_the_setting() {
             "scheduling.forgeRetryBaseSeconds",
         ),
     ] {
-        let yaml = format!("{MINIMAL_DB}scheduling:\n  {body}\n");
+        let yaml = format!("{MINIMAL_CONFIG_YAML}scheduling:\n  {body}\n");
         let err = InstanceConfig::from_yaml_str(&yaml)
             .unwrap_err()
             .to_string();
@@ -848,17 +854,17 @@ fn an_unvalidated_huge_resume_backoff_is_clamped_instead_of_panicking() {
 
 #[test]
 fn unknown_scheduling_keys_are_rejected() {
-    let yaml = format!("{MINIMAL_DB}scheduling:\n  tickSeconds: 1\n");
+    let yaml = format!("{MINIMAL_CONFIG_YAML}scheduling:\n  tickSeconds: 1\n");
 
     assert!(InstanceConfig::from_yaml_str(&yaml).is_err());
 }
 
 #[test]
 fn sandbox_image_pull_secrets_keep_their_order_and_default_to_empty() {
-    let cfg = InstanceConfig::from_yaml_str(MINIMAL_DB).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert!(cfg.sandbox.provisioning.image_pull_secrets.is_empty());
 
-    let yaml = format!("{MINIMAL_DB}sandbox:\n  imagePullSecrets: [corp-mirror, ghcr-team]\n");
+    let yaml = sandbox_yaml("  imagePullSecrets: [corp-mirror, ghcr-team]\n");
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!(
         cfg.sandbox.provisioning.image_pull_secrets,
@@ -870,7 +876,7 @@ fn sandbox_image_pull_secrets_keep_their_order_and_default_to_empty() {
 fn invalid_image_pull_secret_names_are_rejected_naming_option_and_entry() {
     let too_long = "a".repeat(254);
     for entry in ["Corp_Mirror", "", "-corp", "corp-", &too_long] {
-        let yaml = format!("{MINIMAL_DB}sandbox:\n  imagePullSecrets: [\"{entry}\"]\n");
+        let yaml = sandbox_yaml(&format!("  imagePullSecrets: [\"{entry}\"]\n"));
         let err = InstanceConfig::from_yaml_str(&yaml)
             .unwrap_err()
             .to_string();
@@ -883,12 +889,13 @@ fn invalid_image_pull_secret_names_are_rejected_naming_option_and_entry() {
 #[test]
 fn valid_image_pull_secret_names_are_accepted() {
     let longest = "a".repeat(253);
-    let yaml = format!("{MINIMAL_DB}sandbox:\n  imagePullSecrets: [a.b-c, {longest}]\n");
+    let yaml = sandbox_yaml(&format!("  imagePullSecrets: [a.b-c, {longest}]\n"));
     assert!(InstanceConfig::from_yaml_str(&yaml).is_ok());
 }
 
+/// The minimal configuration with `body` (indented keys) added to its `sandbox` section.
 fn sandbox_yaml(body: &str) -> String {
-    format!("{MINIMAL_DB}sandbox:\n{body}")
+    format!("{MINIMAL_CONFIG_YAML}{body}")
 }
 
 fn sandbox_error(body: &str) -> String {
@@ -898,8 +905,42 @@ fn sandbox_error(body: &str) -> String {
 }
 
 #[test]
+fn a_config_without_the_runtime_image_or_the_issuer_name_fails_naming_the_key() {
+    let database = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
+    for (section, missing) in [
+        ("", "sandbox.runtimeImage"),
+        ("sandbox:\n  issuerName: i\n", "sandbox.runtimeImage"),
+        ("sandbox:\n  runtimeImage: r\n", "sandbox.issuerName"),
+        (
+            "sandbox:\n  runtimeImage: ''\n  issuerName: i\n",
+            "sandbox.runtimeImage",
+        ),
+    ] {
+        let err = InstanceConfig::from_yaml_str(&format!("{database}{section}"))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(missing), "{section:?}: {err}");
+    }
+}
+
+#[test]
+fn secret_store_plugin_limits_and_the_data_key_keep_their_defaults_when_unset() {
+    let yaml = format!(
+        "{MINIMAL_CONFIG_YAML}secretStore:\n  plugins:\n    openbao:\n      path: /p.wasm\n      scheme: bao\n      settings: {{base-url: 'https://bao.example.org'}}\n"
+    );
+    let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
+    let plugin = &cfg.secret_store.plugins["openbao"];
+    assert_eq!((plugin.call_timeout_seconds, plugin.memory_mib), (30, 64));
+    assert_eq!(cfg.data_key.id.get(), 1);
+    assert_eq!(
+        cfg.data_key.algorithm,
+        crate::sealed::Algorithm::XChaCha20Poly1305
+    );
+}
+
+#[test]
 fn sandbox_scheduling_and_resources_default_to_nothing() {
-    let p = InstanceConfig::from_yaml_str(MINIMAL_DB)
+    let p = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML)
         .unwrap()
         .sandbox
         .provisioning;
@@ -1046,7 +1087,7 @@ fn valid_tolerations_are_accepted() {
 
 #[test]
 fn the_data_size_options_default_to_20gi_and_10gi_and_chats_keep_alive_to_30_minutes() {
-    let cfg = InstanceConfig::from_yaml_str(MINIMAL_DB).unwrap();
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert_eq!(cfg.sandbox.provisioning.pvc_size, "20Gi");
     assert_eq!(cfg.sandbox.provisioning.read_only_data_size_limit, "10Gi");
     assert_eq!(cfg.runs.chat_keep_alive_seconds, 1800);
@@ -1056,7 +1097,7 @@ fn the_data_size_options_default_to_20gi_and_10gi_and_chats_keep_alive_to_30_min
 #[test]
 fn the_data_size_options_and_the_chat_keep_alive_are_read_from_yaml() {
     let yaml = format!(
-        "{MINIMAL_DB}runs:\n  chatKeepAliveSeconds: 0\nsandbox:\n  readOnlyDataSizeLimit: 500Mi\n  pvcSize: 1.5G\n"
+        "{MINIMAL_CONFIG_YAML}  readOnlyDataSizeLimit: 500Mi\n  pvcSize: 1.5G\nruns:\n  chatKeepAliveSeconds: 0\n"
     );
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!(cfg.runs.chat_keep_alive_seconds, 0);

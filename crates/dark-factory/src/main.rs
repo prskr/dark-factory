@@ -254,8 +254,35 @@ async fn main() -> ExitCode {
     code
 }
 
-async fn bind_listener(port: u16) -> std::io::Result<TcpListener> {
-    TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await
+/// Binds `port` on every address; the error names the config `key`, so a port in use is found.
+async fn bind_listener(key: &str, port: u16) -> anyhow::Result<TcpListener> {
+    TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port)))
+        .await
+        .with_context(|| format!("failed to bind {key} {port}"))
+}
+
+/// The listeners of the control plane.
+struct ControlPlaneListeners {
+    /// The UI, the webhooks and the assets.
+    http: TcpListener,
+    /// The probes of the kubelet, on a port no Service names.
+    health: TcpListener,
+    /// The mTLS port of the agents.
+    agent: TcpListener,
+    /// The mTLS port of the gateways.
+    internal: TcpListener,
+}
+
+impl ControlPlaneListeners {
+    async fn bind(cfg: &InstanceConfig) -> anyhow::Result<Self> {
+        Ok(Self {
+            http: bind_listener("server.httpPort", cfg.server.http_port).await?,
+            health: bind_listener("server.healthPort", cfg.server.health_port).await?,
+            agent: bind_listener("server.agentPort", cfg.server.agent_port).await?,
+            internal: bind_listener("server.internalGrpcPort", cfg.server.internal_grpc_port)
+                .await?,
+        })
+    }
 }
 
 async fn run_migrate_command(config_path: &std::path::Path) -> anyhow::Result<()> {
@@ -277,18 +304,14 @@ async fn run_serve_command(
             "publicUrl is plain http on a non-loopback host: session cookies and logins travel unencrypted"
         );
     }
-    let http_listener = bind_listener(cfg.server.http_port).await?;
-    let agent_listener = bind_listener(cfg.server.agent_port).await?;
-    let internal_listener = bind_listener(cfg.server.internal_grpc_port).await?;
+    let listeners = ControlPlaneListeners::bind(&cfg).await?;
     #[cfg(feature = "dev-tools")]
     if dev.no_cluster {
         tracing::warn!("running without a Kubernetes cluster; sandbox operations fail");
         return serve(
             cfg,
             UnconfiguredBackend,
-            http_listener,
-            agent_listener,
-            internal_listener,
+            listeners,
             dev,
             wait_for_shutdown_signal(signalled),
         )
@@ -300,9 +323,7 @@ async fn run_serve_command(
     serve(
         cfg,
         KubernetesBackend { client, log_format },
-        http_listener,
-        agent_listener,
-        internal_listener,
+        listeners,
         dev,
         wait_for_shutdown_signal(signalled),
     )
@@ -324,14 +345,12 @@ fn channel_context(
     }
 }
 
-/// Runs the control plane on the given listeners until `shutdown` resolves: UI/health port, the
-/// mTLS agent port with its run scheduler, and the internal gRPC port.
+/// Runs the control plane on the given listeners until `shutdown` resolves: the UI port, the
+/// health port, the mTLS agent port with its run scheduler, and the internal gRPC port.
 async fn serve<B, F>(
     cfg: InstanceConfig,
     backend: B,
-    http_listener: TcpListener,
-    agent_listener: TcpListener,
-    internal_listener: TcpListener,
+    sockets: ControlPlaneListeners,
     dev: DevOptions,
     shutdown: F,
 ) -> anyhow::Result<()>
@@ -415,35 +434,31 @@ where
     };
     let ctx = channel_context(&cfg, orch.clone(), metrics, approval_types);
 
-    log_listeners(&cfg, [&http_listener, &agent_listener, &internal_listener])?;
-
-    let shutdown = stop_after(shutdown, stop_tx);
+    log_listeners(&cfg, &sockets)?;
 
     let mut listeners = JoinSet::new();
-    listeners.spawn(until_stopped(stop_rx.clone(), serve_ui(http_listener, web)));
-    spawn_agent_port(&mut listeners, ctx, agent_listener, tls, stop_rx.clone());
-    if let Some(is_leader) = is_leader {
-        spawn_leader_tasks(
-            &mut listeners,
-            &orch,
-            is_leader,
-            &stop_rx,
-            delivery,
-            oauth.refresh_sweep,
-            minion,
-        )?;
-    }
+    let health = (sockets.health, df_web::health_router(orch.pool.clone()));
+    spawn_http_ports(&mut listeners, &stop_rx, (sockets.http, web), health);
+    spawn_agent_port(&mut listeners, ctx, sockets.agent, tls, stop_rx.clone());
+    spawn_leader_tasks(
+        &mut listeners,
+        &orch,
+        is_leader,
+        &stop_rx,
+        (delivery, oauth.refresh_sweep, minion),
+    )?;
     spawn_scheduler(&mut listeners, orch, stop_rx.clone());
     listeners.spawn(serve_policy_watch(
         cfg.gateway.identity_name(&cfg.instance_name),
         ctx_policy,
-        df_tls::mtls_incoming(internal_listener, internal_tls),
+        df_tls::mtls_incoming(sockets.internal, internal_tls),
         stop_rx.clone(),
     ));
     for task in sandbox_tasks {
         listeners.spawn(task);
     }
 
+    let shutdown = stop_after(shutdown, stop_tx);
     supervise_listeners("control plane", listeners, shutdown, SHUTDOWN_GRACE).await
 }
 
@@ -451,6 +466,21 @@ where
 async fn stop_after(shutdown: impl Future<Output = ()>, stop: watch::Sender<bool>) {
     shutdown.await;
     stop.send_replace(true);
+}
+
+/// Serves the UI and the health port (each a listener with its router) until `stop` is set.
+fn spawn_http_ports(
+    listeners: &mut JoinSet<()>,
+    stop: &watch::Receiver<bool>,
+    ui: (TcpListener, axum::Router),
+    health: (TcpListener, axum::Router),
+) {
+    for ((listener, router), name) in [(ui, "UI"), (health, "health")] {
+        listeners.spawn(until_stopped(
+            stop.clone(),
+            serve_http(listener, router, name),
+        ));
+    }
 }
 
 /// Serves the mTLS agent port until `stop` is set.
@@ -508,14 +538,14 @@ fn lifecycle_delivery(
     Ok(delivery)
 }
 
-/// Logs the ports of the UI, agent and internal gRPC listeners.
-fn log_listeners(cfg: &InstanceConfig, listeners: [&TcpListener; 3]) -> anyhow::Result<()> {
-    let [http, agent, internal] = listeners;
+/// Logs the ports of the UI, health, agent and internal gRPC listeners.
+fn log_listeners(cfg: &InstanceConfig, listeners: &ControlPlaneListeners) -> anyhow::Result<()> {
     info!(
         instance = %cfg.instance_name,
-        http_port = http.local_addr()?.port(),
-        agent_port = agent.local_addr()?.port(),
-        internal_grpc_port = internal.local_addr()?.port(),
+        http_port = listeners.http.local_addr()?.port(),
+        health_port = listeners.health.local_addr()?.port(),
+        agent_port = listeners.agent.local_addr()?.port(),
+        internal_grpc_port = listeners.internal.local_addr()?.port(),
         "starting control plane listeners"
     );
     Ok(())
@@ -565,16 +595,22 @@ async fn oauth_grants(
 }
 
 /// Background work only the leader replica does: retention, the outbox dispatcher and the OAuth
-/// refresh sweep. Each task waits for `is_leader` itself.
+/// refresh sweep. Each task waits for `is_leader` itself; a backend without leader election
+/// (`None`) has none of them.
 fn spawn_leader_tasks(
     listeners: &mut JoinSet<()>,
     ctx: &OrchestratorContext,
-    is_leader: watch::Receiver<bool>,
+    is_leader: Option<watch::Receiver<bool>>,
     stop: &watch::Receiver<bool>,
-    delivery: lifecycle_events::Delivery,
-    refresh_sweep: df_orchestrator::oauth::RefreshSweep,
-    minion: Arc<df_minion::Minion>,
+    (delivery, refresh_sweep, minion): (
+        lifecycle_events::Delivery,
+        df_orchestrator::oauth::RefreshSweep,
+        Arc<df_minion::Minion>,
+    ),
 ) -> anyhow::Result<()> {
+    let Some(is_leader) = is_leader else {
+        return Ok(());
+    };
     let meter = opentelemetry::global::meter("dark-factory");
     let dispatchers = outbox::dispatchers(
         &ctx.pool,
@@ -617,10 +653,11 @@ async fn run_gateway_command(
         .tls
         .clone()
         .context("`agent.tls` (certFile, keyFile, clientCaFile) must be configured")?;
-    let health_listener = bind_listener(cfg.gateway.health_port).await?;
-    let proxy_listener = bind_listener(cfg.gateway.proxy_port).await?;
-    let internal_listener = bind_listener(cfg.gateway.internal_grpc_port).await?;
-    let git_listener = bind_listener(cfg.gateway.git_port).await?;
+    let health_listener = bind_listener("gateway.healthPort", cfg.gateway.health_port).await?;
+    let proxy_listener = bind_listener("gateway.proxyPort", cfg.gateway.proxy_port).await?;
+    let internal_listener =
+        bind_listener("gateway.internalGrpcPort", cfg.gateway.internal_grpc_port).await?;
+    let git_listener = bind_listener("gateway.gitPort", cfg.gateway.git_port).await?;
     let git_tls = git_server_tls(&tls).await?;
     let control_plane_name = cfg.gateway.control_plane_name(&cfg.instance_name);
     let mirror_dir = cfg.gateway.mirror_dir.clone();
@@ -839,8 +876,8 @@ where
     }
 }
 
-/// The router of the UI port: the full UI if `auth` is configured, otherwise only health checks
-/// and assets. The webhook route is on it either way.
+/// The router of the UI port: the full UI if `auth` is configured, otherwise only the assets and
+/// `/lifecycle-events/public-key`. The webhook route is on it either way. The probes are on the health port, not here.
 fn web_router(
     cfg: &InstanceConfig,
     pool: &PgPool,
@@ -860,7 +897,7 @@ fn web_router(
     let webhooks = df_web::webhooks::routes(backends.webhooks);
     let Some(auth) = &cfg.auth else {
         tracing::warn!("`auth` is not configured; the web UI is disabled");
-        return Ok(df_web::base_router(pool.clone(), lifecycle_public_key).merge(webhooks));
+        return Ok(df_web::base_router(lifecycle_public_key).merge(webhooks));
     };
     // `InstanceConfig::from_yaml_str` guarantees `publicUrl` next to `auth`.
     let public_url = cfg
@@ -971,10 +1008,11 @@ fn egress_log_relay(
     Some(Arc::new(RelayFlows(relay)))
 }
 
-async fn serve_ui(listener: TcpListener, router: axum::Router) {
+/// Serves `router` with a span per request until the listener fails.
+async fn serve_http(listener: TcpListener, router: axum::Router, name: &str) {
     let router = router.layer(axum::middleware::from_fn(df_telemetry::http::request_span));
     if let Err(err) = axum::serve(listener, router).await {
-        error!(error = %err, "UI listener failed");
+        error!(error = %err, listener = name, "listener failed");
     }
 }
 

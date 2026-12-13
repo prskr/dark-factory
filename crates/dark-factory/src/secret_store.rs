@@ -46,7 +46,7 @@ mod tests {
     use super::*;
 
     const BASE: &str = "database: {host: pg, port: 5432, database: d, user: u, passwordFile: /p, schema: s, maxConnections: 4, migrate: {appRole: u, manageAppRole: false}}
-sandbox: {namespace: sb, instanceNamespace: df}
+sandbox: {namespace: sb, instanceNamespace: df, runtimeImage: r, issuerName: i}
 ";
 
     fn r(text: &str) -> SecretRef {

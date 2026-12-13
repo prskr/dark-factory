@@ -131,6 +131,10 @@ database:
     appRole: dark_factory_app
     manageAppRole: true
     appPasswordFile: /tmp/dark-factory-dev/app-password
+sandbox:
+  # Required in every configuration, though `migrate` uses neither.
+  runtimeImage: ghcr.io/prskr/dark-factory/runtime:dev
+  issuerName: dark-factory-ca-issuer
 EOF
 
 cargo run -p dark-factory -- --config /tmp/dark-factory-dev/config.yaml migrate
@@ -179,6 +183,7 @@ Limits of `serve --no-cluster` (local development only):
 - Network traffic (`/egress/log`) answers `503 Network traffic unavailable` without `--demo-flows`: without `gateway.headlessService` and gateway pods there is nothing to stream. `--demo-flows` replays scripted events (`--demo-flows=script`, the default: allowed, blocked and open connections, a gap, three runs, one new event every 3 s) or `--demo-flows=bulk` (10,000 events, to see how the page copes with a full buffer). It needs `--no-cluster`.
 - Project host icons: the script connects to `intranet.example.com` and `ghcr.io`. Create a credential reference, then a project with repository `https://intranet.example.com/org/df.git`, issue tracker `https://ghcr.io/org/df/issues` and that credential, and reload `/egress/log` (the lookup is built per connection) and `/egress/allowlist`: `intranet.example.com` shows the Forgejo icon and `ghcr.io` the issue icon instead of the GitHub glyph. Without the credential it shows the generic Git icon.
 - The agent port (`9443`) and the internal port (`9444`, `PolicyWatch` for the gateway) use the throwaway certificate; no sandbox or gateway connects.
+- The health port (`8081`, `/healthz` and `/readyz`, plain HTTP) is next to them; the UI port (`8080`) serves no probes.
 
 Dex cannot add custom claims, so the local configuration reads the role from the `groups` claim: `auth.rolesClaim: groups` and `auth.extraScopes: [groups, offline_access]` (`offline_access` returns a refresh token). Because the top-level `publicUrl` is `http://` on loopback, the session cookie is sent without `Secure`. Plain `http://` is accepted on any host (TLS is the operator's choice, for example the throwaway e2e cluster); on a non-loopback host the control plane logs a startup warning. With an `https://` URL the cookie always carries `Secure`.
 

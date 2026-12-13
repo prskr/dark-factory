@@ -209,7 +209,7 @@ Run one test: `E2E_TEST_ARGS='--ignored --test-threads=1 rate_limited' just e2e-
 
 ### Test discovery
 
-`just e2e-local` runs every `crates/df-e2e/tests/*.rs` except the binaries on the `excluded_tests` list at the top of `deploy/e2e/e2e-local.sh` (`name:reason`). A new test file needs no registration. A normal run logs each skipped binary with its reason too (`skipping test binary <name>: <reason>`). `E2E_LIST=1 just e2e-local` prints what it would run and what it skips, with the reason:
+`just e2e-local` runs every `crates/df-e2e/tests/*.rs` except the binaries whose first line is `//! e2e-local: skip: <reason>`. A new test file needs no registration. A normal run logs each skipped binary with its reason too (`skipping test binary <name>: <reason>`). `E2E_LIST=1 just e2e-local` prints what it would run and what it skips, with the reason:
 
 | Excluded | Why |
 |---|---|

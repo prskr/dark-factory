@@ -1,8 +1,8 @@
 //! Dark Factory web UI (`df-web`): server-rendered pages for board members.
 //!
-//! [`base_router`] (health checks and assets) is always available; [`router`] adds the pages
-//! behind OIDC login. Other crates reuse [`layout`] and [`auth::require_board_member`] for their
-//! own pages.
+//! [`base_router`] (assets) is always available; [`router`] adds the pages behind OIDC login.
+//! [`health_router`] (probes) belongs on a private port. Other crates reuse [`layout`] and
+//! [`auth::require_board_member`] for their own pages.
 
 #![cfg_attr(
     test,
@@ -51,6 +51,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::State;
+use axum::handler::Handler;
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::routing::{get, post};
@@ -124,22 +125,29 @@ pub struct WebState {
     pub data_keys: Arc<df_db::data_keys::DataKeys>,
 }
 
-/// `/healthz`, `/readyz`, `/assets/*` and `/lifecycle-events/public-key`; no login required.
+/// `/assets/*` and `/lifecycle-events/public-key`; no login required. The probes are not here:
+/// they are on [`health_router`], which the control plane serves on its own private port.
 ///
 /// Both routers compress responses (brotli or gzip, as the browser accepts) with one layer
 /// around all routes. Its default predicate leaves SSE uncompressed, so live updates are not
 /// held back in compression buffers.
-pub fn base_router(pool: PgPool, lifecycle_public_key: Option<Arc<str>>) -> Router {
-    base_routes(pool, lifecycle_public_key).layer(CompressionLayer::new())
+pub fn base_router(lifecycle_public_key: Option<Arc<str>>) -> Router {
+    base_routes(lifecycle_public_key).layer(CompressionLayer::new())
 }
 
-fn base_routes(pool: PgPool, lifecycle_public_key: Option<Arc<str>>) -> Router {
+fn base_routes(lifecycle_public_key: Option<Arc<str>>) -> Router {
+    Router::new()
+        .merge(assets::routes())
+        .merge(lifecycle_events::routes(lifecycle_public_key))
+}
+
+/// `/healthz` (always up) and `/readyz` (database ping) for the kubelet. Served on
+/// `server.healthPort`, which no Service or `NetworkPolicy` rule names, so no other route is here.
+pub fn health_router(pool: PgPool) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readyz))
         .with_state(pool)
-        .merge(assets::routes())
-        .merge(lifecycle_events::routes(lifecycle_public_key))
 }
 
 async fn readyz(State(pool): State<PgPool>) -> (StatusCode, &'static str) {
@@ -182,16 +190,22 @@ pub fn router(state: WebState) -> Router {
         // Outermost: it covers the login routes and the guards, and sees the response last.
         .layer(middleware::from_fn(htmx::error_answers))
         .with_state(state.clone());
-    base_routes(state.pool, state.lifecycle_public_key)
+    base_routes(state.lifecycle_public_key)
         .merge(state.code_theme.routes())
         .merge(ui)
+        // Without it the login guard answers an unknown path (such as the probes of the health
+        // port) with a redirect to the login.
+        .fallback(
+            (|| async { responses::not_found("This page") })
+                .layer(middleware::from_fn(htmx::error_answers)),
+        )
         .layer(CompressionLayer::new())
 }
 
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
-    use axum::http::{Request, header};
+    use axum::http::{Request, StatusCode, header};
     use tower::ServiceExt;
 
     use crate::testkit::{TestApp, header_str};
@@ -210,12 +224,71 @@ mod tests {
         ignore = "needs compiled app.css: tailwindcss on PATH (bazel run //:bazel_env)"
     )]
     async fn assets_are_compressed_without_login() {
-        let pool = sqlx::PgPool::connect_lazy("postgres://unused/db").unwrap();
-        let css = crate::base_router(pool, None)
+        let css = crate::base_router(None)
             .oneshot(get("/assets/app.css", ""))
             .await
             .unwrap();
         assert_eq!(header_str(&css, "content-encoding"), "br");
+    }
+
+    #[tokio::test]
+    async fn base_router_serves_assets_but_no_probes() {
+        let router = crate::base_router(None);
+        let status = |uri: &'static str| {
+            let router = router.clone();
+            async move { router.oneshot(get(uri, "")).await.unwrap().status() }
+        };
+        assert_eq!(status("/assets/logo.svg").await, StatusCode::OK);
+        assert_eq!(status("/healthz").await, StatusCode::NOT_FOUND);
+        assert_eq!(status("/readyz").await, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn health_router_serves_only_the_probes() {
+        let pool = sqlx::PgPool::connect_lazy("postgres://unused/db").unwrap();
+        let router = crate::health_router(pool);
+        let status = |uri: &'static str| {
+            let router = router.clone();
+            async move { router.oneshot(get(uri, "")).await.unwrap().status() }
+        };
+        assert_eq!(status("/healthz").await, StatusCode::OK);
+        assert_eq!(status("/tasks").await, StatusCode::NOT_FOUND);
+        assert_eq!(status("/assets/logo.svg").await, StatusCode::NOT_FOUND);
+        let webhook = Request::post("/webhooks/forgejo")
+            .body(Body::empty())
+            .unwrap();
+        let webhook = router.oneshot(webhook).await.unwrap();
+        assert_eq!(webhook.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// A server that accepts and never answers: the database ping hangs.
+    #[tokio::test(start_paused = true)]
+    async fn readyz_is_503_when_the_ping_exceeds_the_timeout_but_healthz_stays_up() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("postgres://u:p@{}/db", silent.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok(conn) = silent.accept().await {
+                held.push(conn);
+            }
+        });
+        let pool = sqlx::PgPool::connect_lazy(&url).unwrap();
+        let router = crate::health_router(pool);
+        let ready = router.clone().oneshot(get("/readyz", "")).await.unwrap();
+        assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let live = router.oneshot(get("/healthz", "")).await.unwrap();
+        assert_eq!(live.status(), StatusCode::OK);
+    }
+
+    // Needs a PostgreSQL container (testcontainers).
+    #[tokio::test]
+    async fn readyz_is_200_with_a_reachable_database() {
+        let app = TestApp::new().await;
+        let router = crate::health_router(app.pool.clone());
+        for uri in ["/healthz", "/readyz"] {
+            let response = router.clone().oneshot(get(uri, "")).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        }
     }
 
     // Needs a PostgreSQL container (testcontainers).

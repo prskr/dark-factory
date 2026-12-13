@@ -375,14 +375,33 @@ async fn time_until_refresh_counts_down_from_the_auth_check() {
 }
 
 #[tokio::test]
-async fn health_and_assets_need_no_login() {
+async fn assets_need_no_login_and_the_probes_are_not_on_the_ui_router() {
     let app = TestApp::new().await;
-    assert_eq!(app.get("/healthz", "").await.status(), StatusCode::OK);
-    assert_eq!(app.get("/readyz", "").await.status(), StatusCode::OK);
+    assert_eq!(
+        app.get("/healthz", "").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(app.get("/readyz", "").await.status(), StatusCode::NOT_FOUND);
     assert_eq!(
         app.get("/assets/logo.svg", "").await.status(),
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn an_unknown_path_without_a_session_is_not_found_not_a_login_redirect() {
+    let app = TestApp::new().await;
+    let response = app.get("/no-such-page", "").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(response.headers().get("location").is_none());
+}
+
+#[tokio::test]
+async fn an_unknown_path_from_htmx_is_answered_with_a_toast() {
+    let app = TestApp::new().await;
+    let response = app.get_htmx("/no-such-page", "").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers()["hx-reswap"], "none");
 }
 
 #[tokio::test]

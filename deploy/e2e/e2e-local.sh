@@ -57,25 +57,18 @@ scratch=
 pids=()
 artifacts="${E2E_ARTIFACTS_DIR:-$root/target/e2e-artifacts}"
 
-# Test binaries of crates/df-e2e/tests that the suite does not run, as `name:reason`.
-excluded_tests=(
-  "seed:container-backed test of the seed program, not a cluster test; runs with cargo test -p df-e2e"
-  "demo_seed:container-backed test of the demo profile of the seed, not a cluster test; runs with cargo test -p df-e2e"
-  "unlanded_lookup:container-backed test of the teardown's task lookup, not a cluster test; runs with cargo test -p df-e2e"
-)
-
 # Fills `suite_tests` (`--test <name>` arguments) with every test binary under crates/df-e2e/tests
-# minus `excluded_tests`, and `skipped_tests` (`name: reason`) with the others.
+# except those whose first line is `//! e2e-local: skip: <reason>`, and `skipped_tests`
+# (`name: reason`) with those.
 discover_tests() {
-  local file name entry reason
+  local file name reason first
   suite_tests=()
   skipped_tests=()
   for file in crates/df-e2e/tests/*.rs; do
     name="$(basename "$file" .rs)"
     reason=
-    for entry in "${excluded_tests[@]}"; do
-      [[ "${entry%%:*}" == "$name" ]] && reason="${entry#*:}"
-    done
+    IFS= read -r first <"$file" || true
+    [[ "$first" =~ ^//!\ e2e-local:\ skip:\ (.+)$ ]] && reason="${BASH_REMATCH[1]}"
     if [[ -n "$reason" ]]; then
       skipped_tests+=("$name: $reason")
     else
@@ -431,7 +424,7 @@ restart_loaded_workloads() {
 # mappings has no such port: the check fails and the cluster is recreated.
 cluster_is_reusable() {
   [[ "${E2E_FRESH:-0}" != 1 ]] || return 1
-  kind get clusters 2>/dev/null | grep -qx "$cluster" || return 1
+  grep -qx "$cluster" <<<"$(kind get clusters 2>/dev/null)" || return 1
   kc --request-timeout=10s -n "$namespace" get secret e2e-state >/dev/null 2>&1 || return 1
   kc --request-timeout=10s -n playwright get deployment/playwright >/dev/null 2>&1 || return 1
   kc --request-timeout=10s -n fake-upstream get deployment/fake-anthropic >/dev/null 2>&1 || return 1

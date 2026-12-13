@@ -1,3 +1,5 @@
+//! e2e-local: skip: container-backed test of the demo profile of the seed, not a cluster test; runs with cargo test -p df-e2e
+//!
 //! The demo profile of the seed (`seed --demo`): what it writes into a migrated database, that a
 //! second run changes nothing and that it leaves the end-to-end fixtures alone.
 

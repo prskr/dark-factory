@@ -11,7 +11,7 @@ ADR-0011, ADR-0035, ADR-0037 and `openspec/changes/iter1-control-plane-web`.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /healthz`, `GET /readyz` | Liveness, readiness (database ping). No login. |
+| `GET /healthz`, `GET /readyz` | Liveness, readiness (database ping). Only on the health router (`health_router`, port `server.healthPort`), never on the UI port. No login. With the chart's NetworkPolicies only the node's traffic (the kubelet) reaches that port; with `networkPolicy.enabled: false` every pod can. |
 | `GET /assets/*` | Embedded assets, content-hashed URLs, `Cache-Control: immutable`. No login. |
 | `GET /lifecycle-events/public-key` | Public key of the lifecycle event signatures (`whpk_<base64>`, `text/plain`); `404` without `lifecycleEvents.signingKeyFile`. No login. |
 | `GET /login`, `GET /auth/callback`, `POST /logout` | OIDC login (`docs/content/authentication/_index.md`). |
@@ -46,12 +46,13 @@ ADR-0011, ADR-0035, ADR-0037 and `openspec/changes/iter1-control-plane-web`.
 | `GET /projects/forge?repo_url=&issue_tracker_url=` | Forge icons and hint of the project form (htmx partials). |
 | `/projects/{key}/subscriptions` | Lifecycle event subscriptions of the project (role `admin` as well; others get `403` naming it). The group "Lifecycle events" of the Integrations tab shows the instance public key with a link to `/lifecycle-events/public-key` and per subscription the last delivery (time, HTTP status or error). `GET .../new`, `GET .../{id}/edit` (modal), `POST` (create), `POST .../{id}` (update) and `DELETE .../{id}`; each change is audited as `event_subscription.create`, `.update` or `.delete` with URL and event types. The form accepts only `https` URLs whose host is not a literal loopback, private, link-local, unique-local or unspecified address, and known event types (none checked: all). The routes answer fragments (a plain browser request gets the fragment as well); the project list has no action for them. |
 
-Everything except health, assets, login and the public key requires the role `board-member`;
+Everything except assets, login and the public key requires the role `board-member`;
 the project subscription routes require `admin` in addition (`auth::require_admin`). Non-GET
-requests need the `HX-Request: true` header (CSRF guard). `base_router(pool,
-lifecycle_public_key)` serves health, assets and the unauthenticated
-`GET /lifecycle-events/public-key` (the instance public key as text, `404` while lifecycle
-events are off); `router(state)` adds the UI. Other crates reuse `layout()` and
+requests need the `HX-Request: true` header (CSRF guard). `base_router(lifecycle_public_key)`
+serves assets and the unauthenticated `GET /lifecycle-events/public-key` (the instance public
+key as text, `404` while lifecycle events are off); `router(state)` adds the UI.
+`health_router(pool)` serves `/healthz` and `/readyz` on the separate health listener
+(`server.healthPort`); the UI listener answers them `404`. Other crates reuse `layout()` and
 `auth::require_board_member`.
 
 ## How to stop a run, cancel a task, reopen it and reset its workspace

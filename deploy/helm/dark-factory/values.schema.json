@@ -350,9 +350,10 @@
         "affinity": { "type": "object" },
         "ports": {
           "type": "object",
-          "required": ["http", "agent", "internalGrpc"],
+          "required": ["http", "health", "agent", "internalGrpc"],
           "properties": {
             "http": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "health": { "type": "integer", "minimum": 1, "maximum": 65535 },
             "agent": { "type": "integer", "minimum": 1, "maximum": 65535 },
             "internalGrpc": { "type": "integer", "minimum": 1, "maximum": 65535 }
           }

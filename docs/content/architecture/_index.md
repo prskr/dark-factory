@@ -56,6 +56,7 @@ of the sandboxes; they retry through the proxy.
 | Sandbox | Gateway `:8443` (Git) | Git smart HTTP over HTTPS (instance CA) | Source pod IP; the path names the task |
 | Gateway | Control plane `:9444` (internal) | gRPC (`PolicyWatch`, push records, events) | mTLS |
 | Control plane | Gateway `:9444` (internal) | gRPC `Tail` for the live traffic view | mTLS |
+| Kubelet | Control plane and gateway `:8081` (health port) | Plain HTTP, `/healthz` and `/readyz` | None. No Service and no NetworkPolicy rule names the port: only traffic from the pod's node reaches it ([Security](../security/#health-ports)) |
 | Control plane | Forge API | HTTPS from a forge plugin | The project's forge credential, added by the control plane |
 | Gateway | Forge Git | HTTPS | The project's forge credential, injected by the Git proxy |
 

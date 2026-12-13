@@ -66,12 +66,223 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].ports[2].containerPort
           value: 9444
+
+  - it: probes the private health port, not the UI port
+    template: control-plane-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: health
+            containerPort: 8081
+            protocol: TCP
       - equal:
-          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
-          value: /healthz
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /healthz
+            port: health
       - equal:
-          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
-          value: /readyz
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /readyz
+            port: health
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.timeoutSeconds
+          value: 3
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.timeoutSeconds
+
+  - it: renders the health port into the control plane instance config
+    template: configmap.yaml
+    set:
+      controlPlane.ports.health: 8099
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  healthPort: 8099$'
+        documentIndex: 0
+
+  - it: names no health port in the control plane Service, the HTTPRoute or the NetworkPolicy
+    templates:
+      - control-plane-service.yaml
+      - httproute.yaml
+      - netpol.yaml
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs:
+        - name: public
+      controlPlane.ports.http: 8090
+    asserts:
+      - notContains:
+          path: spec.ports
+          content:
+            name: health
+        template: control-plane-service.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 8090
+        template: httproute.yaml
+      - notContains:
+          path: spec.ingress[2].ports
+          content:
+            protocol: TCP
+            port: 8081
+        template: netpol.yaml
+        documentIndex: 0
+
+  - it: gives every ingress rule of both NetworkPolicies a ports list without the health port, by default
+    template: netpol.yaml
+    asserts:
+      - isNotEmpty:
+          path: spec.ingress[0].ports
+        documentIndex: 0
+      - isNotEmpty:
+          path: spec.ingress[1].ports
+        documentIndex: 0
+      - isNotEmpty:
+          path: spec.ingress[2].ports
+        documentIndex: 0
+      - notExists:
+          path: spec.ingress[3]
+        documentIndex: 0
+      - isNotEmpty:
+          path: spec.ingress[0].ports
+        documentIndex: 1
+      - isNotEmpty:
+          path: spec.ingress[1].ports
+        documentIndex: 1
+      - notExists:
+          path: spec.ingress[2]
+        documentIndex: 1
+      - notContains:
+          path: spec.ingress[0].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 0
+      - notContains:
+          path: spec.ingress[1].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 0
+      - notContains:
+          path: spec.ingress[2].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 0
+      - notContains:
+          path: spec.ingress[0].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 1
+      - notContains:
+          path: spec.ingress[1].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 1
+
+  - it: gives every ingress rule of both NetworkPolicies a ports list without the health port, with allowAll
+    template: netpol.yaml
+    set:
+      networkPolicy.ingressController.allowAll: true
+    asserts:
+      - isNotEmpty:
+          path: spec.ingress[0].ports
+        documentIndex: 0
+      - isNotEmpty:
+          path: spec.ingress[1].ports
+        documentIndex: 0
+      - isNotEmpty:
+          path: spec.ingress[2].ports
+        documentIndex: 0
+      - notExists:
+          path: spec.ingress[3]
+        documentIndex: 0
+      - isNotEmpty:
+          path: spec.ingress[0].ports
+        documentIndex: 1
+      - isNotEmpty:
+          path: spec.ingress[1].ports
+        documentIndex: 1
+      - notExists:
+          path: spec.ingress[2]
+        documentIndex: 1
+      - notContains:
+          path: spec.ingress[0].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 0
+      - notContains:
+          path: spec.ingress[1].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 0
+      - notContains:
+          path: spec.ingress[2].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 0
+      - notContains:
+          path: spec.ingress[0].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 1
+      - notContains:
+          path: spec.ingress[1].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 1
+
+  - it: gives every ingress rule of both NetworkPolicies a ports list without the health port, with a metrics scraper
+    template: netpol.yaml
+    set:
+      networkPolicy.metricsScraper.namespaceSelector:
+        kubernetes.io/metadata.name: monitoring
+    asserts:
+      - isNotEmpty:
+          path: spec.ingress[3].ports
+        documentIndex: 0
+      - notExists:
+          path: spec.ingress[4]
+        documentIndex: 0
+      - isNotEmpty:
+          path: spec.ingress[2].ports
+        documentIndex: 1
+      - notExists:
+          path: spec.ingress[3]
+        documentIndex: 1
+      - notContains:
+          path: spec.ingress[3].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 0
+      - notContains:
+          path: spec.ingress[2].ports
+          content: {protocol: TCP, port: 8081}
+        documentIndex: 1
+
+  - it: rejects a null control plane health port on the schema
+    template: control-plane-deployment.yaml
+    set:
+      controlPlane.ports.health: null
+    asserts:
+      - failedTemplate:
+          errorPattern: health
+
+  - it: fails the render naming both keys when the health port equals the UI port
+    template: control-plane-deployment.yaml
+    set:
+      controlPlane.ports.http: 8081
+    asserts:
+      - failedTemplate:
+          errorPattern: controlPlane.ports.health and controlPlane.ports.http
+
+  - it: fails the render naming both keys when the health port equals the metrics port
+    template: control-plane-deployment.yaml
+    set:
+      telemetry.metrics.port: 8081
+      gateway.ports.health: 8082
+    asserts:
+      - failedTemplate:
+          errorPattern: controlPlane.ports.health and telemetry.metrics.port
+
+  - it: fails the render when the health port equals the metrics port although no Prometheus exporter is on
+    template: control-plane-deployment.yaml
+    set:
+      telemetry.metrics.port: 8081
+      telemetry.metrics.exporters: []
+      gateway.ports.health: 8082
+    asserts:
+      - failedTemplate:
+          errorPattern: controlPlane.ports.health and telemetry.metrics.port
 
   - it: renders migrate pre-install/pre-upgrade hook Job with owner and app password secret mounts
     template: migrate-job.yaml

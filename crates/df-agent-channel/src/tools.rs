@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use df_core::secrets::builtin_rules;
 use df_core::{
@@ -48,6 +49,10 @@ const REMOVED_ARGUMENTS: &[(&str, &str, &str)] = &[(
     "`suggested_answers` is gone: set `kind` (`single_choice`, `multi_choice` or `text`) and, \
      for a choice, `options` as a list of {id, label}",
 )];
+
+/// Longest a tool handler may run (forge calls, model calls); then the call stores a timeout
+/// error, so a re-sent call reads it instead of "still in progress".
+const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 static VALIDATORS: LazyLock<HashMap<&'static str, Validator>> = LazyLock::new(|| {
     tool_input_schemas()
@@ -121,8 +126,19 @@ pub async fn execute(
     rc: &RunContext,
     request: ToolCallRequest,
 ) -> ToolCallResult {
+    execute_until(ctx, rc, request, std::future::pending()).await
+}
+
+/// Like [`execute`]; a handler still running when `interrupt` resolves stops, and the call's
+/// result is an "interrupted by shutdown" error (the effect may have happened).
+pub async fn execute_until(
+    ctx: &ChannelContext,
+    rc: &RunContext,
+    request: ToolCallRequest,
+    interrupt: impl Future<Output = ()>,
+) -> ToolCallResult {
     let call_id = request.call_id.clone();
-    match try_execute(ctx, rc, request).await {
+    match try_execute(ctx, rc, request, interrupt).await {
         Ok(result) => result,
         Err(e) => {
             tracing::error!(error = %e, run_id = %rc.run.id, "tool call failed");
@@ -138,6 +154,7 @@ async fn try_execute(
     ctx: &ChannelContext,
     rc: &RunContext,
     request: ToolCallRequest,
+    interrupt: impl Future<Output = ()>,
 ) -> Result<ToolCallResult, ChannelError> {
     let call_id = request.call_id.clone();
     let Ok(call_uuid) = request.call_id.parse::<uuid::Uuid>() else {
@@ -215,13 +232,7 @@ async fn try_execute(
         return answer_repeated_call(ctx, rc, &call_id, call_uuid).await;
     }
 
-    let outcome = match run_handler(ctx, rc, &request, &arguments).await {
-        Ok(outcome) => outcome,
-        Err(e) => {
-            tracing::error!(error = %e, run_id = %rc.run.id, tool = %request.tool_name, "tool handler failed");
-            Outcome::error("internal error; the call may have been applied partially")
-        }
-    };
+    let outcome = bounded_outcome(ctx, rc, &request, &arguments, interrupt).await;
     let response = result(&call_id, &outcome);
     let blobs = PgBlobStore::new(ctx.pool.clone());
     let stored = externalize_images(&blobs, response.clone()).await?;
@@ -244,6 +255,37 @@ async fn try_execute(
     write_audit_entry(&mut *tx, &entry).await?;
     tx.commit().await?;
     Ok(response)
+}
+
+/// Runs the handler for at most [`TOOL_CALL_TIMEOUT`] and until `interrupt`; a handler that did
+/// not finish becomes an error outcome, which the caller stores like any result.
+async fn bounded_outcome(
+    ctx: &ChannelContext,
+    rc: &RunContext,
+    request: &ToolCallRequest,
+    arguments: &Value,
+    interrupt: impl Future<Output = ()>,
+) -> Outcome {
+    let handler = tokio::time::timeout(TOOL_CALL_TIMEOUT, run_handler(ctx, rc, request, arguments));
+    tokio::select! {
+        handled = handler => match handled {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(e)) => {
+                tracing::error!(error = %e, run_id = %rc.run.id, tool = %request.tool_name, "tool handler failed");
+                Outcome::error("internal error; the call may have been applied partially")
+            }
+            Err(_) => {
+                tracing::warn!(run_id = %rc.run.id, tool = %request.tool_name, "tool handler timed out");
+                Outcome::error(format!(
+                    "the call timed out after {} s; its effect may have happened, check before calling again",
+                    TOOL_CALL_TIMEOUT.as_secs()
+                ))
+            }
+        },
+        () = interrupt => Outcome::error(
+            "the call was interrupted by shutdown; its effect may have happened, check before calling again",
+        ),
+    }
 }
 
 /// Tools whose string arguments are stored with secret-rule matches masked

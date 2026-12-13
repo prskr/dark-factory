@@ -16,6 +16,9 @@ database:
 sandbox:
   namespace: dark-factory-sandboxes
   instanceNamespace: dark-factory
+  # Required; no sandbox starts without a cluster, so any value does.
+  runtimeImage: ghcr.io/prskr/dark-factory/runtime:dev
+  issuerName: dark-factory-ca-issuer
 agent:
   # Throwaway self-signed certificate; no sandbox connects locally.
   tls:

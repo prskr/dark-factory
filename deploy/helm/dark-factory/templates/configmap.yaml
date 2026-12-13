@@ -21,6 +21,7 @@ data:
       maxConnections: {{ .Values.database.maxConnections }}
     server:
       httpPort: {{ .Values.controlPlane.ports.http }}
+      healthPort: {{ .Values.controlPlane.ports.health }}
       agentPort: {{ .Values.controlPlane.ports.agent }}
       internalGrpcPort: {{ .Values.controlPlane.ports.internalGrpc }}
     gateway:
@@ -86,10 +87,20 @@ data:
       namespaces: {{ .Values.clusterTargets.namespaces | toJson }}
     {{- include "dark-factory.pluginsConfig" . | nindent 4 }}
     {{- include "dark-factory.secretStoreConfig" . | nindent 4 }}
+    {{- with .Values.dataKey }}
+    {{- if or .id .algorithm .discardUnreadable }}
     dataKey:
-      id: {{ .Values.dataKey.id }}
-      algorithm: {{ .Values.dataKey.algorithm }}
-      discardUnreadable: {{ .Values.dataKey.discardUnreadable | toJson }}
+      {{- with .id }}
+      id: {{ . }}
+      {{- end }}
+      {{- with .algorithm }}
+      algorithm: {{ . }}
+      {{- end }}
+      {{- with .discardUnreadable }}
+      discardUnreadable: {{ toJson . }}
+      {{- end }}
+    {{- end }}
+    {{- end }}
     lifecycleEvents:
       signingKeyFile: /run/secrets/lifecycle-events/tls.key
       {{- with .Values.lifecycleEvents.subscriptions }}
