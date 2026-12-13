@@ -63,7 +63,7 @@ fn load_logs_name_path_size_and_compile_time() -> anyhow::Result<()> {
 }
 
 #[test]
-fn github_component_reports_pull_requests_issues_webhooks_and_ci() -> anyhow::Result<()> {
+fn github_component_reports_pull_requests_issues_webhooks_ci_and_contents() -> anyhow::Result<()> {
     let host = PluginHost::from_bytes(
         &PluginEngine::new()?,
         "github",
@@ -78,6 +78,7 @@ fn github_component_reports_pull_requests_issues_webhooks_and_ci() -> anyhow::Re
             issues: true,
             webhooks: true,
             ci: true,
+            contents: true,
         }
     );
     Ok(())

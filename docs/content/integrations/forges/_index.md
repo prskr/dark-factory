@@ -89,6 +89,14 @@ Agents list the open pull requests of their project and read CI checks and job l
 `list_pull_requests`, `read_ci_status` and `read_ci_log`. Arguments, results, Forgejo version
 requirements and the GitHub log hosts: [CI reads](ci-reads.md).
 
+## Repository contents
+
+The control plane reads directories and files of a project's repository at a branch, a tag or a
+commit through the forge plugin, without a clone. Both plugins support it, and the token permissions
+of "Connect a repository" already cover it. Reads alone need only Forgejo `read:repository` or GitHub
+Contents read.
+Limits, errors and the per-forge behavior: [Repository contents](configuration.md#repository-contents).
+
 ## Plugin images
 
 Each plugin ships as its own image (`FROM scratch`, one file `/plugin.wasm`). The kubelet pulls it

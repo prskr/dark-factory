@@ -16,6 +16,7 @@ use forge_common::log::Log;
 use forge_common::open_filter::{Candidate, OpenFilter};
 
 mod ci;
+mod contents;
 mod feedback;
 mod issues;
 mod merge;

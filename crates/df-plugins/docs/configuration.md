@@ -295,6 +295,49 @@ private repositories on GitHub Free.
    separate entry, the web UI shows these projects with the generic Git icon and the hint names
    that entry ("Served by the github-enterprise integration; …").
 
+## Repository contents
+
+The plugin capability `contents` reads a directory or a file of a project's repository at a
+revision (a branch, a tag or a commit) without a clone. The control plane calls it as
+`ForgeClient::list_repo_dir` and `ForgeClient::read_repo_file`; no agent tool and no web page uses it
+yet. The `forgejo` and `github` plugins export it. A plugin without the export still loads, and every
+read for its projects fails with ``not supported: the forge plugin `<name>` doesn't support
+repository reads``, without a request to the forge.
+
+| Operation | Returns |
+| --- | --- |
+| `list(revision, path)` | The direct entries of one directory; an empty `path` is the repository root. Each entry has `name`, `path` (relative to the root), `kind` (`file`, `dir`, `symlink` or `submodule`), the Git object ID `sha` and, for a file, its `size` in bytes. Entries are sorted by name. The result names the full SHA of the commit it read. |
+| `get-file(revision, path)` | A file's exact bytes, a symlink's target (not followed) or a submodule marker, with `size`, the blob `sha` and the commit it read. |
+
+The plugin first resolves the revision to a commit (Forgejo:
+`GET .../branches/{name}`, `.../tags/{name}` or `.../git/commits/{sha}`; GitHub: `GET
+.../commits/heads/{name}`, `.../commits/tags/{name}` or `.../commits/{sha}` with the media type
+`application/vnd.github.sha`) and reads the path at that commit, so the content and the named
+commit come from one snapshot. A read costs two forge calls. A revision that does not exist, and a
+missing path, fail with `not found`.
+
+| Limit or rule | Effect |
+| --- | --- |
+| 1,000 entries | A listing returns at most 1,000 entries and says `truncated` when the directory has more. GitHub's contents API returns at most 1,000 entries without saying so: a listing of exactly 1,000 entries counts as truncated. |
+| 1 MiB | GitHub sends no inline content above about 1 MB; for a file up to 1 MiB the plugin then reads it again as raw bytes (one more call). A file over 1 MiB fails with `file too large: <size> bytes` and returns no content. Forgejo and GitHub report the size before the content is decoded. The host rejects a plugin result over 1 MiB the same way. |
+| Path | Relative to the repository root, `/`-separated. A leading `/`, a backslash or a `..` segment fails with `invalid input` before any forge request. The same holds for a branch, tag or commit name with an empty or `..` segment, a leading `/` or a backslash. |
+| Wrong kind | Listing a file, or reading a directory, fails with `invalid input`. |
+| Symlinks | A symlink is returned as its target text, also on GitHub, which follows a symlink to a file in its own answer: the plugin then reads the link from the parent listing and its target from the blob. |
+| Git LFS | A pointer file is returned as stored. |
+| Hidden paths | Not filtered. A caller that passes content to an agent filters hidden paths itself. |
+
+Reads reach only the repository of the project they are made for and use its forge credential.
+Rate limits and transport errors are retried like those of other forge calls.
+
+### Token permissions
+
+| Forge | Needs |
+| --- | --- |
+| Forgejo | `read:repository`, covered by `write:repository` ([token scopes](#forgejo-token-scopes)). |
+| GitHub | Repository permission Contents read (a fine-grained token with Contents read/write has it; a GitHub App needs Contents read) and Metadata read. |
+
+Without them the read fails with `unauthorized`, naming the request.
+
 ## Bot account access
 
 The forge credential of a project belongs to a bot account. What the factory can do depends on the

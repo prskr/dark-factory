@@ -11,6 +11,7 @@ use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 
 mod credential_tokens;
+mod repo_contents;
 mod secret_store;
 
 pub use credential_tokens::{FakeCredentialTokens, TokenCall, fixed as fixed_token};
@@ -21,8 +22,8 @@ use crate::seams::{
     AuthorRole, CiJobLog, CiState, CiStatus, Comment, Feedback, ForgeClient, IntegrationError,
     Issue, IssueFilter, IssuePage, IssueRef, IssueState, IssueStateFilter, ListedPullRequest,
     NewIssue, NewPullRequest, PeerIdentity, ProviderError, PullRequest, PullRequestFilter,
-    PullRequestRef, PullRequestState, PullRequestUpdate, RepoRef, RunSandboxSpec, SandboxEvent,
-    SandboxProvider, TaskVolumeSpec,
+    PullRequestRef, PullRequestState, PullRequestUpdate, RepoFile, RepoListing, RepoRef, Revision,
+    RunSandboxSpec, SandboxEvent, SandboxProvider, TaskVolumeSpec,
 };
 
 // ---------------------------------------------------------------------------
@@ -231,6 +232,16 @@ pub enum ForgeCall {
         project_id: ProjectId,
         job_id: u64,
     },
+    ListRepoDir {
+        project_id: ProjectId,
+        rev: Revision,
+        path: String,
+    },
+    ReadRepoFile {
+        project_id: ProjectId,
+        rev: Revision,
+        path: String,
+    },
     UpdatePullRequest {
         project_id: ProjectId,
         number: u64,
@@ -298,6 +309,7 @@ struct ForgeState {
     list_prs_results: VecDeque<Result<Vec<ListedPullRequest>, IntegrationError>>,
     ci_status_results: VecDeque<Result<CiStatus, IntegrationError>>,
     ci_log_results: VecDeque<Result<CiJobLog, IntegrationError>>,
+    repos: HashMap<ProjectId, repo_contents::FakeRepo>,
     hang_find_open: bool,
     hang_update_pr: bool,
     find_open_gate: Option<Arc<tokio::sync::Semaphore>>,
@@ -732,6 +744,42 @@ impl ForgeClient for FakeForgeClient {
                 "job {job_id} not found"
             )))
         })
+    }
+
+    async fn list_repo_dir(
+        &self,
+        p: &ProjectId,
+        rev: &Revision,
+        path: &str,
+    ) -> Result<RepoListing, IntegrationError> {
+        self.state
+            .lock()
+            .expect("lock poisoned")
+            .calls
+            .push(ForgeCall::ListRepoDir {
+                project_id: *p,
+                rev: rev.clone(),
+                path: path.into(),
+            });
+        self.list_repo(p, rev, path)
+    }
+
+    async fn read_repo_file(
+        &self,
+        p: &ProjectId,
+        rev: &Revision,
+        path: &str,
+    ) -> Result<RepoFile, IntegrationError> {
+        self.state
+            .lock()
+            .expect("lock poisoned")
+            .calls
+            .push(ForgeCall::ReadRepoFile {
+                project_id: *p,
+                rev: rev.clone(),
+                path: path.into(),
+            });
+        self.read_repo(p, rev, path)
     }
 
     async fn update_pull_request(

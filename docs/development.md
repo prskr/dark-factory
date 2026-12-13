@@ -79,8 +79,10 @@ Tests of `df-plugins` and `dark-factory` use prebuilt WebAssembly plugin compone
 
 ```bash
 cargo build --target wasm32-wasip2 -p forgejo-plugin -p test-probe-plugin -p github-plugin
-# The probe as a plugin without CI support (`TEST_PROBE_WITHOUT_CI_WASM` under Bazel):
-cargo build --target wasm32-wasip2 --no-default-features -p test-probe-plugin --target-dir target/probe-no-ci
+# The probe without the optional exports `ci` and `contents` (`TEST_PROBE_CORE_WASM` under Bazel):
+cargo build --target wasm32-wasip2 --no-default-features -p test-probe-plugin --target-dir target/probe-core
+# The probe exporting only `contents` (`TEST_PROBE_CONTENTS_ONLY_WASM` under Bazel):
+cargo build --target wasm32-wasip2 --no-default-features --features contents-only -p test-probe-plugin --target-dir target/probe-contents-only
 # The probe as an issue tracker without pull requests (`TEST_PROBE_ISSUES_ONLY_WASM` under Bazel):
 cargo build --target wasm32-wasip2 --no-default-features --features issues-only -p test-probe-plugin --target-dir target/probe-issues-only
 ```

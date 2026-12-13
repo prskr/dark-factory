@@ -2,7 +2,7 @@
 
 use df_core::webhooks::{ParsedEvent, WebhookEvent};
 
-use crate::host::{ci, issues, pull_requests as prs, webhooks, wit};
+use crate::host::{ci, contents, issues, pull_requests as prs, webhooks, wit};
 
 pub(crate) fn repo(r: &df_core::RepoRef) -> wit::RepoRef {
     wit::RepoRef {
@@ -112,6 +112,50 @@ pub(crate) fn from_ci_status(s: ci::CiStatus) -> df_core::CiStatus {
                 job_id: c.job_id,
             })
             .collect(),
+    }
+}
+
+pub(crate) fn revision(rev: &df_core::Revision) -> contents::Revision {
+    match rev {
+        df_core::Revision::Branch(name) => contents::Revision::Branch(name.clone()),
+        df_core::Revision::Tag(name) => contents::Revision::Tag(name.clone()),
+        df_core::Revision::Commit(sha) => contents::Revision::Commit(sha.clone()),
+    }
+}
+
+pub(crate) fn from_listing(l: contents::Listing) -> df_core::RepoListing {
+    df_core::RepoListing {
+        commit: l.commit,
+        entries: l
+            .entries
+            .into_iter()
+            .map(|e| df_core::RepoEntry {
+                name: e.name,
+                path: e.path,
+                kind: match e.kind {
+                    contents::EntryKind::File => df_core::RepoEntryKind::File,
+                    contents::EntryKind::Dir => df_core::RepoEntryKind::Dir,
+                    contents::EntryKind::Symlink => df_core::RepoEntryKind::Symlink,
+                    contents::EntryKind::Submodule => df_core::RepoEntryKind::Submodule,
+                },
+                size: e.size,
+                sha: e.sha,
+            })
+            .collect(),
+        truncated: l.truncated,
+    }
+}
+
+pub(crate) fn from_file(f: contents::File) -> df_core::RepoFile {
+    df_core::RepoFile {
+        commit: f.commit,
+        sha: f.sha,
+        size: f.size,
+        content: match f.blob {
+            contents::Blob::File(bytes) => df_core::RepoContent::File(bytes),
+            contents::Blob::Symlink(target) => df_core::RepoContent::Symlink(target),
+            contents::Blob::Submodule => df_core::RepoContent::Submodule,
+        },
     }
 }
 
@@ -302,6 +346,7 @@ pub(crate) fn from_error(e: wit::Error) -> df_core::IntegrationError {
         wit::Error::Config(m) => E::Config(m),
         wit::Error::Transport(m) => E::Transport(m),
         wit::Error::Unsupported(m) => E::Unsupported(m),
+        wit::Error::TooLarge(size) => E::TooLarge(size),
         wit::Error::Internal(m) => E::Internal(m),
     }
 }

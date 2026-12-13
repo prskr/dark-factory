@@ -69,10 +69,12 @@ pub use seams::{
     CiStatus, Comment, CredentialKind, CredentialKindName, CredentialRef, CredentialToken,
     CredentialTokenError, CredentialTokens, DataVolume, Feedback, ForgeClient, IntegrationError,
     Issue, IssueFilter, IssuePage, IssueRef, IssueState, IssueStateFilter, ListedPullRequest,
-    MintRetry, NewIssue, NewPullRequest, PeerIdentity, PrComment, ProviderError, PullRequest,
-    PullRequestFilter, PullRequestRef, PullRequestState, PullRequestUpdate, RateLimit, RepoRef,
-    Review, ReviewComment, ReviewThread, ReviewVerdict, RunSandboxSpec, SandboxEvent,
-    SandboxProvider, SecretError, SecretStore, TaskVolumeSpec, UpstreamError, random_hex_secret,
+    MAX_REPO_FILE_BYTES, MAX_REPO_LISTING_ENTRIES, MintRetry, NewIssue, NewPullRequest,
+    PeerIdentity, PrComment, ProviderError, PullRequest, PullRequestFilter, PullRequestRef,
+    PullRequestState, PullRequestUpdate, RateLimit, RepoContent, RepoEntry, RepoEntryKind,
+    RepoFile, RepoListing, RepoRef, Review, ReviewComment, ReviewThread, ReviewVerdict, Revision,
+    RunSandboxSpec, SandboxEvent, SandboxProvider, SecretError, SecretStore, TaskVolumeSpec,
+    UpstreamError, random_hex_secret,
 };
 pub use secret_ref::{SecretRef, SecretRefError};
 pub use secret_router::SecretStoreRouter;

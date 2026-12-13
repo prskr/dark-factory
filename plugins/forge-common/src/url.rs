@@ -1,6 +1,6 @@
 //! Percent-encoding for the URLs the plugins build by hand.
 
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 /// Keeps only RFC 3986 unreserved characters (`A-Za-z0-9-._~`).
 const VALUE: &AsciiSet = &NON_ALPHANUMERIC
@@ -23,6 +23,11 @@ pub fn encode_path(value: &str) -> String {
     utf8_percent_encode(value, PATH).to_string()
 }
 
+/// Reverses [`encode`] and [`encode_path`]; invalid UTF-8 becomes U+FFFD.
+pub fn decode(value: &str) -> String {
+    percent_decode_str(value).decode_utf8_lossy().into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -32,6 +37,11 @@ mod tests {
         assert_eq!(encode("renovate[bot]"), "renovate%5Bbot%5D");
         assert_eq!(encode("a/b c?d#e%"), "a%2Fb%20c%3Fd%23e%25");
         assert_eq!(encode("é"), "%C3%A9");
+    }
+
+    #[test]
+    fn decoding_reverses_encoding() {
+        assert_eq!(decode(&encode_path("my dir/a#b é")), "my dir/a#b é");
     }
 
     #[test]

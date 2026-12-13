@@ -17,7 +17,7 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
     compile_data = ["//contract:wit_integrations"],
-    crate_features = ["ci"],
+    crate_features = ["optional-exports"],
     crate_name = "test_probe_plugin",
     edition = "2024",
     lint_config = ":lints",
@@ -30,7 +30,7 @@ rust_shared_library(
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
     compile_data = ["//contract:wit_integrations"],
-    crate_features = ["ci"],
+    crate_features = ["optional-exports"],
     crate_name = "test_probe_plugin",
     edition = "2024",
     lint_config = ":lints",
@@ -54,13 +54,28 @@ rust_shared_library(
     deps = all_crate_deps(normal = True),
 )
 
-# The probe as a plugin without CI support (world `forge-core`, no feature `ci`).
+# The probe exporting `contents` only (world `contents-provider`): no forge capability.
 rust_shared_library(
-    name = "test-probe-without-ci",
+    name = "test-probe-contents-only",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
     compile_data = ["//contract:wit_integrations"],
-    crate_name = "test_probe_plugin_without_ci",
+    crate_features = ["contents-only"],
+    crate_name = "test_probe_plugin_contents_only",
+    edition = "2024",
+    lint_config = ":lints",
+    platform = "//build/platforms:wasm32_wasip2",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = all_crate_deps(normal = True),
+)
+
+# The probe without the optional exports `ci` and `contents` (world `forge-core`).
+rust_shared_library(
+    name = "test-probe-core",
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    compile_data = ["//contract:wit_integrations"],
+    crate_name = "test_probe_plugin_core",
     edition = "2024",
     lint_config = ":lints",
     platform = "//build/platforms:wasm32_wasip2",

@@ -76,19 +76,39 @@ pub(crate) fn probe() -> Vec<u8> {
     component("TEST_PROBE_WASM", "test_probe_plugin.wasm")
 }
 
-/// The probe built without the feature `ci`: a plugin that doesn't export `ci`. Bazel sets
-/// `TEST_PROBE_WITHOUT_CI_WASM`; cargo builds it into its own target directory (README).
-pub(crate) fn probe_without_ci() -> Vec<u8> {
-    let path = std::env::var_os("TEST_PROBE_WITHOUT_CI_WASM").map_or_else(
+/// The probe without the optional exports `ci` and `contents`. Bazel sets
+/// `TEST_PROBE_CORE_WASM`; cargo builds it into its own target directory (README).
+pub(crate) fn probe_core() -> Vec<u8> {
+    probe_variant(
+        "TEST_PROBE_CORE_WASM",
+        "probe-core",
+        "--no-default-features",
+    )
+}
+
+/// The probe exporting only `contents`, which is no forge. Bazel sets
+/// `TEST_PROBE_CONTENTS_ONLY_WASM`; cargo builds it into its own target directory (README).
+pub(crate) fn probe_contents_only() -> Vec<u8> {
+    probe_variant(
+        "TEST_PROBE_CONTENTS_ONLY_WASM",
+        "probe-contents-only",
+        "--no-default-features --features contents-only",
+    )
+}
+
+fn probe_variant(env_var: &str, target_dir: &str, flags: &str) -> Vec<u8> {
+    let path = std::env::var_os(env_var).map_or_else(
         || {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/probe-no-ci/wasm32-wasip2/debug/test_probe_plugin.wasm")
+                .join("../../target")
+                .join(target_dir)
+                .join("wasm32-wasip2/debug/test_probe_plugin.wasm")
         },
         PathBuf::from,
     );
     std::fs::read(&path).unwrap_or_else(|e| {
         panic!(
-            "reading {}: {e}; run `cargo build --target wasm32-wasip2 --no-default-features -p test-probe-plugin --target-dir target/probe-no-ci` first",
+            "reading {}: {e}; run `cargo build --target wasm32-wasip2 {flags} -p test-probe-plugin --target-dir target/{target_dir}` first",
             path.display()
         )
     })

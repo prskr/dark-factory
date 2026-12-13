@@ -12,9 +12,10 @@ The control plane can't read files of a project's repository without a clone, an
   - `get-file(repo, revision, path)`: `file(bytes) | symlink(target) | submodule`, with size, blob SHA and the commit it read. Files over 1 MiB fail with `too-large(size)`. A directory path fails with `invalid-input`.
   - **BREAKING:** the shared `error` variant gains `too-large(u64)`.
 - **Host:** detects `contents`. `ForgeClient` gains `list_repo_dir` and `read_repo_file`, keyed by `&ProjectId`, so only the project's repository is reachable. The host enforces the 1 MiB cap on the returned bytes as well.
-- **Forgejo plugin:** `contents` through the contents API and the raw file endpoint.
-- **GitHub plugin:** `contents` through the contents API, raw media type for files.
+- **Forgejo plugin:** `contents` through the contents API (base64 content).
+- **GitHub plugin:** `contents` through the contents API with the object media type; the raw media type only for a file below 1 MiB that GitHub sends without inline content.
 - **Test probe plugin and fake forge client:** `contents` for tests.
+- **Tech debt fixed:** TD-135 (the plugins' crate-wide wit-bindgen lint opt-out, task 6.1) and TD-113 (repeated plugin client helpers in the `df-plugins` webhook tests, task 6.2).
 
 Out of scope:
 - **Image builder:** the active change `openspec/changes/project-image-builds`.
@@ -22,6 +23,11 @@ Out of scope:
 - **Composer path completion:** backlog DF-167.
 - **Recursive listing or fuzzy path search:** backlog DF-91.
 - **Agent tools and reads of other repositories:** backlog DF-97.
+- **Other tech debt in the touched crates and plugins:** stays in the register; none of it is in code this change writes.
+  - TD-34 (`df-core` config defaults vs. the chart), TD-93 (e2e review comment roles), TD-112 (Forgejo pull request event parsing): unrelated code.
+  - TD-106, TD-130 (webhook helpers and issue cursor copied between the plugins): webhook and issue code, not touched.
+  - TD-127 (GitHub `extraHosts` wildcard): `contents` calls only `api.github.com`, so no new host.
+  - TD-138 (live forge tests not in CI): would cover `contents` too, but needs a CI and e2e job change.
 - **Hidden-path filtering in the plugin or host:** rejected. Callers that show content to agents filter it themselves; humans see everything.
 - **A `default-branch` revision:** rejected. The control plane always knows the project's base branch.
 - **Paging through directories above 1,000 entries:** rejected. No consumer gets near it.
@@ -43,5 +49,6 @@ Out of scope:
 - `crates/df-plugins`: detection, conversion, router, size check.
 - `plugins/forgejo`, `plugins/github`, `plugins/forge-common`, `plugins/test-probe`.
 - Every other `ForgeClient` implementation (`df-agent-channel` test `ObservingForge`).
+- `crates/df-plugins/tests/webhooks.rs` (TD-113); `docs/tech-debt/` (TD-113 and TD-135 deleted).
 - Docs: plugin reference (`contents` interface, required forge token scopes).
 - ADR-0059.

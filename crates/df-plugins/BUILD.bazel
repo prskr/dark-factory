@@ -86,7 +86,9 @@ GITHUB = "//plugins/github"
 
 PROBE = "//plugins/test-probe"
 
-PROBE_WITHOUT_CI = "//plugins/test-probe:test-probe-without-ci"
+PROBE_CORE = "//plugins/test-probe:test-probe-core"
+
+PROBE_CONTENTS_ONLY = "//plugins/test-probe:test-probe-contents-only"
 
 TEST_SECRET_STORE = "//plugins/test-secret-store"
 
@@ -144,7 +146,14 @@ EXTRAS = {
         "ci": {
             "FORGEJO_PLUGIN_WASM": FORGEJO,
             "TEST_PROBE_WASM": PROBE,
-            "TEST_PROBE_WITHOUT_CI_WASM": PROBE_WITHOUT_CI,
+            "TEST_PROBE_CORE_WASM": PROBE_CORE,
+        },
+        "contents": {
+            "FORGEJO_PLUGIN_WASM": FORGEJO,
+            "GITHUB_PLUGIN_WASM": GITHUB,
+            "TEST_PROBE_WASM": PROBE,
+            "TEST_PROBE_CORE_WASM": PROBE_CORE,
+            "TEST_PROBE_CONTENTS_ONLY_WASM": PROBE_CONTENTS_ONLY,
         },
         "forgejo": {
             "FORGEJO_PLUGIN_WASM": FORGEJO,

@@ -69,7 +69,8 @@ The plugin then reads `contents/{path}?ref=<sha>`. Each read costs two forge cal
 - **Forgejo:** one contents call. If `size` exceeds 1 MiB, return `too-large` without decoding. Otherwise base64-decode `content`. `symlink` returns `target`; `submodule` returns the marker.
 - **GitHub:** one contents call with `application/vnd.github.object+json`.
   - For a file over 1 MiB (by `size`), return `too-large`.
-  - At most 1 MiB the content is inline base64.
+  - Up to GitHub's inline limit (about 1 MB) the content is inline base64. Above it GitHub answers `content: ""` and `encoding: "none"`, possibly for a file still below 1 MiB. The plugin then reads the bytes with `Accept: application/vnd.github.raw` at the resolved commit and enforces 1 MiB on them.
+  - Inline content whose decoded length differs from `size` is never returned: the plugin fails with `internal` naming the path.
   - **Followed symlink:** when the response `path`, percent-decoded and without trailing `/`, differs from the requested path, the request may have hit a symlink that GitHub followed. The plugin then lists the parent directory and looks up the requested name. Only if that entry has kind `symlink` does it read the target text from `GET /git/blobs/{sha}`; otherwise it returns `internal` naming both paths.
   - A symlink to a directory or outside the repository comes back as `type: symlink` with `target`.
 - **Host:** checks again that `file` content is at most 1 MiB, and fails with `too-large` otherwise. A buggy plugin can't push more into the control plane.

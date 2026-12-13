@@ -1,7 +1,7 @@
 # GitHub plugin
 
 WASI component implementing world `forge` of `contract/wit/integrations` (`pull-requests`,
-`issues`, `webhooks` and `ci`) for github.com and GitHub Enterprise Server. Built for `wasm32-wasip2`; run by
+`issues`, `webhooks`, `ci` and `contents`) for github.com and GitHub Enterprise Server. Built for `wasm32-wasip2`; run by
 `df-plugins`. The plugin never sees credentials: the host adds `Authorization`.
 
 ```bash
@@ -9,7 +9,7 @@ cargo build -p github-plugin --target wasm32-wasip2 --release   # target/wasm32-
 wasm-tools component wit target/wasm32-wasip2/release/github_plugin.wasm
 ```
 
-Exports: `pull-requests`, `issues`, `webhooks`, `ci`. Imports: `wasi:http`, `wasi:config`, `wasi:io`, `wasi:clocks`,
+Exports: `pull-requests`, `issues`, `webhooks`, `ci`, `contents`. Imports: `wasi:http`, `wasi:config`, `wasi:io`, `wasi:clocks`,
 `wasi:cli` (pulled in by `std`) and `darkfactory:integrations/types`.
 
 Title prefixes, timestamps, the stderr log and the `wasi:http` transport are shared with the other forge plugin in `plugins/forge-common`.
@@ -47,6 +47,7 @@ fails as `upstream` until the project's URL is updated.
 | `list-open` | `GET .../pulls?state=open[&head={owner}:{head}][&base={base}]&per_page=100&page=N` until a short page; head prefix, author and label are matched in the plugin (author case-insensitively), from `user.login` and `labels` |
 | `ci.status` | `GET .../commits/{ref}/check-runs?filter=latest&per_page=100&page=N` and `GET .../commits/{ref}/status?per_page=100&page=N`, merged into one list. A check run of the app `github-actions` carries its id as job id. `conclusion` `failure`, `timed_out`, `cancelled` and `action_required` are `failure`, a `status` other than `completed` is `pending`, everything else `success` |
 | `ci.job-log` | `GET .../actions/jobs/{id}/logs` answers `302`; the plugin follows the `Location` once without credential (the host adds none for `extraHosts`) and keeps the last 4 MiB while reading, then removes a leading byte order mark and the timestamp of each line. `404` and `410` (expired) are `not-found`. The redirect hosts must be in the plugin entry's `extraHosts` (the Helm chart sets `*.actions.githubusercontent.com` and `*.blob.core.windows.net`) |
+| `contents.list`, `contents.get-file` | The revision is resolved first with `Accept: application/vnd.github.sha`: `GET .../commits/heads/{name}`, `.../commits/tags/{name}` or `.../commits/{sha}` (the body is the SHA; the `422` "No commit found" for an unknown ref is `not-found`). Then `GET .../contents/{path}?ref={sha}` (each path segment percent-encoded; an empty path is `.../contents`). `list` sorts by name and returns at most 1,000 entries; GitHub cuts silently at 1,000, so exactly 1,000 entries are `truncated`; a file path is `invalid-input`. `get-file` asks for `application/vnd.github.object+json`: a directory is `invalid-input`, a `size` over 1 MiB is `too-large` before the content is decoded. A file of at most 1 MiB that GitHub sends without inline content (`content: ""`, `encoding: "none"`, above its inline limit of about 1 MB) is read again with `Accept: application/vnd.github.raw`. Content (decoded or raw) over 1 MiB is `too-large` with its length; content whose length differs from `size` is `internal`. GitHub follows a symlink to a file and describes the target file; when the response `path` differs from the requested one (ignoring a trailing `/` and percent-encoding), the plugin lists the parent directory, and if the requested name is a `symlink` there, reads its target from `GET .../git/blobs/{sha}`, else fails with `internal` naming both paths. A symlink to a directory comes back as `type: symlink` with `target`. LFS pointers are returned as stored |
 | issues `get` | `GET .../issues/{number}` |
 | issues `add-comment` | `POST .../issues/{number}/comments` (pull request numbers work as issue numbers) |
 | issues `list` | without a query `GET .../issues?state=&labels=&sort=created&direction=desc&per_page=100&page=N`, dropping items with a `pull_request` key and filling the page from the next forge page; with a query `GET /search/issues?q=is:issue repo:{owner}/{repo} in:title,body [is:open\|is:closed] [label:"name"] "phrase"`, where the phrase is the query with double quotes replaced by spaces, so qualifiers in it are literal text. At most 5 pages per call. The cursor is `page:offset`; `truncated` when the limit, the 5 pages, the search cap of 1,000 results or `incomplete_results` stops the listing (no cursor after the cap); a `limit` of 0 is `invalid-input` |
@@ -160,7 +161,7 @@ verified against a delivery from github.com.
 ## Token
 
 A fine-grained personal access token restricted to the project's repositories, with Pull requests
-read/write, Issues read/write, Contents read/write (Git clone and push) and Metadata read; for the CI
+read/write, Issues read/write, Contents read/write (Git clone and push; read is enough for `contents` reads) and Metadata read; for the CI
 tools also Checks read, Commit statuses read and Actions read. A classic token needs `repo`. The route sets `authScheme: bearer`; the host injects the `Authorization` header.
 
 Status: verified against github.com (`cargo test -p df-plugins --test github_live -- --ignored`,

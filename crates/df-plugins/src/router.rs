@@ -12,7 +12,8 @@ use secrecy::SecretString;
 use df_core::{
     ApiUrl, AuthorRole, CiJobLog, CiStatus, Comment, CredentialRef, Feedback, ForgeClient,
     ForgeKind, IntegrationError, Issue, IssueFilter, IssuePage, ListedPullRequest, NewIssue,
-    NewPullRequest, ProjectId, PullRequest, PullRequestFilter, PullRequestUpdate, RepoRef,
+    NewPullRequest, ProjectId, PullRequest, PullRequestFilter, PullRequestUpdate, RepoFile,
+    RepoListing, RepoRef, Revision,
 };
 
 use crate::forge::{PluginForgeClient, RepoTarget, WebhookError};
@@ -213,6 +214,26 @@ impl ForgeClient for ForgeRouter {
     ) -> Result<CiJobLog, IntegrationError> {
         let (client, target) = self.resolve(p).await?;
         client.ci_job_log(&target, job_id).await
+    }
+
+    async fn list_repo_dir(
+        &self,
+        p: &ProjectId,
+        rev: &Revision,
+        path: &str,
+    ) -> Result<RepoListing, IntegrationError> {
+        let (client, target) = self.resolve(p).await?;
+        client.list_repo_dir(&target, rev, path).await
+    }
+
+    async fn read_repo_file(
+        &self,
+        p: &ProjectId,
+        rev: &Revision,
+        path: &str,
+    ) -> Result<RepoFile, IntegrationError> {
+        let (client, target) = self.resolve(p).await?;
+        client.read_repo_file(&target, rev, path).await
     }
 
     async fn update_pull_request(

@@ -43,13 +43,17 @@ struct_excessive_bools = "allow"
 excessive_nesting = "warn"
 
 [features]
-default = ["ci"]
-# Exports `ci` (world `forge`). Without it the component is built against world `forge-core`, as a
-# plugin without CI support: `cargo build --no-default-features --target-dir target/probe-no-ci`.
-ci = []
+default = ["optional-exports"]
+# Exports the optional `ci` and `contents` (world `forge`). Without it the component is built
+# against world `forge-core`, as a plugin without them:
+# `cargo build --no-default-features --target-dir target/probe-core`.
+optional-exports = []
 # Exports `issues` only (world `issue-provider`), as an issue tracker without pull requests:
 # `cargo build --no-default-features --features issues-only --target-dir target/probe-issues-only`.
 issues-only = []
+# Exports `contents` only (world `contents-provider`), which is no forge: the host refuses it.
+# `cargo build --no-default-features --features contents-only --target-dir target/probe-contents-only`.
+contents-only = []
 
 [dependencies]
 hex.workspace = true

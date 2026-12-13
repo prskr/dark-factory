@@ -90,8 +90,10 @@ duplicate comment or issue (accepted by the contract).
 ```bash
 # Tests use prebuilt plugin components (target wasm32-wasip2 from rust-toolchain.toml):
 cargo build --target wasm32-wasip2 -p forgejo-plugin -p test-probe-plugin -p github-plugin
-# The probe without CI support (a plugin that doesn't export `ci`), in its own target directory:
-cargo build --target wasm32-wasip2 --no-default-features -p test-probe-plugin --target-dir target/probe-no-ci
+# The probe without the optional exports `ci` and `contents`, in its own target directory:
+cargo build --target wasm32-wasip2 --no-default-features -p test-probe-plugin --target-dir target/probe-core
+# The probe exporting only `contents` (no forge capability):
+cargo build --target wasm32-wasip2 --no-default-features --features contents-only -p test-probe-plugin --target-dir target/probe-contents-only
 # The probe as an issue tracker without pull requests (used by the `dark-factory` tests):
 cargo build --target wasm32-wasip2 --no-default-features --features issues-only -p test-probe-plugin --target-dir target/probe-issues-only
 cargo test -p df-plugins
