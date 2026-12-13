@@ -566,24 +566,24 @@
         "file": "yq_linux_amd64",
         "kind": "archive",
         "os": "linux",
-        "sha256": "09a25baa0e136b8633949e03117fc82cb9e50d10910f988ef17a1305539ebce4",
-        "url": "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64.tar.gz"
+        "sha256": "9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee",
+        "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "yq_linux_arm64",
         "kind": "archive",
         "os": "linux",
-        "sha256": "980de87c439acb5172707560dd137e9fe4a1628af5aaf6f33b293f04c71d4e9d",
-        "url": "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_arm64.tar.gz"
+        "sha256": "8c6ab9c3986a59dc25ae18ae26218e06f8195539879057cc1455acaaf197e9c0",
+        "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_arm64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "yq_darwin_arm64",
         "kind": "archive",
         "os": "macos",
-        "sha256": "153069933ca07d6a3a2212641a4393f198aea0c7bfc7418a4a9d11445792cd6d",
-        "url": "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_arm64.tar.gz"
+        "sha256": "b8c0e95c66cded646e0134db292be83b7b2f065478d19247eedc7352aaa20b0a",
+        "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_darwin_arm64.tar.gz"
       }
     ]
   }
