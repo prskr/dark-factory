@@ -264,6 +264,18 @@ fn change_matches_a_crate_name_directory_like_the_full_form() {
     assert!(out.contains("TD-1 |") && out.contains("TD-3 |"), "{out}");
 }
 
+#[test]
+fn change_matches_a_root_file_before_a_crate_directory_of_the_same_name() {
+    let dir = change_repo("`scripts/build`");
+    write(&dir, "scripts/build", "");
+    write(&dir, "crates/scripts/build/run.sh", "");
+    add(&dir, 4, "[\"scripts/build\"]");
+
+    let out = for_change(&dir).unwrap_or_else(|e| format!("{e:#}"));
+
+    assert!(out.contains("TD-4 |"), "{out}");
+}
+
 /// The output of `for --change` on `change_repo(text)`, or the text of the error.
 fn change(text: &str) -> (tempfile::TempDir, String) {
     let dir = change_repo(text);

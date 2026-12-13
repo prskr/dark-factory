@@ -37,8 +37,11 @@ pub struct Item {
     pub name: String,
     #[serde(default)]
     pub path: String,
+    /// The forge's `type`; read through [`Item::kind`].
     #[serde(rename = "type")]
-    pub kind: ItemKind,
+    reported_kind: ItemKind,
+    /// Set for a submodule, also where the forge reports it as a `file`.
+    submodule_git_url: Option<String>,
     #[serde(default)]
     pub size: u64,
     #[serde(default)]
@@ -103,15 +106,24 @@ pub fn check_file_bytes(path: &str, len: usize, size: u64) -> Result<(), BodyErr
 }
 
 impl Item {
+    /// What the path holds. GitHub Enterprise Server lists a submodule as a `file` with a
+    /// `submodule_git_url`.
+    pub fn kind(&self) -> ItemKind {
+        match self.reported_kind {
+            ItemKind::File if self.submodule_git_url.is_some() => ItemKind::Submodule,
+            kind => kind,
+        }
+    }
+
     /// The size of a file entry, as the listing reports it; none for other kinds.
     pub fn listed_size(&self) -> Option<u64> {
-        (self.kind == ItemKind::File).then_some(self.size)
+        (self.kind() == ItemKind::File).then_some(self.size)
     }
 
     /// The content of the item. A file over [`MAX_FILE_BYTES`] is `TooLarge` by its `size`,
     /// before its content is decoded.
     pub fn body(&self) -> Result<Body, BodyError> {
-        match self.kind {
+        match self.kind() {
             ItemKind::File => {
                 if self.size > MAX_FILE_BYTES {
                     return Err(BodyError::TooLarge(self.size));
@@ -160,6 +172,21 @@ mod tests {
 
         assert!(matches!(dir, Contents::Dir(items) if items.len() == 1));
         assert!(matches!(file, Contents::Item(_)));
+    }
+
+    #[test]
+    fn a_submodule_listed_as_a_file_is_a_submodule() {
+        let legacy: Item = serde_json::from_value(serde_json::json!({
+            "type": "file", "name": "vendor", "size": 0, "sha": "c0ffee",
+            "submodule_git_url": "https://example.com/vendor.git"
+        }))
+        .unwrap();
+        let file = item("file", 3, Some("YWJj"), None);
+
+        assert_eq!(legacy.kind(), ItemKind::Submodule);
+        assert_eq!(legacy.listed_size(), None);
+        assert_eq!(legacy.body(), Ok(Body::Submodule));
+        assert_eq!(file.kind(), ItemKind::File);
     }
 
     #[test]

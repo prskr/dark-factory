@@ -41,7 +41,7 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
             .into_iter()
             .map(|item| Entry {
                 size: item.listed_size(),
-                kind: entry_kind(item.kind),
+                kind: entry_kind(item.kind()),
                 name: item.name,
                 path: item.path,
                 sha: item.sha,
@@ -110,7 +110,7 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
         };
         let link = siblings
             .into_iter()
-            .find(|item| item.name == name && item.kind == ItemKind::Symlink)
+            .find(|item| item.name == name && item.kind() == ItemKind::Symlink)
             .ok_or_else(mismatch)?;
         let blob: ApiBlob = self.rest(
             Method::Get,
@@ -193,7 +193,7 @@ fn body_error(error: BodyError) -> Error {
 /// A file of at most 1 MiB whose response carries no content, as GitHub answers for files above
 /// its inline limit.
 fn lacks_inline_content(item: &Item) -> bool {
-    item.kind == ItemKind::File
+    item.kind() == ItemKind::File
         && item.size > 0
         && item.size <= MAX_FILE_BYTES
         && item.content.as_deref().is_none_or(str::is_empty)

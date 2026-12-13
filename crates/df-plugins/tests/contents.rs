@@ -308,6 +308,28 @@ async fn a_plugin_without_contents_makes_every_read_unsupported_without_a_reques
 }
 
 #[tokio::test]
+async fn a_plugin_without_contents_is_unsupported_even_when_its_token_is_unavailable()
+-> anyhow::Result<()> {
+    let server = forge_answering_200().await;
+    let client =
+        common::client_without_token(&common::probe_core(), &format!("{}/o/r.git", server.uri()))?;
+    let project = ProjectId::new();
+
+    let list = client.list_repo_dir(&project, &main_branch(), "").await;
+    let read = client
+        .read_repo_file(&project, &main_branch(), "README.md")
+        .await;
+
+    for result in [list.map(drop), read.map(drop)] {
+        assert!(
+            matches!(&result, Err(IntegrationError::Unsupported(_))),
+            "{result:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_rate_limited_read_is_retried() -> anyhow::Result<()> {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

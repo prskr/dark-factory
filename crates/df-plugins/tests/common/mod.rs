@@ -186,6 +186,24 @@ pub(crate) fn client_with_token(
     )
 }
 
+/// Like [`client`], but the secret store has no forge token, so every token lookup fails.
+pub(crate) fn client_without_token(component: &[u8], repo_url: &str) -> anyhow::Result<Client> {
+    let tokens =
+        HostCredentialTokens::new(Arc::new(FakeSecretStore::new()), RoutingTable::default())?;
+    let plugin = PluginForgeClient::new(
+        PluginHost::from_bytes(
+            &PluginEngine::new()?,
+            "forgejo",
+            component,
+            Duration::from_secs(30),
+            64 * 1024 * 1024,
+        )?,
+        Arc::new(tokens),
+        BTreeMap::default(),
+    );
+    router(plugin, repo_url)
+}
+
 /// Like [`client_with_token`], on a shared engine.
 pub(crate) fn client_on(
     engine: &PluginEngine,
