@@ -8,10 +8,11 @@
 ///   * `issues`        — issue trackers (Forgejo, GitHub, Jira, ...)
 ///   * `webhooks`      — inbound forge webhooks (world `forge`)
 ///   * `ci`            — CI status and job logs (world `forge`)
+///   * `contents`      — directories and files of a repository at a revision (world `forge`)
 ///
 /// A forge like Forgejo exports all of them (world `forge`); an issue-only tracker
-/// exports just `issues` (world `issue-provider`). The host calls `ci` only if the
-/// component exports it.
+/// exports just `issues` (world `issue-provider`). The host calls `ci` and `contents`
+/// only if the component exports them.
 ///
 /// Security model:
 ///   * Plugins reach the network only through `wasi:http/outgoing-handler`.
@@ -85,6 +86,8 @@ interface types {
         /// The upstream server doesn't offer the operation, e.g. because it is too old.
         /// The message names what is missing.
         unsupported(string),
+        /// The file is larger than the plugin returns; the size in bytes.
+        too-large(u64),
         /// A bug in the plugin.
         internal(string),
     }
@@ -405,6 +408,70 @@ interface ci {
     job-log: func(repo: repo-ref, job-id: u64) -> result<log-tail, error>;
 }
 
+/// Directories and files of a repository at a revision, read without a clone.
+interface contents {
+    use types.{repo-ref, error};
+
+    variant revision {
+        branch(string),
+        tag(string),
+        commit(string),
+    }
+
+    enum entry-kind {
+        file,
+        dir,
+        symlink,
+        submodule,
+    }
+
+    record entry {
+        name: string,
+        /// Relative to the repository root.
+        path: string,
+        kind: entry-kind,
+        /// Bytes; set for files.
+        size: option<u64>,
+        /// Git object id: blob for files and symlinks, tree for directories, commit for submodules.
+        sha: string,
+    }
+
+    record listing {
+        /// Full SHA of the commit that was read.
+        commit: string,
+        /// Sorted by name.
+        entries: list<entry>,
+        /// The directory has more entries than the 1,000 returned.
+        truncated: bool,
+    }
+
+    variant blob {
+        file(list<u8>),
+        /// The link target, not followed.
+        symlink(string),
+        /// A submodule has no content.
+        submodule,
+    }
+
+    record file {
+        /// Full SHA of the commit that was read.
+        commit: string,
+        /// Blob SHA.
+        sha: string,
+        size: u64,
+        blob: blob,
+    }
+
+    /// One directory level; an empty `path` is the repository root. `invalid-input` for a file
+    /// path, `not-found` for a missing path or revision. Paths are relative to the repository
+    /// root and `/`-separated.
+    %list: func(repo: repo-ref, rev: revision, path: string) -> result<listing, error>;
+
+    /// One file. Content larger than 1 MiB fails with `too-large`. `invalid-input` for a
+    /// directory path, `not-found` for a missing path or revision.
+    get-file: func(repo: repo-ref, rev: revision, path: string) -> result<file, error>;
+}
+
 /// Imported by plugins: checks a webhook signature; the secret stays in the host.
 interface webhook-signature {
     /// True if `signature` equals HMAC-SHA256(secret, raw body) of the webhook being handled,
@@ -522,8 +589,15 @@ world ci-provider {
     export ci;
 }
 
-/// A code forge that also hosts issues, receives webhooks and reads CI, e.g. Forgejo.
+world contents-provider {
+    include plugin-base;
+    export contents;
+}
+
+/// A code forge that also hosts issues, receives webhooks, reads CI and repository contents,
+/// e.g. Forgejo.
 world forge {
     include forge-core;
     include ci-provider;
+    include contents-provider;
 }

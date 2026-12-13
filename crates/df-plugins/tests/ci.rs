@@ -90,14 +90,14 @@ async fn a_plugin_without_ci_loads_and_its_ci_calls_are_unsupported() -> anyhow:
     let host = df_plugins::PluginHost::from_bytes(
         &PluginEngine::new()?,
         "probe",
-        &common::probe_without_ci(),
+        &common::probe_core(),
         Duration::from_secs(30),
         64 * MIB,
     )?;
     assert!(!host.capabilities().ci);
     assert!(host.capabilities().pull_requests);
     assert!(host.capabilities().issues);
-    let client = client(&common::probe_without_ci(), &server)?;
+    let client = client(&common::probe_core(), &server)?;
     let project = ProjectId::new();
 
     let status = client.read_ci_status(&project, "main").await.unwrap_err();

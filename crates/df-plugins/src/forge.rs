@@ -10,15 +10,16 @@ use df_core::webhooks::ParsedEvent;
 use df_core::{
     AuthScheme, AuthorRole, CiJobLog, CiStatus, Comment, CredentialKind, CredentialRef,
     CredentialToken, CredentialTokenError, CredentialTokens, Feedback, ForgeKind, IntegrationError,
-    Issue, IssueFilter, IssuePage, ListedPullRequest, MintRetry, NewIssue, NewPullRequest,
-    PullRequest, PullRequestFilter, PullRequestUpdate, RateLimit, RepoRef,
+    Issue, IssueFilter, IssuePage, ListedPullRequest, MAX_REPO_FILE_BYTES, MintRetry, NewIssue,
+    NewPullRequest, PullRequest, PullRequestFilter, PullRequestUpdate, RateLimit, RepoContent,
+    RepoFile, RepoListing, RepoRef, Revision,
 };
 use futures::future::BoxFuture;
 use secrecy::SecretString;
 use wasmtime::Store;
 
 use crate::convert;
-use crate::host::{CiProvider, Export, Forge, InstanceSpec, PluginHost, wit};
+use crate::host::{CiProvider, ContentsProvider, Export, Forge, InstanceSpec, PluginHost, wit};
 use crate::policy::HttpPolicy;
 use crate::retry::{Sleeper, TokioSleeper, with_retries};
 use crate::state::{State, WebhookCall};
@@ -352,6 +353,62 @@ impl PluginForgeClient {
         })
     }
 
+    /// The entries of directory `path` at `rev`; `InvalidInput` for a path that leaves the
+    /// repository, `Unsupported` if the plugin has no `contents` export.
+    pub(crate) async fn list_repo_dir(
+        &self,
+        target: &RepoTarget,
+        rev: &Revision,
+        path: &str,
+    ) -> Result<RepoListing, IntegrationError> {
+        check_repo_path(path)?;
+        check_revision(rev)?;
+        let (repo, rev) = (convert::repo(&target.repo), convert::revision(rev));
+        self.call(target, |plugin: &ContentsProvider, store| {
+            let (repo, rev, path) = (repo.clone(), rev.clone(), path.to_string());
+            Box::pin(async move {
+                plugin
+                    .darkfactory_integrations_contents()
+                    .call_list(store, &repo, &rev, &path)
+                    .await
+            })
+        })
+        .await
+        .map(convert::from_listing)
+    }
+
+    /// The file at `path` and `rev`; at most [`MAX_REPO_FILE_BYTES`], also if the plugin returns
+    /// more. `InvalidInput` for a path that leaves the repository, `Unsupported` if the plugin has
+    /// no `contents` export.
+    pub(crate) async fn read_repo_file(
+        &self,
+        target: &RepoTarget,
+        rev: &Revision,
+        path: &str,
+    ) -> Result<RepoFile, IntegrationError> {
+        check_repo_path(path)?;
+        check_revision(rev)?;
+        let (repo, rev) = (convert::repo(&target.repo), convert::revision(rev));
+        let file = self
+            .call(target, |plugin: &ContentsProvider, store| {
+                let (repo, rev, path) = (repo.clone(), rev.clone(), path.to_string());
+                Box::pin(async move {
+                    plugin
+                        .darkfactory_integrations_contents()
+                        .call_get_file(store, &repo, &rev, &path)
+                        .await
+                })
+            })
+            .await
+            .map(convert::from_file)?;
+        match &file.content {
+            RepoContent::File(bytes) if bytes.len() as u64 > MAX_REPO_FILE_BYTES => {
+                Err(IntegrationError::TooLarge(bytes.len() as u64))
+            }
+            _ => Ok(file),
+        }
+    }
+
     pub(crate) async fn update_pull_request(
         &self,
         target: &RepoTarget,
@@ -631,6 +688,29 @@ fn plugin_settings(
 /// The plugin setting the host sets for a GitHub App: the login of its bot.
 const BOT_LOGIN: &str = "bot-login";
 
+/// A repository path is relative to the root and `/`-separated: no leading `/`, no backslash and
+/// no `..` segment, so a read can't be pointed outside the repository.
+fn check_repo_path(path: &str) -> Result<(), IntegrationError> {
+    if path.starts_with('/') || path.contains('\\') || path.split('/').any(|s| s == "..") {
+        return Err(IntegrationError::InvalidInput(format!(
+            "invalid repository path `{path}`: it must be relative to the repository root, use `/` and have no `..` segment"
+        )));
+    }
+    Ok(())
+}
+
+/// A branch, tag or commit name goes into the path of a forge URL: no empty or `..` segment, no
+/// leading `/` and no backslash (Git refs cannot contain them either).
+fn check_revision(rev: &Revision) -> Result<(), IntegrationError> {
+    let (Revision::Branch(name) | Revision::Tag(name) | Revision::Commit(name)) = rev;
+    if name.contains('\\') || name.split('/').any(|s| s.is_empty() || s == "..") {
+        return Err(IntegrationError::InvalidInput(format!(
+            "invalid revision `{name}`: it has an empty or `..` segment, a leading `/` or a backslash"
+        )));
+    }
+    Ok(())
+}
+
 /// A GitHub App credential needs a route served by the GitHub plugin with the credential's own
 /// API URL (design D4); otherwise the App's token or JWT could go to another forge.
 fn check_route(target: &RepoTarget) -> Result<(), IntegrationError> {
@@ -705,6 +785,47 @@ mod tests {
     use df_core::{ApiUrl, CredentialRefId, SecretRef};
 
     use super::*;
+
+    #[test]
+    fn revision_names_cannot_climb_out_of_the_url_path() {
+        for ok in ["main", "feature/x", "v1.0", "a..b"] {
+            assert!(
+                check_revision(&Revision::Branch(ok.into())).is_ok(),
+                "`{ok}`"
+            );
+        }
+        for bad in ["", "..", "../../x", "a/../b", "/x", "a//b", "a\\b", "a/"] {
+            for rev in [
+                Revision::Branch(bad.into()),
+                Revision::Tag(bad.into()),
+                Revision::Commit(bad.into()),
+            ] {
+                assert!(
+                    matches!(check_revision(&rev), Err(IntegrationError::InvalidInput(_))),
+                    "{rev:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn repository_paths_must_stay_inside_the_repository() {
+        for ok in [
+            "",
+            "README.md",
+            ".dark-factory/Containerfile",
+            "a..b/..c",
+            "dir/",
+        ] {
+            assert!(check_repo_path(ok).is_ok(), "`{ok}`");
+        }
+        for bad in ["..", "../x", "a/../b", "a/..", "/abs", "a\\b"] {
+            assert!(
+                matches!(check_repo_path(bad), Err(IntegrationError::InvalidInput(_))),
+                "`{bad}`"
+            );
+        }
+    }
 
     fn settings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs

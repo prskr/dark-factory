@@ -372,3 +372,26 @@ fn change_directory_token_matches_an_entry_below_it() {
     let (_dir, out) = change("`crates/x/`");
     assert!(out.contains("TD-1 |") && out.contains("TD-3 |"), "{out}");
 }
+
+#[test]
+fn for_directory_without_slash_matches_entries_below_it() {
+    let dir = repo();
+    add(&dir, 1, "[\"plugins/p/src/lib.rs\"]");
+    let out = execute(dir.path(), &["for", "plugins/p"]).unwrap();
+    assert_eq!(out, "TD-1 | A title | plugins/p/");
+}
+
+#[test]
+fn change_directory_token_without_slash_matches_an_entry_below_it() {
+    let (_dir, out) = change("`crates/x` and `p/src`");
+    assert!(
+        out.contains("TD-1 |") && out.contains("TD-2 |") && out.contains("TD-3 |"),
+        "{out}"
+    );
+}
+
+#[test]
+fn change_ignores_a_bare_crate_name_without_slash() {
+    let (_dir, out) = change("`x` and `p`");
+    assert_eq!(out, "");
+}

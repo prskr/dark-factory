@@ -32,8 +32,21 @@ mod ci_bindings {
     });
 }
 
+/// The optional `contents` export: a plugin without it still loads and its repository reads fail
+/// as `unsupported`. Shares the `types` of the core bindings.
+mod contents_bindings {
+    wasmtime::component::bindgen!({
+        path: "../../contract/wit/integrations",
+        world: "contents-provider",
+        exports: { default: async },
+        with: { "darkfactory:integrations/types": super::core_bindings::darkfactory::integrations::types },
+    });
+}
+
 pub(crate) use ci_bindings::CiProvider;
 pub(crate) use ci_bindings::exports::darkfactory::integrations::ci;
+pub(crate) use contents_bindings::ContentsProvider;
+pub(crate) use contents_bindings::exports::darkfactory::integrations::contents;
 pub(crate) use core_bindings::ForgeCore as Forge;
 use core_bindings::ForgeCorePre;
 pub(crate) use core_bindings::darkfactory::integrations::types as wit;
@@ -66,6 +79,21 @@ impl Export for CiProvider {
         }
         Err(wit::Error::Unsupported(format!(
             "the forge plugin `{plugin}` doesn't support CI reads"
+        )))
+    }
+
+    fn load(store: &mut Store<State>, instance: &Instance) -> wasmtime::Result<Self> {
+        Self::new(store, instance)
+    }
+}
+
+impl Export for ContentsProvider {
+    fn check(capabilities: Capabilities, plugin: &str) -> Result<(), wit::Error> {
+        if capabilities.contents {
+            return Ok(());
+        }
+        Err(wit::Error::Unsupported(format!(
+            "the forge plugin `{plugin}` doesn't support repository reads"
         )))
     }
 
@@ -164,6 +192,8 @@ pub struct Capabilities {
     pub webhooks: bool,
     /// Exports `darkfactory:integrations/ci`.
     pub ci: bool,
+    /// Exports `darkfactory:integrations/contents`.
+    pub contents: bool,
 }
 
 impl Capabilities {
@@ -178,6 +208,7 @@ impl Capabilities {
             issues: exports_interface("issues"),
             webhooks: exports_interface("webhooks"),
             ci: exports_interface("ci"),
+            contents: exports_interface("contents"),
         }
     }
 }
@@ -427,6 +458,10 @@ impl PluginHost {
         if capabilities.ci {
             ci_bindings::CiProviderPre::new(component.pre().clone()).map_err(|e| invalid(&e))?;
         }
+        if capabilities.contents {
+            contents_bindings::ContentsProviderPre::new(component.pre().clone())
+                .map_err(|e| invalid(&e))?;
+        }
 
         Ok(Self {
             component,
@@ -642,6 +677,22 @@ mod tests {
         let with =
             Capabilities::of_exports(&[base[0], base[1], "darkfactory:integrations/ci@0.1.0"]);
         assert!(with.ci);
+    }
+
+    #[test]
+    fn a_component_without_the_contents_export_has_no_contents_capability() {
+        let base = [
+            "darkfactory:integrations/pull-requests@0.1.0",
+            "darkfactory:integrations/issues@0.1.0",
+        ];
+        assert!(!Capabilities::of_exports(&base).contents);
+
+        let with = Capabilities::of_exports(&[
+            base[0],
+            base[1],
+            "darkfactory:integrations/contents@0.1.0",
+        ]);
+        assert!(with.contents);
     }
 
     #[test]

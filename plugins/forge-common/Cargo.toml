@@ -40,5 +40,10 @@ struct_excessive_bools = "allow"
 excessive_nesting = "warn"
 
 [dependencies]
+base64.workspace = true
 percent-encoding.workspace = true
+serde.workspace = true
 wasip2.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

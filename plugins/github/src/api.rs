@@ -21,10 +21,14 @@ const LIST_PAGE_SIZE: usize = 100;
 /// `User-Agent` of every request; GitHub rejects requests without one.
 const USER_AGENT: &str = concat!("dark-factory-github-plugin/", env!("CARGO_PKG_VERSION"));
 
+/// Media type of GitHub's JSON responses.
+const DEFAULT_ACCEPT: &str = "application/vnd.github+json";
+
 /// GitHub's message when a repository or instance rejects native drafts.
 const DRAFTS_UNSUPPORTED: &str = "Draft pull requests are not supported";
 
 mod ci;
+mod contents;
 mod feedback;
 mod issues;
 mod merge;
@@ -375,9 +379,23 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<R, Failure> {
+        let response = self.rest_response(method, path, body, DEFAULT_ACCEPT)?;
+        Ok(serde_json::from_slice(&response.body)
+            .map_err(|e| Error::Internal(format!("unexpected GitHub response: {e}")))?)
+    }
+
+    /// Sends the request, asking for the media type `accept`, and returns the response of a 2xx
+    /// status.
+    fn rest_response(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+        accept: &str,
+    ) -> Result<Response, Failure> {
         let url = format!("{}{path}", self.settings.rest_url);
         let request = http::request_line(method, &url);
-        let response = self.send(method, url, body)?;
+        let response = self.send_accepting(method, url, body, accept)?;
         if !(200..300).contains(&response.status) {
             return Err(Failure {
                 status: Some(response.status),
@@ -387,8 +405,7 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
                 ),
             });
         }
-        Ok(serde_json::from_slice(&response.body)
-            .map_err(|e| Error::Internal(format!("unexpected GitHub response: {e}")))?)
+        Ok(response)
     }
 
     fn send(
@@ -397,13 +414,23 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
         url: String,
         body: Option<serde_json::Value>,
     ) -> Result<Response, Error> {
+        self.send_accepting(method, url, body, DEFAULT_ACCEPT)
+    }
+
+    fn send_accepting(
+        &self,
+        method: Method,
+        url: String,
+        body: Option<serde_json::Value>,
+        accept: &str,
+    ) -> Result<Response, Error> {
         let body = body
             .map(|b| serde_json::to_vec(&b))
             .transpose()
             .map_err(|e| Error::Internal(format!("encoding request: {e}")))?;
         let mut headers = vec![
             ("user-agent", USER_AGENT.to_string()),
-            ("accept", "application/vnd.github+json".to_string()),
+            ("accept", accept.to_string()),
             ("x-github-api-version", self.settings.api_version.clone()),
         ];
         if body.is_some() {

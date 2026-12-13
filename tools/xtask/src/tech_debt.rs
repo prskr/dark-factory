@@ -142,7 +142,18 @@ fn list_row(e: &Loaded) -> String {
 }
 
 fn lookup(root: &Path, given: &[String]) -> Result<String> {
-    Ok(render_hits(&find(&load_valid(root)?, given)))
+    let given: Vec<String> = given.iter().map(|g| dir_form(root, g)).collect();
+    Ok(render_hits(&find(&load_valid(root)?, &given)))
+}
+
+/// `path` with a trailing `/` when it names an existing directory, so that it matches the entries
+/// below it (`paths_match`); otherwise unchanged.
+fn dir_form(root: &Path, path: &str) -> String {
+    if !path.ends_with('/') && root.join(path).is_dir() {
+        format!("{path}/")
+    } else {
+        path.to_owned()
+    }
 }
 
 /// The entries, or an error that lists the violations of the files that are not well-formed.
@@ -344,8 +355,14 @@ fn named_paths(root: &Path, text: &str) -> BTreeSet<String> {
             if token.is_empty() || token.starts_with('/') || token.contains(char::is_whitespace) {
                 continue;
             }
+            // `plugins/forgejo` names a directory like `plugins/forgejo/`; a bare word (`x`) does
+            // not, it is more often a term than a crate.
+            let token = match resolve(token, |p| root.join(p).is_dir()) {
+                Some(_) if token.contains('/') && !token.ends_with('/') => format!("{token}/"),
+                _ => token.to_owned(),
+            };
             let is_dir = token.ends_with('/');
-            let existing = resolve(token, |p| {
+            let existing = resolve(&token, |p| {
                 let target = root.join(p);
                 if is_dir {
                     target.is_dir()

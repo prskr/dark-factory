@@ -109,7 +109,7 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
 /// object, not a rejected input.
 // shortcut: matches GitHub's "No commit found" wording of the 422, there is no error code to
 // match; change it if the recorded response in `an_unknown_ref_is_not_found` changes.
-fn unknown_ref_not_found(error: Error) -> Error {
+pub(super) fn unknown_ref_not_found(error: Error) -> Error {
     match error {
         Error::InvalidInput(message) if message.contains("No commit found") => {
             Error::NotFound(message)

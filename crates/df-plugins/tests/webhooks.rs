@@ -12,18 +12,23 @@ use secrecy::SecretString;
 const SECRET: &str = "test-secret";
 const BODY: &[u8] = br#"{"action":"probe"}"#;
 
-fn probe_client() -> anyhow::Result<PluginForgeClient> {
-    common::plugin_client(
+/// A client of `component`, with the webhook secret `secret` if there is one.
+fn client_of(component: &[u8], secret: Option<&str>) -> anyhow::Result<PluginForgeClient> {
+    let client = common::plugin_client(
         &PluginEngine::new()?,
-        &common::probe(),
+        component,
         common::TOKEN,
         Duration::from_secs(30),
         64 << 20,
-    )
+    )?;
+    Ok(match secret {
+        Some(secret) => client.with_webhook_secret(SecretString::from(secret)),
+        None => client,
+    })
 }
 
 fn webhook_client() -> anyhow::Result<PluginForgeClient> {
-    Ok(probe_client()?.with_webhook_secret(SecretString::from(SECRET)))
+    client_of(&common::probe(), Some(SECRET))
 }
 
 fn signature(secret: &str, body: &[u8]) -> String {
@@ -126,7 +131,7 @@ async fn rejected_payload_is_invalid_input() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn plugin_without_webhook_secret_has_no_endpoint() -> anyhow::Result<()> {
-    let result = probe_client()?
+    let result = client_of(&common::probe(), None)?
         .handle_webhook(&headers("verify", &signature(SECRET, BODY)), BODY)
         .await;
     assert!(matches!(result, Err(WebhookError::NotFound)), "{result:?}");
@@ -143,7 +148,8 @@ async fn router_exposes_a_webhook_secret_only_for_a_loaded_plugin_that_has_one()
             .is_some_and(|client| client.webhook_secret().is_some())
     );
     assert!(with_secret.client("github").is_none());
-    let without_secret = common::router(probe_client()?, "https://forge.test/o/r")?;
+    let without_secret =
+        common::router(client_of(&common::probe(), None)?, "https://forge.test/o/r")?;
     assert!(
         without_secret
             .client("forgejo")
@@ -180,7 +186,7 @@ async fn verify_is_false_outside_a_webhook_call() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn whoami_and_author_role_run_on_the_project_instance() -> anyhow::Result<()> {
-    let router = common::router(probe_client()?, "https://forge.test/o/r")?;
+    let router = common::router(client_of(&common::probe(), None)?, "https://forge.test/o/r")?;
     let project = ProjectId::new();
     assert_eq!(router.whoami(&project).await?, "probe-bot");
     assert_eq!(
@@ -200,17 +206,6 @@ const FORGEJO_HEADERS: &str =
 const FORGEJO_BODY: &[u8] =
     include_bytes!("../../../plugins/forgejo/tests/fixtures/webhooks/pull_request_merged.json");
 
-fn forgejo_client() -> anyhow::Result<PluginForgeClient> {
-    Ok(common::plugin_client(
-        &PluginEngine::new()?,
-        &common::forgejo(),
-        common::TOKEN,
-        Duration::from_secs(30),
-        64 << 20,
-    )?
-    .with_webhook_secret(SecretString::from(SECRET)))
-}
-
 fn recorded_headers() -> Vec<(String, String)> {
     FORGEJO_HEADERS
         .lines()
@@ -221,7 +216,7 @@ fn recorded_headers() -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn forgejo_component_verifies_and_parses_a_recorded_delivery() -> anyhow::Result<()> {
-    let events = forgejo_client()?
+    let events = client_of(&common::forgejo(), Some(SECRET))?
         .handle_webhook(&recorded_headers(), FORGEJO_BODY)
         .await?;
     assert_eq!(
@@ -241,7 +236,7 @@ async fn forgejo_component_verifies_and_parses_a_recorded_delivery() -> anyhow::
 
 #[tokio::test]
 async fn forgejo_component_rejects_a_missing_or_altered_signature() -> anyhow::Result<()> {
-    let client = forgejo_client()?;
+    let client = client_of(&common::forgejo(), Some(SECRET))?;
     let without: Vec<_> = recorded_headers()
         .into_iter()
         .filter(|(key, _)| key != "X-Forgejo-Signature")
@@ -265,17 +260,6 @@ async fn forgejo_component_rejects_a_missing_or_altered_signature() -> anyhow::R
 const GITHUB_CLOSED: &[u8] =
     include_bytes!("../../../plugins/github/tests/fixtures/webhooks/pull_request_closed.json");
 
-fn github_client(secret: &str) -> anyhow::Result<PluginForgeClient> {
-    Ok(common::plugin_client(
-        &PluginEngine::new()?,
-        &common::github(),
-        common::TOKEN,
-        Duration::from_secs(30),
-        64 << 20,
-    )?
-    .with_webhook_secret(SecretString::from(secret)))
-}
-
 fn github_headers(event: &str, signature: &str) -> Vec<(String, String)> {
     vec![
         ("X-GitHub-Event".to_string(), event.to_string()),
@@ -289,7 +273,7 @@ fn github_headers(event: &str, signature: &str) -> Vec<(String, String)> {
 #[tokio::test]
 async fn github_component_accepts_the_documented_test_signature() -> anyhow::Result<()> {
     // Test values from GitHub's "Validating webhook deliveries".
-    let client = github_client("It's a Secret to Everybody")?;
+    let client = client_of(&common::github(), Some("It's a Secret to Everybody"))?;
     let headers = github_headers(
         "ping",
         "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
@@ -306,7 +290,7 @@ async fn github_component_accepts_the_documented_test_signature() -> anyhow::Res
 
 #[tokio::test]
 async fn github_component_verifies_and_parses_a_signed_example_delivery() -> anyhow::Result<()> {
-    let client = github_client(SECRET)?;
+    let client = client_of(&common::github(), Some(SECRET))?;
     let events = client
         .handle_webhook(
             &github_headers("pull_request", &signature(SECRET, GITHUB_CLOSED)),
@@ -353,6 +337,7 @@ fn component_importing_the_signature_check_loads_with_webhooks() -> anyhow::Resu
             issues: true,
             webhooks: true,
             ci: true,
+            contents: true,
         }
     );
     Ok(())

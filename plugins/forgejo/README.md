@@ -1,7 +1,7 @@
 # Forgejo plugin
 
 WASI component implementing world `forge` of `contract/wit/integrations` (`pull-requests`,
-`issues`, `webhooks` and `ci`) for Forgejo. Built for `wasm32-wasip2`; run by `df-plugins`. The plugin never sees
+`issues`, `webhooks`, `ci` and `contents`) for Forgejo. Built for `wasm32-wasip2`; run by `df-plugins`. The plugin never sees
 credentials: the host adds `Authorization`.
 
 ```bash
@@ -9,7 +9,7 @@ cargo build -p forgejo-plugin --target wasm32-wasip2 --release   # target/wasm32
 wasm-tools component wit target/wasm32-wasip2/release/forgejo_plugin.wasm
 ```
 
-Exports: `pull-requests`, `issues`, `webhooks`, `ci`. Imports: `wasi:http`, `wasi:config`, `wasi:io`, `wasi:clocks`,
+Exports: `pull-requests`, `issues`, `webhooks`, `ci`, `contents`. Imports: `wasi:http`, `wasi:config`, `wasi:io`, `wasi:clocks`,
 `wasi:cli` (pulled in by `std`) and `darkfactory:integrations/types`.
 
 Title prefixes, timestamps, the stderr log and the `wasi:http` transport are shared with the other forge plugin in `plugins/forge-common`.
@@ -36,6 +36,7 @@ Title prefixes, timestamps, the stderr log and the `wasi:http` transport are sha
 | `list-open` | `GET .../pulls?state=open[&poster={login}]&page=N&limit=50` until an empty page; head, head prefix, base and label are matched in the plugin, the author also by Forgejo (`poster`, needs v10 or later: `GET /api/v1/version` first, `unsupported` below). The author and labels of each entry come from `user.login` and `labels` |
 | `ci.status` | `GET .../commits/{ref}/status?page=N&limit=50` until an empty page (one check per status context; the combined state is computed here); on v16 or later also `GET .../actions/runs?head_sha={sha}` and `GET .../actions/runs/{id}/jobs`, which give a check the id of the job whose `<workflow> / <job> (<event>)` context it has (the workflow is the run's `name` or its file's stem). A `404` on the runs (Actions disabled) leaves the checks without job ids |
 | `ci.job-log` | v16 or later (`unsupported` naming v16 below): `GET .../actions/jobs/{id}/logs` with `Range: bytes=-4194304`; a `206` whose `Content-Range` starts after byte 0, or a body longer than 4 MiB (a server that ignores `Range`), sets `head-dropped`. A `404` (unknown or expired job) is `not-found` |
+| `contents.list`, `contents.get-file` | The revision is resolved first: `GET .../branches/{name}` (`commit.id`), `GET .../tags/{name}` (`commit.sha`) or `GET .../git/commits/{sha}` (`sha`); an unknown one is `404` → `not-found`. Then `GET .../contents/{path}?ref={sha}` (each path segment percent-encoded; an empty path is `.../contents`): an array is a directory, an object a file, symlink (`target`) or submodule. `list` sorts by name, cuts at 1,000 entries (`truncated` when there were more) and fails with `invalid-input` for a file; `get-file` fails with `invalid-input` for a directory, with `too-large` when `size` exceeds 1 MiB (before decoding the base64 `content`), and returns a symlink's `target` without following it. LFS pointers are returned as stored |
 | issues `get` | `GET .../issues/{index}` |
 | issues `add-comment` | `POST .../issues/{index}/comments` (pull request numbers work as issue numbers) |
 | issues `list` | `GET .../issues?type=issues&state=&labels=&q=&page=N&limit=50`, newest first; at most 5 pages per call, items with a `pull_request` field are dropped and labels are checked again in the plugin. The cursor is `page:offset` (the offset counts raw items of that page), so a call ending inside a page resumes there; `truncated` and a cursor when the limit or the 5 pages are reached with more to read; a `limit` of 0 is `invalid-input` |

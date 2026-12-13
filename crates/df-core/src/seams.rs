@@ -182,6 +182,9 @@ pub enum IntegrationError {
     /// `ci` capability. The message names what is missing.
     #[error("not supported: {0}")]
     Unsupported(String),
+    /// A repository file is larger than [`MAX_REPO_FILE_BYTES`]; its size in bytes.
+    #[error("file too large: {0} bytes")]
+    TooLarge(u64),
     #[error("internal plugin error: {0}")]
     Internal(String),
 }
@@ -265,6 +268,85 @@ pub struct CiJobLog {
     pub text: String,
     /// The log was longer than the plugin keeps; `text` is its end.
     pub head_dropped: bool,
+}
+
+/// Largest file `read_repo_file` returns; a larger one fails with `TooLarge`.
+pub const MAX_REPO_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Most entries `list_repo_dir` returns; a larger directory is truncated.
+pub const MAX_REPO_LISTING_ENTRIES: usize = 1000;
+
+/// A point in the repository history to read at (`contents.revision`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Revision {
+    Branch(String),
+    Tag(String),
+    /// A full commit SHA.
+    Commit(String),
+}
+
+/// What a directory entry is (`contents.entry-kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepoEntryKind {
+    File,
+    Dir,
+    Symlink,
+    Submodule,
+}
+
+/// One entry of a directory listing (`contents.entry`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoEntry {
+    pub name: String,
+    /// Relative to the repository root.
+    pub path: String,
+    pub kind: RepoEntryKind,
+    /// Bytes; set for files.
+    pub size: Option<u64>,
+    /// Git object id: blob for files and symlinks, tree for directories, commit for submodules.
+    pub sha: String,
+}
+
+/// One directory level at a commit (`contents.listing`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoListing {
+    /// Full SHA of the commit that was read.
+    pub commit: String,
+    /// Sorted by name, at most [`MAX_REPO_LISTING_ENTRIES`].
+    pub entries: Vec<RepoEntry>,
+    /// The directory has more entries than `entries` holds.
+    pub truncated: bool,
+}
+
+/// What a path of a repository holds (`contents.blob`).
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RepoContent {
+    File(Vec<u8>),
+    /// The link target, not followed.
+    Symlink(String),
+    Submodule,
+}
+
+impl fmt::Debug for RepoContent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(bytes) => write!(f, "File({} bytes)", bytes.len()),
+            Self::Symlink(target) => f.debug_tuple("Symlink").field(target).finish(),
+            Self::Submodule => f.write_str("Submodule"),
+        }
+    }
+}
+
+/// A file of a repository at a commit (`contents.file`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoFile {
+    /// Full SHA of the commit that was read.
+    pub commit: String,
+    /// Blob SHA.
+    pub sha: String,
+    pub size: u64,
+    pub content: RepoContent,
 }
 
 /// Request to open a pull request (`darkfactory:integrations/pull-requests.new-pull-request`).
@@ -491,6 +573,27 @@ pub trait ForgeClient: Send + Sync {
         p: &ProjectId,
         job_id: u64,
     ) -> Result<CiJobLog, IntegrationError>;
+
+    /// The direct entries of directory `path` (empty: the root) of the project's repository at
+    /// `rev`. `Unsupported` if the project's plugin has no `contents` capability,
+    /// `InvalidInput` for a file path or a path outside the repository.
+    async fn list_repo_dir(
+        &self,
+        p: &ProjectId,
+        rev: &Revision,
+        path: &str,
+    ) -> Result<RepoListing, IntegrationError>;
+
+    /// The file at `path` of the project's repository at `rev`; at most
+    /// [`MAX_REPO_FILE_BYTES`], else `TooLarge`. `Unsupported` if the project's plugin has no
+    /// `contents` capability, `InvalidInput` for a directory path or a path outside the
+    /// repository.
+    async fn read_repo_file(
+        &self,
+        p: &ProjectId,
+        rev: &Revision,
+        path: &str,
+    ) -> Result<RepoFile, IntegrationError>;
 
     async fn update_pull_request(
         &self,

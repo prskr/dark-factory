@@ -270,6 +270,22 @@ impl ForgeClient for ObservingForge {
     ) -> Result<df_core::CiJobLog, IntegrationError> {
         panic!("not used")
     }
+    async fn list_repo_dir(
+        &self,
+        _: &df_core::ProjectId,
+        _: &df_core::Revision,
+        _: &str,
+    ) -> Result<df_core::RepoListing, IntegrationError> {
+        panic!("not used")
+    }
+    async fn read_repo_file(
+        &self,
+        _: &df_core::ProjectId,
+        _: &df_core::Revision,
+        _: &str,
+    ) -> Result<df_core::RepoFile, IntegrationError> {
+        panic!("not used")
+    }
     async fn update_pull_request(
         &self,
         _: &df_core::ProjectId,

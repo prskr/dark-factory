@@ -35,7 +35,7 @@ source, so both always use the same token of a credential.
 
    | Permission | Access | Needed for |
    | --- | --- | --- |
-   | Contents | read and write | Git clone and push, branch creation, merging a pull request |
+   | Contents | read and write | Git clone and push, branch creation, merging a pull request, [repository contents](configuration.md#repository-contents) reads |
    | Pull requests | read and write | the draft pull request, review feedback |
    | Issues | read and write | comments, issue creation |
    | Metadata | read | always |
