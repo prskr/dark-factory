@@ -25,6 +25,7 @@ flowchart TD
     sbx[df-sandbox-contract]
     art[df-artifact-types]
     agent[factory-agent<br/>sandbox runtime]
+    recv[df-webhook-receiver<br/>target: edge webhook receiver]
 
     bin --> web & orch & chan & gwc & gw & k8s & plug & tel & tls & db & core & proto & minion
     web --> db & core & proto & sbx & minion
@@ -38,6 +39,8 @@ flowchart TD
     db --> core & proto & sbx
     core --> art & sbx
     agent --> proto & sbx & art & tel
+    recv --> proto & tls & tel
+    orch -.->|target: receiver client| tls
 ```
 
 ## Crates
@@ -67,6 +70,7 @@ flowchart TD
 | `plugins/test-probe` | Misbehaving test plugin for the plugin host tests (`crates/df-plugins/tests`) | none | current |
 | `plugins/openbao` | Secret store plugin (WASM component, crate `openbao-plugin`, world `secret-store` of `contract/wit/secret-store`) for OpenBao KV version 2; setup in its `README.md` | `forge-common` only | current |
 | `plugins/test-secret-store` | Test secret store plugin that behaves as the reference asks, for the host tests (`crates/df-plugins/tests`, `crates/dark-factory`) | `forge-common` only | current |
+| `df-webhook-receiver` | Optional edge component: public `POST /webhooks/{plugin}`, edge signature check, spool directory, gRPC link the control plane leader dials (JWT ES384), metrics; binary and library, no database, no WASM; change `webhook-receiver`, ADR-0073 | `df-proto`, `df-tls`, `df-telemetry` | **target** (`webhook-receiver`) |
 | `df-test-postgres` | PostgreSQL test containers for database tests (dev-dependency only) | none | current |
 | `fake-acp-agent` | Scripted ACP agent for tests (dev-dependency only) | none | current |
 | `df-e2e` | End-to-end suite (Playwright) and the demo seed for `just e2e-local`; cargo only, no Bazel targets; may run SQL (rule 2) | `df-core`, `df-db`, `df-proto` | current |

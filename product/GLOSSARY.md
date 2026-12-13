@@ -262,6 +262,14 @@ _Avoid_: Incoming webhook, forge event
 The shared secret a forge signs webhooks with and Dark Factory checks them against. There is one per forge plugin, shared by every repository that plugin serves.
 _Avoid_: Signing key, HMAC key, webhook token
 
+**Webhook receiver**:
+An optional, separately deployed component that is the only public endpoint for webhooks, so the control plane needs no inbound internet exposure. It checks each webhook's signature, keeps the event in its spool and hands it to the control plane when the control plane asks for it. Only forge plugins that opt in are routed through it.
+_Avoid_: Webhook proxy, webhook gateway, edge
+
+**Spool**:
+The receiver's on-disk queue of webhooks that the control plane has not yet confirmed. An event leaves the spool when the control plane confirms it or when a retention limit drops it.
+_Avoid_: Buffer, inbox, webhook queue
+
 ### Network
 
 **Egress rule**:
