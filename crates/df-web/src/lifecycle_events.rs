@@ -30,8 +30,7 @@ mod tests {
     use super::*;
 
     async fn get_key(public_key: Option<&str>) -> axum::response::Response {
-        let pool = sqlx::PgPool::connect_lazy("postgres://unused/db").unwrap();
-        crate::base_router(pool, public_key.map(Arc::from))
+        crate::base_router(public_key.map(Arc::from))
             .oneshot(
                 Request::get("/lifecycle-events/public-key")
                     .body(Body::empty())

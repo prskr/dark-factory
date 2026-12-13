@@ -48,7 +48,9 @@ The chart renders the `auth` section of `config.yaml` from the `oidc.*` values
 | `auth.extraScopes` | `oidc.extraScopes` | no | `[]` | Scopes requested in addition to `openid` and `profile`, for example `[groups, offline_access]` for Dex. |
 
 Without an `auth` section (Helm: `publicUrl` empty) `dark-factory serve` logs a warning, serves only
-`/healthz`, `/readyz` and `/assets/*`, and the UI is unavailable.
+`/assets/*`, `/lifecycle-events/public-key` and the webhook endpoints on the UI port, and the UI is
+unavailable. The probes `/healthz` and `/readyz` are never on the UI port, with or without `auth`: they
+are on the [health port](../security/#health-ports).
 
 ### Upgrade: `publicUrl` moved
 

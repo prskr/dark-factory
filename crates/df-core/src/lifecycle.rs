@@ -177,10 +177,10 @@ mod tests {
         assert_eq!(listed, all);
     }
 
-    const BASE: &str = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
+    use crate::testing::MINIMAL_CONFIG_YAML;
 
     fn parse(section: &str) -> Result<crate::InstanceConfig, ConfigError> {
-        crate::InstanceConfig::from_yaml_str(&format!("{BASE}{section}"))
+        crate::InstanceConfig::from_yaml_str(&format!("{MINIMAL_CONFIG_YAML}{section}"))
     }
 
     #[test]

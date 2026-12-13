@@ -1,6 +1,6 @@
 # ADR-0072: Health probes on a private HTTP port
 
-- **Status:** Proposed (change `private-health-port`)
+- **Status:** Accepted (change `private-health-port`)
 - **Date:** 2026-11-27
 - **Related:** [ADR-0029](0029-egress-gateway-and-generated-network-policies.md)
 

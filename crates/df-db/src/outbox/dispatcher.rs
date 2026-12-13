@@ -5,6 +5,8 @@
 //! has no handler stays untouched (a rolling update may add a kind). No transaction is open while
 //! a handler runs: a crash leaves the lease, and the job runs again once it expired, so delivery is
 //! at least once. A job claimed after its policy's `give_up_after` is given up without running.
+//! A stop cancels the handlers in flight and releases their leases, so the next leader runs those
+//! jobs at once.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -187,6 +189,14 @@ impl Dispatcher {
     /// Claims one batch of due jobs, runs them and records the results. Returns the number of
     /// claimed jobs.
     pub async fn run_due(&self) -> Result<usize, DbError> {
+        // The sender stays alive until the jobs are done: nothing stops them.
+        let (_never, stop) = watch::channel(false);
+        self.run_due_until(&stop).await
+    }
+
+    /// Like [`Self::run_due`]; a handler still running when `stop` turns `true` is cancelled and
+    /// its job released (see [`Self::release`]).
+    async fn run_due_until(&self, stop: &watch::Receiver<bool>) -> Result<usize, DbError> {
         let kinds = self.kinds();
         let limit = i64::try_from(MAX_IN_FLIGHT).unwrap_or(i64::MAX);
         let jobs = sqlx::query_as!(
@@ -210,7 +220,7 @@ impl Dispatcher {
         .await?;
         let claimed = jobs.len();
         futures::stream::iter(jobs)
-            .for_each_concurrent(MAX_IN_FLIGHT, |job| self.run_job(job))
+            .for_each_concurrent(MAX_IN_FLIGHT, |job| self.run_job(job, stop.clone()))
             .await;
         Ok(claimed)
     }
@@ -256,7 +266,7 @@ impl Dispatcher {
         let mut cleanup = tokio::time::interval(CLEANUP_INTERVAL);
         cleanup.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
-            self.drain(|| *stop.borrow() || !*is_leader.borrow()).await;
+            self.drain(stop, is_leader).await;
             // All branches are cancel-safe; the work runs after the `select!`.
             let clean_up = tokio::select! {
                 () = outbox_notified(&mut wake) => false,
@@ -277,10 +287,12 @@ impl Dispatcher {
         }
     }
 
-    /// Runs batches until one is not full or `stopping` returns `true`.
-    async fn drain(&self, stopping: impl Fn() -> bool) {
-        while !stopping() {
-            match self.run_due().await {
+    /// Runs batches until one is not full, `stop` is set (or its sender is gone) or leadership is
+    /// lost.
+    async fn drain(&self, stop: &watch::Receiver<bool>, is_leader: &watch::Receiver<bool>) {
+        // `has_changed` fails once the sender is gone; `borrow` still shows `false` then.
+        while !*stop.borrow() && stop.has_changed().is_ok() && *is_leader.borrow() {
+            match self.run_due_until(stop).await {
                 Ok(claimed) if claimed == MAX_IN_FLIGHT => {}
                 Ok(_) => return,
                 Err(e) => {
@@ -291,7 +303,7 @@ impl Dispatcher {
         }
     }
 
-    async fn run_job(&self, job: Job) {
+    async fn run_job(&self, job: Job, mut stop: watch::Receiver<bool>) {
         let Some(handler) = self.handlers.get(job.kind.as_str()) else {
             return;
         };
@@ -313,7 +325,14 @@ impl Dispatcher {
                 }
             }
         } else {
-            handler.handle(&job.payload).await
+            tokio::select! {
+                outcome = handler.handle(&job.payload) => outcome,
+                // The guard `wait_for` returns is not `Send`; drop it before the next await.
+                () = async { drop(stop.wait_for(|stop| *stop).await) } => {
+                    self.release(job.id, job.attempts).await;
+                    return;
+                }
+            }
         };
         let error = outcome.as_ref().err().map(ToString::to_string);
         let recorded = match outcome {
@@ -348,6 +367,27 @@ impl Dispatcher {
                 error = %e, job_id = job.id, kind = %job.kind,
                 "failed to record an outbox job result"
             ),
+        }
+    }
+
+    /// Gives a job back after its handler was cancelled by a stop: the next leader claims it at
+    /// once instead of after the lease, and the cancelled attempt does not count. The job may run
+    /// twice (the handler may have done its work); handlers must tolerate that. Every claim counts
+    /// an attempt, so a job whose lease expired and was claimed again (`attempts` moved on) is
+    /// left to that claim, and a job that was already released (no lease) is not released twice.
+    async fn release(&self, id: i64, attempts: i32) {
+        let released = sqlx::query!(
+            "UPDATE outbox SET lease_until = NULL, attempts = attempts - 1
+             WHERE id = $1 AND attempts = $2 AND lease_until IS NOT NULL
+               AND done_at IS NULL AND gave_up_at IS NULL",
+            id,
+            attempts
+        )
+        .execute(&self.pool)
+        .await;
+        // The lease expires and the job runs again.
+        if let Err(e) = released {
+            tracing::error!(error = %e, job_id = id, "failed to release an outbox job at shutdown");
         }
     }
 

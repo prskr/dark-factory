@@ -1,3 +1,5 @@
+//! e2e-local: skip: container-backed test of the seed program, not a cluster test; runs with cargo test -p df-e2e
+//!
 //! The seed writes the demo data once and changes nothing on the second run.
 
 #![expect(

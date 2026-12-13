@@ -422,7 +422,9 @@ async fn one_failing_kind_does_not_block_another() {
     }
     let healthy_job = enqueue_job(&pool, OTHER_KIND, json!({"healthy": true})).await;
 
-    dispatcher.drain(|| false).await;
+    let (_stop_tx, stop) = watch::channel(false);
+    let (_leader_tx, is_leader) = watch::channel(true);
+    dispatcher.drain(&stop, &is_leader).await;
 
     assert_eq!(seen_healthy.recv().await.unwrap(), json!({"healthy": true}));
     assert!(row(&pool, healthy_job).await.done);
@@ -508,6 +510,137 @@ async fn a_job_whose_backoff_elapsed_runs_at_the_next_configured_poll() {
     stop_tx.send_replace(true);
     run.await.unwrap();
     assert!(again.is_ok(), "the job did not run again within 3 s");
+}
+
+#[tokio::test]
+async fn a_stop_cancels_the_job_in_flight_and_releases_its_lease() {
+    let (pool, notifier) = setup().await;
+    let (mut fake, mut seen) = Fake::new(KIND);
+    // Never released: the handler is still running when the stop comes.
+    fake.gate = Some(Arc::new(Semaphore::new(0)));
+    let dispatcher = Arc::new(dispatcher(&pool, &notifier, vec![Arc::new(fake)]));
+    let (_leader_tx, leader_rx) = watch::channel(true);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let id = enqueue_job(&pool, KIND, json!({})).await;
+    let run = tokio::spawn({
+        let dispatcher = dispatcher.clone();
+        async move { dispatcher.run(leader_rx, stop_rx).await }
+    });
+    seen.recv().await.unwrap();
+    assert!(row(&pool, id).await.leased);
+
+    stop_tx.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("the dispatcher stops although a handler is still running")
+        .unwrap();
+
+    let released = row(&pool, id).await;
+    assert!(
+        !released.leased && !released.done && released.attempts == 0,
+        "{released:?}"
+    );
+    // Another dispatcher (the next leader) claims it at once, not after the lease.
+    let (next, _next_seen) = Fake::new(KIND);
+    let next = self::dispatcher(&pool, &notifier, vec![Arc::new(next)]);
+    assert_eq!(next.run_due().await.unwrap(), 1);
+    assert!(row(&pool, id).await.done);
+}
+
+#[tokio::test]
+async fn a_dropped_stop_sender_during_a_full_batch_stops_without_claiming_again() {
+    let (pool, notifier) = setup().await;
+    let (mut fake, mut seen) = Fake::new(KIND);
+    fake.gate = Some(Arc::new(Semaphore::new(0)));
+    let dispatcher = Arc::new(dispatcher(&pool, &notifier, vec![Arc::new(fake)]));
+    let (_leader_tx, leader_rx) = watch::channel(true);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    for n in 0..MAX_IN_FLIGHT {
+        enqueue_job(&pool, KIND, json!({"n": n})).await;
+    }
+    let run = tokio::spawn({
+        let dispatcher = dispatcher.clone();
+        async move { dispatcher.run(leader_rx, stop_rx).await }
+    });
+    for _ in 0..MAX_IN_FLIGHT {
+        seen.recv().await.unwrap();
+    }
+
+    drop(stop_tx);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("the dispatcher stops when the stop sender is gone")
+        .unwrap();
+    assert!(seen.try_recv().is_err(), "a released job was claimed again");
+}
+
+#[tokio::test]
+async fn a_stop_leaves_a_job_alone_that_another_claim_took_over() {
+    let (pool, notifier) = setup().await;
+    let (mut fake, mut seen) = Fake::new(KIND);
+    fake.gate = Some(Arc::new(Semaphore::new(0)));
+    let dispatcher = Arc::new(dispatcher(&pool, &notifier, vec![Arc::new(fake)]));
+    let (_leader_tx, leader_rx) = watch::channel(true);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let id = enqueue_job(&pool, KIND, json!({})).await;
+    let run = tokio::spawn({
+        let dispatcher = dispatcher.clone();
+        async move { dispatcher.run(leader_rx, stop_rx).await }
+    });
+    seen.recv().await.unwrap();
+    // The lease expired and a second claim took the job: its lease and attempt count are its own.
+    sqlx::query(
+        "UPDATE outbox SET lease_until = now() + interval '1 hour', attempts = attempts + 1
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    stop_tx.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("the dispatcher stops although a handler is still running")
+        .unwrap();
+
+    let taken_over = row(&pool, id).await;
+    assert!(
+        taken_over.leased && !taken_over.done && taken_over.attempts == 2,
+        "{taken_over:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_stop_does_not_release_a_job_that_a_later_claim_already_released() {
+    let (pool, notifier) = setup().await;
+    let (mut fake, mut seen) = Fake::new(KIND);
+    fake.gate = Some(Arc::new(Semaphore::new(0)));
+    let dispatcher = Arc::new(dispatcher(&pool, &notifier, vec![Arc::new(fake)]));
+    let (_leader_tx, leader_rx) = watch::channel(true);
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let id = enqueue_job(&pool, KIND, json!({})).await;
+    let run = tokio::spawn({
+        let dispatcher = dispatcher.clone();
+        async move { dispatcher.run(leader_rx, stop_rx).await }
+    });
+    seen.recv().await.unwrap();
+    // The lease expired, a second claim took the job (attempt 2) and released it again at its
+    // own stop (attempt 1, no lease): the count equals the first claim's.
+    sqlx::query("UPDATE outbox SET lease_until = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    stop_tx.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("the dispatcher stops although a handler is still running")
+        .unwrap();
+
+    let after = row(&pool, id).await;
+    assert!(!after.leased && after.attempts == 1, "{after:?}");
 }
 
 #[tokio::test]

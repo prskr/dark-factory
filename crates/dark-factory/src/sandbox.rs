@@ -473,9 +473,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_invalid_sandbox_affinity_fails_before_any_cluster_call() {
-        let yaml = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n\
-                    sandbox:\n  affinity:\n    podAntiAffinity:\n      preferredDuringScheduling: []\n";
-        let cfg = InstanceConfig::from_yaml_str(yaml).unwrap();
+        let yaml = format!(
+            "{}  affinity:\n    podAntiAffinity:\n      preferredDuringScheduling: []\n",
+            df_core::testing::MINIMAL_CONFIG_YAML
+        );
+        let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
         // Nothing listens here: a cluster call would fail with "startup check failed".
         let client =
             Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();

@@ -10,7 +10,7 @@ database:
   schema: s
   maxConnections: 4
   migrate: {appRole: u, manageAppRole: false}
-sandbox: {namespace: sb, instanceNamespace: df}
+sandbox: {namespace: sb, instanceNamespace: df, runtimeImage: r, issuerName: i}
 ";
 
 const OPENBAO: &str = "    openbao:

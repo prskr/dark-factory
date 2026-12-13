@@ -74,7 +74,7 @@ pub struct InstanceConfig {
     pub public_url: Option<url::Url>,
     #[serde(default)]
     pub server: ServerConfig,
-    /// OIDC login of the web UI. Without it `serve` mounts only health checks and assets.
+    /// OIDC login of the web UI. Without it `serve` mounts only the assets, the public key of the lifecycle events and the webhooks.
     #[serde(default)]
     pub auth: Option<AuthConfig>,
     #[serde(default)]
@@ -275,6 +275,9 @@ impl MigrateRoleConfig {
 pub struct ServerConfig {
     #[serde(default = "default_http_port")]
     pub http_port: u16,
+    /// Plain HTTP port with `/healthz` and `/readyz` for the kubelet; no Service, no `NetworkPolicy` rule.
+    #[serde(default = "default_health_port")]
+    pub health_port: u16,
     #[serde(default = "default_agent_port")]
     pub agent_port: u16,
     #[serde(default = "default_internal_grpc_port")]
@@ -285,6 +288,7 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             http_port: default_http_port(),
+            health_port: default_health_port(),
             agent_port: default_agent_port(),
             internal_grpc_port: default_internal_grpc_port(),
         }
@@ -336,7 +340,7 @@ pub struct GatewayConfig {
     pub max_push_size_bytes: u64,
     #[serde(default = "default_internal_grpc_port")]
     pub internal_grpc_port: u16,
-    #[serde(default = "default_http_port")]
+    #[serde(default = "default_health_port")]
     pub health_port: u16,
     /// DNS name of the control plane's Service, reached on `server.internalGrpcPort` for
     /// `PolicyWatch`. Its certificate must carry the name. Default `<instanceName>-control-plane`.
@@ -383,7 +387,7 @@ impl Default for GatewayConfig {
             mirror_dir: default_mirror_dir(),
             max_push_size_bytes: default_max_push_size_bytes(),
             internal_grpc_port: default_internal_grpc_port(),
-            health_port: default_http_port(),
+            health_port: default_health_port(),
             control_plane_host: None,
             identity: None,
             headless_service: None,
@@ -464,7 +468,8 @@ pub struct SandboxSectionConfig {
 /// Where sandboxes run and how they are provisioned. Handed to the Kubernetes provider as is.
 ///
 /// This is the single place for provisioning defaults: every key missing from the YAML takes
-/// its value from [`Default`]. `storageClass` and `runtimeClassName` default to `None` (empty
+/// its value from [`Default`], except `runtimeImage` and `issuerName`: they follow the release,
+/// have no default and are required. `storageClass` and `runtimeClassName` default to `None` (empty
 /// string counts as unset) and then fall back to the cluster's default `StorageClass` and runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -515,6 +520,16 @@ impl SandboxProvisioningConfig {
             "sandbox.readOnlyDataSizeLimit",
             &self.read_only_data_size_limit,
         )?;
+        for (key, value) in [
+            ("runtimeImage", &self.runtime_image),
+            ("issuerName", &self.issuer_name),
+        ] {
+            if value.trim().is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "`sandbox.{key}` is required: it follows the release (the chart renders it)"
+                )));
+            }
+        }
         if let Some(name) = self
             .image_pull_secrets
             .iter()
@@ -585,12 +600,12 @@ impl Default for SandboxProvisioningConfig {
             pvc_size: "20Gi".to_string(),
             read_only_data_size_limit: "10Gi".to_string(),
             runtime_class_name: None,
-            issuer_name: "dark-factory-ca-issuer".to_string(),
+            issuer_name: String::new(),
             issuer_kind: "ClusterIssuer".to_string(),
             issuer_group: "cert-manager.io".to_string(),
             certificate_duration: "6h".to_string(),
             certificate_renew_before: "2h".to_string(),
-            runtime_image: "ghcr.io/prskr/dark-factory/runtime:0.1.0".to_string(),
+            runtime_image: String::new(),
             cluster_domain: "cluster.local".to_string(),
             log_level: "info".to_string(),
             landlock: LandlockMode::default(),
@@ -1314,6 +1329,10 @@ fn default_roles_claim() -> String {
 
 fn default_http_port() -> u16 {
     8080
+}
+
+fn default_health_port() -> u16 {
+    8081
 }
 
 fn default_agent_port() -> u16 {

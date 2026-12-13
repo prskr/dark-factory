@@ -32,7 +32,7 @@ pub mod testing;
 
 pub use error::ChannelError;
 pub use metrics::Metrics;
-pub use server::{AgentService, serve};
+pub use server::{AgentService, SESSION_DRAIN, serve};
 
 /// The sections of the instance configuration the agent port reads; the orchestration's are
 /// `df_orchestrator::OrchestratorConfig`.
@@ -109,14 +109,17 @@ mod config_tests {
 
     #[test]
     fn channel_config_takes_the_landlock_mode_from_the_sandbox_section() {
-        let database = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
         let landlock = |extra: &str| {
-            let cfg = InstanceConfig::from_yaml_str(&format!("{database}{extra}")).unwrap();
+            let cfg = InstanceConfig::from_yaml_str(&format!(
+                "{}{extra}",
+                df_core::testing::MINIMAL_CONFIG_YAML
+            ))
+            .unwrap();
             ChannelConfig::from(&cfg).landlock
         };
         assert_eq!(landlock(""), df_sandbox_contract::LandlockMode::Enforce);
         assert_eq!(
-            landlock("sandbox:\n  landlock: disabled\n"),
+            landlock("  landlock: disabled\n"),
             df_sandbox_contract::LandlockMode::Disabled
         );
     }

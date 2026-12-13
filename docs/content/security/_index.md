@@ -76,6 +76,22 @@ Users log in through OIDC (see [Authentication](../authentication/)); every page
 approve their own requests: approvals need a human, and the control plane applies the approved
 action itself.
 
+## Health ports
+
+The control plane and the gateway answer the kubelet's probes (`/healthz`, `/readyz`) on a port of
+their own, `8081` by default (`controlPlane.ports.health`, `gateway.ports.health`). It speaks plain
+HTTP, needs no login and serves nothing else. No Service names it and no NetworkPolicy rule opens
+it, so pods, sandboxes and the ingress cannot reach it. The kubelet connects from the node, and
+Kubernetes always lets the node's own traffic through a NetworkPolicy.
+
+- **Reachable from the node**, including pods that run with `hostNetwork`. They learn whether the
+  pod is up and its database reachable, nothing more.
+- **Cilium** (checked against 1.20) lets the node's traffic reach local pods by default
+  (`--allow-localhost=auto` resolves to `always` in Kubernetes). With the agent option
+  `--allow-localhost=policy` it does not: add a policy with `fromEntities: [host]` for the health
+  port, or the pods never become ready ([Troubleshooting](../operations/troubleshooting.md)).
+- With `networkPolicy.enabled: false` every pod of the cluster can reach the port.
+
 ## Known limits
 
 - Without Kata Containers the sandbox is a regular container on the node kernel.

@@ -19,7 +19,7 @@ description: Rules for the end-to-end suite (crates/df-e2e, deploy/e2e, just e2e
 - **Diagnostics of a failure** are in `target/e2e-artifacts` (`E2E_ARTIFACTS_DIR`): `<test name>/screenshot.png` and `console.txt` of the browser (no trace: the browser server would write it on its own disk), and `cluster/` with the logs of the control plane, gateway, sandboxes, Forgejo and the fake upstream. CI uploads the directory as the artifact `e2e-artifacts`. Read these before rerunning a failed test.
 - **The host reaches the cluster through NodePort mappings** (ports 15432, 13000, 13001, 13002 on `127.0.0.1`, `deploy/e2e/kind.yaml`). Nothing is port-forwarded; a restarted pod needs no action.
 - Delete a kept cluster when you are done (`kind delete cluster --name df-e2e`): it holds several GB of images.
-- **A new test file** under `crates/df-e2e/tests/` is picked up automatically. A binary that is not a cluster test goes on `excluded_tests` in `deploy/e2e/e2e-local.sh` with a reason; `E2E_LIST=1 just e2e-local` prints the selection. A test that needs HTTPS to a public host goes on `internet_tests`.
+- **A new test file** under `crates/df-e2e/tests/` is picked up automatically. A binary that is not a cluster test starts with the line `//! e2e-local: skip: <reason>`, which `deploy/e2e/e2e-local.sh` reads; `E2E_LIST=1 just e2e-local` prints the selection. A test that needs HTTPS to a public host goes on `internet_tests`.
 
 ## Isolation
 

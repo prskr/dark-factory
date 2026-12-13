@@ -47,6 +47,7 @@ use crate::ChannelContext;
 use crate::assign::{build_assign, pending_prompts};
 use crate::error::ChannelError;
 use crate::metrics::Observation;
+use crate::server::SESSION_DRAIN;
 use crate::tools;
 
 /// Time the runtime has to send `Hello` after the stream was accepted.
@@ -55,8 +56,13 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BATCH: usize = 50;
 /// Optional protocol features this control plane supports.
 const CAPABILITIES: &[&str] = &["transcript.images"];
-/// Time granted to in-flight tool calls and credential requests when the stream has ended.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
+/// Time granted to a handler that was interrupted at the end of the drain to store its error
+/// result.
+const STORE_GRACE: Duration = Duration::from_secs(3);
+/// Time granted to in-flight tool calls, credential requests and a teardown when the stream has
+/// ended. One budget with the server's: the drain and the grace to store results end before
+/// `stop_sessions` aborts the session.
+const DRAIN_TIMEOUT: Duration = SESSION_DRAIN.saturating_sub(STORE_GRACE);
 /// Longest timer armed for a deadline; `tokio::time::sleep` panics on durations it cannot add.
 const MAX_TIMER: Duration = Duration::from_hours(8760);
 
@@ -125,6 +131,7 @@ where
         sent_prompts: HashSet::new(),
         busy,
         tasks: JoinSet::new(),
+        interrupt: watch::channel(false).0,
         ended: false,
         idle_at: None,
         command_sent: None,
@@ -142,8 +149,11 @@ struct Session {
     /// The runtime is in a turn: persisted `TurnStarted` without a later `TurnEnded`. Queued
     /// messages are held back meanwhile (design D1 of `ui-polish`).
     busy: bool,
-    /// Tool call and credential handlers; awaited when the stream ends (see [`Session::drain`]).
+    /// Tool call and credential handlers and the teardown of the ended run; awaited when the
+    /// stream ends (see [`Session::drain`]).
     tasks: JoinSet<()>,
+    /// Set when the drain ran out of time: tool calls still running store an error result.
+    interrupt: watch::Sender<bool>,
     /// Set once this session persisted the run's `RunReport`.
     ended: bool,
     /// When the idle run is to be released: last persisted `TurnEnded` plus
@@ -462,12 +472,27 @@ impl Session {
 
     /// Lets in-flight tool calls and credential requests finish after the stream ended: their
     /// effects are recorded by `call_id` and must not be lost to a closing stream. Bounded, so a
-    /// stuck forge cannot keep the session alive; whatever is left is aborted and re-sent by the
-    /// runtime after a reconnect.
+    /// stuck forge cannot keep the session alive: a tool call still running at the end stores an
+    /// "interrupted by shutdown" error, and whatever is left after [`STORE_GRACE`] is aborted.
     async fn drain(&mut self) {
-        let finish = async { while self.tasks.join_next().await.is_some() {} };
-        if tokio::time::timeout(DRAIN_TIMEOUT, finish).await.is_err() {
+        self.drain_within(DRAIN_TIMEOUT).await;
+    }
+
+    async fn drain_within(&mut self, budget: Duration) {
+        if tokio::time::timeout(budget, join_all(&mut self.tasks))
+            .await
+            .is_ok()
+        {
+            return;
+        }
+        tracing::warn!(run_id = %self.rc.run.id, "interrupting handlers still running after the stream ended");
+        self.interrupt.send_replace(true);
+        if tokio::time::timeout(STORE_GRACE, join_all(&mut self.tasks))
+            .await
+            .is_err()
+        {
             tracing::warn!(run_id = %self.rc.run.id, "aborting handlers still running after the stream ended");
+            self.tasks.abort_all();
         }
     }
 
@@ -562,7 +587,7 @@ impl Session {
             return Ok(false);
         }
         // The messages before a gap are committed and acked: their effects must still happen.
-        self.run_effects(persisted.effects, active).await;
+        self.run_effects(persisted.effects, active);
         if let Some(busy) = persisted.busy {
             self.busy = busy;
         }
@@ -592,26 +617,37 @@ impl Session {
         });
     }
 
+    /// Runs a tool call off the stream loop; a drain that runs out of budget interrupts it.
+    fn spawn_tool_call(&mut self, call: ToolCallRequest, active: bool) {
+        let (ctx, rc, out) = (self.ctx.clone(), self.rc.clone(), self.out.clone());
+        let mut interrupt = self.interrupt.subscribe();
+        self.tasks.spawn(async move {
+            let result = if active {
+                let interrupted = async move { stop_requested(&mut interrupt).await };
+                tools::execute_until(&ctx, &rc, call, interrupted).await
+            } else {
+                tools::run_ended(&call.call_id)
+            };
+            // The runtime re-sends unanswered calls after a reconnect.
+            out.send(Ok(control(control_message::Body::ToolCallResult(result))))
+                .await
+                .ok();
+        });
+    }
+
     /// `active`: the run had not ended when the batch arrived. Tool calls of an ended run are
     /// refused.
-    async fn run_effects(&mut self, effects: Effects, active: bool) {
+    fn run_effects(&mut self, effects: Effects, active: bool) {
         for call in effects.tool_calls {
-            let (ctx, rc, out) = (self.ctx.clone(), self.rc.clone(), self.out.clone());
-            self.tasks.spawn(async move {
-                let result = if active {
-                    tools::execute(&ctx, &rc, call).await
-                } else {
-                    tools::run_ended(&call.call_id)
-                };
-                // The runtime re-sends unanswered calls after a reconnect.
-                out.send(Ok(control(control_message::Body::ToolCallResult(result))))
-                    .await
-                    .ok();
-            });
+            self.spawn_tool_call(call, active);
         }
         if let Some(ended) = effects.run_end {
             self.ended = true;
-            df_orchestrator::runs::teardown(&self.ctx.orch, self.rc.run.id).await;
+            // In the task set: the session keeps reading and acking, and the drain covers it.
+            let (orch, run_id) = (self.ctx.orch.clone(), self.rc.run.id);
+            self.tasks.spawn(async move {
+                df_orchestrator::runs::teardown(&orch, run_id).await;
+            });
             tracing::info!(
                 run_id = %self.rc.run.id,
                 task_id = %ended.task_id,
@@ -620,6 +656,10 @@ impl Session {
             );
         }
     }
+}
+
+async fn join_all(tasks: &mut JoinSet<()>) {
+    while tasks.join_next().await.is_some() {}
 }
 
 /// tonic reports an oversized inbound message as `OUT_OF_RANGE`; the protocol promises
@@ -976,6 +1016,8 @@ fn run_end(rc: &RunContext, report: &RunReport) -> RunEnd {
 
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod drain_tests;
 #[cfg(test)]
 mod interrupt_tests;
 #[cfg(test)]

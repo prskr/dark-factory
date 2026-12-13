@@ -96,6 +96,70 @@ tests:
           errorPattern: "replicas"
 
 
+  - it: probes the private gateway health port, which is in no Service
+    templates:
+      - gateway-deployment.yaml
+      - gateway-service.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: health
+            containerPort: 8081
+            protocol: TCP
+        template: gateway-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /healthz
+            port: health
+        template: gateway-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /readyz
+            port: health
+        template: gateway-deployment.yaml
+      - notContains:
+          path: spec.ports
+          content:
+            name: health
+        template: gateway-service.yaml
+        documentIndex: 0
+      - notContains:
+          path: spec.ports
+          content:
+            name: health
+        template: gateway-service.yaml
+        documentIndex: 1
+
+  - it: renders the gateway health port into the instance config
+    template: configmap.yaml
+    set:
+      gateway.ports.health: 8099
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  healthPort: 8099$'
+        documentIndex: 0
+
+  - it: fails the render naming both keys when the gateway health port equals another gateway port
+    template: gateway-deployment.yaml
+    set:
+      gateway.ports.git: 8081
+    asserts:
+      - failedTemplate:
+          errorPattern: gateway.ports.health and gateway.ports.git
+
+  - it: fails the render naming both keys when the gateway health port equals the metrics port
+    template: gateway-deployment.yaml
+    set:
+      telemetry.metrics.port: 8081
+      controlPlane.ports.health: 8082
+    asserts:
+      - failedTemplate:
+          errorPattern: gateway.ports.health and telemetry.metrics.port
+
   - it: renders instance NetworkPolicies restricting control-plane and gateway ingress
     template: netpol.yaml
     asserts:

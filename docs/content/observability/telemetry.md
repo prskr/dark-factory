@@ -100,7 +100,7 @@ Only with `OTEL_TRACES_EXPORTER=otlp`. Attributes never contain credentials, pro
 
 | Span | Attributes |
 |------|------------|
-| `http.request` | `http.request.method`, `http.route`, `http.response.status_code` (UI and gateway health listeners; the `/metrics` scrape endpoint gets no span) |
+| `http.request` | `http.request.method`, `http.route`, `http.response.status_code` (UI and health listeners of the control plane and the gateway; the `/metrics` scrape endpoint gets no span) |
 | `agent.session` | `run_id` |
 | `agent.persist_batch` | `messages` (count) |
 | `gateway.connect` | `method`, `decision`, `host` (allowed requests only) |

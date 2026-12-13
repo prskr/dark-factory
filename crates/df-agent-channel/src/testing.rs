@@ -26,6 +26,17 @@ use crate::{ChannelConfig, ChannelContext, serve};
 /// Pod SAN used by [`Env`] for its run.
 pub const POD_SAN: &str = "spiffe://dark-factory/ns/sandboxes/pod/run-pod/uid-1";
 
+/// Yields until `done` returns `true`; fails the test after 30 s, so a regression does not hang.
+pub async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let waited = tokio::time::timeout(Duration::from_secs(30), async {
+        while !done() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(waited.is_ok(), "timed out waiting for {what}");
+}
+
 /// The agent port on an ephemeral loopback port, serving the TLS files of `dir`.
 pub struct TestServer {
     pub addr: SocketAddr,

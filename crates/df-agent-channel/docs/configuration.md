@@ -11,6 +11,7 @@ configuration file (`--config`, default `/etc/dark-factory/config.yaml`).
 | Key | Required | Default | Effect |
 |-----|----------|---------|--------|
 | `server.agentPort` | no | `9443` | Port of the mTLS agent service, separate from `server.httpPort`. |
+| `server.healthPort` | no | `8081` | Port of the plain HTTP health listener: serves only `/healthz` and `/readyz` (no login), and is in no Service. |
 | `agent.tls.certFile` | yes | none | PEM server certificate (chain) of the agent port. `serve` refuses to start without `agent.tls`. The three files are checked for changes at most every 10 s; changed (rotated) material applies to new connections without a restart, material that does not parse is ignored with a warning. |
 | `agent.tls.keyFile` | yes | none | PEM private key of `certFile`. |
 | `agent.tls.clientCaFile` | yes | none | PEM CA bundle. Client certificates must chain to it. |
@@ -56,6 +57,12 @@ and commit email), copied onto the run when it is created and sent as
 and the `df:identity` check always agree. An edit of a persona applies to runs created after it. The
 former setting `agent.commitIdentity` is removed; a configuration file that still has it fails
 validation (unknown field).
+
+A tool call has a fixed budget of 60 s. A handler that is not done by then, or is still running when a
+shutdown drain (20 s, below the 30 s grace of the control plane) runs out of budget, stores an error
+result ("the call timed out" or "the call was interrupted by shutdown", each with the hint that the
+effect may have happened), and a re-sent call reads that result instead of running again. The
+teardown of a finished run runs next to the session and is covered by the same drain.
 
 The `scheduling` section holds only waits after which the control plane acts on its own. Timeouts
 (handshake, connect, keepalive, drain, wall clock) are fixed or have their own setting under `runs`,

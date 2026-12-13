@@ -21,7 +21,7 @@ pub(super) fn hello() -> AgentMessage {
     )
 }
 
-fn text_event() -> agent_message::Body {
+pub(super) fn text_event() -> agent_message::Body {
     text_chunk("x")
 }
 
@@ -37,7 +37,7 @@ fn text_chunk(text: &str) -> agent_message::Body {
     })
 }
 
-fn report(outcome: WireOutcome) -> agent_message::Body {
+pub(super) fn report(outcome: WireOutcome) -> agent_message::Body {
     agent_message::Body::RunReport(RunReport {
         outcome: outcome as i32,
         ..RunReport::default()
@@ -672,6 +672,7 @@ pub(super) async fn session_for(
         sent_prompts: HashSet::new(),
         busy: false,
         tasks: JoinSet::new(),
+        interrupt: watch::channel(false).0,
         ended: false,
         idle_at: None,
         command_sent: None,

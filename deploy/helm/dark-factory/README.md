@@ -1,7 +1,7 @@
 # Dark Factory Helm Chart (`deploy/helm/dark-factory`)
 
 Deploys a single-tenant Dark Factory instance (`design/deployment.md`, ADR-0031), including:
-- Control plane `Deployment` and `Service` (`8080` UI/health, `9443` agent mTLS gRPC, `9444` internal `PolicyWatch` mTLS gRPC)
+- Control plane `Deployment` and `Service` (`8080` UI, `9443` agent mTLS gRPC, `9444` internal `PolicyWatch` mTLS gRPC)
 - Egress gateway `Deployment` (`gateway.replicas`, default `1`), `PodDisruptionBudget` (only for more than one replica), `Service` (`3128` proxy, `8443` Git proxy), mirror `emptyDir`, and headless `Service` (`9444` internal `Tail` mTLS gRPC, discovered by the control plane for the live egress log)
 - `migrate` pre-install/pre-upgrade hook `Job`
 - Least-privilege Kubernetes RBAC (`design/deployment.md` §3)
@@ -20,7 +20,7 @@ Every key in `values.yaml` is documented below:
 | `nameOverride` | `string` | `""` | Override the chart name used in resource labels and names. |
 | `fullnameOverride` | `string` | `""` | Override the full resource name prefix (`<release>-dark-factory`). |
 | `instanceName` | `string` | `"dark-factory"` | Logical Dark Factory instance identifier written to `/etc/dark-factory/config.yaml`. |
-| `publicUrl` | `string` | `""` | Externally visible base URL of the control plane. Required for the web UI. The OIDC redirect URI is `<publicUrl>/auth/callback`, and the web UI builds the webhook URL from it. Empty renders no `auth` section: `dark-factory serve` then logs a warning and mounts only `/healthz`, `/readyz` and `/assets/*`; the web UI is unavailable. Replaces `oidc.publicUrl`, which the values schema rejects. See `docs/content/authentication/_index.md`. |
+| `publicUrl` | `string` | `""` | Externally visible base URL of the control plane. Required for the web UI. The OIDC redirect URI is `<publicUrl>/auth/callback`, and the web UI builds the webhook URL from it. Empty renders no `auth` section: `dark-factory serve` then logs a warning and mounts only `/assets/*`, `/lifecycle-events/public-key` and the webhooks; the web UI is unavailable. Replaces `oidc.publicUrl`, which the values schema rejects. See `docs/content/authentication/_index.md`. |
 | `image.pullPolicy` | `string` | `"IfNotPresent"` | Image pull policy (`Always`, `IfNotPresent`, `Never`) for control plane, gateway, and migrate pods. |
 | `image.pullSecrets` | `list` | `[]` | List of image pull secret references (`[{ name: "..." }]`). |
 | `image.controlPlane.repository` | `string` | `"ghcr.io/prskr/dark-factory/control-plane"` | OCI repository for the control plane (`dark-factory`) image. |
@@ -131,9 +131,10 @@ Every key in `values.yaml` is documented below:
 | `plugins.github.webhookSecret.key` | `string` | `""` | As `plugins.forgejo.webhookSecret.key`. |
 | `plugins.forgejo.webhookSecret.ref` | `string` | `""` | A secret reference in any configured store, for example `bao://secret/forge/webhooks#forgejo`. Wins over `existingSecret`; rendered with `generate: false`. Without `ref` and `existingSecret`, the generated reference is `k8s://<fullname>-webhook-<name>/secret`, or `<secretStore.generatedPrefix>/<fullname>-webhook-<name>` with a prefix. |
 | `plugins.github.webhookSecret.ref` | `string` | `""` | As `plugins.forgejo.webhookSecret.ref`. |
-| `dataKey.id` | `int` | `1` | Key ID (1 to 999999999) that seals new OAuth grants and registered client secrets. The key is generated in the default secret store as `df-db-key-<id>`, not by the chart. Set a new ID to rotate. |
-| `dataKey.algorithm` | `string` | `"xchacha20poly1305"` | `xchacha20poly1305` or `aes-256-gcm`. A new algorithm needs a new `dataKey.id`. |
-| `dataKey.discardUnreadable` | `list` | `[]` | Key IDs whose sealed values are discarded at start when their key is lost. Set it with a new `dataKey.id` and remove it right after. |
+| `dataKey` | `map` | `{}` | Data key settings; every key below is optional and rendered only when set, so the control plane defaults apply to the rest. |
+| `dataKey.id` | `int` | `1` (optional) | Key ID (1 to 999999999) that seals new OAuth grants and registered client secrets. The key is generated in the default secret store as `df-db-key-<id>`, not by the chart. Set a new ID to rotate. |
+| `dataKey.algorithm` | `string` | unset (`xchacha20poly1305`) | `xchacha20poly1305` or `aes-256-gcm`. A new algorithm needs a new `dataKey.id`. Rendered only when set. |
+| `dataKey.discardUnreadable` | `list` | unset (none) | Key IDs whose sealed values are discarded at start when their key is lost. Set it with a new `dataKey.id` and remove it right after. Rendered only when set. |
 | `secretStore.cacheTtlSeconds` | `int` | `30` | Seconds a successful secret read stays cached per control plane replica (0 to 300; 0 turns the cache off). |
 | `secretStore.generatedPrefix` | `string` | `""` | Reference prefix without a field, at most 512 bytes, for example `bao://secret/dark-factory`. Generated secrets (persona signing keys, generated webhook secrets) go there. Empty: the Kubernetes store. Its scheme must be served by a `secretStore.plugins` entry (the render fails otherwise). |
 | `secretStore.plugins.<name>.scheme` | `string` | required | Scheme the plugin serves: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter. Not `k8s`; unique across entries (the render fails otherwise). |
@@ -144,8 +145,8 @@ Every key in `values.yaml` is documented below:
 | `secretStore.plugins.<name>.serviceAccountToken.audience` | `string` | `""` | Set: a projected service account token for this audience, mounted at `/var/run/secrets/dark-factory/secret-stores/<name>/jwt` and rendered as `settingFiles.jwt`. It has its own path, so a Secret key `jwt` does not collide; the token wins. |
 | `secretStore.plugins.<name>.serviceAccountToken.expirationSeconds` | `int` | `3600` | Token lifetime (at least 600). |
 | `secretStore.plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may also reach over HTTPS. |
-| `secretStore.plugins.<name>.callTimeoutSeconds` | `int` | `30` | Upper bound of one plugin call (1 to 300). |
-| `secretStore.plugins.<name>.memoryMib` | `int` | `64` | Linear memory limit of a plugin instance. |
+| `secretStore.plugins.<name>.callTimeoutSeconds` | `int` | unset (`30`) | Upper bound of one plugin call (1 to 300). Rendered only when set. |
+| `secretStore.plugins.<name>.memoryMib` | `int` | unset (`64`) | Linear memory limit of a plugin instance. Rendered only when set. |
 | `plugins.<name>.hosts` | `list` | unset | Forge hosts the plugin serves: a host (`ghe.example.org`) or `{host, apiUrl}` with an API URL (`https://`; `http://` only with `network.allowPlainHttp`, else the control plane refuses to start). Written to the instance config only when set; an entry without `hosts` is the default plugin and serves every other project. See [Plugins](#plugins) for rollback. |
 | `plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may reach over HTTPS besides its forge, without the credential: `host` or `*.suffix`. Written to the instance config only when set. |
 | `plugins.<name>.authScheme` | `string` | unset (`token`) | `token` or `bearer`: how the control plane sends the forge credential (`Authorization: token …` / `Bearer …`). Written to the instance config only when set. |
@@ -173,7 +174,8 @@ Every key in `values.yaml` is documented below:
 | `controlPlane.serviceAccountName` | `string` | `""` | Optional override for the control plane `ServiceAccount` name. |
 | `controlPlane.podAntiAffinity` | `soft`, `hard` or `none` | `soft` | Spreads control plane replicas over nodes (`kubernetes.io/hostname`) against pods of the same component, release and revision. `soft` prefers it (a single-node cluster runs every replica), `hard` requires it (needs at least as many eligible nodes as replicas), `none` renders no anti-affinity. |
 | `controlPlane.affinity` | `map` | `{}` | A Kubernetes `affinity` rendered as is. When not empty it replaces the `podAntiAffinity` preset. |
-| `controlPlane.ports.http` | `int` | `8080` | Control plane UI and health HTTP port (`/healthz`, `/readyz`). |
+| `controlPlane.ports.http` | `int` | `8080` | Control plane UI HTTP port. Every route needs a login except `/assets/*`, `/lifecycle-events/public-key`, the login flow and the webhooks; no probes. |
+| `controlPlane.ports.health` | `int` | `8081` | Control plane health HTTP port (`/healthz`, `/readyz`), for the kubelet only: in no Service, no NetworkPolicy rule (node traffic is always allowed). The render fails when it equals another port of the control plane or `telemetry.metrics.port`. With `networkPolicy.enabled: false` every pod can reach it. See `docs/content/security/_index.md`. |
 | `controlPlane.ports.agent` | `int` | `9443` | Control plane agent mTLS gRPC port. |
 | `controlPlane.ports.internalGrpc` | `int` | `9444` | Control plane internal gRPC port (`PolicyWatch`, mTLS). |
 | `controlPlane.extraArgs` | `list` | `[]` | Optional. Extra arguments of `dark-factory serve`, e.g. `--unrestricted-project-subscriptions` with a `dev-tools` image in the e2e cluster. A release image refuses flags it does not know. |
@@ -194,7 +196,7 @@ Every key in `values.yaml` is documented below:
 | `gateway.git.mirrorSizeLimit` | `string` | `"10Gi"` | `sizeLimit` of the gateway `emptyDir` mounted at `/var/lib/dark-factory/git-mirrors` (repository mirrors and push spools). The kubelet evicts a pod that exceeds it; mirrors are refetched after a restart. |
 | `gateway.git.maxPushSizeBytes` | `int` | `268435456` | Maximum push request body in bytes (256 MiB); larger pushes are rejected with `df:push-too-large`. |
 | `gateway.ports.internalGrpc` | `int` | `9444` | Gateway internal gRPC port (`Tail`, mTLS). |
-| `gateway.ports.health` | `int` | `8080` | Gateway health HTTP port (`/healthz`, `/readyz`; ready after the first policy snapshot). |
+| `gateway.ports.health` | `int` | `8081` | Gateway health HTTP port (`/healthz`, `/readyz`; ready after the first policy snapshot), for the kubelet only: in no Service, no NetworkPolicy rule. The render fails when it equals another port of the gateway or `telemetry.metrics.port`. |
 | `gateway.bufferSize` | `int` | `10000` | Flow events of the live egress log kept in memory per gateway pod. |
 | `gateway.bufferMaxAgeSeconds` | `int` | `3600` | Maximum age of the flow events in the gateway and control plane buffers. Minimum 1: the chart schema rejects 0 (outside the chart, the runtime raises 0 to 1 s). |
 | `gateway.holdSeconds` | `int` | `60` | Seconds the gateway holds a `CONNECT` or port-80 HTTP request to a host that is not allowlisted while a board member can approve it, before it answers 403. `0` holds nothing (rollback); the chart schema rejects values above `300`. Rendered into the config of the gateway and the control plane. |
@@ -214,7 +216,7 @@ Every key in `values.yaml` is documented below:
 | `httpRoute.hostnames` | `array` | `[]` | Hostnames the route matches. Empty: every hostname of the Gateway listener. |
 | `httpRoute.minionTimeout` | `string` | `120s` | Request timeout of the route rule for paths under `/minion/`: the 🪄 buttons (task title, persona description) hold one request open while the factory minion's model answers, up to 90 s. A Gateway API duration (`120s`, `2m`). |
 | `networkPolicy.enabled` | `bool` | `true` | Render instance namespace `NetworkPolicy` resources restricting control plane and gateway ingress. |
-| `networkPolicy.ingressController.allowAll` | `bool` | `false` | Render the UI port rule without `from`, so every source can reach it; `namespaceSelector` and `podSelector` are then ignored. Needed when the ingress proxy's traffic carries no pod identity, e.g. Cilium Gateway API or Ingress, whose Envoy connects with the reserved identity `ingress`. The agent and internal gRPC ports stay restricted. The UI requires a login on every route except `/healthz`, `/readyz` and `/assets/*`. |
+| `networkPolicy.ingressController.allowAll` | `bool` | `false` | Render the UI port rule without `from`, so every source can reach it; `namespaceSelector` and `podSelector` are then ignored. Needed when the ingress proxy's traffic carries no pod identity, e.g. Cilium Gateway API or Ingress, whose Envoy connects with the reserved identity `ingress`. The agent and internal gRPC ports stay restricted. The UI requires a login on every route except `/assets/*`, the public key of the lifecycle events and the webhooks. |
 | `networkPolicy.ingressController.namespaceSelector` | `object` | `{"kubernetes.io/metadata.name": "ingress-nginx"}` | Namespace label selector allowed to reach the control plane UI port (`8080`). Point it at the Gateway's namespace when you use `httpRoute`. |
 | `networkPolicy.ingressController.podSelector` | `object` | `{}` | Optional pod label selector within the ingress controller namespace allowed to reach the UI port. |
 | `networkPolicy.metricsScraper.namespaceSelector` | `object` | `{}` | Namespace label selector allowed to reach the metrics port of the control plane and gateway. Empty: no rule, nobody can scrape. Selecting the sandbox namespace (`kubernetes.io/metadata.name: <sandboxNamespace.name>`) fails the render; only that label is checked, other labels the sandbox namespace shares with the selector are not (its default-deny egress still blocks sandboxes). |

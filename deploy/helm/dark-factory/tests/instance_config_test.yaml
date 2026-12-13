@@ -320,12 +320,30 @@ tests:
           pattern: 'network:\n  allowPlainHttp: true\n'
         documentIndex: 0
 
-  - it: renders the default data key and no data key Secret
+  - it: renders no data key section without data key values, so the crate defaults apply
     template: configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'dataKey'
+        documentIndex: 0
+      - notMatchRegex:
+          path: data["migrate-config.yaml"]
+          pattern: 'dataKey'
+        documentIndex: 1
+
+  - it: renders only the data key values that are set
+    template: configmap.yaml
+    set:
+      dataKey.id: 3
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'dataKey:\n  id: 1\n  algorithm: xchacha20poly1305\n  discardUnreadable: \[\]\n'
+          pattern: 'dataKey:\n  id: 3\n'
+        documentIndex: 0
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'algorithm|discardUnreadable'
         documentIndex: 0
 
   - it: renders a rotated data key

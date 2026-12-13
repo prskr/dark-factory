@@ -143,7 +143,7 @@ Settings of the `gateway` section of the instance configuration (the chart rende
 | `gateway.maxPushSizeBytes` | no | `268435456` | Largest push body the Git proxy accepts. |
 | `network.allowPlainHttp` | no | `false` | The Git proxy and the inference endpoint connect to `http://` upstreams without TLS (the control plane then builds Git routes for `http://` repositories too). Off, such a Git route gets `502` (`df: invalid forge URL`) and such a model provider upstream gets `502` (`df: invalid model provider URL`). The gateway logs a warning at startup when it is on. Sandboxes always use HTTPS to the gateway. |
 | `gateway.internalGrpcPort` | no | `9444` | Port of `Tail` (mTLS). The control plane connects to it on every gateway pod. |
-| `gateway.healthPort` | no | `8080` | `/healthz` (always 200) and `/readyz` (200 after the first snapshot, 503 before). |
+| `gateway.healthPort` | no | `8081` | `/healthz` (always 200) and `/readyz` (200 after the first snapshot, 503 before). Private: in no Service. With the chart's NetworkPolicies only the node's traffic (the kubelet) reaches it; with `networkPolicy.enabled: false` every pod can. |
 | `gateway.controlPlaneHost` | no | `<instanceName>-control-plane` | DNS name of the control plane Service (`PolicyWatch` goes to port `server.internalGrpcPort`); its certificate must carry the name. |
 | `gateway.identity` | no | `<instanceName>-gateway` | DNS name in the gateway certificate. |
 | `gateway.headlessService` | no | none | DNS name of the gateway's headless Service, for the control plane's pod discovery. |

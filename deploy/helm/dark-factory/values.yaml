@@ -8,7 +8,7 @@ instanceName: 'dark-factory'
 # URI registered in the OIDC provider is <publicUrl>/auth/callback, and the web UI builds absolute
 # URLs (the webhook URL) from it. Plain `http://` is accepted on any host (warning at startup,
 # session cookie without `Secure`). Empty: no `auth` section is rendered: `serve` logs a warning
-# and mounts only /healthz, /readyz and /assets/* (no web UI).
+# and mounts only /assets/*, /lifecycle-events/public-key and the webhook endpoints (no web UI).
 publicUrl: ''
 
 image:
@@ -259,13 +259,16 @@ plugins:
 
 # Data key of encrypted OAuth grants. The key itself is generated in the default secret store
 # (`df-db-key-<id>`), never by the chart. See docs/content/operations/oauth-grants.md.
-dataKey:
+#
+# Every key is optional; the chart renders only what you set, and the control plane's own defaults
+# apply to the rest (`id: 1`, `algorithm: xchacha20poly1305`, `discardUnreadable: []`).
+dataKey: {}
   # Key ID for new writes. A new algorithm needs a new ID.
-  id: 1
+  # id: 1
   # xchacha20poly1305 or aes-256-gcm.
-  algorithm: xchacha20poly1305
+  # algorithm: xchacha20poly1305
   # Key IDs whose values may be discarded at start when their key is lost. Remove right after use.
-  discardUnreadable: []
+  # discardUnreadable: []
 
 # Secret stores. The Kubernetes store always serves `k8s://`; each `plugins` entry (a WebAssembly
 # component) serves one more scheme. See docs/content/operations/secret-stores.md.
@@ -290,8 +293,8 @@ secretStore:
   #       audience: ''       # set: projected token as setting `jwt`
   #       expirationSeconds: 3600
   #     extraHosts: []
-  #     callTimeoutSeconds: 30
-  #     memoryMib: 64
+  #     callTimeoutSeconds: 30   # optional; default 30 (1 to 300)
+  #     memoryMib: 64            # optional; default 64
 
 runs:
   # Seconds a run stays up after a normal turn end (task "waiting") before it is released.
@@ -378,7 +381,11 @@ controlPlane:
   # A Kubernetes `affinity`; when not empty it replaces the `podAntiAffinity` preset.
   affinity: {}
   ports:
+    # UI, webhooks and assets (the Service port and the HTTPRoute backend).
     http: 8080
+    # /healthz and /readyz for the kubelet, plain HTTP. In no Service and named by no NetworkPolicy
+    # rule: only traffic from the pod's node reaches it. Must differ from the other ports.
+    health: 8081
     agent: 9443
     internalGrpc: 9444
   # Extra arguments of `dark-factory serve`, e.g. the flags of a `dev-tools` build in the e2e
@@ -430,7 +437,9 @@ gateway:
     # Git proxy (HTTPS) for sandboxes.
     git: 8443
     internalGrpc: 9444
-    health: 8080
+    # /healthz and /readyz for the kubelet, plain HTTP; in no Service, no NetworkPolicy rule.
+    # Must differ from the other ports.
+    health: 8081
   git:
     # Size limit of the emptyDir holding the repository mirrors and push spools.
     mirrorSizeLimit: 10Gi

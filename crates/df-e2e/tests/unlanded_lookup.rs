@@ -1,3 +1,5 @@
+//! e2e-local: skip: container-backed test of the teardown's task lookup, not a cluster test; runs with cargo test -p df-e2e
+//!
 //! The lookup of a task whose page never opened finds the task of that creation, not a task of the
 //! same project with the description of another test, nor an earlier task of the same test
 //! (container-backed, no cluster).

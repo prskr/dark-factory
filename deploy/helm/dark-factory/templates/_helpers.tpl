@@ -411,6 +411,22 @@ sandboxes anyway).
 {{- end }}
 
 {{/*
+Fails the render when the health port of a component equals another port of it (the bind would
+fail at start), or `telemetry.metrics.port`. Takes `ctx` (the root
+context), `values` (`.Values.controlPlane` or `.Values.gateway`) and its key `name`; renders nothing.
+*/}}
+{{- define "dark-factory.checkHealthPort" -}}
+{{- range $key, $port := .values.ports -}}
+{{- if and (ne $key "health") (eq (int $port) (int $.values.ports.health)) -}}
+{{- fail (printf "%s.ports.health and %s.ports.%s are both %v: set a different %s.ports.health" $.name $.name $key $port $.name) -}}
+{{- end -}}
+{{- end -}}
+{{- if eq (int .ctx.Values.telemetry.metrics.port) (int .values.ports.health) -}}
+{{- fail (printf "%s.ports.health and telemetry.metrics.port are both %v: set a different %s.ports.health" .name .values.ports.health .name) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Plugin image reference of the entry `.plugin` (supports digest or tag; an empty tag is the appVersion)
 */}}
 {{- define "dark-factory.plugin.image" -}}
@@ -503,8 +519,12 @@ secretStore:
       {{- with $plugin.extraHosts }}
       extraHosts: {{ toJson . }}
       {{- end }}
-      callTimeoutSeconds: {{ $plugin.callTimeoutSeconds | default 30 }}
-      memoryMib: {{ $plugin.memoryMib | default 64 }}
+      {{- with $plugin.callTimeoutSeconds }}
+      callTimeoutSeconds: {{ . }}
+      {{- end }}
+      {{- with $plugin.memoryMib }}
+      memoryMib: {{ . }}
+      {{- end }}
     {{- end }}
   {{- end }}
 {{- end }}

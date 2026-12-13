@@ -4,9 +4,15 @@ use tokio::net::TcpStream;
 
 fn config_with_dark_theme(name: &str) -> InstanceConfig {
     let yaml = format!(
-        "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nweb:\n  codeTheme:\n    dark: {name}\n"
+        "{}web:\n  codeTheme:\n    dark: {name}\n",
+        df_core::testing::MINIMAL_CONFIG_YAML
     );
     InstanceConfig::from_yaml_str(&yaml).unwrap()
+}
+
+#[test]
+fn the_session_drain_ends_before_the_shutdown_grace() {
+    assert!(df_agent_channel::SESSION_DRAIN < SHUTDOWN_GRACE);
 }
 
 #[test]
@@ -117,7 +123,7 @@ fn log_format_defaults_to_text_and_rejects_unknown_values() {
 async fn ui_response(router: axum::Router, request: &str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(serve_ui(listener, router));
+    tokio::spawn(serve_http(listener, router, "UI"));
     let mut client = TcpStream::connect(addr).await.unwrap();
     client.write_all(request.as_bytes()).await.unwrap();
     let mut buf = vec![0_u8; 4096];
@@ -155,13 +161,35 @@ async fn ui_port_requires_login_when_auth_is_configured() -> anyhow::Result<()> 
     assert!(tasks.contains("location: /login?next=%2ftasks"), "{tasks}");
     let webhook = ui_response(router.clone(), WEBHOOK_DELIVERY).await;
     assert!(webhook.starts_with("http/1.1 202"), "{webhook}");
-    let health = ui_response(router, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n").await;
+    let asset = ui_response(
+        router.clone(),
+        "GET /assets/logo.svg HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
+    assert!(asset.starts_with("http/1.1 200"), "{asset}");
+    assert_no_probes(router).await;
+    let health = ui_response(
+        df_web::health_router(pool),
+        "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
     assert!(health.starts_with("http/1.1 200"), "{health}");
     Ok(())
 }
 
+async fn assert_no_probes(router: axum::Router) {
+    for path in ["/healthz", "/readyz"] {
+        let response = ui_response(
+            router.clone(),
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"),
+        )
+        .await;
+        assert!(response.starts_with("http/1.1 404"), "{path}: {response}");
+    }
+}
+
 #[tokio::test]
-async fn ui_is_disabled_without_auth_but_health_stays_up() -> anyhow::Result<()> {
+async fn ui_is_disabled_without_auth_but_public_routes_stay_up() -> anyhow::Result<()> {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let dir = tempfile::tempdir()?;
     let cfg = serve_config(&pool, dir.path(), None);
@@ -179,7 +207,18 @@ async fn ui_is_disabled_without_auth_but_health_stays_up() -> anyhow::Result<()>
     assert!(tasks.starts_with("http/1.1 404"), "{tasks}");
     let webhook = ui_response(router.clone(), WEBHOOK_DELIVERY).await;
     assert!(webhook.starts_with("http/1.1 202"), "{webhook}");
-    let ready = ui_response(router, "GET /readyz HTTP/1.1\r\nHost: x\r\n\r\n").await;
+    let asset = ui_response(
+        router.clone(),
+        "GET /assets/logo.svg HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
+    assert!(asset.starts_with("http/1.1 200"), "{asset}");
+    assert_no_probes(router).await;
+    let ready = ui_response(
+        df_web::health_router(pool),
+        "GET /readyz HTTP/1.1\r\nHost: x\r\n\r\n",
+    )
+    .await;
     assert!(ready.starts_with("http/1.1 200"), "{ready}");
     Ok(())
 }
@@ -420,7 +459,7 @@ fn serve_config(pool: &PgPool, dir: &std::path::Path, tls: Option<&str>) -> Inst
     let tls = tls.unwrap_or_default();
     let plugin = forgejo_component();
     let yaml = format!(
-        "plugins:\n  forgejo:\n    path: {}\ndatabase:\n  host: {}\n  port: {}\n  database: {}\n  user: {}\n  passwordFile: {}/db-password\n  schema: public\n{tls}",
+        "plugins:\n  forgejo:\n    path: {}\ndatabase:\n  host: {}\n  port: {}\n  database: {}\n  user: {}\n  passwordFile: {}/db-password\n  schema: public\nsandbox:\n  runtimeImage: r\n  issuerName: i\n{tls}",
         plugin.display(),
         options.get_host(),
         options.get_port(),
@@ -449,29 +488,34 @@ async fn serve_runs_the_agent_port_next_to_the_ui_port() -> anyhow::Result<()> {
     );
     let cfg = serve_config(&pool, dir.path(), Some(&tls));
 
-    let http = TcpListener::bind("127.0.0.1:0").await?;
-    let agent = TcpListener::bind("127.0.0.1:0").await?;
-    let internal = TcpListener::bind("127.0.0.1:0").await?;
-    let (http_addr, agent_addr) = (http.local_addr()?, agent.local_addr()?);
+    let listeners = bind_four().await?;
+    let (http_addr, health_addr, agent_addr) = (
+        listeners.http.local_addr()?,
+        listeners.health.local_addr()?,
+        listeners.agent.local_addr()?,
+    );
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let control_plane = tokio::spawn(serve(
         cfg,
         UnconfiguredBackend,
-        http,
-        agent,
-        internal,
+        listeners,
         DevOptions::default(),
         async {
             stopped.await.ok();
         },
     ));
 
-    // UI port answers.
-    let mut ui = TcpStream::connect(http_addr).await?;
-    ui.write_all(b"GET /healthz HTTP/1.1\r\n\r\n").await?;
-    let mut buf = [0_u8; 64];
-    let n = ui.read(&mut buf).await?;
-    assert!(std::str::from_utf8(&buf[..n])?.starts_with("HTTP/1.1 200 OK"));
+    // The health port answers the probes, the UI port does not.
+    assert!(
+        http_status(health_addr, "/healthz")
+            .await?
+            .ends_with("200 OK")
+    );
+    assert!(
+        http_status(http_addr, "/healthz")
+            .await?
+            .ends_with("404 Not Found")
+    );
 
     // Agent port does mTLS and authenticates against the provider: the placeholder provider
     // knows no sandbox, so a valid client certificate is rejected as unauthenticated.
@@ -493,24 +537,94 @@ async fn serve_requires_agent_tls_configuration() -> anyhow::Result<()> {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let dir = tempfile::tempdir()?;
     let cfg = serve_config(&pool, dir.path(), None);
-    let listeners = [
-        TcpListener::bind("127.0.0.1:0").await?,
-        TcpListener::bind("127.0.0.1:0").await?,
-        TcpListener::bind("127.0.0.1:0").await?,
-    ];
-    let [http, agent, internal] = listeners;
+    let listeners = bind_four().await?;
+    let health_addr = listeners.health.local_addr()?;
     let err = serve(
         cfg,
         UnconfiguredBackend,
-        http,
-        agent,
-        internal,
+        listeners,
         DevOptions::default(),
         std::future::pending(),
     )
     .await
     .unwrap_err();
     assert!(err.to_string().contains("agent.tls"), "{err}");
+    // `serve` dropped the listeners: the health port answers nothing.
+    assert!(TcpStream::connect(health_addr).await.is_err());
+    Ok(())
+}
+
+/// Sends `GET <path>` to `addr` and returns the status line.
+async fn http_status(addr: SocketAddr, path: &str) -> anyhow::Result<String> {
+    let mut client = TcpStream::connect(addr).await?;
+    client
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .await?;
+    let mut buf = [0_u8; 64];
+    let n = client.read(&mut buf).await?;
+    Ok(std::str::from_utf8(&buf[..n])?
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string())
+}
+
+/// A config file whose ports are `0` (the OS picks one), except the two health ports.
+fn ports_config(
+    dir: &std::path::Path,
+    server_health: u16,
+    gateway_health: u16,
+) -> anyhow::Result<PathBuf> {
+    std::fs::write(dir.join("db-password"), "postgres\n")?;
+    let path = dir.join("config.yaml");
+    std::fs::write(
+        &path,
+        format!(
+            "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: {}/db-password\nserver:\n  httpPort: 0\n  healthPort: {server_health}\n  agentPort: 0\n  internalGrpcPort: 0\ngateway:\n  healthPort: {gateway_health}\n  proxyPort: 0\n  internalGrpcPort: 0\n  gitPort: 0\nsandbox:\n  runtimeImage: r\n  issuerName: i\nagent:\n  tls:\n    certFile: /c\n    keyFile: /k\n    clientCaFile: /ca\n",
+            dir.display(),
+        ),
+    )?;
+    Ok(path)
+}
+
+#[tokio::test]
+async fn serve_names_the_health_port_when_it_is_in_use() -> anyhow::Result<()> {
+    let held = bind_listener("held", 0).await?;
+    let port = held.local_addr()?.port();
+    let dir = tempfile::tempdir()?;
+    let path = ports_config(dir.path(), port, 0)?;
+    let err = run_serve_command(
+        &path,
+        DevOptions::default(),
+        logging::LogFormat::Text,
+        Signalled::default(),
+    )
+    .await
+    .unwrap_err();
+    let text = format!("{err:#}");
+    assert!(
+        text.contains(&format!("server.healthPort {port}")),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gateway_names_the_health_port_when_it_is_in_use() -> anyhow::Result<()> {
+    let held = bind_listener("held", 0).await?;
+    let port = held.local_addr()?.port();
+    let dir = tempfile::tempdir()?;
+    let path = ports_config(dir.path(), 0, port)?;
+    let err = run_gateway_command(&path, Signalled::default())
+        .await
+        .unwrap_err();
+    let text = format!("{err:#}");
+    assert!(
+        text.contains(&format!("gateway.healthPort {port}")),
+        "{text}"
+    );
     Ok(())
 }
 
@@ -580,15 +694,13 @@ async fn serve_refuses_to_start_when_the_data_key_of_stored_grants_is_unreadable
         files.client_ca_file.display(),
     );
     let cfg = serve_config(&pool, dir.path(), Some(&tls));
-    let [http, agent, internal] = bind_three().await?;
+    let listeners = bind_four().await?;
 
     // The unconfigured backend has no secret store that holds `df-db-key-1`.
     let err = serve(
         cfg,
         UnconfiguredBackend,
-        http,
-        agent,
-        internal,
+        listeners,
         DevOptions::default(),
         std::future::pending(),
     )
@@ -641,16 +753,14 @@ async fn serve_startup_check_refuses_to_start_with_missing_role() -> anyhow::Res
     cfg.sandbox.provisioning.namespace = "default".to_string();
     cfg.sandbox.provisioning.instance_namespace = "dark-factory-dev".to_string();
 
-    let [http, agent, internal] = bind_three().await?;
+    let listeners = bind_four().await?;
     let err = serve(
         cfg,
         KubernetesBackend {
             client: sa_client,
             log_format: logging::LogFormat::Text,
         },
-        http,
-        agent,
-        internal,
+        listeners,
         DevOptions::default(),
         std::future::pending(),
     )
@@ -682,8 +792,8 @@ async fn serve_starts_with_the_charts_rbac() -> anyhow::Result<()> {
     cfg.sandbox.provisioning.namespace = "dark-factory-dev-sandboxes".to_string();
     cfg.sandbox.provisioning.instance_namespace = "dark-factory-dev".to_string();
 
-    let [http, agent, internal] = bind_three().await?;
-    let http_addr = http.local_addr()?;
+    let listeners = bind_four().await?;
+    let health_addr = listeners.health.local_addr()?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let control_plane = tokio::spawn(serve(
         cfg,
@@ -691,9 +801,7 @@ async fn serve_starts_with_the_charts_rbac() -> anyhow::Result<()> {
             client: sa_client,
             log_format: logging::LogFormat::Text,
         },
-        http,
-        agent,
-        internal,
+        listeners,
         DevOptions::default(),
         async {
             stopped.await.ok();
@@ -702,11 +810,11 @@ async fn serve_starts_with_the_charts_rbac() -> anyhow::Result<()> {
 
     // The health port answers only once `serve` got past the startup check; if `serve` had
     // failed, the task would already have finished with an error.
-    let mut ui = TcpStream::connect(http_addr).await?;
-    ui.write_all(b"GET /healthz HTTP/1.1\r\n\r\n").await?;
-    let mut buf = [0_u8; 64];
-    let n = ui.read(&mut buf).await?;
-    assert!(std::str::from_utf8(&buf[..n])?.starts_with("HTTP/1.1 200 OK"));
+    assert!(
+        http_status(health_addr, "/healthz")
+            .await?
+            .ends_with("200 OK")
+    );
     assert!(!control_plane.is_finished(), "serve ended early");
 
     stop.send(()).ok();
@@ -714,12 +822,13 @@ async fn serve_starts_with_the_charts_rbac() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn bind_three() -> anyhow::Result<[TcpListener; 3]> {
-    Ok([
-        TcpListener::bind("127.0.0.1:0").await?,
-        TcpListener::bind("127.0.0.1:0").await?,
-        TcpListener::bind("127.0.0.1:0").await?,
-    ])
+async fn bind_four() -> anyhow::Result<ControlPlaneListeners> {
+    Ok(ControlPlaneListeners {
+        http: TcpListener::bind("127.0.0.1:0").await?,
+        health: TcpListener::bind("127.0.0.1:0").await?,
+        agent: TcpListener::bind("127.0.0.1:0").await?,
+        internal: TcpListener::bind("127.0.0.1:0").await?,
+    })
 }
 
 fn agent_tls_yaml(pki: &df_tls::testing::TestPki, dir: &std::path::Path) -> anyhow::Result<String> {

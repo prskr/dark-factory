@@ -28,8 +28,9 @@ const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Outbound buffer per stream; a stalled runtime applies backpressure to its own session only.
 const OUTBOUND_BUFFER: usize = 64;
 /// Time sessions get to finish in-flight handlers when the server shuts down; below the control
-/// plane's overall grace period.
-const SESSION_DRAIN: Duration = Duration::from_secs(20);
+/// plane's overall grace period (`SHUTDOWN_GRACE` in `dark-factory`); the drain of a session
+/// ([`crate::session`]) is derived from it.
+pub const SESSION_DRAIN: Duration = Duration::from_secs(20);
 
 /// Serves the agent port on `listener` until `shutdown` resolves.
 pub async fn serve(
