@@ -8,10 +8,10 @@ The first line of a commit message SHALL be `<scope>[, <scope>]: <summary>` with
 - **THEN** the check fails
 
 ### Requirement: Allowed scopes
-A scope SHALL be a directory name under `crates/` or `plugins/` or one of the areas `openspec`, `adr`, `docs`, `agents`, `helm`, `images`, `e2e`, `ci`, `build`, `tools`, `deps`, `contract`, `xtask`, `release`. It MAY be followed by `/` and a sub-scope of lowercase letters, digits, `-`, `.`, `_` and `/`.
+A scope SHALL be one of a fixed list: the components `web`, `control-plane`, `runtime`, `gateway`, `minion`, `kubernetes`, `plugins`, the shipped plugins `forgejo`, `github`, `openbao`, and the areas `helm`, `images`, `e2e`, `testing`, `contract`, `openspec`, `adr`, `docs`, `agents`, `ci`, `build`, `tools`, `deps`, `xtask`, `release`. It MAY be followed by `/` and a sub-scope of lowercase letters, digits, `-`, `.`, `_` and `/`.
 
-#### Scenario: Crate scopes
-- **WHEN** a commit's subject is `df-web, helm: health and readiness probes only on a private port`
+#### Scenario: Component scopes
+- **WHEN** a commit's subject is `control-plane, helm: health and readiness probes only on a private port`
 - **THEN** the subject check passes
 
 #### Scenario: Sub-scope
@@ -19,16 +19,23 @@ A scope SHALL be a directory name under `crates/` or `plugins/` or one of the ar
 - **THEN** the subject check passes
 
 #### Scenario: Conventional Commit subject
-- **WHEN** a commit's subject is `feat(df-web): add a filter`
+- **WHEN** a commit's subject is `feat(web): add a filter`
 - **THEN** the check fails and names the expected form `<scope>: <summary>`
 
+#### Scenario: Crate name as scope
+- **WHEN** a commit's subject is `df-web: fix the chevron`
+- **THEN** the check fails and names the scope `web` that covers `crates/df-web`
+
 #### Scenario: Unknown scope
-- **WHEN** a commit's subject is `web: fix the chevron`
+- **WHEN** a commit's subject is `frontend: fix the chevron`
 - **THEN** the check fails and lists the allowed scopes
 
-#### Scenario: New crate
-- **WHEN** a change adds the directory `crates/df-foo` and commits `df-foo: add the crate`
-- **THEN** the subject check passes without another change to the scope list
+### Requirement: Scope coverage
+`docs/commits.md` SHALL list every scope with the paths it covers, and every directory under `crates/` and `plugins/` SHALL belong to exactly one scope.
+
+#### Scenario: New crate without a scope
+- **WHEN** a change adds the directory `crates/df-foo` and maps it to no scope
+- **THEN** the repository checks fail and name `crates/df-foo`
 
 ### Requirement: Type trailer
 The last paragraph of a commit message SHALL be a git trailer block with exactly one `Type:` trailer whose value is one of `feat`, `fix`, `security`, `perf`, `docs`, `deps`, `refactor`, `test`, `build`, `ci`, `chore`. Other trailers (`Co-Authored-By`, `Breaking`, …) MAY appear in the same block.
@@ -64,11 +71,11 @@ A commit that breaks an existing installation, configuration, API or workflow SH
 The check of a single message (commit hook) SHALL accept subjects that start with `fixup! `, `squash! ` or `amend! ` without further checks, and subjects `Revert "<subject>"` without a `Type:` trailer. The check of a revision range (CI) SHALL reject `fixup! ` and `squash! ` subjects and SHALL accept `Revert "<subject>"` without a `Type:` trailer.
 
 #### Scenario: Fixup while working
-- **WHEN** an agent commits `fixup! df-web: add a filter` without a trailer
+- **WHEN** an agent commits `fixup! web: add a filter` without a trailer
 - **THEN** the commit hook passes
 
 #### Scenario: Fixup left in a pull request
-- **WHEN** a pull request contains a commit `fixup! df-web: add a filter`
+- **WHEN** a pull request contains a commit `fixup! web: add a filter`
 - **THEN** the CI check fails and names the commit
 
 ### Requirement: Enforcement

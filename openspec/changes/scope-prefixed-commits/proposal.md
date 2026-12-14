@@ -6,7 +6,7 @@ The GitHub Release notes are generated from pull request titles. They don't list
 
 ## What Changes
 
-- **BREAKING** (contributors and agents): new commit message format. Subject `<scope>[, <scope>]: <summary>` (scope-prefixed, as in Linux, Git and Go), no type in the subject. The last paragraph holds git trailers: exactly one `Type: <type>` and zero or more `Breaking: <what breaks and what to do>`. Allowed scopes: the directory names under `crates/` and `plugins/` plus a fixed list of areas; a sub-scope after `/` is free.
+- **BREAKING** (contributors and agents): new commit message format. Subject `<scope>[, <scope>]: <summary>` (scope-prefixed, as in Linux, Git and Go), no type in the subject. The last paragraph holds git trailers: exactly one `Type: <type>` and zero or more `Breaking: <what breaks and what to do>`. Allowed scopes: a fixed list of components named for non-developers (`web`, `control-plane`, `runtime`, `gateway`, …), the shipped plugins and repository areas; every crate and plugin directory belongs to one scope; a sub-scope after `/` is free.
 - New check `cargo xtask check-commit-msg`: a message file (lefthook `commit-msg` hook) or a revision range (CI). Git's own `fixup!`, `squash!`, `amend!` and `Revert "…"` subjects pass the hook; the range check rejects `fixup!` and `squash!`, so they never reach `main`.
 - New workflow `.github/workflows/commits.yaml` runs the range check on every pull request, without the path filter of `ci.yaml`, so commits made in the web UI or by bots are checked too.
 - Bot commits follow the format: Renovate (`semanticCommits` off, `deps:` subject, `Type: deps` body) and workflow `update-tools` (`tools: update pinned tools`, `Type: deps`).
