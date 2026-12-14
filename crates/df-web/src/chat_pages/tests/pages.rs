@@ -196,6 +196,7 @@ async fn a_message_on_a_chat_with_a_pending_question_leaves_the_question_answera
             blocking: true,
         },
         df_core::QuestionSpec::text_question("Which one?"),
+        df_db::requests::Addressee::Human,
     )
     .await
     .unwrap();

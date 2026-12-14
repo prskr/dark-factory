@@ -3,7 +3,7 @@
 
 use axum::http::StatusCode;
 use df_core::{QuestionAnswer, QuestionSpec, RequestId};
-use df_db::requests::{RequestState, get_request, raise_question};
+use df_db::requests::{Addressee, RequestState, get_request, raise_question};
 use serde_json::{Value, json};
 
 use super::{Fixture, fixture};
@@ -40,11 +40,16 @@ fn text() -> QuestionSpec {
 impl Fixture {
     async fn ask_spec(&self, question: QuestionSpec) -> RequestId {
         let agent = self.agent();
-        raise_question(&self.app.pool, self.from(&agent), question)
-            .await
-            .unwrap()
-            .0
-            .id
+        raise_question(
+            &self.app.pool,
+            self.from(&agent),
+            question,
+            Addressee::Human,
+        )
+        .await
+        .unwrap()
+        .0
+        .id
     }
 
     async fn answer(&self, id: RequestId, pairs: &[(&str, &str)]) -> (StatusCode, String) {

@@ -125,3 +125,120 @@ fn the_memory_script_parses_and_a_marked_prompt_remembers() {
         .collect();
     assert_eq!(tools, ["remember"]);
 }
+
+/// The tools the `chat` script calls for a turn with `prompt`.
+fn chat_tools_for(prompt: &str) -> Vec<String> {
+    let script = Script::from_yaml_str(include_str!("../../scripts/chat.yaml")).unwrap();
+    Step::expand(script.sessions.new[0].steps.clone(), prompt)
+        .iter()
+        .filter_map(|step| match step {
+            Step::Mcp(mcp) => Some(mcp.tool.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_chat_answers_a_question_message_of_its_subtask_and_not_the_decision_that_names_it() {
+    let asked = "DF-2 \"Greeting question\" asks you a question (request 0192f3c0-aaaa-7bbb-8ccc-0123456789ab). \
+        It is waiting for your answer.\n\nQuestion from the agent of DF-2:\n> Which greeting do you want?";
+    let decided = "Request 0192f3c0-aaaa-7bbb-8ccc-0123456789ab (your question \"Which greeting do you want?\") \
+        was answered by CH-1 (e2e).";
+
+    assert_eq!(chat_tools_for(asked), ["answer_question"]);
+    assert!(chat_tools_for(decided).is_empty());
+}
+
+#[test]
+fn a_subtask_marker_makes_it_ask_its_parent() {
+    assert_eq!(
+        chat_tools_for("[pq-sub] Ask your parent which greeting to use."),
+        ["ask_question"]
+    );
+    assert_eq!(
+        chat_tools_for("[pq-sub-archive] Ask your parent which farewell to use."),
+        ["ask_question"]
+    );
+    assert_eq!(
+        chat_tools_for("[pq-chat] Delegate the greeting question."),
+        ["create_task"]
+    );
+}
+
+#[test]
+fn every_checked_in_script_loads_under_the_strict_parse() {
+    // Keep in step with `scripts/`: Bazel gives the test the files as `compile_data` only.
+    let scripts = [
+        ("chat", include_str!("../../scripts/chat.yaml")),
+        ("delegation", include_str!("../../scripts/delegation.yaml")),
+        ("demo", include_str!("../../scripts/demo.yaml")),
+        (
+            "existing-branch",
+            include_str!("../../scripts/existing-branch.yaml"),
+        ),
+        ("interrupt", include_str!("../../scripts/interrupt.yaml")),
+        ("landlock", include_str!("../../scripts/landlock.yaml")),
+        ("mcp", include_str!("../../scripts/mcp.yaml")),
+        ("memory", include_str!("../../scripts/memory.yaml")),
+        (
+            "network-access",
+            include_str!("../../scripts/network-access.yaml"),
+        ),
+        (
+            "push-hidden",
+            include_str!("../../scripts/push-hidden.yaml"),
+        ),
+        (
+            "push-protected",
+            include_str!("../../scripts/push-protected.yaml"),
+        ),
+        (
+            "push-secret",
+            include_str!("../../scripts/push-secret.yaml"),
+        ),
+        (
+            "push-unsigned",
+            include_str!("../../scripts/push-unsigned.yaml"),
+        ),
+        (
+            "rate-limit-short",
+            include_str!("../../scripts/rate-limit-short.yaml"),
+        ),
+        ("rate-limit", include_str!("../../scripts/rate-limit.yaml")),
+        ("research", include_str!("../../scripts/research.yaml")),
+        ("task-tree", include_str!("../../scripts/task-tree.yaml")),
+        ("webhook", include_str!("../../scripts/webhook.yaml")),
+    ];
+
+    for (name, yaml) in scripts {
+        let script = Script::from_yaml_str(yaml);
+        assert!(script.is_ok(), "{name}: {:?}", script.err());
+    }
+}
+
+#[test]
+fn a_script_with_an_unknown_step_kind_fails_to_load_and_names_it() {
+    let yaml = "sessions:\n  new:\n    - - sya: hello\n      - end: end_turn\n";
+
+    let error = Script::from_yaml_str(yaml).unwrap_err().to_string();
+
+    assert!(error.contains("sya"), "{error}");
+}
+
+#[test]
+fn a_script_with_an_unknown_step_field_fails_to_load_and_names_it() {
+    let yaml = "sessions:\n  new:\n    - - tool_call:\n          id: c1\n          colour: red\n      - end: end_turn\n";
+
+    let error = Script::from_yaml_str(yaml).unwrap_err().to_string();
+
+    assert!(error.contains("colour"), "{error}");
+}
+
+#[test]
+fn a_script_with_an_unknown_session_key_fails_to_load_and_names_it() {
+    let yaml = "sessions:\n  new:\n    - - end: end_turn\n  loadd: []\n";
+
+    let error = Script::from_yaml_str(yaml).unwrap_err().to_string();
+
+    assert!(error.contains("loadd"), "{error}");
+}

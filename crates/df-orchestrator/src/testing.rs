@@ -214,6 +214,26 @@ impl Fixture {
         chat
     }
 
+    /// Creates a subtask of `parent` in the seeded project, for the persona.
+    pub async fn subtask_of(&self, parent: &TaskRow) -> TaskRow {
+        let (task, _) = create_task(
+            &self.pool,
+            NewTask {
+                project_id: self.project_id,
+                persona_id: self.persona_id,
+                title: Some("Subtask".into()),
+                description: String::new(),
+                issue_number: None,
+                created_by: df_core::Principal::system("test"),
+                parent_id: Some(parent.id),
+                depends_on: Vec::new(),
+            },
+        )
+        .await
+        .expect("create a subtask");
+        task
+    }
+
     /// Creates a task of the seeded project whose base task is `base`.
     pub async fn task_based_on(&self, base: &TaskRow) -> TaskRow {
         let (task, _) = df_db::create_task_on(

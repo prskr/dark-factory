@@ -9,7 +9,9 @@ use df_core::RequestId;
 use df_db::create_issue::CREATE_ISSUE;
 use df_db::network_access::NETWORK_ACCESS;
 use df_db::push_checks::{ExceptionFinding, PUSH_CHECK_EXCEPTION, PushCheck, request_findings};
-use df_db::requests::{ApprovalTypes, RequestKind, RequestRow, RequestState, Scope, TaskRef};
+use df_db::requests::{
+    ApprovalTypes, RequestKind, RequestRow, RequestState, Scope, TaskLabel, TaskRef,
+};
 use maud::{Markup, html};
 
 use super::forms::INPUT_CLASS;
@@ -118,7 +120,41 @@ pub(crate) fn request_card_with(
             @if let Some(error) = error {
                 p role="alert" class="text-sm text-failed" { (error) }
             }
-            time class="block text-2xs text-faint" datetime=(row.created_at.to_string()) { (short_time(row.created_at)) }
+            p class="text-2xs text-faint" {
+                @if pending && row.kind == RequestKind::Question { (asked(row)) " · " }
+                time datetime=(row.created_at.to_string()) { (short_time(row.created_at)) }
+            }
+        }
+    }
+}
+
+/// A task named in a card: its key linking to its page, and its persona's handle.
+fn task_link(task: &TaskLabel) -> Markup {
+    html! {
+        (task_key_link(&task.key))
+        " (" (task.handle) ")"
+    }
+}
+
+/// The key of a task, linking to its page.
+fn task_key_link(key: &str) -> Markup {
+    html! {
+        a href=(crate::layout::item_path(key)) class="font-medium text-accent-strong hover:underline" { (key) }
+    }
+}
+
+/// Who a pending question is addressed to, for the meta line: the parent task, humans, or humans
+/// because the parent ended.
+fn asked(row: &RequestRow) -> Markup {
+    html! {
+        @match (&row.addressee, row.addressed_to_humans()) {
+            (Some(parent), true) => {
+                "Asked humans, parent "
+                (task_key_link(&parent.key))
+                " ended"
+            }
+            (Some(parent), false) => { "Asked " (task_link(parent)) }
+            (None, _) => { "Asked humans" }
         }
     }
 }
@@ -267,17 +303,11 @@ fn actions(card: &CardData, target: &str) -> Markup {
 
 /// What was decided, by whom and when.
 fn outcome(row: &RequestRow) -> String {
-    let by = match &row.decided_by {
-        Some(df_core::Principal::Human { display_name, .. }) => format!(" by {display_name}"),
-        _ => String::new(),
-    };
+    let by = row.by_decider();
     match row.state {
         // An answered question has its own view (`question::answered`).
         RequestState::Answered => format!("Answered{by}"),
-        RequestState::Approved => format!(
-            "Approved{by} for scope {}",
-            row.scope().map_or("-", |s| s.as_str())
-        ),
+        RequestState::Approved => format!("Approved{by} for scope {}", row.scope_text()),
         RequestState::Denied => match row.comment() {
             Some(comment) => format!("Denied{by}: {comment}"),
             None => format!("Denied{by}"),

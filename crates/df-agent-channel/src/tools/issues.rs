@@ -2,12 +2,12 @@
 //! "`list_issues`" and "`create_issue` raises an approval"). Both act on the project's repository
 //! only; `create_issue` posts nothing itself, it raises a `create-issue` approval request.
 
-use df_core::{Issue, IssueFilter, IssueState, IssueStateFilter, Principal};
+use df_core::{Issue, IssueFilter, IssueState, IssueStateFilter};
 use df_db::create_issue::CREATE_ISSUE;
 use df_db::requests::{Raise, Raised, RequestError, raise_approval};
 use serde_json::{Value, json};
 
-use super::{Outcome, forge_error, text_arg};
+use super::{Outcome, agent, forge_error, text_arg};
 use crate::ChannelContext;
 use crate::error::ChannelError;
 use df_orchestrator::run_context::RunContext;
@@ -72,12 +72,7 @@ pub(super) async fn create_issue(
     rc: &RunContext,
     args: &Value,
 ) -> Result<Outcome, ChannelError> {
-    let actor = Principal::agent(
-        rc.persona.id,
-        rc.persona.display_name.clone(),
-        Some(rc.run.id),
-        rc.task.id,
-    );
+    let actor = agent(rc);
     let from = Raise {
         task_id: rc.task.id,
         run_id: Some(rc.run.id),

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// Scripted model call.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ModelStep {
     pub prompt: String,
     #[serde(default = "default_model")]

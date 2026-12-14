@@ -9,7 +9,7 @@ use df_core::question::{MAX_OTHER_CHARS, OTHER_VALUE};
 use df_core::{
     AnswerError, AnswerField, QuestionAnswer, QuestionKind, QuestionOption, QuestionSpec,
 };
-use df_db::requests::RequestRow;
+use df_db::requests::{Decider, RequestRow};
 use maud::{Markup, html};
 use sha2::{Digest, Sha256};
 
@@ -217,10 +217,6 @@ fn field_error_with_id(id: &str, message: &str) -> Markup {
 /// rendered as Markdown, then who answered and when.
 pub(crate) fn answered(row: &RequestRow) -> Markup {
     let question = row.question();
-    let by = match &row.decided_by {
-        Some(df_core::Principal::Human { display_name, .. }) => format!(" by {display_name}"),
-        _ => String::new(),
-    };
     let when = row.decided_at.map_or_default(short_time);
     html! {
         @match row.answer() {
@@ -242,7 +238,15 @@ pub(crate) fn answered(row: &RequestRow) -> Markup {
             }
             None => {}
         }
-        p class="text-sm text-muted" { "Answered" (by) @if !when.is_empty() { " · " (when) } }
+        p class="text-sm text-muted" {
+            "Answered"
+            @match row.decider() {
+                Some(Decider::Task(task)) => { " by " (super::task_link(task)) }
+                Some(Decider::Name(name)) => { " by " (name) }
+                None => {}
+            }
+            @if !when.is_empty() { " · " (when) }
+        }
     }
 }
 

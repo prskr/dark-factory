@@ -5,7 +5,8 @@ weight: 3
 
 Agents ask before they guess, and they cannot grant themselves anything. Both show up as
 **requests**: in the **Requests** inbox (the count is on every page) and as cards on the task's
-timeline.
+timeline. The inbox lists the requests addressed to humans; a question to a parent task shows
+on the task page only ([questions to the parent](#questions-to-the-parent-task)).
 
 | Kind | Raised by | You decide |
 | --- | --- | --- |
@@ -42,6 +43,38 @@ Both are plain text. The question itself is Markdown.
 An answered question lists every option read-only: the chosen ones are marked, the others dimmed,
 and "Other: ..." follows when you wrote one. A text answer is shown as rendered Markdown. Below it
 the card shows who answered and when.
+
+## Questions to the parent task
+
+A subtask asks its parent task by default: `ask_question` takes `to` (`parent` or `human`;
+default `parent` when the task has a parent, otherwise `human`). A question to the parent is
+queued as a message on the parent task, which wakes it, and the parent's agent answers it with
+`answer_question` (`request_id`, plus `selected` and `other`, or `text`, as the kind asks). The
+subtask then receives the answer like a human decision, naming the parent as the one who answered.
+The call fails for a question that is not addressed to the caller, was answered or closed
+already, or does not fit its kind. A parent that cannot decide asks its own parent or the humans
+first.
+
+Repeating a pending question merges into it and keeps its addressee: asking the same text again
+with `to: human` while it is pending with the parent does not move it to the inbox. To reach the
+humans in that case, ask a separate question in other words with `to: human`.
+
+A question to a parent that is done, cancelled or failed, or to an archived chat, goes to the
+humans at once. A pending question is readdressed to the humans when its parent ends or its chat is
+archived; unarchiving the chat does not give it back. Only questions addressed to humans appear
+in the **Requests** inbox and in its count. A question to a parent shows only on the task page, and
+a human can answer it there too.
+
+The meta line of a question card names the addressee before the time:
+
+| State | Meta line |
+| --- | --- |
+| Pending, to the parent | "Asked DF-20 (ceo) · Nov 26 10:41" |
+| Pending, to the humans | "Asked humans · Nov 26 10:41" |
+| Pending, readdressed | "Asked humans, parent DF-20 ended · Nov 26 10:41" |
+| Answered by the parent's agent | "Answered by DF-20 (ceo) · Nov 26 10:52" |
+
+`DF-20` links to the task or chat page. A human's answer shows "Answered by <name> · <time>".
 
 ### What the agent receives
 

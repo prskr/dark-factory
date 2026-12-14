@@ -11,7 +11,6 @@
 )]
 #![expect(
     clippy::unwrap_used,
-    clippy::panic,
     reason = "helper functions of an integration test"
 )]
 
@@ -21,19 +20,22 @@ use std::time::Duration;
 
 use df_agent_channel::ChannelContext;
 use df_agent_channel::testing::{Env, POD_SAN, RuntimeClient, TestServer};
+use df_core::testing::{FakeSandboxProvider, SandboxCall};
 use df_core::{PeerIdentity, RunId, RunOutcome, RunState};
+use df_db::notify::Notifier;
 use df_orchestrator::OrchestratorConfig;
 use df_proto::agent::v1::RunOutcome as WireOutcome;
 use df_proto::agent::v1::{
-    AgentMessage, PhaseChanged, PushReport, PushStatus, PushTarget, RunPhase, RunReport,
-    RuntimeOperation, RuntimeTiming, SignRequest, ToolCallRequest, agent_message, control_message,
-    harness, sign_response,
+    AgentMessage, PhaseChanged, Prompt, Prompts, PushReport, PushStatus, PushTarget, RunPhase,
+    RunReport, RuntimeOperation, RuntimeTiming, SignRequest, ToolCallRequest, agent_message,
+    control_message, harness, sign_response,
 };
 use df_proto::transcript::v1::{
     AgentMessageChunk, ContentBlock, Event, TurnEnded, UserMessage, content_block, event,
 };
 use df_tls::testing::{ClientCert, TestPki};
 use sqlx::PgPool;
+use tokio::sync::broadcast::error::RecvError;
 use tonic::Code;
 
 struct Harness {
@@ -100,7 +102,7 @@ fn agent_text(t: &str) -> agent_message::Body {
     })
 }
 
-fn user_message(prompt: &df_proto::agent::v1::Prompt) -> agent_message::Body {
+fn user_message(prompt: &Prompt) -> agent_message::Body {
     agent_message::Body::TranscriptEvent(Event {
         schema_version: 1,
         occurred_at: None,
@@ -111,6 +113,24 @@ fn user_message(prompt: &df_proto::agent::v1::Prompt) -> agent_message::Body {
             content: prompt.content.clone(),
         })),
     })
+}
+
+/// The end of the turn `turn_id` as the runtime reports it.
+fn turn_ended(turn_id: &str) -> agent_message::Body {
+    agent_message::Body::TranscriptEvent(Event {
+        schema_version: 1,
+        occurred_at: None,
+        turn_id: turn_id.into(),
+        kind: Some(event::Kind::TurnEnded(TurnEnded::default())),
+    })
+}
+
+/// The only prompt of `batch`; `what` names it in the failure.
+fn one_prompt<'a>(batch: &'a Prompts, what: &str) -> anyhow::Result<&'a Prompt> {
+    let [prompt] = batch.prompts.as_slice() else {
+        anyhow::bail!("expected one {what}");
+    };
+    Ok(prompt)
 }
 
 fn run_report(outcome: WireOutcome) -> agent_message::Body {
@@ -125,19 +145,46 @@ async fn count(pool: &PgPool, sql: &'static str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 
-/// Waits until `check` holds; the database is the observable of every asynchronous effect.
-async fn eventually<F, Fut>(mut check: F)
+/// How long a test waits for an asynchronous effect before it fails.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// Waits until `check` holds; the database is the observable of an asynchronous effect and every
+/// change of it is announced by a notification, so the wait ends with the first one that makes
+/// `check` true.
+async fn eventually<F, Fut>(notifier: &Notifier, mut check: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
 {
-    for _ in 0..200 {
-        if check().await {
-            return;
+    // Subscribed before the first check, so no change falls between the two.
+    let mut notifications = notifier.subscribe();
+    let reached = tokio::time::timeout(WAIT, async {
+        loop {
+            if check().await {
+                return true;
+            }
+            // A lagging receiver only missed notifications; the next check sees their effect.
+            if let Err(RecvError::Closed) = notifications.recv().await {
+                return false;
+            }
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("condition not reached in time");
+    })
+    .await;
+    assert_eq!(reached, Ok(true), "condition not reached in time");
+}
+
+/// Waits until the calls the fake sandbox provider recorded satisfy `done`.
+async fn provider_calls(provider: &FakeSandboxProvider, done: impl Fn(&[SandboxCall]) -> bool) {
+    let reached = tokio::time::timeout(WAIT, provider.wait_for_calls(done)).await;
+    assert!(reached.is_ok(), "sandbox call not made in time");
+}
+
+/// The count of `Provision` calls in `calls`.
+fn provisions(calls: &[SandboxCall]) -> usize {
+    calls
+        .iter()
+        .filter(|c| matches!(c, SandboxCall::Provision(_)))
+        .count()
 }
 
 // --- 1. Agent port and identity -------------------------------------------------------------
@@ -256,9 +303,7 @@ async fn first_connect_receives_ack_assign_and_the_assignment_prompt() -> anyhow
     else {
         anyhow::bail!("unexpected handshake: {bodies:?}");
     };
-    let [prompt] = batch.prompts.as_slice() else {
-        anyhow::bail!("expected one assignment prompt");
-    };
+    let prompt = one_prompt(batch, "assignment prompt")?;
     assert_eq!(
         (ack.run_id.as_str(), ack.last_persisted_seq),
         (h.run_id.to_string().as_str(), 0)
@@ -278,7 +323,7 @@ async fn first_connect_receives_ack_assign_and_the_assignment_prompt() -> anyhow
         assign.workspace.as_ref().expect("workspace").task_branch,
         "factory/task/DF-1"
     );
-    assert_eq!(assign.tools.len(), 23);
+    assert_eq!(assign.tools.len(), 24);
     let Some(content_block::Kind::Text(t)) = &prompt.content[0].kind else {
         anyhow::bail!("no text")
     };
@@ -421,9 +466,7 @@ async fn reconnect_to_another_replica_resends_assign_and_unconfirmed_prompts() -
     else {
         anyhow::bail!("unexpected handshake: {bodies_a:?}");
     };
-    let [assignment] = batch_a.prompts.as_slice() else {
-        anyhow::bail!("expected one assignment prompt");
-    };
+    let assignment = one_prompt(batch_a, "assignment prompt")?;
 
     df_db::queue_message(
         &pool,
@@ -432,14 +475,7 @@ async fn reconnect_to_another_replica_resends_assign_and_unconfirmed_prompts() -
         vec![ContentBlock::text("also add a test")],
     )
     .await?;
-    let turn_end_seq = first
-        .send(agent_message::Body::TranscriptEvent(Event {
-            schema_version: 1,
-            occurred_at: None,
-            turn_id: "t1".into(),
-            kind: Some(event::Kind::TurnEnded(TurnEnded::default())),
-        }))
-        .await;
+    let turn_end_seq = first.send(turn_ended("t1")).await;
     first.recv_until(|m| m.ack == turn_end_seq).await?;
     let forwarded = first
         .recv_until(|m| matches!(m.body, Some(control_message::Body::Prompts(_))))
@@ -449,9 +485,7 @@ async fn reconnect_to_another_replica_resends_assign_and_unconfirmed_prompts() -
     else {
         anyhow::bail!("no follow-up prompt");
     };
-    let [follow_up] = batch.prompts.as_slice() else {
-        anyhow::bail!("expected one follow-up prompt");
-    };
+    let follow_up = one_prompt(batch, "follow-up prompt")?;
     assert_ne!(assignment.prompt_id, follow_up.prompt_id);
     assert_eq!(follow_up.content, [ContentBlock::text("also add a test")]);
     assert_eq!(
@@ -494,9 +528,7 @@ async fn prompt_queued_during_a_run_is_delivered_and_not_resent_once_confirmed()
     let control_message::Body::Prompts(batch) = &bodies[2] else {
         anyhow::bail!("no prompt")
     };
-    let [assignment] = batch.prompts.as_slice() else {
-        anyhow::bail!("expected one assignment prompt");
-    };
+    let assignment = one_prompt(batch, "assignment prompt")?;
 
     // The assignment prompt is confirmed by the transcript and its turn ends, then a follow-up
     // is queued.
@@ -512,14 +544,7 @@ async fn prompt_queued_during_a_run_is_delivered_and_not_resent_once_confirmed()
             })),
         }))
         .await;
-    runtime
-        .send(agent_message::Body::TranscriptEvent(Event {
-            schema_version: 1,
-            occurred_at: None,
-            turn_id: "t1".into(),
-            kind: Some(event::Kind::TurnEnded(TurnEnded::default())),
-        }))
-        .await;
+    runtime.send(turn_ended("t1")).await;
     runtime.recv_until(|m| m.ack == 2).await?;
     df_db::queue_message(
         &pool,
@@ -535,9 +560,7 @@ async fn prompt_queued_during_a_run_is_delivered_and_not_resent_once_confirmed()
     else {
         anyhow::bail!("no follow-up prompt");
     };
-    let [follow_up] = batch.prompts.as_slice() else {
-        anyhow::bail!("expected one follow-up prompt");
-    };
+    let follow_up = one_prompt(&batch, "follow-up prompt")?;
     assert_ne!(follow_up.prompt_id, assignment.prompt_id);
 
     // After a reconnect only the unconfirmed follow-up is sent again.
@@ -926,11 +949,8 @@ async fn run_report_maps_every_outcome_to_run_state_and_task_status() -> anyhow:
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(task_session, "session-1");
-        eventually(|| async {
-            h.env
-                .provider
-                .calls()
-                .contains(&df_core::testing::SandboxCall::Teardown(h.run_id))
+        provider_calls(&h.env.provider, |calls| {
+            calls.contains(&SandboxCall::Teardown(h.run_id))
         })
         .await;
     }
@@ -945,9 +965,7 @@ async fn message_queued_while_finalizing_requeues_the_task() -> anyhow::Result<(
     let control_message::Body::Prompts(batch) = &bodies[2] else {
         anyhow::bail!("no prompt")
     };
-    let [assignment] = batch.prompts.as_slice() else {
-        anyhow::bail!("expected one assignment prompt");
-    };
+    let assignment = one_prompt(batch, "assignment prompt")?;
     sqlx::query("UPDATE task_messages SET delivered_at = now() WHERE id = $1")
         .bind(assignment.prompt_id.parse::<uuid::Uuid>()?)
         .execute(&pool)
@@ -1055,9 +1073,7 @@ async fn blocking_question_is_answered_in_the_live_run_or_ends_the_run_blocked()
     let control_message::Body::Prompts(batch) = &bodies[2] else {
         anyhow::bail!("no prompt")
     };
-    let [assignment] = batch.prompts.as_slice() else {
-        anyhow::bail!("expected one assignment prompt");
-    };
+    let assignment = one_prompt(batch, "assignment prompt")?;
     // The assignment prompt is confirmed by the transcript, as the runtime does.
     runtime.send(user_message(assignment)).await;
     let ask = |text: &str| {
@@ -1084,14 +1100,6 @@ async fn blocking_question_is_answered_in_the_live_run_or_ends_the_run_blocked()
     runtime.send(ask("Which database?")).await;
     let result = result_of(runtime.recv_until(is_result).await?)?;
     assert!(result.await_input_after_turn && !result.is_error);
-    let turn_ended = |turn: &str| {
-        agent_message::Body::TranscriptEvent(Event {
-            schema_version: 1,
-            occurred_at: None,
-            turn_id: turn.into(),
-            kind: Some(event::Kind::TurnEnded(TurnEnded::default())),
-        })
-    };
     runtime.send(turn_ended("t1")).await;
     runtime
         .send(agent_message::Body::PhaseChanged(PhaseChanged {
@@ -1099,7 +1107,10 @@ async fn blocking_question_is_answered_in_the_live_run_or_ends_the_run_blocked()
             detail: String::new(),
         }))
         .await;
-    eventually(|| async { run_state(&pool, h.run_id).await == RunState::AwaitingInput }).await;
+    eventually(&h.env.ctx.notifier, || async {
+        run_state(&pool, h.run_id).await == RunState::AwaitingInput
+    })
+    .await;
     let first = df_db::requests::list_pending(&pool).await?.remove(0).0;
     let peter = df_core::Principal::human(df_core::UserId::new(), "Peter");
     df_db::requests::decide(
@@ -1118,9 +1129,7 @@ async fn blocking_question_is_answered_in_the_live_run_or_ends_the_run_blocked()
     else {
         anyhow::bail!("no prompt");
     };
-    let [prompt] = batch.prompts.as_slice() else {
-        anyhow::bail!("expected one prompt");
-    };
+    let prompt = one_prompt(&batch, "prompt")?;
     assert!(format!("{:?}", prompt.content).contains("Postgres"));
     assert_eq!(run_state(&pool, h.run_id).await, RunState::AwaitingInput);
 
@@ -1221,16 +1230,8 @@ async fn task_to_follow_up_run_end_to_end() -> anyhow::Result<()> {
             })
             .await;
     });
-    let provisions = |env: &Env| {
-        env.provider
-            .calls()
-            .iter()
-            .filter(|c| matches!(c, df_core::testing::SandboxCall::Provision(_)))
-            .count()
-    };
-
     // Run 1: scheduler -> provider Started -> runtime connects.
-    eventually(|| async { provisions(&env) == 1 }).await;
+    provider_calls(&env.provider, |calls| provisions(calls) == 1).await;
     let run1 = provisioned_run(&env);
     env.bind_pod(run1);
     scheduler
@@ -1249,9 +1250,7 @@ async fn task_to_follow_up_run_end_to_end() -> anyhow::Result<()> {
     else {
         anyhow::bail!("no assignment prompt");
     };
-    let [assignment] = batch.prompts.as_slice() else {
-        anyhow::bail!("expected one assignment prompt");
-    };
+    let assignment = one_prompt(&batch, "assignment prompt")?;
     runtime.send(user_message(assignment)).await;
     runtime.send(agent_text("on it")).await;
     runtime
@@ -1277,7 +1276,10 @@ async fn task_to_follow_up_run_end_to_end() -> anyhow::Result<()> {
     let end = runtime.send(run_report(WireOutcome::EndTurn)).await;
     runtime.recv_until(|m| m.ack == end).await?;
 
-    eventually(|| async { env_task_status(&pool, &env).await == "waiting" }).await;
+    eventually(&env.ctx.notifier, || async {
+        env_task_status(&pool, &env).await == "waiting"
+    })
+    .await;
     // The push enqueued the pull request creation; the outbox dispatcher opens it.
     let dispatcher = df_db::outbox::Dispatcher::new(
         pool.clone(),
@@ -1307,7 +1309,7 @@ async fn task_to_follow_up_run_end_to_end() -> anyhow::Result<()> {
         vec![ContentBlock::text("next step")],
     )
     .await?;
-    eventually(|| async { provisions(&env) == 2 }).await;
+    provider_calls(&env.provider, |calls| provisions(calls) == 2).await;
     assert_eq!(env_task_status(&pool, &env).await, "running");
     let run2: uuid::Uuid = sqlx::query_scalar("SELECT id FROM runs WHERE number = 2")
         .fetch_one(&pool)
@@ -1345,7 +1347,7 @@ async fn task_to_follow_up_run_end_to_end() -> anyhow::Result<()> {
         .filter(|c| matches!(c, ForgeCall::CreatePullRequest { .. }))
         .count();
     assert_eq!(creates, 1);
-    assert_eq!(provisions(&env), 2);
+    assert_eq!(provisions(&env.provider.calls()), 2);
     stop.send(()).ok();
     scheduler_task.await?;
     Ok(())
@@ -1356,7 +1358,7 @@ fn provisioned_run(env: &Env) -> RunId {
         .calls()
         .into_iter()
         .find_map(|c| match c {
-            df_core::testing::SandboxCall::Provision(spec) => Some(spec.run_id),
+            SandboxCall::Provision(spec) => Some(spec.run_id),
             _ => None,
         })
         .expect("a sandbox was provisioned")

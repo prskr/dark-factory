@@ -6,13 +6,14 @@
 
 use async_trait::async_trait;
 use df_core::signing_key::SigningKey;
-use df_core::{DefaultSecretStore, PersonaId, Principal};
+use df_core::{DefaultSecretStore, PersonaId};
 use df_db::persona_keys::{KeyError, sync_signing_key};
 use df_db::{DbError, NewAuditEntry, catalog, runs::get_run, write_audit_entry};
 use df_orchestrator::run_context::RunContext;
 use df_proto::agent::v1::{SignRequest, SignResponse, sign_response};
 
 use crate::ChannelContext;
+use crate::tools::agent;
 
 /// Largest payload that is signed.
 pub const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
@@ -169,15 +170,6 @@ async fn reconcile_if_out_of_sync(
         .map_err(Refusal::KeyOutOfSync)
 }
 
-fn actor(rc: &RunContext) -> Principal {
-    Principal::agent(
-        rc.persona.id,
-        rc.persona.display_name.clone(),
-        Some(rc.run.id),
-        rc.task.id,
-    )
-}
-
 async fn audit_signature(
     ctx: &ChannelContext,
     rc: &RunContext,
@@ -185,7 +177,7 @@ async fn audit_signature(
     tree: &str,
 ) -> Result<(), Refusal> {
     let entry = NewAuditEntry::new(
-        actor(rc),
+        agent(rc),
         Vec::new(),
         "commit.sign",
         "run",
@@ -204,7 +196,7 @@ async fn audit_signature(
 
 async fn audit_refusal(ctx: &ChannelContext, rc: &RunContext, reason: &str) {
     let entry = NewAuditEntry::new(
-        actor(rc),
+        agent(rc),
         Vec::new(),
         "commit.sign_refused",
         "run",

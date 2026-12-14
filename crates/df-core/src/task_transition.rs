@@ -252,6 +252,8 @@ pub enum Effect {
     NotifyParent(ChildEnd),
     /// Set (`Some`) or clear (`None`) `archived_at` and `archived_by`.
     SetArchived(Option<Principal>),
+    /// The pending questions addressed to this task go to humans: the task ended or was archived.
+    ReaddressQuestions,
     /// Queue a message on the task and apply `MessageQueued` for it.
     QueueMessage {
         author: Principal,
@@ -306,7 +308,11 @@ impl Transition {
 /// The new state of `task` after `event`, or the reason the status does not allow it. A change of
 /// status of a task with a parent also publishes the parent, whose Subtasks tab shows it.
 pub fn transition(task: &TaskSnapshot, event: TaskEvent) -> Result<Transition, Rejected> {
-    let next = apply_event(task, event)?;
+    let mut next = apply_event(task, event)?;
+    // Whatever ended the task, its questions go to humans (the chat's `Archived` arm adds it).
+    if next.status.is_done() && !task.status.is_done() {
+        next = next.with(Effect::ReaddressQuestions);
+    }
     if task.has_parent && next.status != task.status {
         return Ok(next.with(Effect::Publish(Notice::ParentTaskChanged)));
     }
@@ -357,6 +363,7 @@ fn archived(task: &TaskSnapshot, by: Principal) -> Result<Transition, Rejected> 
     }
     Ok(Transition::unchanged(task)
         .with(Effect::SetArchived(Some(by)))
+        .with(Effect::ReaddressQuestions)
         .with(Effect::Audit {
             action: "chat.archive",
             details: json!({ "status": task.status }),
@@ -742,5 +749,7 @@ pub fn child_ended_text(child: &ChildEnded) -> String {
 
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod readdress_tests;
 #[cfg(test)]
 mod tests;

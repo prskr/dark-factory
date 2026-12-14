@@ -13,7 +13,7 @@ The UI SHALL list all pending requests addressed to humans across tasks, newest 
 
 #### Scenario: Readdressed question appears
 - **WHEN** `DF-20` is cancelled while `DF-21`'s question to it is pending
-- **THEN** the inbox lists the question with a note that its parent `DF-20` ended, without a page reload
+- **THEN** the inbox lists the question with "Asked humans, parent DF-20 ended" in its meta line, without a page reload
 
 ### Requirement: Pending count in the navigation
 The navigation SHALL show the number of pending requests addressed to humans on every page and update it live.
@@ -39,12 +39,16 @@ The task detail SHALL show each request of the task as a card on the timeline at
 
 #### Scenario: Question to the parent on the task page
 - **WHEN** a board member opens `DF-21` while its question to `DF-20` is pending
-- **THEN** the card says it was asked to `DF-20` and its persona, and offers the input of its kind and "Answer"
+- **THEN** the card's meta line says "Asked DF-20 (ceo)" (`DF-20` linking to its task page, `ceo` its persona), and the card offers the input of its kind and "Answer"
+
+#### Scenario: Question to humans on the task page
+- **WHEN** a board member opens a task without a parent while its question is pending
+- **THEN** the card's meta line says "Asked humans"
 
 #### Scenario: Answered by the parent's agent
 - **WHEN** a board member opens `DF-21` after the agent of `DF-20` answered its question
-- **THEN** the card shows the answer and names `DF-20` and its persona as the one who answered
+- **THEN** the card shows the answer and "Answered by DF-20 (ceo)" in its meta line
 
 #### Scenario: Readdressed question on the task page
 - **WHEN** a board member opens `DF-21` after its parent `DF-20` was cancelled while `DF-21`'s question to it was pending
-- **THEN** the card says the question went to humans because `DF-20` ended
+- **THEN** the card's meta line says "Asked humans, parent DF-20 ended"

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Top-level script describing the turns for a fake agent.
@@ -17,29 +18,33 @@ impl<'de> Deserialize<'de> for Script {
         D: Deserializer<'de>,
     {
         #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum ScriptFormat {
-            Wrapped { sessions: Sessions },
-            SessionsDirect(Sessions),
-            TurnsOnly(Vec<Turn>),
+        #[serde(deny_unknown_fields)]
+        struct Wrapped {
+            sessions: Sessions,
         }
 
-        match ScriptFormat::deserialize(deserializer)? {
-            ScriptFormat::Wrapped { sessions } | ScriptFormat::SessionsDirect(sessions) => {
-                Ok(Script { sessions })
-            }
-            ScriptFormat::TurnsOnly(new) => Ok(Script {
-                sessions: Sessions {
-                    new,
-                    loaded: Vec::new(),
-                },
-            }),
-        }
+        // The shape picks the format, so that a mistake inside the script is reported as such: an
+        // untagged enum would only say that no format matched, or fall back to an empty script.
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let sessions = if value.is_array() {
+            serde_json::from_value(value).map(|new| Sessions {
+                new,
+                loaded: Vec::new(),
+            })
+        } else if value.get("sessions").is_some() {
+            serde_json::from_value(value).map(|wrapped: Wrapped| wrapped.sessions)
+        } else {
+            serde_json::from_value(value)
+        };
+        sessions
+            .map(|sessions| Script { sessions })
+            .map_err(D::Error::custom)
     }
 }
 
 /// Scripted sessions divided into first-run (`new`) and resumed (`loaded`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct Sessions {
     #[serde(default)]
     pub new: Vec<Turn>,
@@ -59,15 +64,19 @@ impl<'de> Deserialize<'de> for Turn {
         D: Deserializer<'de>,
     {
         #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum TurnFormat {
-            StepsList(Vec<Step>),
-            Wrapped { steps: Vec<Step> },
+        #[serde(deny_unknown_fields)]
+        struct Wrapped {
+            steps: Vec<Step>,
         }
 
-        match TurnFormat::deserialize(deserializer)? {
-            TurnFormat::StepsList(steps) | TurnFormat::Wrapped { steps } => Ok(Turn { steps }),
-        }
+        // Dispatches on the shape like `Script`.
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let steps = if value.is_array() {
+            serde_json::from_value(value)
+        } else {
+            serde_json::from_value(value).map(|wrapped: Wrapped| wrapped.steps)
+        };
+        steps.map(|steps| Turn { steps }).map_err(D::Error::custom)
     }
 }
 
@@ -96,6 +105,7 @@ pub enum Step {
 
 /// Steps that are played only for a prompt with certain text.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct WhenStep {
     pub prompt_contains: String,
     pub steps: Vec<Step>,
@@ -120,6 +130,7 @@ impl Step {
 
 /// Scripted tool call details.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ToolCallStep {
     #[serde(default = "default_call_id")]
     pub id: String,
@@ -141,6 +152,7 @@ fn default_call_id() -> String {
 
 /// Shell command whose output is saved as a variable.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ShellVarStep {
     pub shell: String,
     /// Variable name.
@@ -150,6 +162,7 @@ pub struct ShellVarStep {
 /// Scripted HTTP(S) GET with `curl`, which uses the sandbox's proxy settings. Retried once a
 /// second until it succeeds or `timeout_seconds` have passed.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct FetchStep {
     pub url: String,
     #[serde(default = "default_fetch_timeout")]
@@ -169,6 +182,7 @@ fn default_fetch_timeout() -> u64 {
 /// is also set by a marker `[name=value]` in the turn's prompt (`prompt_vars`), so a test can name
 /// the servers it registered.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct McpStep {
     pub server: String,
     /// The tool name, with `${name}` placeholders.
@@ -186,6 +200,7 @@ pub struct McpStep {
 
 /// How often and how long between calls an `mcp` step is repeated.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct RetryStep {
     /// Calls in total, the first one included.
     pub attempts: u32,
@@ -195,6 +210,7 @@ pub struct RetryStep {
 
 /// Scripted plan details.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct PlanStep {
     #[serde(default)]
     pub entries: Vec<PlanEntryStep>,
@@ -202,6 +218,7 @@ pub struct PlanStep {
 
 /// Entry within a scripted plan.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PlanEntryStep {
     pub content: String,
     #[serde(default = "default_plan_status")]
@@ -235,6 +252,7 @@ pub enum EndStep {
 
 /// Rate limit details.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct RateLimitedStep {
     #[serde(default)]
     pub retry_after_seconds: Option<u64>,

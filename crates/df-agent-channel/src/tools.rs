@@ -6,15 +6,10 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use df_core::secrets::builtin_rules;
-use df_core::{
-    IntegrationError, Principal, PullRequestUpdate, QuestionSpec, RawQuestion, TitleSource,
-    sanitize_title,
-};
+use df_core::{IntegrationError, Principal, PullRequestUpdate, TitleSource, sanitize_title};
 use df_db::create_issue::CREATE_ISSUE;
 use df_db::memories::run_memory_context;
-use df_db::requests::{
-    Raise, Raised, RequestError, close_pending_for_task, raise_approval, raise_question,
-};
+use df_db::requests::{Raise, Raised, RequestError, close_pending_for_task, raise_approval};
 use df_db::runs::set_completion_summary;
 use df_db::task_updates::{set_pr_draft_fields, set_status_line};
 use df_db::transcript::externalize_block;
@@ -40,6 +35,7 @@ mod feedback;
 mod history;
 mod issues;
 mod memory;
+mod questions;
 
 /// Arguments a tool had once: (tool, argument, what to send instead). A call that still has one
 /// gets the hint instead of the schema's "unexpected property".
@@ -238,12 +234,7 @@ async fn try_execute(
     let stored = externalize_images(&blobs, response.clone()).await?;
     let mut tx = ctx.pool.begin().await?;
     tool_calls::store_result(&mut *tx, call_uuid, &serde_json::to_value(&stored)?).await?;
-    let actor = Principal::agent(
-        rc.persona.id,
-        rc.persona.display_name.clone(),
-        Some(rc.run.id),
-        rc.task.id,
-    );
+    let actor = agent(rc);
     let entry = NewAuditEntry::new(
         actor,
         Vec::new(),
@@ -471,7 +462,8 @@ async fn run_handler(
         "report_progress" => report_progress(ctx, rc, args).await,
         "set_task_title" => set_title(ctx, rc, args).await,
         "complete_task" => complete_task(ctx, rc, args).await,
-        "ask_question" => ask_question(ctx, rc, args).await,
+        "ask_question" => questions::ask_question(ctx, rc, args).await,
+        "answer_question" => questions::answer_question(ctx, rc, args).await,
         "request_approval" => request_approval(ctx, rc, args).await,
         "read_pull_request_feedback" => feedback::read_feedback(ctx, rc, args).await,
         "comment_on_pull_request" => feedback::comment(ctx, rc, args).await,
@@ -611,18 +603,7 @@ async fn complete_task(
         &text_arg(args, "summary").unwrap_or_default(),
     )
     .await?;
-    close_pending_for_task(
-        &mut tx,
-        task_id,
-        "task-completed",
-        &Principal::agent(
-            rc.persona.id,
-            rc.persona.display_name.clone(),
-            Some(rc.run.id),
-            task_id,
-        ),
-    )
-    .await?;
+    close_pending_for_task(&mut tx, task_id, "task-completed", &agent(rc)).await?;
     publish(&mut *tx, &Notification::TaskChanged { task_id }).await?;
     tx.commit().await?;
     Ok(Outcome {
@@ -631,74 +612,62 @@ async fn complete_task(
     })
 }
 
-/// Raises a question; a blocking one makes the run wait for the answer after the turn.
-async fn ask_question(
-    ctx: &ChannelContext,
-    rc: &RunContext,
-    args: &Value,
-) -> Result<Outcome, ChannelError> {
-    let task_id = rc.task.id;
-    let question = match serde_json::from_value::<RawQuestion>(args.clone())
-        .map_err(|e| e.to_string())
-        .and_then(|raw| QuestionSpec::parse(raw).map_err(|e| e.to_string()))
-    {
-        Ok(question) => question,
-        Err(problem) => return Ok(Outcome::error(problem)),
-    };
-    // Questions block unless the agent says it can continue.
-    let blocking = args
-        .get("blocking")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let actor = Principal::agent(
+/// The agent of the run, as the actor of what the tool does.
+pub(crate) fn agent(rc: &RunContext) -> Principal {
+    Principal::agent(
         rc.persona.id,
         rc.persona.display_name.clone(),
         Some(rc.run.id),
-        task_id,
-    );
-    let from = Raise {
-        task_id,
-        run_id: Some(rc.run.id),
-        actor: &actor,
-        blocking,
-    };
-    let raised = raise_question(&ctx.pool, from, question).await;
-    Ok(match raised {
-        // A repeat merges into the pending question, which keeps its own blocking state.
-        Ok((request, is_new)) => Outcome {
-            await_input_after_turn: request.blocking,
-            structured: Some(serde_json::json!({
-                "id": request.id,
-                "state": request.state.as_str(),
-                "merged": !is_new,
-            })),
-            ..Outcome::ok(question_raised_text(request.id, is_new, request.blocking))
-        },
-        Err(
-            e @ (RequestError::Invalid(_)
-            | RequestError::TooManyPending
-            | RequestError::Refused(_)
-            | RequestError::UnknownType(_)),
-        ) => Outcome::error(e.to_string()),
-        Err(e) => return Err(e.into()),
-    })
+        rc.task.id,
+    )
 }
 
-/// What the agent reads after `ask_question`: the question is new or merged into a pending one.
-fn question_raised_text(id: df_core::RequestId, is_new: bool, blocking: bool) -> String {
-    let raised = if is_new {
-        format!("Question {id} raised.")
-    } else {
-        format!(
-            "An identical question is already pending (id {id}); its kind and options are unchanged."
-        )
-    };
-    if blocking {
-        format!(
-            "{raised} End your turn now; the answer arrives as a message and the run waits for it for a limited time."
-        )
-    } else {
-        format!("{raised} Continue your work; the answer arrives later as a message.")
+/// Who raises a request, and whether its agent waits for the decision.
+struct Raising {
+    actor: Principal,
+    blocking: bool,
+}
+
+impl Raising {
+    /// Reads `blocking` from the call; `blocking_default` is what the tool does without it.
+    fn from_call(rc: &RunContext, args: &Value, blocking_default: bool) -> Self {
+        Self {
+            actor: agent(rc),
+            blocking: args
+                .get("blocking")
+                .and_then(Value::as_bool)
+                .unwrap_or(blocking_default),
+        }
+    }
+
+    fn raise(&self, rc: &RunContext) -> Raise<'_> {
+        Raise {
+            task_id: rc.task.id,
+            run_id: Some(rc.run.id),
+            actor: &self.actor,
+            blocking: self.blocking,
+        }
+    }
+}
+
+/// The result of a raised request: a blocking one ends the turn and waits for the decision.
+fn raised_outcome(structured: Value, blocking: bool, text: String) -> Outcome {
+    Outcome {
+        await_input_after_turn: blocking,
+        structured: Some(structured),
+        ..Outcome::ok(text)
+    }
+}
+
+/// A failure the agent can act on becomes an error result; any other propagates.
+fn request_failed(error: RequestError) -> Result<Outcome, ChannelError> {
+    match error {
+        RequestError::Invalid(_)
+        | RequestError::NoParent
+        | RequestError::TooManyPending
+        | RequestError::Refused(_)
+        | RequestError::UnknownType(_) => Ok(Outcome::error(error.to_string())),
+        other => Err(other.into()),
     }
 }
 
@@ -717,50 +686,33 @@ async fn request_approval(
     rc: &RunContext,
     args: &Value,
 ) -> Result<Outcome, ChannelError> {
-    let task_id = rc.task.id;
     if text_arg(args, "type").as_deref() == Some(CREATE_ISSUE) {
         return Ok(Outcome::error(
             "issues are requested with `create_issue`, not with `request_approval`",
         ));
     }
-    let blocking = args
-        .get("blocking")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let actor = Principal::agent(
-        rc.persona.id,
-        rc.persona.display_name.clone(),
-        Some(rc.run.id),
-        task_id,
-    );
-    let from = Raise {
-        task_id,
-        run_id: Some(rc.run.id),
-        actor: &actor,
-        blocking,
-    };
+    let raising = Raising::from_call(rc, args, false);
+    let blocking = raising.blocking;
     let raised = raise_approval(
         &ctx.pool,
         &ctx.approval_types,
-        from,
+        raising.raise(rc),
         &text_arg(args, "type").unwrap_or_default(),
         args.get("payload").cloned().unwrap_or(Value::Null),
         &text_arg(args, "reason").unwrap_or_default(),
     )
     .await;
-    Ok(match raised {
-        Ok(Raised::AlreadyGranted) => Outcome {
+    match raised {
+        Ok(Raised::AlreadyGranted) => Ok(Outcome {
             structured: Some(serde_json::json!({ "state": "already-allowed" })),
             ..Outcome::ok(
                 "Your run is already allowed this; no request was stored. If a connection was denied, retry it.",
             )
-        },
-        Ok(Raised::Request { request, .. }) => Outcome {
-            await_input_after_turn: blocking,
-            structured: Some(
-                serde_json::json!({ "id": request.id, "state": request.state.as_str() }),
-            ),
-            ..Outcome::ok(if blocking {
+        }),
+        Ok(Raised::Request { request, .. }) => Ok(raised_outcome(
+            serde_json::json!({ "id": request.id, "state": request.state.as_str() }),
+            blocking,
+            if blocking {
                 format!(
                     "Approval request {} raised. End your turn now; the decision arrives as a message and the run waits for it for a limited time.",
                     request.id
@@ -770,16 +722,10 @@ async fn request_approval(
                     "Approval request {} raised. Continue your work; the decision arrives later as a message.",
                     request.id
                 )
-            })
-        },
-        Err(
-            e @ (RequestError::Invalid(_)
-            | RequestError::TooManyPending
-            | RequestError::Refused(_)
-            | RequestError::UnknownType(_)),
-        ) => Outcome::error(e.to_string()),
-        Err(e) => return Err(e.into()),
-    })
+            },
+        )),
+        Err(e) => request_failed(e),
+    }
 }
 
 /// Forge failures become results the model can act on; they never end the run.
@@ -802,6 +748,9 @@ fn forge_error(err: &IntegrationError) -> Outcome {
 
 #[cfg(test)]
 mod chat_tests;
+
+#[cfg(test)]
+mod question_tests;
 
 #[cfg(test)]
 mod tests;

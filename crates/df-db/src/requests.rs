@@ -13,6 +13,7 @@ use std::sync::Arc;
 use df_core::system_reason::REQUEST_DECIDED;
 use df_core::{
     AnswerError, Principal, QuestionAnswer, QuestionKind, QuestionSpec, RequestId, RunId, TaskId,
+    TaskKind,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -24,6 +25,10 @@ use crate::catalog::Actor;
 use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::tasks::{TaskRow, get_task, queue_message_tx};
+
+mod addressee;
+pub use addressee::Addressee;
+pub(crate) use addressee::readdress_to_humans_tx;
 
 /// Pending requests one task may have at a time.
 pub const MAX_PENDING_PER_TASK: i64 = 20;
@@ -41,8 +46,14 @@ pub enum RequestError {
     TooManyPending,
     #[error("request not found")]
     NotFound,
+    /// A question to the parent of a task that has none.
+    #[error("this task has no parent task; address the question to a human (`to: human`)")]
+    NoParent,
     #[error("already decided")]
     AlreadyDecided,
+    /// A task answers a question that is not addressed to it (any more).
+    #[error("this question is not addressed to you")]
+    NotAddressed,
     /// The type refuses the request for good; the message tells the agent why.
     #[error("{0}")]
     Refused(String),
@@ -196,6 +207,48 @@ pub struct RequestRow {
     /// While the gateway holds a connection for this `network-access` request: when it gives up.
     /// Never cleared; an elapsed deadline means nothing is held.
     pub held_until: Option<Timestamp>,
+    /// The parent task a question is addressed to; `None` for humans and for approval requests.
+    pub addressee_task_id: Option<TaskId>,
+    /// When the question was readdressed to humans because its addressee ended. The addressee
+    /// stays, so the card can name the parent that ended.
+    pub readdressed_at: Option<Timestamp>,
+    /// The addressee, named for the views. Set by the loading functions, `None` elsewhere.
+    pub addressee: Option<TaskLabel>,
+    /// The task whose agent decided the request. Set like `addressee`.
+    pub decider_task: Option<TaskLabel>,
+}
+
+/// A task as a request names it: its key and the handle of its persona ("DF-20 (ceo)").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskLabel {
+    pub id: TaskId,
+    pub key: String,
+    pub handle: String,
+    pub kind: TaskKind,
+}
+
+impl fmt::Display for TaskLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.key, self.handle)
+    }
+}
+
+/// Who decided a request, see [`RequestRow::decider`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decider<'a> {
+    /// The agent of this task answered a question addressed to it.
+    Task(&'a TaskLabel),
+    /// The display name of a human, or of an agent whose task is unknown.
+    Name(&'a str),
+}
+
+impl fmt::Display for Decider<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Task(task) => task.fmt(f),
+            Self::Name(name) => f.write_str(name),
+        }
+    }
 }
 
 /// The task a request belongs to, as the request views show it.
@@ -228,6 +281,44 @@ impl RequestRow {
     /// The scope of an approved request.
     pub fn scope(&self) -> Option<Scope> {
         self.decision.as_ref()?.get("scope")?.as_str()?.parse().ok()
+    }
+
+    /// Whether humans decide the request: it has no addressee, or the addressee ended.
+    pub fn addressed_to_humans(&self) -> bool {
+        self.addressee_task_id.is_none() || self.readdressed_at.is_some()
+    }
+
+    /// Whether `task` is the addressee, and has not ended or been archived.
+    pub fn is_addressed_to(&self, task: TaskId) -> bool {
+        self.addressee_task_id == Some(task) && self.readdressed_at.is_none()
+    }
+
+    /// The scope of an approved request for text, "-" without one.
+    pub fn scope_text(&self) -> &'static str {
+        self.scope().map_or("-", |scope| scope.as_str())
+    }
+
+    /// Who decided, as the text that follows the outcome: " by Ada", empty if nobody did.
+    pub fn by_decider(&self) -> String {
+        self.decider()
+            .map_or_else(String::new, |decider| format!(" by {decider}"))
+    }
+
+    /// Who decided: the task of an agent that answered, or a name.
+    pub fn decider(&self) -> Option<Decider<'_>> {
+        match (&self.decided_by, &self.decider_task) {
+            (Some(Principal::Agent { .. }), Some(task)) => Some(Decider::Task(task)),
+            (
+                Some(Principal::Human { display_name, .. } | Principal::Agent { display_name, .. }),
+                _,
+            ) => Some(Decider::Name(display_name)),
+            _ => None,
+        }
+    }
+
+    /// The name of the approval type, empty for a question.
+    fn type_name(&self) -> &str {
+        self.approval_type.as_deref().unwrap_or_default()
     }
 
     /// The comment of a denial.
@@ -344,12 +435,32 @@ pub enum Raised {
     AlreadyGranted,
 }
 
-/// Raises a question on the task. Returns the request and whether it is new; an identical
-/// pending question of the task is returned instead of a new one.
+/// Raises a question on the task for `to`. Returns the request and whether it is new; an
+/// identical pending question of the task is returned instead of a new one, with the addressee
+/// it has.
+///
+/// A question to the parent is stored as addressed to humans if the parent has ended
+/// ([`addressee::resolve_addressee`]), and [`RequestError::NoParent`] if the task has none. A new
+/// question to a parent queues the `question.asked` message on it, in the same transaction.
 pub async fn raise_question(
     pool: &PgPool,
     from: Raise<'_>,
     question: QuestionSpec,
+    to: Addressee,
+) -> Result<(RequestRow, bool), RequestError> {
+    let mut tx = pool.begin().await?;
+    let raised = raise_question_in(&mut tx, from, question, to).await?;
+    tx.commit().await?;
+    Ok(raised)
+}
+
+/// The work of [`raise_question`] in the caller's transaction, which stays open: the question is
+/// stored and its message queued, but nothing is committed.
+pub(crate) async fn raise_question_in(
+    tx: &mut Transaction<'_, Postgres>,
+    from: Raise<'_>,
+    question: QuestionSpec,
+    to: Addressee,
 ) -> Result<(RequestRow, bool), RequestError> {
     let payload = question.to_payload();
     let normalized = question
@@ -359,9 +470,9 @@ pub async fn raise_question(
         .join(" ")
         .to_lowercase();
     let fingerprint = hex::encode(Sha256::digest(normalized.as_bytes()));
-    let mut tx = pool.begin().await?;
-    let raised = raise_in(
-        &mut tx,
+    let addressee_task_id = addressee::resolve_addressee(tx, from.task_id, to).await?;
+    let (request, new) = raise_in(
+        tx,
         NewRequest {
             from,
             kind: RequestKind::Question,
@@ -369,11 +480,14 @@ pub async fn raise_question(
             payload,
             reason: "",
             fingerprint,
+            addressee_task_id,
         },
     )
     .await?;
-    tx.commit().await?;
-    Ok(raised)
+    if let (true, Some(parent)) = (new, request.addressee_task_id) {
+        addressee::deliver_question(tx, &request, parent).await?;
+    }
+    Ok((request, new))
 }
 
 /// Raises an approval request of a registered type on the task, unless the type finds it granted
@@ -417,6 +531,7 @@ pub async fn raise_approval(
             payload,
             reason,
             fingerprint,
+            addressee_task_id: None,
         },
     )
     .await?;
@@ -437,6 +552,42 @@ pub async fn decide(
     roles: &[String],
     decision: Decision,
 ) -> Result<RequestRow, RequestError> {
+    decide_for(pool, types, request_id, decider, roles, decision, None).await
+}
+
+/// [`decide`] for the agent of `addressee`: the question must still be addressed to that task.
+/// Checked under the row lock of the request, so a readdress that commits first makes this
+/// [`RequestError::NotAddressed`], and one that waits finds the question answered.
+pub async fn decide_addressed(
+    pool: &PgPool,
+    types: &ApprovalTypes,
+    request_id: RequestId,
+    decider: &Principal,
+    roles: &[String],
+    decision: Decision,
+    addressee: TaskId,
+) -> Result<RequestRow, RequestError> {
+    decide_for(
+        pool,
+        types,
+        request_id,
+        decider,
+        roles,
+        decision,
+        Some(addressee),
+    )
+    .await
+}
+
+async fn decide_for(
+    pool: &PgPool,
+    types: &ApprovalTypes,
+    request_id: RequestId,
+    decider: &Principal,
+    roles: &[String],
+    decision: Decision,
+    addressee: Option<TaskId>,
+) -> Result<RequestRow, RequestError> {
     let mut tx = pool.begin().await?;
     if matches!(decision, Decision::Approve(_)) {
         let type_name: Option<String> = sqlx::query_scalar!(
@@ -454,29 +605,53 @@ pub async fn decide(
         principal: decider,
         roles,
     };
-    let (task_id, request) = lock_request(&mut tx, request_id)
-        .await?
-        .ok_or(RequestError::NotFound)?;
-    if request.state != RequestState::Pending {
-        return Err(RequestError::AlreadyDecided);
+    let (task_id, request) = lock_pending(&mut tx, request_id).await??;
+    if addressee.is_some_and(|task| !request.is_addressed_to(task)) {
+        return Err(RequestError::NotAddressed);
     }
-    let (state, stored, action) =
-        apply_decision(&mut tx, types, &request, &decision, decider).await?;
     let approval_type = request
         .approval_type
         .as_deref()
         .and_then(|name| types.get(name));
+    let record = apply_decision(&mut tx, approval_type, &request, &decision, decider).await?;
     let decided = record_decision(
         &mut tx,
         task_id,
         request_id,
         decider,
-        (state, stored, action),
+        record,
         approval_type.map(AsRef::as_ref),
     )
     .await?;
     tx.commit().await?;
     Ok(decided)
+}
+
+/// Why a request can't be decided now.
+enum NotPending {
+    Missing,
+    Decided,
+}
+
+impl From<NotPending> for RequestError {
+    fn from(not_pending: NotPending) -> Self {
+        match not_pending {
+            NotPending::Missing => Self::NotFound,
+            NotPending::Decided => Self::AlreadyDecided,
+        }
+    }
+}
+
+/// [`lock_request`] for a request that must still be pending.
+async fn lock_pending(
+    tx: &mut Transaction<'_, Postgres>,
+    request_id: RequestId,
+) -> Result<Result<(TaskId, RequestRow), NotPending>, DbError> {
+    Ok(match lock_request(tx, request_id).await? {
+        None => Err(NotPending::Missing),
+        Some((_, request)) if request.state != RequestState::Pending => Err(NotPending::Decided),
+        Some(locked) => Ok(locked),
+    })
 }
 
 /// Records the approval with `scope` of the request `request_id` of `approval_type`, whose
@@ -491,12 +666,9 @@ pub(crate) async fn record_approval_in(
 ) -> Result<Option<RequestRow>, DbError> {
     // Re-entrant: the caller may hold the type's lock already.
     approval_type.lock(tx).await?;
-    let Some((task_id, request)) = lock_request(tx, request_id).await? else {
+    let Ok((task_id, _)) = lock_pending(tx, request_id).await? else {
         return Ok(None);
     };
-    if request.state != RequestState::Pending {
-        return Ok(None);
-    }
     let decided = record_decision(
         tx,
         task_id,
@@ -519,12 +691,7 @@ pub(crate) async fn deny_in(
     decider: Actor<'_>,
     comment: Option<&str>,
 ) -> Result<RequestRow, RequestError> {
-    let (task_id, request) = lock_request(tx, request_id)
-        .await?
-        .ok_or(RequestError::NotFound)?;
-    if request.state != RequestState::Pending {
-        return Err(RequestError::AlreadyDecided);
-    }
+    let (task_id, _) = lock_pending(tx, request_id).await??;
     Ok(record_decision(
         tx,
         task_id,
@@ -536,23 +703,35 @@ pub(crate) async fn deny_in(
     .await?)
 }
 
-/// Stores a decision (state, stored decision, audit action) of the locked request `request_id`,
-/// audits it and tells the agent.
+/// What a decision stores and audits.
+struct DecisionRecord {
+    state: RequestState,
+    stored: Value,
+    /// The audit action.
+    action: &'static str,
+}
+
+/// Stores a decision of the locked request `request_id`, audits it and tells the agent.
 async fn record_decision(
     tx: &mut Transaction<'_, Postgres>,
     task_id: TaskId,
     request_id: RequestId,
     decider: Actor<'_>,
-    (state, stored, action): (RequestState, Value, &'static str),
+    DecisionRecord {
+        state,
+        stored,
+        action,
+    }: DecisionRecord,
     approval_type: Option<&dyn ApprovalType>,
 ) -> Result<RequestRow, DbError> {
-    let record = sqlx::query_as!(
+    let row = sqlx::query_as!(
         RequestRecord,
         "UPDATE agent_requests
          SET state = $2, decision = $3, decided_by = $4, decided_at = now()
          WHERE id = $1
          RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                   state, decision, decided_by, decided_at, close_reason, created_at, held_until",
+                   state, decision, decided_by, decided_at, close_reason, created_at, held_until,
+                   addressee_task_id, readdressed_at",
         request_id.as_uuid(),
         state.as_str(),
         &stored,
@@ -560,7 +739,8 @@ async fn record_decision(
     )
     .fetch_one(&mut **tx)
     .await?;
-    let decided: RequestRow = record.try_into()?;
+    let mut decided: RequestRow = row.try_into()?;
+    label_tasks(&mut **tx, std::slice::from_mut(&mut decided)).await?;
     if let (RequestState::Denied, Some(approval_type)) = (state, approval_type) {
         approval_type.denied(tx, &decided).await?;
     }
@@ -615,7 +795,8 @@ pub(crate) async fn lock_request(
     let record = sqlx::query_as!(
         RequestRecord,
         "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                state, decision, decided_by, decided_at, close_reason, created_at, held_until
+                state, decision, decided_by, decided_at, close_reason, created_at, held_until,
+                addressee_task_id, readdressed_at
          FROM agent_requests WHERE id = $1 FOR UPDATE",
         request_id.as_uuid(),
     )
@@ -625,28 +806,29 @@ pub(crate) async fn lock_request(
 }
 
 /// Validates `decision` against the kind of `request` and applies an approval's effect as
-/// `decider`. Returns the new state, the stored decision and the audit action.
+/// `decider`; `approval_type` is the registered type of the request, if it has one.
 async fn apply_decision(
     tx: &mut Transaction<'_, Postgres>,
-    types: &ApprovalTypes,
+    approval_type: Option<&Arc<dyn ApprovalType>>,
     request: &RequestRow,
     decision: &Decision,
     decider: Actor<'_>,
-) -> Result<(RequestState, Value, &'static str), RequestError> {
+) -> Result<DecisionRecord, RequestError> {
     Ok(match (decision, request.kind) {
         (Decision::Answer(answer), RequestKind::Question) => {
             let answer = request
                 .question()
                 .check(answer.clone())
                 .map_err(RequestError::InvalidAnswer)?;
-            (
-                RequestState::Answered,
-                json!({ "answer": answer }),
-                "request.answer",
-            )
+            DecisionRecord {
+                state: RequestState::Answered,
+                stored: json!({ "answer": answer }),
+                action: "request.answer",
+            }
         }
         (Decision::Approve(scope), RequestKind::Approval) => {
-            let approval_type = approval_type_of(types, request)?;
+            let approval_type = approval_type
+                .ok_or_else(|| RequestError::UnknownType(request.type_name().to_string()))?;
             if !approval_type.scopes().contains(scope) {
                 return Err(RequestError::ScopeNotOffered(*scope));
             }
@@ -663,22 +845,22 @@ async fn apply_decision(
 }
 
 /// State, stored decision and audit action of a denial with an optional `comment`.
-fn denied(comment: Option<&str>) -> (RequestState, Value, &'static str) {
+fn denied(comment: Option<&str>) -> DecisionRecord {
     let comment = comment.map(str::trim).filter(|c| !c.is_empty());
-    (
-        RequestState::Denied,
-        json!({ "comment": comment }),
-        "request.deny",
-    )
+    DecisionRecord {
+        state: RequestState::Denied,
+        stored: json!({ "comment": comment }),
+        action: "request.deny",
+    }
 }
 
 /// State, stored decision and audit action of an approval with `scope`.
-fn approved(scope: Scope) -> (RequestState, Value, &'static str) {
-    (
-        RequestState::Approved,
-        json!({ "scope": scope.as_str() }),
-        "request.approve",
-    )
+fn approved(scope: Scope) -> DecisionRecord {
+    DecisionRecord {
+        state: RequestState::Approved,
+        stored: json!({ "scope": scope.as_str() }),
+        action: "request.approve",
+    }
 }
 
 /// Closes the pending requests of a task (for example when it completes). Runs in the caller's
@@ -737,6 +919,8 @@ async fn close_pending(
     actor: &Principal,
 ) -> Result<Vec<RequestId>, DbError> {
     lock_task(tx, task_id).await?;
+    // Child, then parent, then requests: a parent ending meanwhile readdresses these questions.
+    addressee::lock_parent(tx, task_id).await?;
     let ids = sqlx::query_scalar!(
         "UPDATE agent_requests SET state = 'closed', close_reason = $2
          WHERE task_id = $1 AND state = 'pending'
@@ -777,31 +961,38 @@ async fn close_pending(
 
 /// The request with `id`.
 pub async fn get_request(pool: &PgPool, id: RequestId) -> Result<Option<RequestRow>, DbError> {
-    sqlx::query_as!(
+    let row = sqlx::query_as!(
         RequestRecord,
         "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                state, decision, decided_by, decided_at, close_reason, created_at, held_until
+                state, decision, decided_by, decided_at, close_reason, created_at, held_until,
+                addressee_task_id, readdressed_at
          FROM agent_requests WHERE id = $1",
         id.as_uuid(),
     )
     .fetch_optional(pool)
     .await?
     .map(RequestRow::try_from)
-    .transpose()
+    .transpose()?;
+    let Some(mut row) = row else { return Ok(None) };
+    label_tasks(pool, std::slice::from_mut(&mut row)).await?;
+    Ok(Some(row))
 }
 
-/// All pending requests with their task, newest first.
+/// All pending requests addressed to humans with their task, newest first. A readdressed
+/// question names the parent that ended in `addressee`.
 pub async fn list_pending(pool: &PgPool) -> Result<Vec<(RequestRow, TaskRef)>, DbError> {
     let rows = sqlx::query!(
         "SELECT r.id, r.task_id, r.run_id, r.kind, r.approval_type, r.payload, r.reason,
                 r.blocking, r.state, r.decision, r.decided_by, r.decided_at, r.close_reason,
-                r.created_at, r.held_until, t.key AS task_key, t.title AS task_title
+                r.created_at, r.held_until, r.addressee_task_id, r.readdressed_at,
+                t.key AS task_key, t.title AS task_title
          FROM agent_requests r JOIN tasks t ON t.id = r.task_id
-         WHERE r.state = 'pending' ORDER BY r.created_at DESC",
+         WHERE r.state = 'pending' AND r.addressed_to_humans ORDER BY r.created_at DESC",
     )
     .fetch_all(pool)
     .await?;
-    rows.into_iter()
+    let (mut requests, tasks): (Vec<_>, Vec<_>) = rows
+        .into_iter()
         .map(|r| {
             let record = RequestRecord {
                 id: r.id,
@@ -819,6 +1010,8 @@ pub async fn list_pending(pool: &PgPool) -> Result<Vec<(RequestRow, TaskRef)>, D
                 close_reason: r.close_reason,
                 created_at: r.created_at.into(),
                 held_until: r.held_until,
+                addressee_task_id: r.addressee_task_id,
+                readdressed_at: r.readdressed_at,
             };
             let task = TaskRef {
                 key: r.task_key,
@@ -826,15 +1019,20 @@ pub async fn list_pending(pool: &PgPool) -> Result<Vec<(RequestRow, TaskRef)>, D
             };
             Ok((RequestRow::try_from(record)?, task))
         })
-        .collect()
+        .collect::<Result<Vec<_>, DbError>>()?
+        .into_iter()
+        .unzip();
+    label_tasks(pool, &mut requests).await?;
+    Ok(requests.into_iter().zip(tasks).collect())
 }
 
 /// The requests of a task, oldest first.
 pub async fn list_for_task(pool: &PgPool, task_id: TaskId) -> Result<Vec<RequestRow>, DbError> {
-    sqlx::query_as!(
+    let mut rows = sqlx::query_as!(
         RequestRecord,
         "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                state, decision, decided_by, decided_at, close_reason, created_at, held_until
+                state, decision, decided_by, decided_at, close_reason, created_at, held_until,
+                addressee_task_id, readdressed_at
          FROM agent_requests WHERE task_id = $1 ORDER BY created_at, id",
         task_id.as_uuid(),
     )
@@ -842,13 +1040,16 @@ pub async fn list_for_task(pool: &PgPool, task_id: TaskId) -> Result<Vec<Request
     .await?
     .into_iter()
     .map(RequestRow::try_from)
-    .collect()
+    .collect::<Result<Vec<_>, _>>()?;
+    label_tasks(pool, &mut rows).await?;
+    Ok(rows)
 }
 
-/// Number of pending requests across tasks.
+/// Number of pending requests addressed to humans across tasks.
 pub async fn pending_count(pool: &PgPool) -> Result<i64, DbError> {
     Ok(sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count!" FROM agent_requests WHERE state = 'pending'"#
+        r#"SELECT count(*) AS "count!" FROM agent_requests
+           WHERE state = 'pending' AND addressed_to_humans"#
     )
     .fetch_one(pool)
     .await?)
@@ -863,16 +1064,13 @@ pub fn decision_message(approval_type: Option<&dyn ApprovalType>, request: &Requ
             |t| t.describe(request),
         ),
     };
-    let who = match &request.decided_by {
-        Some(Principal::Human { display_name, .. }) => format!(" by {display_name}"),
-        _ => String::new(),
-    };
+    let who = request.by_decider();
     match request.state {
         RequestState::Answered => answered_message(request, &subject, &who),
         RequestState::Approved => format!(
             "Request {} ({subject}) was approved{who} with scope {}.",
             request.id,
-            request.scope().map_or("-", |s| s.as_str())
+            request.scope_text()
         ),
         _ => match request.comment() {
             Some(c) => format!("Request {} ({subject}) was denied{who}: {c}", request.id),
@@ -936,6 +1134,8 @@ pub(crate) struct NewRequest<'a> {
     pub(crate) payload: Value,
     pub(crate) reason: &'a str,
     pub(crate) fingerprint: String,
+    /// The parent a question is addressed to; `None` for humans and for approvals.
+    pub(crate) addressee_task_id: Option<TaskId>,
 }
 
 /// Stores `new` in the caller's transaction, or returns the identical pending request (`false`).
@@ -951,7 +1151,8 @@ pub(crate) async fn raise_in(
     let existing = sqlx::query_as!(
         RequestRecord,
         "SELECT id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                state, decision, decided_by, decided_at, close_reason, created_at, held_until
+                state, decision, decided_by, decided_at, close_reason, created_at, held_until,
+                addressee_task_id, readdressed_at
          FROM agent_requests
          WHERE task_id = $1 AND kind = $2 AND COALESCE(approval_type, '') = COALESCE($3, '')
            AND fingerprint = $4 AND state = 'pending'",
@@ -980,10 +1181,12 @@ pub(crate) async fn raise_in(
     let record = sqlx::query_as!(
         RequestRecord,
         "INSERT INTO agent_requests
-             (id, task_id, run_id, kind, approval_type, payload, reason, blocking, fingerprint)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             (id, task_id, run_id, kind, approval_type, payload, reason, blocking, fingerprint,
+              addressee_task_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING id, task_id, run_id, kind, approval_type, payload, reason, blocking,
-                   state, decision, decided_by, decided_at, close_reason, created_at, held_until",
+                   state, decision, decided_by, decided_at, close_reason, created_at, held_until,
+                   addressee_task_id, readdressed_at",
         id.as_uuid(),
         new.from.task_id.as_uuid(),
         new.from.run_id.map(|r| r.as_uuid()),
@@ -993,6 +1196,7 @@ pub(crate) async fn raise_in(
         new.reason,
         new.from.blocking,
         &new.fingerprint,
+        new.addressee_task_id.map(|task| task.as_uuid()),
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -1022,16 +1226,6 @@ pub(crate) async fn raise_in(
     Ok((row, true))
 }
 
-fn approval_type_of<'a>(
-    types: &'a ApprovalTypes,
-    request: &RequestRow,
-) -> Result<&'a Arc<dyn ApprovalType>, RequestError> {
-    let name = request.approval_type.as_deref().unwrap_or_default();
-    types
-        .get(name)
-        .ok_or_else(|| RequestError::UnknownType(name.to_string()))
-}
-
 async fn lock_task(tx: &mut Transaction<'_, Postgres>, task_id: TaskId) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "SELECT 1 AS locked FROM tasks WHERE id = $1 FOR UPDATE",
@@ -1058,6 +1252,8 @@ struct RequestRecord {
     close_reason: Option<String>,
     created_at: Timestamp,
     held_until: Option<jiff_sqlx::Timestamp>,
+    addressee_task_id: Option<uuid::Uuid>,
+    readdressed_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<RequestRecord> for RequestRow {
@@ -1089,8 +1285,62 @@ impl TryFrom<RequestRecord> for RequestRow {
             close_reason: r.close_reason,
             created_at: r.created_at,
             held_until: r.held_until.map(Into::into),
+            addressee_task_id: r.addressee_task_id.map(TaskId::from_uuid),
+            readdressed_at: r.readdressed_at.map(Into::into),
+            addressee: None,
+            decider_task: None,
         })
     }
+}
+
+/// Names the addressee and the deciding task of `rows` (one query for all of them).
+async fn label_tasks(
+    executor: impl sqlx::PgExecutor<'_>,
+    rows: &mut [RequestRow],
+) -> Result<(), DbError> {
+    let decider = |row: &RequestRow| match &row.decided_by {
+        Some(Principal::Agent { task_id, .. }) => Some(*task_id),
+        _ => None,
+    };
+    let ids: Vec<_> = rows
+        .iter()
+        .flat_map(|row| [row.addressee_task_id, decider(row)])
+        .flatten()
+        .map(|id| id.as_uuid())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let labels = sqlx::query!(
+        "SELECT t.id, t.key, t.kind, p.handle
+         FROM tasks t JOIN personas p ON p.id = t.persona_id WHERE t.id = ANY($1)",
+        &ids
+    )
+    .fetch_all(executor)
+    .await?
+    .into_iter()
+    .map(|r| {
+        let id = TaskId::from_uuid(r.id);
+        let kind = r
+            .kind
+            .parse()
+            .map_err(|e| DbError::InvalidData(format!("task kind `{}`: {e}", r.kind)))?;
+        let label = TaskLabel {
+            id,
+            key: r.key,
+            handle: r.handle,
+            kind,
+        };
+        Ok((id, label))
+    })
+    .collect::<Result<BTreeMap<_, _>, DbError>>()?;
+    for row in rows {
+        row.addressee = row
+            .addressee_task_id
+            .and_then(|id| labels.get(&id).cloned());
+        row.decider_task = decider(row).and_then(|id| labels.get(&id).cloned());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

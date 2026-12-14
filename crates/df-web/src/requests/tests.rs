@@ -2,11 +2,12 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use df_core::{Principal, QuestionSpec, RequestId, TaskId};
-use df_db::requests::{Raised, raise_approval, raise_question};
+use df_db::requests::{Addressee, Raised, raise_approval, raise_question};
 use serde_json::json;
 
 use crate::testkit::{SseReader, TestApp, add_event, form, insert_run, new_task, seed, text};
 
+mod addressee;
 mod create_issue;
 mod deny_always;
 mod question;
@@ -18,6 +19,7 @@ struct Fixture {
     app: TestApp,
     cookie: String,
     task: TaskId,
+    seed: crate::testkit::Seed,
 }
 
 async fn fixture() -> Fixture {
@@ -28,7 +30,12 @@ async fn fixture_with_app(app: TestApp) -> Fixture {
     let cookie = app.login().await;
     let seed = seed(&app.pool).await;
     let task = new_task(&app.pool, &seed, "Fix backups").await.id;
-    Fixture { app, cookie, task }
+    Fixture {
+        app,
+        cookie,
+        task,
+        seed,
+    }
 }
 
 impl Fixture {
@@ -66,7 +73,7 @@ impl Fixture {
                 ..QuestionSpec::text_question(question)
             }
         };
-        raise_question(&self.app.pool, self.from(&agent), spec)
+        raise_question(&self.app.pool, self.from(&agent), spec, Addressee::Human)
             .await
             .unwrap()
             .0
@@ -128,8 +135,12 @@ async fn the_time_closes_the_card_below_the_actions() {
     let time = page.find("<time").expect("raised time");
     let card_end = page[time..].find("</article>").expect("card end") + time;
     assert!(actions < time, "{page}");
+    // The time ends the meta line, which ends the card.
     assert!(
-        page[time..card_end].trim_end().ends_with("</time>"),
+        page[time..card_end]
+            .trim_end()
+            .trim_end_matches("</p>")
+            .ends_with("</time>"),
         "{page}"
     );
 }
@@ -795,6 +806,10 @@ fn push_check_card(findings: serde_json::Value) -> super::CardData {
         close_reason: None,
         created_at: jiff::Timestamp::now(),
         held_until: None,
+        addressee_task_id: None,
+        readdressed_at: None,
+        addressee: None,
+        decider_task: None,
     };
     super::CardData::new(
         &df_db::requests::ApprovalTypes::builtin(),

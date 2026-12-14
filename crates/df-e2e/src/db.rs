@@ -893,6 +893,7 @@ pub async fn raise_text_question(
             blocking: false,
         },
         df_core::QuestionSpec::text_question(text),
+        df_db::requests::Addressee::Human,
     )
     .await?;
     Ok(row.id)
