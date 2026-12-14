@@ -405,3 +405,7 @@ _Avoid_: MCP integration, tool server, upstream (alone)
 **MCP server OAuth credential reference**:
 A credential reference of kind `oauth` that one MCP server owns: it is created, changed and deleted with that server, and its OAuth client was issued for the server's address, so the server acts with its one OAuth grant. It is either connected by a person signing in or uses client credentials.
 _Avoid_: MCP OAuth credential, MCP token, OAuth MCP server
+
+**Script**:
+A short JavaScript program an agent passes to the factory tool `run_script`. It runs in the sandbox, calls factory tools and MCP server tools, and returns one value; the calls it makes are checked and audited like the agent's own calls and carry the script's ID.
+_Avoid_: code mode, JS tool, macro

@@ -79,3 +79,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0073](0073-scope-prefixed-commits-with-type-and-breaking-trailers.md) | Scope-prefixed commits with type and breaking trailers | Accepted (change `scope-prefixed-commits`) |
 | [ADR-0074](0074-edge-webhook-receiver.md) | Edge webhook receiver | Proposed (change `webhook-receiver`) |
 | [ADR-0075](0075-project-links-give-runs-read-only-clones.md) | Project links give runs read-only clones, protected at the Git proxy | Proposed (change `project-links-read-only-repos`) |
+| [ADR-0077](0077-scripts-run-in-native-quickjs-inside-the-sandbox.md) | Scripts run in native QuickJS inside the sandbox | Proposed (change `run-script-tool`) |

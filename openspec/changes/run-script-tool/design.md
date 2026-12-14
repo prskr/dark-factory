@@ -1,0 +1,204 @@
+## Context
+
+Agents call tools one at a time. Every result goes into the model context, also when the agent only needs a count, a filter or one field of it. A loop over ten pull requests is ten tool calls and ten results in the context. Agents can't script around this in the sandbox: `jq`, Python or Node are only there if the project image has them, and a shell has no route to the factory tools or the gateway MCP endpoint anyway.
+
+The tool paths today (verified on `main`, 4465e830):
+
+- **Factory tools:** the harness starts `factory-agent mcp` (server `factory`, `crates/factory-agent/src/harness.rs`, `setup_session`). It forwards each `tools/call` as `RuntimeRequest::McpCallTool` over `/run/factory/runtime.sock` (`crates/factory-agent/src/mcp.rs`). The runtime gives it a new UUIDv7 `call_id` (`crates/factory-agent/src/runtime_handler.rs`) and sends a `ToolCallRequest` over the agent stream. The control plane claims the `call_id` (`df_db::tool_calls::claim`), runs the handler and writes a `tool_call.execute` audit entry (`crates/df-agent-channel/src/tools.rs`).
+- **External tools:** the harness starts `factory-agent mcp-relay` (server `ext`), which posts each JSON-RPC line to the gateway's `/mcp` endpoint with the instance CA and no credential (`crates/factory-agent/src/mcp_relay.rs`, request timeout 180 s). The gateway identifies the run by pod IP, allows 8 calls in progress per run and gateway pod, and 120 s per call (`crates/df-gateway/src/mcp/call.rs`). It reports one `McpCallRecord` per call (`contract/proto/darkfactory/gateway/v1/gateway.proto`).
+
+There is no single MCP proxy that could host a script engine. Both paths start in the sandbox, in processes that `factory-agent` owns.
+
+**Check 1, credential isolation (verified).** The runtime starts the harness through `factory-agent sandbox -- <harness>` (`crates/factory-agent/src/sandbox.rs`, `wrap_command`). That subcommand closes inherited descriptors, applies a Landlock domain with ABI 6 as a hard requirement and `exec`s the harness (`crates/factory-agent/src/sandbox/linux.rs`, `confine`). The ruleset (`crates/factory-agent/src/sandbox/ruleset.rs`) grants nothing on `/data` and `/run` except the workspace and home (full), `/run/factory/ca` (read) and other top-level directories (read and execute). The mTLS key is in `/run/factory/tls` (`df_sandbox_contract::paths::SANDBOX_TLS_DIR`), which gets no rule, and the unit test `ca_directory_is_read_only_and_the_tls_directory_is_not_granted` checks it. The domain also scopes signals and abstract Unix sockets (`Scope::from_all(ABI::V6)`), and Landlock refuses `ptrace` (and so `/proc/<pid>/environ` and `/proc/<pid>/mem`) of a process outside the domain. The runtime's `DF_*` variables are removed from the harness's environment except `DF_RUNTIME_SOCK`, `DF_RUN_DIR` and `DF_LOG_FORMAT` (`hidden_runtime_vars`).
+
+`factory-agent mcp` and `factory-agent mcp-relay` are MCP stdio servers that the **harness** starts from the `session/new` configuration. They are descendants of the harness and inherit its domain: same UID, same Landlock rules, same environment. So a QuickJS escape (code execution in that process) gets exactly what the agent's shell already has: the workspace, `/tmp`, the runtime socket (which the harness can use directly today) and the gateway endpoint (which needs no credential). It does not get the mTLS key, the outbox under `/data/runtime` or the runtime process. The same holds for a separate subprocess started by `factory-agent mcp`. The one place where `run_script` must not run is the runtime itself (the unconfined parent): an escape there would reach the key. With `sandbox.landlock: disabled` the harness can read the key already; `run_script` adds no exposure there either.
+
+**Check 2, build (measured).** See the "Build measurement" section below.
+
+## Goals / Non-Goals
+
+**Goals:**
+- One tool `run_script` that runs a JavaScript program in every sandbox, independent of the project image, and returns only what the program returns.
+- Every call a script makes goes through the existing paths and is checked by the control plane or the gateway as if the agent had made it.
+- Bounded resources per script: time, memory, number of calls, concurrency, result size.
+- Script calls are traceable: each one has its own `call_id` (factory) or call record (gateway), tied to the script that made it.
+
+**Non-Goals:**
+- A second security boundary inside the sandbox: the Landlock domain is the boundary (ADR-0054, ADR-0077). Rejected.
+- Persistent state between scripts, modules, `import`, timers beyond `await`, file or network access from JavaScript. Rejected: a script orchestrates tools, nothing else; the agent has a shell for the rest.
+- TypeScript type stubs generated from tool schemas: backlog (proposed at archive).
+- Hiding the upstream tools behind `run_script` ("code mode only"): rejected for now, see D10; the catalog work of DF-28 and DF-114 shrinks the visible lists instead.
+- `run_script` in full-harness mode's own agent loop (`openspec/changes/full-harness-mode`) without the stdio hop: backlog (proposed at archive). Full-harness mode gets `run_script` through `factory-agent mcp` like every other harness.
+
+## Decisions
+
+### D1: `run_script` runs in `factory-agent mcp`, inside the harness's Landlock domain
+
+The factory MCP server (`factory-agent mcp`) executes `run_script` itself, in-process. It is the one process that already talks to the runtime socket; it gets the gateway endpoint as well (D4). It never runs in the runtime (Check 1).
+
+Alternatives: a third MCP server `script` (one more server entry and process, no gain; the tool belongs to the factory set); a subprocess per script (no isolation gain inside the same domain, more process and IPC code); the runtime (unconfined, reaches the mTLS key).
+
+### D2: Engine: native QuickJS through `rquickjs` (ADR-0077)
+
+Each `run_script` call creates a fresh `rquickjs::AsyncRuntime` and `AsyncContext` and drops them at the end: no state leaks between scripts. The runtime gets a memory limit (`set_memory_limit`), a stack limit (`set_max_stack_size`) and an interrupt handler (`set_interrupt_handler`) that returns `true` once the deadline (D7) passed or the call was cancelled (D9). Only the ECMAScript built-ins are present (no `std`/`os` modules, no loader). Tool calls are Rust futures exposed as promises (`rquickjs` feature `futures`).
+
+The engine choice and the rejected alternatives (V8/`deno_core`, Boa, StarlingMonkey, Javy in Wasm on wasmtime) are in ADR-0077.
+
+### D3: Script API
+
+```javascript
+// args is the JSON object the tool takes; the promise resolves to the tool's result
+const prs = await tools.factory.list_pull_requests({ state: "open" });
+const [a, b] = await Promise.all([
+  tools.forgejo.get_issue({ number: 1 }),
+  tools.forgejo.get_issue({ number: 2 }),
+]);
+const hits = await tools.search("issue comment"); // [{ name, server, tool, description }]
+console.log("checked", prs.length);              // into the result's logs and tracing
+return { open: prs.length };                     // the script's value
+```
+
+- The program is the body of an `async` function: top-level `await` and `return` work. The returned value is converted to JSON; `undefined` becomes `null`.
+- `tools.factory.<tool>(args)` calls a factory tool (bare name, as in `Assign.tools`). `tools.<server>.<tool>(args)` calls the gateway tool `<server>__<tool>` (`df-core/src/mcp.rs`, `prefixed_tool_name`). Names with `-` use bracket access: `tools["my-wiki"]["query-docs"](args)`. A tool that is not in the lists the server fetched at script start rejects with a `ToolError` without a call.
+- A call resolves to the tool's `structuredContent` when it has one, otherwise to its text blocks joined with `\n` (a string; the script calls `JSON.parse` if it knows the text is JSON). Image blocks are left out and counted in the call trace.
+- A result with `isError: true` rejects with a `ToolError` (`name: "ToolError"`, `tool`, `message` = the joined text). The script may catch it.
+- `tools.search(query)` returns the matching tools the script may call (D8).
+- `console.log`, `console.info`, `console.warn`, `console.error` append a line to the result's `logs` and emit a `tracing` event (target `factory_agent::script`, field `script_id`; the text is not logged above `debug`).
+- **BREAKING:** `factory` and `search` become reserved MCP server names (`df_core::mcp::validate_name`), because `tools.factory` and `tools.search` take those keys. Pre-MVP: no installation has such a server.
+
+### D4: External calls: the factory server opens its own gateway session
+
+`setup_session` passes the gateway endpoint and the CA to `factory-agent mcp` as well (`--ext-url`, `--ca`) when the run has one. The server keeps one MCP client session to the gateway (`initialize`, `Mcp-Session-Id`, `tools/list`, `tools/call`), created on the first script that needs it. The HTTP/TLS code of `mcp_relay.rs` (connector, CA, timeouts) moves into a module both use; the relay stays a transport bridge. Each script call to the gateway carries the header `Df-Script-Id: <script_id>`. Without a gateway endpoint, `tools` has only `factory` and `search`.
+
+The gateway's 8 calls per run and pod (`MAX_CONCURRENT_CALLS`) and 120 s per call stay as they are. A script call over the limit gets the gateway's `too many concurrent calls` error like any call.
+
+### D5: Factory calls: the runtime assigns the `call_id`, the script is attached
+
+Script calls to factory tools use `RuntimeRequest::McpCallTool` with a new optional field `script: { id, seq }`. The runtime creates the `call_id` (UUIDv7) as for every call and copies the script into two new `ToolCallRequest` fields:
+
+```protobuf
+message ToolCallRequest {
+  // ... fields 1 to 4 unchanged
+  // The run_script call that made this call: its script ID (UUIDv7, set by the
+  // factory MCP server) and the call's position in the script, from 1. Empty and
+  // 0 for a call the harness made. Final numbers are assigned when the change is
+  // implemented.
+  string script_id = <n1>;
+  uint32 script_seq = <n2>;
+}
+```
+
+`call_id` stays the idempotency key: a call re-sent after a reconnect keeps it and is answered from `tool_calls` (unchanged). The script never chooses a `call_id`, so it can't replay or collide with another call. `script_id` is created by `factory-agent mcp` per `run_script` call (UUIDv7); `script_seq` counts the script's calls in the order they start, factory and gateway together.
+
+The control plane writes `script_id` and `script_seq` into the details of the `tool_call.execute` audit entry. The gateway copies a valid `Df-Script-Id` header into a new field of `McpCallRecord`:
+
+```protobuf
+message McpCallRecord {
+  // ... fields 1 to 9 unchanged
+  // `Df-Script-Id` of the request when it is a UUID; empty otherwise. Final
+  // number assigned when the change is implemented.
+  string script_id = <n3>;
+}
+```
+
+and the control plane stores it in a new nullable column `mcp_calls.script_id`. The run view lists it with the call ("via script <short id>").
+
+The outer `run_script` call is a harness tool call: it is in the transcript with the program as its argument and the result (D6) with `script_id` and the call trace. That ties the transcript to the audit entries and call records. `script_id` is asserted by a process in the sandbox (any process there can reach the socket and the gateway), so it is attribution, not proof; the control plane and the gateway check each call on its own, script or not.
+
+### D6: Result contract
+
+The result has `structuredContent` and the same JSON as one text block:
+
+```json
+{
+  "script_id": "0193f0c8-…",
+  "status": "ok",
+  "value": { "open": 3 },
+  "logs": [{ "level": "log", "text": "checked 3" }],
+  "calls": [
+    { "seq": 1, "tool": "factory.list_pull_requests", "ok": true, "ms": 212 },
+    { "seq": 2, "tool": "forgejo.get_issue", "ok": false, "ms": 95, "error": "not found" }
+  ]
+}
+```
+
+`calls` holds no arguments and no results. On failure `isError` is `true`, `status` is `"error"`, `value` is absent and `error` is set; `logs` and `calls` up to the failure stay:
+
+| `error.kind` | When | Extra fields |
+|---|---|---|
+| `compile` | Syntax error | `message`, `line`, `column` |
+| `exception` | Uncaught exception other than `ToolError` | `message`, `stack` |
+| `tool` | Uncaught `ToolError` (failed or refused call) | `tool`, `message` |
+| `limit` | A limit of D7 was reached | `limit` (`time`, `memory`, `calls`, `value_size`, `source_size`), `message` |
+| `cancelled` | The harness cancelled the call or the turn was interrupted | `message` |
+
+A value that can't be converted to JSON (a cycle, a `BigInt`) is an `exception`.
+
+### D7: Limits
+
+Fixed constants in `factory-agent`, no arguments; changing them is a code change. Starting values:
+
+| Limit | Value | Reason |
+|---|---|---|
+| Wall time per script | 300 s | Two gateway calls at the 120 s maximum in a row, plus slack. Shorter than the relay's 180 s per request would make one slow call fail the script. |
+| JavaScript heap | 64 MiB | Holds several 4 MiB gateway results (the gateway's maximum) with headroom. |
+| Stack | 1 MiB | Deep recursion fails as `memory`, not as a crash. |
+| Calls per script | 50 | Typical fan-outs are 5 to 20; a runaway loop stops early. |
+| Calls in progress per script | 4 | Half the gateway's 8 per run, so the harness's own calls and a second script still fit. Further calls wait. |
+| Program size | 64 KiB | A script is short; longer code belongs in the repository. |
+| Value size | 64 KiB (JSON) | The point of the tool is a small result. |
+| Logs | 200 lines, 16 KiB | Beyond that lines are dropped and `logs_truncated: true` is set. |
+
+The time limit also stops busy loops: the interrupt handler checks the deadline. The harness's own MCP tool timeout must be longer than 300 s (Claude Code `MCP_TOOL_TIMEOUT`, OpenCode `timeout` per MCP server) (unverified); task 1.2 checks both harnesses first.
+
+### D8: Discovery: `tools.search`, no second catalog
+
+`tools.search(query)` searches the tool lists that the factory server fetched at script start: `Assign.tools` minus the refused tools (D9), and the gateway's `tools/list`. It matches the query's words, case-insensitive, against name and description and returns at most 20 hits, names first. That is all the search this change adds.
+
+The gateway's `search_tools` / `load_server` (ADR-0032, DF-114) stay the one discovery mechanism for external tools. When DF-114 adds them, `tools.search` passes the query for external tools to the gateway's `search_tools` instead of matching locally, and a script can call every tool of the run's tool set by name, whether the harness loaded its server or not. The rules of which tools a run may use stay in the catalog (DF-28) and the gateway; the script sees exactly the run's tool set. No ranking or catalog is duplicated in `factory-agent`.
+
+### D9: Tools refused in scripts
+
+A script can't pause or end the turn: the script would wait for an answer that arrives only in a later turn, or would end the run while it still runs. Refused: `complete_task`, `ask_question`, `request_approval` and `run_script` itself. The whole tool is refused, not only its blocking form: a non-blocking question from a loop is rare, and one rule is easier to state and test.
+
+The list is one constant, `SCRIPT_REFUSED_TOOLS` in `df-sandbox-contract` (shared by runtime and control plane). `factory-agent mcp` leaves them out of `tools.factory` and `tools.search` and rejects a call with a `ToolError` without sending it. The control plane refuses a `ToolCallRequest` with a `script_id` for one of them (a tool error, nothing executed), so the rule holds also for a request that didn't come from `factory-agent mcp`. A tool added later that pauses or ends the turn goes into the constant; a control-plane test checks that every handler outcome with `end_run_after_turn` or `await_input_after_turn` belongs to a refused tool.
+
+The open change `run-job-tool` adds `run_job`, which makes the run wait in `awaiting_job`. Whichever change lands second adds `run_job` to `SCRIPT_REFUSED_TOOLS`; `cancel_job` stays allowed. The control-plane test above fails until it does.
+
+External tools are never refused here: the gateway decides.
+
+### D10: Upstream tools stay visible next to `run_script`
+
+The harness keeps seeing every factory tool and every `ext` tool, plus `run_script`. A single call is simpler, shows its own entry in the transcript, and works with every harness's approval prompts. `run_script` is for orchestration: several calls, filtering, aggregation. Hiding the tools would make every single call a script and move tool discovery into the script, which DF-114 solves on the gateway side for all harnesses. The tool description of `run_script` says when to use it ("several calls, or a large result you only need part of").
+
+### D11: `run_script` is listed in `Assign.tools`
+
+`run_script` gets an entry in `contract/mcp/factory-tools.v2.json` (input: `script`, a string), so `Assign.tools` stays the single tool list (`factory-mcp-server` "Tool list from Assign") and the control plane decides whether a run gets it. `factory-agent mcp` executes a call of `run_script` itself and never forwards it. A `ToolCallRequest` for `run_script` that reaches the control plane gets a tool error ("`run_script` runs in the sandbox"). Tasks and chats both get it.
+
+### D12: Cancellation and interrupts
+
+A `notifications/cancelled` from the harness for the `run_script` request, or the end of the server's stdio, sets a cancellation flag (the request's cancellation token in `rmcp` (unverified, task 1.3)). The interrupt handler stops the program at the next check, pending gateway requests are dropped (the gateway records `cancelled`), and pending factory calls are left to the runtime: an interrupt cancels them there already (`OpenToolCalls::interrupt`), otherwise their results are discarded. The result is `cancelled`.
+
+## Build measurement
+
+Check 2 measured `rquickjs` in `factory-agent` with plain `cargo` and Bazel's static musl build; the numbers and the setup the measurement needed are filled in from the measurement (task 1.1 keeps them current):
+
+BUILD_MEASUREMENT_PLACEHOLDER
+
+## Risks / Trade-offs
+
+- [QuickJS is C code in a process that reads agent-written input] → it runs only inside the harness's Landlock domain, where an escape gains nothing the agent's shell doesn't have (Check 1). Fuzzing the engine is not a goal.
+- [A script spends its 50 calls on writes, for example 50 comments] → each call is checked and audited like a direct one; the limit bounds the damage of a loop. Write tools are not refused: refusing them would make scripts useless for batch work the agent may do anyway.
+- [Scripts compete with the harness for the gateway's 8 slots] → 4 per script; a rejected call is a `ToolError` the script can handle.
+- [`script_id` can be forged by any sandbox process] → it is attribution only (D5); no decision depends on it.
+- [Large results inside the script still cost memory] → 64 MiB heap; the gateway caps each result at 4 MiB.
+- [Harness MCP timeouts shorter than 300 s] → verified first (task 1.2); the limit is lowered if a harness can't be configured.
+- [`rquickjs` maintenance] → wide use, native Rust bindings; the engine sits behind one module (`factory-agent/src/script/engine.rs`), so a swap (ADR-0077 alternatives) touches one module.
+
+## Migration Plan
+
+Forward only. A migration adds the nullable column `mcp_calls.script_id`. Rollback restores the database backup (`docs/content/operations/upgrades.md`). Runtime and control plane of different versions work together: an old runtime sends no `script_id`, an old control plane ignores the fields.
+
+## Open Questions
+
+None. The starting limits of D7 are values to tune after the first use, not open decisions.
