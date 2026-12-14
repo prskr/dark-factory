@@ -6,7 +6,7 @@
 
 ## 2. Commit message check
 
-- [ ] 2.1 `tools/xtask`: message rules (subject, scopes from `crates/` and `plugins/` plus the area list, trailer block, `Type:`, `Breaking:`, git-generated subjects in hook and range mode) as pure functions with unit tests for every scenario of spec `commit-messages`; `cargo test --manifest-path tools/xtask/Cargo.toml` passes
+- [ ] 2.1 `tools/xtask`: scope table (design D1) with tests that every `crates/*` and `plugins/*` directory has a scope and `docs/commits.md` lists every scope; message rules (subject, scopes, crate name hint, trailer block, `Type:`, `Breaking:`, git-generated subjects in hook and range mode) as pure functions with unit tests for every scenario of spec `commit-messages`; `cargo test --manifest-path tools/xtask/Cargo.toml` passes
 - [ ] 2.2 `cargo xtask check-commit-msg <file>` and `--range <a>..<b>` (non-merge commits, errors name hash and subject); test with a temporary repository; usage line updated
 - [ ] 2.3 `lefthook.yml` `commit-msg` hook; verified by `lefthook run commit-msg` with a good and a bad message file
 - [ ] 2.4 `.claude/hooks/check_commit_msg.py` `PostToolUse` hook on `Bash` and its entry in `.claude/settings.json` (only if the board keeps D5's agent hook); verified by piping a hook payload for `git commit` into it in a temporary repository

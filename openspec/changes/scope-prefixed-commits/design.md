@@ -22,11 +22,27 @@
 
 ## Decisions
 
-### D1 Subject: scope prefix, closed scope list
+### D1 Subject: scope prefix, fixed list of components
 
-`<scope>[, <scope>]: <summary>`, at most 3 scopes, at most 72 characters. Scopes come from the tree (`crates/*`, `plugins/*` directory names) plus a fixed area list in xtask, so a new crate needs no list update and `web`/`df-web` drift fails. A `/` sub-scope is free text (`openspec/<change>`), checked only for its characters. Follows the scope-prefixed style of Linux, Git and Go (scopedcommits.com); the post sets no rules for bodies or breaking changes, so D2 and D3 are ours.
+`<scope>[, <scope>]: <summary>`, at most 3 scopes, at most 72 characters. Scopes are a fixed list of components named for what a non-developer recognizes (the deployed parts and the shipped plugins), not crate names (board decision). The list and the mapping of every `crates/*` and `plugins/*` directory to one scope live in one table in xtask:
 
-Alternative: free scopes (rejected: no drift check); coarse areas only (rejected: crate names are what reviewers search for).
+| Scope | Covers |
+|---|---|
+| `web` | `crates/df-web` |
+| `control-plane` | `crates/dark-factory`, `df-core`, `df-db`, `df-orchestrator`, `df-proto`, `df-telemetry`, `df-tls`, `df-artifact-types` |
+| `runtime` | `crates/factory-agent`, `df-harness`, `df-agent-channel`, `df-sandbox-contract` |
+| `gateway` | `crates/df-gateway`, `df-gateway-control` |
+| `minion` | `crates/df-minion` |
+| `kubernetes` | `crates/df-k8s` |
+| `plugins` | `crates/df-plugins`, `plugins/forge-common`, `plugins/test-probe`, `plugins/test-secret-store` |
+| `forgejo`, `github`, `openbao` | `plugins/<name>` |
+| `testing` | `crates/df-test-postgres`, `crates/fake-acp-agent` |
+| `e2e` | `crates/df-e2e`, `deploy/e2e` |
+| `helm`, `images`, `contract`, `openspec`, `adr`, `docs`, `agents`, `ci`, `build`, `tools`, `deps`, `xtask`, `release` | areas without a crate |
+
+A unit test fails when a directory under `crates/` or `plugins/` has no scope, and another when `docs/commits.md` doesn't list every scope. A crate name used as scope fails with the scope that covers it (`df-web` → `web`). A `/` sub-scope is free text (`openspec/<change>`, `control-plane/scheduler`), checked only for its characters. Follows the scope-prefixed style of Linux, Git and Go (scopedcommits.com); the post sets no rules for bodies or breaking changes, so D2 and D3 are ours.
+
+Alternative: crate names from the tree (rejected by the board: confusing for non-developers); free scopes (rejected: no drift check).
 
 ### D2 Type as a git trailer
 

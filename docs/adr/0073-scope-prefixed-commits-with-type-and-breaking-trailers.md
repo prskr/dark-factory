@@ -10,7 +10,7 @@ Commit subjects followed Conventional Commits (`type(scope): summary`) by habit,
 
 ## Decision
 
-- The subject is `<scope>[, <scope>]: <summary>` (scope-prefixed, as in Linux, Git and Go). Scopes are the directory names under `crates/` and `plugins/` plus a fixed list of areas; a free sub-scope may follow `/`.
+- The subject is `<scope>[, <scope>]: <summary>` (scope-prefixed, as in Linux, Git and Go). Scopes are a fixed list of components (`web`, `control-plane`, `runtime`, `gateway`, …), the shipped plugins and repository areas, named for what a non-developer recognizes rather than crate names; every crate and plugin directory belongs to one scope. A free sub-scope may follow `/`.
 - The type moves into a required git trailer `Type: <type>` (`feat`, `fix`, `security`, `perf`, `docs`, `deps`, `refactor`, `test`, `build`, `ci`, `chore`).
 - Breaking changes are `Breaking: <what breaks and what to do>` trailers, one per change, with no marker in the subject.
 - `cargo xtask check-commit-msg` checks the format in the `commit-msg` hook, in CI for every pull request commit and for agents; `git-cliff` builds the release notes from the trailers.
