@@ -78,3 +78,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0072](0072-health-probes-on-a-private-http-port.md) | Health probes on a private HTTP port | Accepted (change `private-health-port`) |
 | [ADR-0073](0073-scope-prefixed-commits-with-type-and-breaking-trailers.md) | Scope-prefixed commits with type and breaking trailers | Accepted (change `scope-prefixed-commits`) |
 | [ADR-0074](0074-edge-webhook-receiver.md) | Edge webhook receiver | Proposed (change `webhook-receiver`) |
+| [ADR-0075](0075-project-links-give-runs-read-only-clones.md) | Project links give runs read-only clones, protected at the Git proxy | Proposed (change `project-links-read-only-repos`) |
