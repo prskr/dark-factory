@@ -55,6 +55,16 @@ impl JobKind {
         }
     }
 
+    /// The longest text in characters that the job stores, for the kinds that ask the model for
+    /// a text of a given length. A longer answer gets one retry with its exact length.
+    pub const fn text_limit(self) -> Option<usize> {
+        match self {
+            Self::PersonaDescription => Some(df_core::PERSONA_DESCRIPTION_MAX_CHARS),
+            Self::SkillDescription => Some(df_core::skill::DESCRIPTION_MAX_CHARS),
+            Self::TaskTitle | Self::ContinuationSummary => None,
+        }
+    }
+
     /// What the job is, without the framing of the data block: `prompts/<name>.md`.
     pub fn instructions(self) -> &'static str {
         match self {

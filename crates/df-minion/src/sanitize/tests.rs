@@ -20,25 +20,43 @@ fn a_title_is_cut_to_80_characters_and_an_empty_one_is_unusable() {
 }
 
 #[test]
-fn a_description_is_one_line_of_at_most_500_characters() {
-    let long = format!("Reviews patches.\n\n{}", "x".repeat(600));
+fn a_description_over_500_characters_is_cut_after_the_last_sentence_that_fits() {
+    let first = format!("Reviews patches {}.", "carefully ".repeat(30).trim_end());
+    let long = format!("{first}\n\n{}", "word ".repeat(200));
 
     let described = description(&long).unwrap();
 
-    assert_eq!(described.chars().count(), 500);
-    assert!(described.starts_with("Reviews patches. xxx"));
+    assert_eq!(described, first);
     assert_eq!(description("\u{0}"), None);
 }
 
 #[test]
-fn a_skill_description_over_several_lines_becomes_one_line_of_at_most_1024_characters() {
-    let two_paragraphs = format!("{}\n\n{}", "a".repeat(750), "b".repeat(750));
+fn a_description_without_a_sentence_end_is_cut_at_a_word_with_an_ellipsis_inside_500() {
+    let described = description(&"word ".repeat(200)).unwrap();
+
+    assert!(described.chars().count() <= 500);
+    assert!(described.ends_with("word…"), "{described}");
+}
+
+#[test]
+fn a_skill_description_over_several_lines_becomes_one_line_cut_at_a_sentence_within_1024() {
+    let two_paragraphs = format!(
+        "{}.\n\n{}",
+        vec!["a"; 400].join(" "),
+        vec!["b"; 400].join(" ")
+    );
 
     let described = skill_description(&two_paragraphs).unwrap();
 
-    assert_eq!(described.chars().count(), 1024);
+    assert_eq!(described, format!("{}.", vec!["a"; 400].join(" ")));
     assert!(!described.contains('\n'));
     assert_eq!(skill_description("\u{0}"), None);
+}
+
+#[test]
+fn flat_chars_counts_what_the_sanitizer_sees() {
+    assert_eq!(flat_chars("\"a\n\nb\""), Some(3));
+    assert_eq!(flat_chars(" \u{0} "), None);
 }
 
 const SUMMARY: &str =

@@ -67,7 +67,7 @@ async fn a_title_call_carries_the_job_its_references_the_limit_and_the_framed_in
     assert_eq!(calls[0].caller.about.task_id, Some(task));
     assert_eq!(calls[0].caller.about.project_id, Some(seed.project));
     assert_eq!(calls[0].max_output_tokens, 2048);
-    assert_eq!(calls[0].deadline, std::time::Duration::from_secs(60));
+    assert_eq!(calls[0].deadline, Duration::from_secs(60));
     assert!(calls[0].input.contains(SECRET_DESCRIPTION));
     assert!(!calls[0].instructions.contains(SECRET_DESCRIPTION));
     let attrs = [("job", "task-title"), ("outcome", "ok")];
@@ -95,7 +95,7 @@ async fn a_skill_description_call_has_its_own_limits_and_enqueues_no_outbox_job(
     let calls = call.calls();
     assert_eq!(calls[0].caller.job, JobKind::SkillDescription);
     assert_eq!(calls[0].max_output_tokens, 4096);
-    assert_eq!(calls[0].deadline, std::time::Duration::from_secs(90));
+    assert_eq!(calls[0].deadline, Duration::from_secs(90));
     assert!(calls[0].input.contains("release notes"));
     let attrs = [("job", "skill-description"), ("outcome", "ok")];
     assert_eq!(probe.total("df.minion.jobs", &attrs), 1.0);
@@ -204,4 +204,130 @@ async fn the_summary_job_sends_its_sections_and_rejects_an_answer_without_the_he
     assert_eq!(calls[0].max_output_tokens, 32768);
     assert!(calls[0].instructions.contains("## Next step"));
     assert!(calls[0].input.contains("user: fix it"));
+}
+
+fn persona_text(minion: &Minion) -> impl Future<Output = Result<String, MinionError>> {
+    minion.persona_description(About::default(), "Review patches.")
+}
+
+#[tokio::test]
+async fn a_persona_description_within_the_limit_is_one_call() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await;
+    turn_on(&pool, &seed).await;
+    let (call, probe) = (
+        Arc::new(FakeModelCall::new([reply("Reviews patches.")])),
+        Probe::new(),
+    );
+
+    let text = persona_text(&minion(&call, &pool, &probe)).await.unwrap();
+
+    assert_eq!(text, "Reviews patches.");
+    assert_eq!(call.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn a_too_long_persona_description_is_shortened_by_one_retry_with_its_exact_length() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await;
+    turn_on(&pool, &seed).await;
+    let long = "word ".repeat(128);
+    let (call, probe) = (
+        Arc::new(FakeModelCall::new([
+            reply(&long),
+            reply("Reviews patches."),
+        ])),
+        Probe::new(),
+    );
+
+    let text = persona_text(&minion(&call, &pool, &probe)).await.unwrap();
+
+    assert_eq!(text, "Reviews patches.");
+    let calls = call.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[1].input.contains("has 639 characters"));
+    assert!(calls[1].input.contains("at most 450 characters"));
+    assert!(calls[1].deadline <= calls[0].deadline);
+    let attrs = [("job", "persona-description"), ("outcome", "ok")];
+    assert_eq!(probe.total("df.minion.jobs", &attrs), 1.0);
+}
+
+#[tokio::test]
+async fn a_persona_description_still_too_long_after_the_retry_is_cut_at_a_sentence_end() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await;
+    turn_on(&pool, &seed).await;
+    let first = format!("Reviews patches {}.", "carefully ".repeat(30).trim_end());
+    let long = format!("{first} {}", "word ".repeat(150));
+    let (call, probe) = (
+        Arc::new(FakeModelCall::new([reply(&long), reply(&long)])),
+        Probe::new(),
+    );
+
+    let text = persona_text(&minion(&call, &pool, &probe)).await.unwrap();
+
+    assert_eq!(text, first);
+    assert_eq!(call.calls().len(), 2, "only one retry");
+}
+
+#[tokio::test]
+async fn a_failed_or_empty_retry_keeps_the_first_answer_cut_at_a_boundary() {
+    let long = "word ".repeat(150);
+    for second in [
+        Err(ModelCallError::Retryable("gateway down".into())),
+        reply("  \n"),
+    ] {
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let seed = seed(&pool).await;
+        turn_on(&pool, &seed).await;
+        let (call, probe) = (
+            Arc::new(FakeModelCall::new([reply(&long), second])),
+            Probe::new(),
+        );
+
+        let text = persona_text(&minion(&call, &pool, &probe)).await.unwrap();
+
+        assert!(text.chars().count() <= 500);
+        assert!(text.ends_with("word…"), "{text}");
+        assert_eq!(call.calls().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_persona_description_without_a_sentence_end_is_cut_at_a_word_with_an_ellipsis() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await;
+    turn_on(&pool, &seed).await;
+    let long = "word ".repeat(150);
+    let (call, probe) = (
+        Arc::new(FakeModelCall::new([reply(&long), reply(&long)])),
+        Probe::new(),
+    );
+
+    let text = persona_text(&minion(&call, &pool, &probe)).await.unwrap();
+
+    assert!(text.chars().count() <= 500);
+    assert!(text.ends_with("word…"), "{text}");
+}
+
+#[test]
+fn no_retry_for_a_fitting_answer_a_kind_without_limit_or_a_spent_deadline() {
+    let kind = JobKind::PersonaDescription;
+    let first = CompleteCall {
+        instructions: "i".into(),
+        input: "in".into(),
+        max_output_tokens: 1,
+        deadline: kind.deadline(),
+        caller: Caller {
+            job: kind,
+            about: About::default(),
+        },
+    };
+    let long = "x ".repeat(300);
+
+    assert!(shorten_call(&first, "short", kind, Duration::ZERO).is_none());
+    assert!(shorten_call(&first, &long, JobKind::TaskTitle, Duration::ZERO).is_none());
+    assert!(shorten_call(&first, &long, kind, Duration::from_secs(85)).is_none());
+    let retry = shorten_call(&first, &long, kind, Duration::from_secs(30)).unwrap();
+    assert_eq!(retry.deadline, Duration::from_secs(60));
 }

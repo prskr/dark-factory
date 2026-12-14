@@ -2,6 +2,7 @@
 //! sanitize the answer. A failed call changes nothing; it is logged without the text and counted.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use df_db::PgPool;
 
@@ -9,6 +10,9 @@ use crate::call::{About, Caller, CompleteCall, ModelCall, ModelCallError};
 use crate::jobs::JobKind;
 use crate::metrics::{JobOutcome, Metrics};
 use crate::{prompt, sanitize, summary};
+
+/// The least time of the deadline that must be left for the retry of a too long text.
+const MIN_RETRY_TIME: Duration = Duration::from_secs(10);
 
 /// Why a job produced no text.
 #[derive(Debug, thiserror::Error)]
@@ -141,16 +145,26 @@ impl Minion {
             return Err(MinionError::Off);
         }
         let framed = prompt::frame(kind, input, prompt::random_nonce);
-        let reply = self
-            .call
-            .complete(CompleteCall {
-                instructions: framed.instructions,
-                input: framed.input,
-                max_output_tokens: kind.max_output_tokens(),
-                deadline: kind.deadline(),
-                caller: Caller { job: kind, about },
-            })
-            .await?;
+        let started = Instant::now();
+        let call = CompleteCall {
+            instructions: framed.instructions,
+            input: framed.input,
+            max_output_tokens: kind.max_output_tokens(),
+            deadline: kind.deadline(),
+            caller: Caller { job: kind, about },
+        };
+        let mut reply = self.call.complete(call.clone()).await?;
+        if let Some(retry) = shorten_call(&call, &reply.text, kind, started.elapsed()) {
+            // A failed or empty retry keeps the first answer: it is cut at a boundary below.
+            match self.call.complete(retry).await {
+                Ok(second) if sanitize::flat_chars(&second.text).is_some() => reply = second,
+                Ok(_) => tracing::warn!(job = kind.name(), "retry answered empty"),
+                // Never the texts: they are the user's data.
+                Err(error) => {
+                    tracing::warn!(job = kind.name(), reason = %error, "retry failed");
+                }
+            }
+        }
         match sanitize(&reply.text) {
             Some(text) => Ok(text),
             None if reply.truncated => Err(MinionError::Rejected(
@@ -159,6 +173,30 @@ impl Minion {
             None => Err(MinionError::Rejected("empty or malformed text")),
         }
     }
+}
+
+/// The retry call for an answer over the text limit of `kind`: the first call plus the previous
+/// answer and its length. `None` when the answer fits, the kind has no limit, or less than
+/// [`MIN_RETRY_TIME`] of the deadline is left. The retry's deadline is what is left, so both
+/// calls together stay within the deadline of the job.
+fn shorten_call(
+    first: &CompleteCall,
+    answer: &str,
+    kind: JobKind,
+    elapsed: Duration,
+) -> Option<CompleteCall> {
+    let limit = kind.text_limit()?;
+    let chars = sanitize::flat_chars(answer).filter(|chars| *chars > limit)?;
+    let remaining = kind
+        .deadline()
+        .checked_sub(elapsed)
+        .filter(|left| *left >= MIN_RETRY_TIME)?;
+    let previous = answer.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(CompleteCall {
+        input: prompt::shorten_input(&first.input, &previous, chars, limit),
+        deadline: remaining,
+        ..first.clone()
+    })
 }
 
 #[cfg(test)]
