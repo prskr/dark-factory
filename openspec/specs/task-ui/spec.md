@@ -488,7 +488,7 @@ A link in a forge activity row (PR or webhook) SHALL only be rendered for an `ht
 - **THEN** the row shows the check name without a link
 
 ### Requirement: Creator and parent in the task details
-The task details SHALL show the task's creator (the board member's name, or the creating task's key with its persona) and, if the task has a parent, the parent's key and title as a link to the parent task. The creator and parent SHALL follow the branch in the properties.
+The task details SHALL show the task's creator (the board member's name, the creating task's key with its persona, or "Routine · " with the routine's name at firing time, linked to the routines page of its project while the routine exists) and, if the task has a parent, the parent's key and title as a link to the parent task. The creator and parent SHALL follow the branch in the properties.
 
 #### Scenario: Created by an agent
 - **WHEN** a board member opens `DF-21`, created by the agent of `DF-19` (persona "CEO")
@@ -497,6 +497,14 @@ The task details SHALL show the task's creator (the board member's name, or the 
 #### Scenario: Created by a board member
 - **WHEN** a board member opens a task they created
 - **THEN** the details show their name as creator and no parent
+
+#### Scenario: Created by a routine
+- **WHEN** a board member opens `DF-41`, created by routine "Nightly deps"
+- **THEN** the details show "Routine · Nightly deps" as creator, linked to `/routines?project=DF`, and no parent
+
+#### Scenario: Routine deleted
+- **WHEN** routine "Nightly deps" was deleted after creating `DF-41`
+- **THEN** the details of `DF-41` still show "Routine · Nightly deps" as creator, without a link
 
 ### Requirement: Dependencies in the task details
 A task with dependencies or dependants SHALL show a collapsible "Dependencies" section with its entry count between the properties (and description) and the runs; other tasks SHALL NOT. Group "Waits for" SHALL list each dependency: key (linked), title, kind ("completion" or "done") and whether it is satisfied. Group "Needed by" SHALL list each dependant: key (linked), title, kind and status.

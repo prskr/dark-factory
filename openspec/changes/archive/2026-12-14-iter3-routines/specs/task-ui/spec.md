@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Creator and parent in the task details
-The task details SHALL show the task's creator (the board member's name, the creating task's key with its persona, or "Routine · " with the routine's name at firing time, linked to the routines page of its project while the routine exists) and, if the task has a parent, the parent's key and title as a link to the parent task.
+The task details SHALL show the task's creator (the board member's name, the creating task's key with its persona, or "Routine · " with the routine's name at firing time, linked to the routines page of its project while the routine exists) and, if the task has a parent, the parent's key and title as a link to the parent task. The creator and parent SHALL follow the branch in the properties.
 
 #### Scenario: Created by an agent
 - **WHEN** a board member opens `DF-21`, created by the agent of `DF-19` (persona "CEO")

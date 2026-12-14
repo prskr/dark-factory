@@ -86,6 +86,31 @@ CI: all green (bazel, build, check, e2e, validate, CodeRabbit). CodeRabbit: 11 i
 
 User decision: fix blocking + P1 (standing instruction); CR8 to tech debt.
 
+## PR #565, round 2 (2026-12-15)
+
+CI: all green on `b03d0d7d`. CodeRabbit: 3 inline comments, 1 unverified additional comment.
+
+| ID | Axis | Class | Where | Finding | Decision | Status |
+|----|------|-------|-------|---------|----------|--------|
+| CR12 | Spec | P1 | `df-db/src/routines/fire.rs:136` | a later failing firing in `fire_due` drops the events of firings already committed | fix-now | fixed |
+| CR13 | Standards | P1 | `df-e2e/tests/routines.rs:30` | a failing test leaves the enabled routine behind (E2E_KEEP: it keeps firing) | fix-now | fixed |
+| CR14 | Correctness | P1 | `routines/form.rs:73,89,105` | prompt, schedule and timezone controls not described by their field error | fix-now | fixed |
+| CR15 | Standards | P1 | `df-e2e/tests/routines.rs:42` | teardown boundary from the runner clock, the task's `created_at` from the DB clock | fix-now | fixed |
+
+## PR #565, round 3 (2026-12-15)
+
+CI: bazel `//crates/df-db:df_db_test` TIMEOUT at 300 s (all routines tests passed; job re-run). CodeRabbit: 5 inline comments.
+
+| ID | Axis | Class | Where | Finding | Decision | Status |
+|----|------|-------|-------|---------|----------|--------|
+| CR16 | Standards | P1 | `df-e2e/tests/routines.rs:42` | a scheduled firing before the teardown record leaves its task untracked | fix-now | fixed |
+| CR17 | Spec | P1 | `specs/configuration-management` | "Configuration forms as modals" lost the persona settings-page flow | fix-now | fixed |
+| CR18 | Spec | P1 | `specs/routines` | spring-forward gap behavior unstated | fix-now | fixed |
+| CR19 | Spec | P1 | `specs/routines` | Run now audit described with before/after values; it records the outcome | fix-now | fixed |
+| CR20 | Spec | P1 | `specs/task-ui` | "creator and parent follow the branch" dropped | fix-now | fixed |
+
+Main specs and the archived deltas both corrected.
+
 ## Round 1 decision
 
 User decision: fix blocking + P1, and from now on always fix blocking + P1 each round until done, then open the PR and iterate on its reviews and CI until green. Pre-existing 6.3 failures (factory-agent Bazel test on macOS, RUSTSEC-2026-0675 on `ecdsa` from `main`) are recorded here, not in the task text.

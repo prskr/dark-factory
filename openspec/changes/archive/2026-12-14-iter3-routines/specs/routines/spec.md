@@ -52,7 +52,11 @@ When an enabled routine is due, Dark Factory SHALL create a new task in the rout
 - **THEN** no task is created
 
 ### Requirement: Firing respects daylight saving time
-The schedule SHALL be evaluated in the routine's timezone, so a firing time stays the same local time across daylight saving changes.
+The schedule SHALL be evaluated in the routine's timezone, so a firing time stays the same local time across daylight saving changes. A local time that does not exist on a day (the clocks spring forward over it) SHALL fire at the first local time after the gap.
+
+#### Scenario: Time in the spring-forward gap
+- **WHEN** routine `30 2 * * *` in `Europe/Berlin` is due on 2026-03-29, when 02:30 does not exist
+- **THEN** it fires at 03:00 local time (01:00 UTC)
 
 #### Scenario: Clock change
 - **WHEN** routine `0 2 * * *` in `Europe/Berlin` fires on 2026-10-24 and on 2026-10-26
@@ -134,7 +138,7 @@ Every firing SHALL emit a log event with the routine, its project and the outcom
 - **THEN** an info-level event with the routine id, project `DF`, outcome `skipped` and `DF-37` is logged
 
 ### Requirement: Routine changes are audited
-Creating, editing and deleting a routine and Run now SHALL write an audit entry (`routine.create`, `routine.update`, `routine.delete`, `routine.run_now`) with the acting board member and the before and after values.
+Creating, editing and deleting a routine and Run now SHALL write an audit entry (`routine.create`, `routine.update`, `routine.delete`, `routine.run_now`) with the acting board member: create, edit and delete with the values before and after, Run now with its outcome and the created or open task.
 
 #### Scenario: Prompt edited
 - **WHEN** a board member changes the prompt of "Nightly deps"
