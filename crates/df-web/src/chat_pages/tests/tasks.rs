@@ -2,7 +2,7 @@
 //! chat link to the chat page.
 
 use df_core::{PersonaId, Principal, ProjectId};
-use df_db::requests::{Raise, raise_question};
+use df_db::requests::{Addressee, Raise, raise_question};
 
 use super::{between, idle_chat};
 use crate::testkit::{TestApp, new_task, text};
@@ -90,6 +90,7 @@ async fn a_request_of_a_chat_is_in_the_inbox_and_links_to_the_chat_page() {
                 blocking: false,
             },
             df_core::QuestionSpec::text_question(format!("Question of {id}")),
+            Addressee::Human,
         )
         .await
         .unwrap();

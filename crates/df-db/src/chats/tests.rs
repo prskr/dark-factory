@@ -4,7 +4,9 @@ use df_core::{PersonaId, ProjectId, ProjectKey, QuestionSpec, TaskKind, TaskStat
 use sqlx::PgPool;
 
 use super::*;
-use crate::requests::{ApprovalTypes, Raise, RequestError, raise_approval, raise_question};
+use crate::requests::{
+    Addressee, ApprovalTypes, Raise, RequestError, raise_approval, raise_question,
+};
 use crate::task_events::set_status_for_test;
 use crate::tasks::tests::{audit_count, human, insert_run, new_task, seed_project_and_persona};
 use crate::tasks::{
@@ -345,9 +347,14 @@ async fn chat_archive_is_rejected_while_the_chat_runs_or_has_an_open_request() {
     )
     .await
     .unwrap();
-    raise_question(&pool, from, QuestionSpec::text_question("Which one?"))
-        .await
-        .unwrap();
+    raise_question(
+        &pool,
+        from,
+        QuestionSpec::text_question("Which one?"),
+        Addressee::Human,
+    )
+    .await
+    .unwrap();
     let error = archive_chat(&pool, chat.id, human()).await.unwrap_err();
     assert!(error.to_string().contains("open request"), "{error}");
 
@@ -371,9 +378,14 @@ async fn an_archived_chat_refuses_new_questions() {
         blocking: false,
     };
 
-    let error = raise_question(&pool, from, QuestionSpec::text_question("Which one?"))
-        .await
-        .unwrap_err();
+    let error = raise_question(
+        &pool,
+        from,
+        QuestionSpec::text_question("Which one?"),
+        Addressee::Human,
+    )
+    .await
+    .unwrap_err();
 
     assert!(matches!(error, RequestError::Refused(_)), "{error:?}");
     assert_eq!(crate::requests::pending_count(&pool).await.unwrap(), 0);
@@ -392,9 +404,14 @@ async fn archiving_a_chat_closes_its_pending_questions_with_audit_and_a_notifica
         actor: &agent,
         blocking: false,
     };
-    let (question, _) = raise_question(&pool, from, QuestionSpec::text_question("Which one?"))
-        .await
-        .unwrap();
+    let (question, _) = raise_question(
+        &pool,
+        from,
+        QuestionSpec::text_question("Which one?"),
+        Addressee::Human,
+    )
+    .await
+    .unwrap();
 
     archive_chat(&pool, chat.id, human()).await.unwrap();
 

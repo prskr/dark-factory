@@ -10,8 +10,8 @@ use super::*;
 use crate::git_pushes::{RefUpdate, record_push};
 use crate::notify::Notifier;
 use crate::requests::{
-    ApprovalTypes, Decision, RequestState, close_pending_for_task, decide, list_for_task,
-    raise_question,
+    Addressee, ApprovalTypes, Decision, RequestState, close_pending_for_task, decide,
+    list_for_task, raise_question,
 };
 
 const TASK_BRANCH: &str = "refs/heads/factory/task/DF-1";
@@ -473,9 +473,14 @@ async fn an_accepted_task_branch_push_closes_the_pending_exception_requests_only
         actor: &agent,
         blocking: false,
     };
-    let (question, _) = raise_question(&pool, from, QuestionSpec::text_question("Which base?"))
-        .await
-        .unwrap();
+    let (question, _) = raise_question(
+        &pool,
+        from,
+        QuestionSpec::text_question("Which base?"),
+        Addressee::Human,
+    )
+    .await
+    .unwrap();
     record(
         &pool,
         &push(

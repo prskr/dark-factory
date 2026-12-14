@@ -67,6 +67,14 @@ fn a_chat_in_a_run_or_with_an_open_request_is_not_archived() {
 }
 
 #[test]
+fn archiving_readdresses_the_questions_addressed_to_the_chat_and_unarchiving_does_not() {
+    let archiving = transition(&chat(Waiting), TaskEvent::Archived { by: board() }).unwrap();
+    assert!(archiving.effects.contains(&Effect::ReaddressQuestions));
+    let unarchiving = transition(&archived(Waiting), TaskEvent::Unarchived).unwrap();
+    assert!(!unarchiving.effects.contains(&Effect::ReaddressQuestions));
+}
+
+#[test]
 fn archiving_applies_to_open_chats_and_unarchiving_to_archived_ones() {
     let task = TaskSnapshot::new_task();
     assert_eq!(

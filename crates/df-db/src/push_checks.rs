@@ -610,6 +610,7 @@ async fn raise_exception_request(
             fingerprint: PushCheckException.fingerprint(&payload),
             payload,
             reason: EXCEPTION_REASON,
+            addressee_task_id: None,
         },
     )
     .await;

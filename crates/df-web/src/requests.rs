@@ -262,6 +262,8 @@ async fn respond(
             | RequestError::UnknownType(_)
             | RequestError::Refused(_)
             | RequestError::InvalidAnswer(_)
+            | RequestError::NoParent
+            | RequestError::NotAddressed
             | RequestError::TooManyPending),
         ) => (StatusCode::UNPROCESSABLE_ENTITY, Some(e.to_string())),
         Err(RequestError::Db(e)) => return internal_error(e),

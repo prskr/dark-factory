@@ -4,6 +4,10 @@
 //! [`df_core::task_transition::transition`] what the event means, writes the result and executes
 //! the effects, all in the caller's transaction. The rules live in `df-core`; this module only
 //! reads, writes and locks.
+//!
+//! The module also holds what those effects write: the outbox payloads [`PrSyncJob`] and
+//! [`MarkDraftJob`], the insertion of queued messages ([`queue_message_tx`], [`insert_message`]),
+//! the task-row locks and the stop request of a run.
 
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
@@ -11,8 +15,8 @@ use std::collections::VecDeque;
 
 use df_core::run_transition::{FinalizeReason, RunEvent};
 use df_core::task_transition::{
-    ActiveRun, ChildEnd, ChildEnded, Effect, First, Notice, PrState, TaskEvent, TaskSnapshot,
-    Transition, transition,
+    ActiveRun, ChildEnd, ChildEnded, Effect, First, Notice, PrState, StopScope, TaskEvent,
+    TaskSnapshot, Transition, transition,
 };
 use df_core::{Principal, RunState, TaskId, is_satisfied};
 use sqlx::{Postgres, Transaction};
@@ -22,10 +26,12 @@ use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::run_events::{RunEnv, apply_run_event};
 use crate::runs::{active_run_of_task, state_list};
-use crate::tasks::{
-    MARK_DRAFT_KIND, MarkDraftJob, PR_SYNC_KIND, PrSyncJob, clock_under_task_lock,
-    lock_runs_then_task, queue_message_tx, request_stop_tx,
-};
+use crate::task_views::status_list;
+use crate::tasks::TaskMessageRow;
+use df_core::{ProjectId, PromptId, RunId, TaskKey, TaskStatus};
+use df_proto::prost::Message;
+use df_proto::transcript::v1::{ContentBlock, WebhookReceived};
+use serde::{Deserialize, Serialize};
 
 /// Work that an effect leaves for another task, applied after the current task's writes.
 pub(crate) enum Followup {
@@ -139,6 +145,9 @@ pub(crate) async fn execute_effects(
             Effect::CloseRequests { reason } => {
                 crate::requests::close_pending_for_task(tx, task_id, reason, actor).await?;
             }
+            Effect::ReaddressQuestions => {
+                crate::requests::readdress_to_humans_tx(tx, task_id).await?;
+            }
             Effect::Audit { action, details } => {
                 let mut details = details.clone();
                 if let (Some(count), Some(object)) = (discarded, details.as_object_mut()) {
@@ -192,7 +201,7 @@ pub(crate) async fn execute_effects(
             }
             Effect::SetArchived(by) => set_archived(tx, task_id, by.as_ref()).await?,
             Effect::QueueMessage { author, text } => {
-                let content = vec![crate::tasks::text_block(text.clone(), false)];
+                let content = vec![text_block(text.clone(), false)];
                 let author = author.clone();
                 // The message arm sets the status: async recursion needs the box.
                 Box::pin(queue_message_tx(tx, task_id, author, content, None)).await?;
@@ -520,11 +529,7 @@ async fn discard_messages(
 /// the events reach only through a long history. Not for production code: it skips the
 /// transition rules.
 #[cfg(any(test, feature = "test-util"))]
-pub async fn set_status_for_test(
-    pool: &sqlx::PgPool,
-    task_id: TaskId,
-    status: df_core::TaskStatus,
-) {
+pub async fn set_status_for_test(pool: &sqlx::PgPool, task_id: TaskId, status: TaskStatus) {
     sqlx::query!(
         "UPDATE tasks SET status = $2, updated_at = now() WHERE id = $1",
         task_id.as_uuid(),
@@ -536,4 +541,232 @@ pub async fn set_status_for_test(
     publish(pool, &Notification::TaskChanged { task_id })
         .await
         .expect("a test database publishes the change");
+}
+
+/// Outbox kind that marks a task's open pull request as draft again; payload [`MarkDraftJob`].
+pub const MARK_DRAFT_KIND: &str = "pr.mark_draft";
+
+/// Payload of a [`MARK_DRAFT_KIND`] job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkDraftJob {
+    pub task_id: TaskId,
+}
+
+/// Outbox kind for the forge actions of a task's pull request; payload [`PrSyncJob`].
+pub const PR_SYNC_KIND: &str = "pr.sync";
+
+/// Payload of a [`PR_SYNC_KIND`] job (`pr-forge-outbox` design D1). `open_subtasks` reads the
+/// fields `task_id` and `open` from the JSON in SQL (`tasks/tree.rs`), as does
+/// `outbox::has_unfinished_pr_open_job` and `task_views::list_task_items`: renaming either needs
+/// all three queries changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrSyncJob {
+    pub task_id: TaskId,
+    /// The run whose transcript gets the forge events and whose summary is posted; mark done has
+    /// none.
+    pub run_id: Option<RunId>,
+    /// Open the draft PR if the task has none.
+    pub open: bool,
+    /// Mark the PR ready for review. The value is the time of the completion; a message queued
+    /// after it keeps the PR a draft.
+    pub ready: Option<Timestamp>,
+}
+
+/// The database clock, for times that are ordered against `task_messages.queued_at` (a column
+/// defaulting to `clock_timestamp()`, set by the insert after the task row lock): the `ready`
+/// time of a [`PrSyncJob`]. `runs.stop_requested_at` uses the same clock (`clock_timestamp()` in
+/// `request_stop_tx`).
+///
+/// The caller holds the task row lock. A message whose transaction waited for that lock inserts
+/// after it, so its `queued_at` is later than the value read here; one committed before is
+/// earlier. `now()` would be the transaction start and break this order (`pr-forge-outbox`
+/// design D3).
+pub async fn clock_under_task_lock(
+    conn: &mut sqlx::PgConnection,
+) -> Result<Timestamp, sqlx::Error> {
+    sqlx::query_scalar!(r#"SELECT clock_timestamp() AS "clock!""#)
+        .fetch_one(conn)
+        .await
+        .map(Into::into)
+}
+
+/// A text content block, hidden from the transcript view when `hidden`.
+pub fn text_block(text: String, hidden: bool) -> ContentBlock {
+    if hidden {
+        ContentBlock::hidden_text(text)
+    } else {
+        ContentBlock::text(text)
+    }
+}
+
+/// The key of the open task of `project` that holds `branch`, other than `except`.
+pub(crate) async fn open_branch_holder(
+    conn: &mut sqlx::PgConnection,
+    project: ProjectId,
+    branch: &str,
+    except: Option<TaskId>,
+) -> Result<Option<TaskKey>, DbError> {
+    // A chat has no branch (the empty string), which holds nothing: the `tasks_open_branch` rule.
+    if branch.is_empty() {
+        return Ok(None);
+    }
+    let key = sqlx::query_scalar!(
+        "SELECT key FROM tasks
+         WHERE project_id = $1 AND branch = $2 AND id IS DISTINCT FROM $3
+           AND status <> ALL($4)",
+        project.as_uuid(),
+        branch,
+        except.map(|id| id.as_uuid()),
+        &status_list(TaskStatus::DONE),
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(key.map(|key| key.parse()).transpose()?)
+}
+
+/// Maps a violation of `tasks_open_branch` that the checks did not catch (a concurrent
+/// reopening) to [`DbError::BranchHeld`].
+pub(crate) fn branch_violation(error: sqlx::Error) -> DbError {
+    let held = error
+        .as_database_error()
+        .and_then(|e| e.constraint())
+        .is_some_and(|name| name == "tasks_open_branch");
+    if held {
+        DbError::BranchHeld { task: None }
+    } else {
+        DbError::Sqlx(error)
+    }
+}
+
+/// Inserts an undelivered message at the end of the queue of the task, with the structured
+/// event of a webhook message if there is one.
+pub(crate) async fn insert_message(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+    author: Principal,
+    content: Vec<ContentBlock>,
+    forge_event: Option<WebhookReceived>,
+) -> Result<TaskMessageRow, DbError> {
+    let prompt_id = PromptId::new();
+    let msg_row = sqlx::query!(
+        r#"
+        INSERT INTO task_messages (id, task_id, author, content, forge_event)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING id, task_id, queued_at, delivered_run_id, delivered_at
+        "#,
+        prompt_id.as_uuid(),
+        task_id.as_uuid(),
+        serde_json::to_value(&author)?,
+        serde_json::to_value(&content)?,
+        forge_event.as_ref().map(Message::encode_to_vec)
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+
+    Ok(TaskMessageRow {
+        id: PromptId::from_uuid(msg_row.id),
+        task_id: TaskId::from_uuid(msg_row.task_id),
+        author,
+        content,
+        queued_at: msg_row.queued_at.into(),
+        delivered_run_id: msg_row.delivered_run_id.map(RunId::from_uuid),
+        delivered_at: msg_row.delivered_at.map(Into::into),
+        forwarded_at: None,
+        forge_event,
+    })
+}
+
+/// [`queue_message`] inside the caller's transaction; the notifications go out on commit.
+///
+/// A message that moves the task out of `in_review` or `completed` while it has an unmerged pull
+/// request enqueues a [`MARK_DRAFT_KIND`] job, so the forge shows the task is working on it again
+/// (`iter3-webhooks` design D5). The job leaves a closed pull request alone.
+///
+/// A webhook message carries its `forge_event`, which is stored with it and becomes the
+/// transcript row when the message is delivered; every other message passes `None`.
+pub async fn queue_message_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+    author: Principal,
+    content: Vec<ContentBlock>,
+    forge_event: Option<WebhookReceived>,
+) -> Result<TaskMessageRow, DbError> {
+    reject_taken_branch(tx, task_id).await?;
+    apply_task_event(tx, task_id, TaskEvent::MessageQueued, &author)
+        .await
+        .map_err(|error| match error {
+            DbError::Sqlx(error) => branch_violation(error),
+            other => other,
+        })?;
+    insert_message(tx, task_id, author, content, forge_event).await
+}
+
+/// A message reopens a final task only if no other open task holds its branch
+/// (`task-management` "Reopening needs the branch"). Nothing is queued otherwise.
+async fn reject_taken_branch(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+) -> Result<(), DbError> {
+    let task = sqlx::query!(
+        "SELECT project_id, branch, status FROM tasks WHERE id = $1",
+        task_id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(task) = task else {
+        return Ok(());
+    };
+    if !matches!(task.status.as_str(), "completed" | "failed" | "cancelled") {
+        return Ok(());
+    }
+    match open_branch_holder(
+        tx,
+        ProjectId::from_uuid(task.project_id),
+        &task.branch,
+        Some(task_id),
+    )
+    .await?
+    {
+        Some(holder) => Err(DbError::BranchHeld { task: Some(holder) }),
+        None => Ok(()),
+    }
+}
+
+/// Lock order everywhere: run rows, then the task row (see `lock_task` in df-agent-channel).
+pub(crate) async fn lock_runs_then_task(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+) -> Result<(), DbError> {
+    sqlx::query!(
+        "SELECT 1 AS locked FROM runs WHERE task_id = $1 ORDER BY id FOR UPDATE",
+        task_id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    sqlx::query!(
+        "SELECT 1 AS locked FROM tasks WHERE id = $1 FOR UPDATE",
+        task_id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Sets the stop marker on the task's active run if it has none and publishes `run_changed`.
+/// A `finalizing` run is ending already (`complete_task`, release): it is marked only when
+/// `scope` is [`StopScope::IncludingFinalizing`] (cancelling the task), because the marker also
+/// stops messages queued before the stop from requeuing the task. The caller holds the task row
+/// lock; the stop time is the database clock ([`clock_under_task_lock`]), like `queued_at`.
+/// Returns the run when this call stopped it.
+pub(crate) async fn request_stop_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+    scope: StopScope,
+) -> Result<Option<RunId>, DbError> {
+    let Some(run_id) = active_run_of_task(&mut **tx, task_id).await? else {
+        return Ok(None);
+    };
+    let applied =
+        apply_run_event(tx, run_id, RunEvent::StopRequested(scope), &RunEnv::none()).await?;
+    Ok(applied.filter(|applied| applied.changed).map(|_| run_id))
 }

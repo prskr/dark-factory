@@ -52,10 +52,7 @@ pub(super) fn body(card: &CardData, id: &str) -> Markup {
 
 /// What was decided, by whom and, once the job recorded it, which issue came out of it.
 pub(super) fn outcome(row: &RequestRow) -> Markup {
-    let by = match &row.decided_by {
-        Some(df_core::Principal::Human { display_name, .. }) => format!(" by {display_name}"),
-        _ => String::new(),
-    };
+    let by = row.by_decider();
     html! {
         @match row.state {
             RequestState::Approved => {

@@ -6,7 +6,7 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::chats::{NewChat, archive_chat, create_chat};
-use crate::requests::{Raise, raise_question};
+use crate::requests::{Addressee, Raise, raise_question};
 use crate::task_events::set_status_for_test;
 use crate::tasks::tests::seed_project_and_persona;
 
@@ -111,9 +111,14 @@ impl Fixture {
             actor: &agent,
             blocking: false,
         };
-        raise_question(&self.pool, from, QuestionSpec::text_question("Which one?"))
-            .await
-            .unwrap();
+        raise_question(
+            &self.pool,
+            from,
+            QuestionSpec::text_question("Which one?"),
+            Addressee::Human,
+        )
+        .await
+        .unwrap();
     }
 
     async fn keys(&self, archived: bool, search: Option<&str>) -> Vec<String> {

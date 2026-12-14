@@ -123,9 +123,9 @@ The kind line follows `question-kinds`: `single_choice` or `multi_choice` with o
 
 ### D7: Web
 
-- **Inbox and badge:** `list_pending` and `pending_count` filter on "addressed to humans" (D1). `list_pending` also returns the key of the ended parent for readdressed rows; the inbox row shows "parent DF-20 ended".
+- **Inbox and badge:** `list_pending` and `pending_count` filter on "addressed to humans" (D1). `list_pending` also returns the key of the ended parent for readdressed rows; the inbox card shows "Asked humans, parent DF-20 ended".
 - **Task cards** (`task_cards`):
-  - The question card shows "asked DF-20 (`ceo`)" for a question to a parent, and "asked humans, parent DF-20 ended" for a readdressed one.
+  - The question card's meta line shows "Asked DF-20 (ceo)" for a question to a parent, "Asked humans" for one to humans, and "Asked humans, parent DF-20 ended" for a readdressed one (`design-boards.md`).
   - The answer actions stay for every pending question.
   - The decider renders agents as task key and persona.
 - **Links:** the parent's key links to its task page, or to the chat page for a chat (helper from `iter3-chats`).

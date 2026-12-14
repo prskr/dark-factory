@@ -2,7 +2,7 @@
 //! archived entry, the persona strip and the empty state.
 
 use df_core::TaskStatus;
-use df_db::requests::{Raise, raise_question};
+use df_db::requests::{Addressee, Raise, raise_question};
 
 use super::{agent_says, between, idle_chat, row};
 use crate::testkit::{TestApp, add_persona, new_chat, new_chat_with, set_task_status, text};
@@ -18,6 +18,7 @@ async fn needs_you(app: &TestApp, chat: &df_db::TaskRow) {
             blocking: false,
         },
         df_core::QuestionSpec::text_question("Which Helm version?"),
+        Addressee::Human,
     )
     .await
     .unwrap();

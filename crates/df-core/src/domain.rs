@@ -150,6 +150,11 @@ impl TaskStatus {
     /// list and a `df-db` test pins it.
     pub const DONE: &'static [Self] = &[Self::Completed, Self::Cancelled, Self::Failed];
 
+    /// Whether the status is one of [`Self::DONE`].
+    pub fn is_done(self) -> bool {
+        Self::DONE.contains(&self)
+    }
+
     /// The statuses that wait for the scheduler to start the next run, possibly at a resume time.
     /// For SQL like [`Self::DONE`].
     pub const WAITS_FOR_RESUME: &'static [Self] = &[Self::Queued, Self::RateLimited];
@@ -606,6 +611,8 @@ pub mod system_reason {
     pub const WEBHOOK: &str = "webhook";
     /// The message a parent gets when a subtask ends.
     pub const CHILD_ENDED: &str = "task.child_ended";
+    /// The message a parent gets when a subtask asks it a question.
+    pub const QUESTION_ASKED: &str = "question.asked";
     /// The message a task gets when the issue of an approved `create-issue` request exists, or
     /// could not be created.
     pub const ISSUE_CREATED: &str = "issue.created";
@@ -614,13 +621,14 @@ pub mod system_reason {
     pub const FALLBACK_NAME: &str = "Dark Factory";
 
     /// Every reason above with the author name shown for it.
-    pub const NAMES: [(&str, &str); 7] = [
+    pub const NAMES: [(&str, &str); 8] = [
         (TASK_ASSIGNED, "Task assignment"),
         (RUN_RESUMED, "Resume"),
         (REQUEST_DECIDED, "Request decision"),
         (PUSH_REJECTED, "Push check"),
         (WEBHOOK, "Forge events"),
         (CHILD_ENDED, "Subtask update"),
+        (QUESTION_ASKED, "Subtask question"),
         (ISSUE_CREATED, "Issue"),
     ];
 }

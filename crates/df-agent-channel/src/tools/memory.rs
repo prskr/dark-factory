@@ -2,29 +2,18 @@
 //! `specs/agent-memory/spec.md`, design D3, D4). Validation, limits, protection and the secret
 //! scan are the rules of `df_core::memory` and `df_db::memories`; a refused call stores nothing.
 
-use df_core::Principal;
 use df_core::memory::{MemoryId, MemoryReason, MemoryScope, MemoryText};
 use df_db::catalog::Actor;
 use df_db::memories::{self, MemoryRow, MemoryWriteError, NewMemory, Visibility};
 use serde_json::{Value, json};
 
-use super::{Outcome, stored_text_outcome, text_arg};
+use super::{Outcome, agent, stored_text_outcome, text_arg};
 use crate::ChannelContext;
 use crate::error::ChannelError;
 use df_orchestrator::run_context::RunContext;
 
 /// Most memories `recall` returns for a query when the agent gives no `limit`.
 const DEFAULT_RECALL_LIMIT: i64 = 10;
-
-/// The agent of the run as the actor of a memory write.
-fn agent(rc: &RunContext) -> Principal {
-    Principal::agent(
-        rc.persona.id,
-        rc.persona.display_name.clone(),
-        Some(rc.run.id),
-        rc.task.id,
-    )
-}
 
 fn visibility(rc: &RunContext) -> Visibility {
     Visibility {

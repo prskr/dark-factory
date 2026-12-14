@@ -2,6 +2,10 @@ use super::*;
 use crate::tasks::{NewTask, create_task};
 use df_core::{PersonaId, ProjectId, UserId};
 
+mod addressee;
+mod answering;
+mod readdress;
+
 #[test]
 fn every_request_state_parses_from_its_name() {
     for state in [
@@ -122,9 +126,14 @@ fn choice(selected: &[&str], other: Option<&str>) -> QuestionAnswer {
 async fn answered_message(spec: QuestionSpec, answer: QuestionAnswer) -> (RequestRow, String) {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let task = task(&pool).await;
-    let (q, _) = raise_question(&pool, raise_by(task.id, &agent(&task), true), spec)
-        .await
-        .unwrap();
+    let (q, _) = raise_question(
+        &pool,
+        raise_by(task.id, &agent(&task), true),
+        spec,
+        Addressee::Human,
+    )
+    .await
+    .unwrap();
     let decided = decide(
         &pool,
         &types(),
@@ -250,6 +259,7 @@ async fn question_is_stored_and_identical_ones_merge() {
         &pool,
         raise_by(task.id, &agent(&task), false),
         single_choice("Use Postgres 16 or 17?"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -266,6 +276,7 @@ async fn question_is_stored_and_identical_ones_merge() {
         &pool,
         raise_by(task.id, &agent(&task), true),
         QuestionSpec::text_question("  use postgres 16   or 17? "),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -284,6 +295,7 @@ async fn pending_requests_are_listed_with_their_task_key_and_title() {
         &pool,
         raise_by(task.id, &agent(&task), false),
         single_choice("Use Postgres 16 or 17?"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -337,6 +349,7 @@ async fn request_flood_is_limited_but_merging_still_works() {
             &pool,
             raise_by(task.id, &actor, false),
             QuestionSpec::text_question(format!("q{i}")),
+            Addressee::Human,
         )
         .await
         .unwrap();
@@ -345,6 +358,7 @@ async fn request_flood_is_limited_but_merging_still_works() {
         &pool,
         raise_by(task.id, &actor, false),
         QuestionSpec::text_question("one more"),
+        Addressee::Human,
     )
     .await
     .unwrap_err();
@@ -353,6 +367,7 @@ async fn request_flood_is_limited_but_merging_still_works() {
         &pool,
         raise_by(task.id, &actor, false),
         QuestionSpec::text_question("q0"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -373,6 +388,7 @@ async fn answer_is_stored_audited_and_queued_as_a_hidden_message() {
         &pool,
         raise_by(task.id, &agent(&task), true),
         single_choice("Which?"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -423,6 +439,7 @@ async fn an_invalid_answer_is_rejected_and_stores_nothing() {
         &pool,
         raise_by(task.id, &agent(&task), true),
         single_choice("Which?"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -581,6 +598,7 @@ async fn concurrent_decisions_store_exactly_one() {
         &pool,
         raise_by(task.id, &agent(&task), false),
         QuestionSpec::text_question("Which?"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -706,6 +724,7 @@ async fn closing_a_task_closes_its_pending_requests() {
         &pool,
         raise_by(task.id, &agent(&task), false),
         QuestionSpec::text_question("Which?"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -736,6 +755,7 @@ async fn cancelling_the_task_closes_pending_requests_with_task_cancelled() {
         &pool,
         raise_by(task.id, &agent(&task), false),
         QuestionSpec::text_question("Which?"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -761,6 +781,7 @@ async fn marking_the_task_done_closes_pending_requests_for_good() {
         &pool,
         raise_by(task.id, &agent(&task), false),
         QuestionSpec::text_question("Which?"),
+        Addressee::Human,
     )
     .await
     .unwrap();
@@ -802,6 +823,7 @@ async fn request_changed_reaches_other_replicas() {
         &pool,
         raise_by(task.id, &agent(&task), false),
         QuestionSpec::text_question("Which?"),
+        Addressee::Human,
     )
     .await
     .unwrap();

@@ -24,6 +24,15 @@ A question can only go to a human (iteration-2 decision 8). With delegation (`it
   - A board member can answer any pending question from the asking task's page, including one addressed to a parent. The first answer wins.
   - The inbox and the navigation count list only questions addressed to humans. A readdressed question shows that its parent ended.
   - The question card names the addressee.
+- **Tech debt fixed** in the code this change touches (tasks group 0, done before the feature work; each deletes its register file):
+  - TD-71: one place builds the request outcome and decider text (`RequestRow` helpers used by `decision_message` and the request cards); it also carries the agent decider of design D5.
+  - TD-84: `ask_question` and `request_approval` share the raise helpers, before `to` is added.
+  - TD-85: `decide` resolves the type once and shares `lock_pending` with `record_approval_in`, before the addressee check of design D5 is added.
+  - TD-88: fake agent scripts reject unknown steps and fields, before the new steps of design D8 are added.
+  - TD-116: the lock and stop helpers move so that `tasks.rs` depends on `task_events.rs` only, before `ReaddressQuestions` is added.
+  - TD-117: `tasks/tests.rs` becomes `tasks/tests/` with one file per topic, before the new transition tests are added.
+  - TD-119: shared prompt and transcript fixtures in the `df-agent-channel` tests.
+  - TD-16: the `eventually` helper of those tests waits on a notification with one timeout instead of polling with `sleep`.
 - **Unchanged**:
   - There is no link between a question and the question a parent asks to relay it.
   - Identical pending questions of a task are merged by text alone, whatever the addressee.
@@ -37,6 +46,7 @@ A question can only go to a human (iteration-2 decision 8). With delegation (`it
 - Removing a stale `question.asked` message after the question was readdressed or answered: rejected. `answer_question` reports the state.
 - Questions to siblings or children: rejected. Parents use `send_message` (`iter3-task-dependencies`); siblings use the forge (ADR-0036).
 - Counting questions addressed to a chat in its "needs you" marker: rejected. "Needs you" stays based on the chat's own approval requests (`iter3-chats`).
+- Tech debt in the same crates but in code this change doesn't touch (same crate, unrelated code): TD-9, TD-10, TD-15, TD-17, TD-22, TD-49, TD-66, TD-68, TD-76, TD-89, TD-92, TD-93, TD-97, TD-98, TD-107, TD-115, TD-120, TD-122, TD-128, TD-131, TD-132, TD-134, TD-139.
 
 ## Capabilities
 

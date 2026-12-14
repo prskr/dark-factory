@@ -137,7 +137,7 @@
     {
       "name": "ask_question",
       "title": "Ask a question",
-      "description": "Ask the humans of this task a question. Pick the kind: single_choice when the answer is one of a few known options, multi_choice when several options may apply (min_selected and max_selected set limits), text for an open answer the human writes in Markdown. Give every option an id of your own (lowercase letters, digits, - and _): the answer names the option ids you chose. A choice question also offers Other, a free text, unless you set allow_other=false for a strict choice. The answer arrives as a message that holds a JSON block with the structured answer (kind, selected options with id and label, other, or text) followed by the readable answer: read the JSON block. Questions block by default: your turn then ends and the run waits for the answer for a limited time (about 10 minutes); after that the run ends as blocked and the answer starts a new run. Set blocking=false only when you can continue with a fallback and revisit it later: the answer then arrives later as a message. Asking the same text again while it is pending returns the pending question, whatever kind and options you send (the result says merged: true).",
+      "description": "Ask a question: by default the agent of your parent task when you have one (it answers with answer_question, or escalates to the humans), otherwise the humans of this task; set to=human to ask the humans directly. A parent that has ended cannot answer: the question then goes to the humans and the result says so. Pick the kind: single_choice when the answer is one of a few known options, multi_choice when several options may apply (min_selected and max_selected set limits), text for an open answer the human writes in Markdown. Give every option an id of your own (lowercase letters, digits, - and _): the answer names the option ids you chose. A choice question also offers Other, a free text, unless you set allow_other=false for a strict choice. The answer arrives as a message that holds a JSON block with the structured answer (kind, selected options with id and label, other, or text) followed by the readable answer: read the JSON block. Questions block by default: your turn then ends and the run waits for the answer for a limited time (about 10 minutes); after that the run ends as blocked and the answer starts a new run. Set blocking=false only when you can continue with a fallback and revisit it later: the answer then arrives later as a message. Asking the same text again while it is pending returns the pending question, whatever kind and options you send (the result says merged: true).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -214,11 +214,70 @@
             "type": "boolean",
             "default": true,
             "description": "Default true: your turn ends and the run waits for the answer. False only when you can continue with a fallback."
+          },
+          "to": {
+            "type": "string",
+            "enum": [
+              "parent",
+              "human"
+            ],
+            "description": "Who answers: parent (the agent of your parent task) or human. Default: parent when your task has a parent, otherwise human. parent without a parent task is an error."
           }
         },
         "required": [
           "text",
           "kind"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "answer_question",
+      "title": "Answer a question",
+      "description": "Answer a pending question that a subtask of yours asked you (it arrives as a message that names the request id, the kind and the options). Answer the way the kind asks: selected (option ids) and optionally other (your own text) for single_choice and multi_choice, text (Markdown) for text. Leave the fields of the other kind out. The subtask receives your answer as a message. When you cannot decide yourself, ask your own parent or the humans with ask_question first and answer after their answer arrives. The call fails when the question is not addressed to you (any more), was answered or closed already, or the answer does not fit the question; the result says why.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "The request id from the question message."
+          },
+          "selected": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "description": "Choice kinds: the ids of the chosen options."
+          },
+          "other": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000,
+            "description": "Choice kinds: your own answer, when the question allows Other."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4000,
+            "description": "text kind: the answer in Markdown."
+          }
+        },
+        "required": [
+          "request_id"
         ],
         "additionalProperties": false
       },

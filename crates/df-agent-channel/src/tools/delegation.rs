@@ -2,8 +2,7 @@
 //! `factory-tools`, design D5).
 
 use df_core::{
-    DependencyKind, ExistingBranch, IntegrationError, Principal, TaskKey, matches_agent_branch,
-    sanitize_title,
+    DependencyKind, ExistingBranch, IntegrationError, TaskKey, matches_agent_branch, sanitize_title,
 };
 use df_db::tasks::child_task_id;
 use df_db::{
@@ -12,7 +11,7 @@ use df_db::{
 };
 use serde_json::{Value, json};
 
-use super::{Outcome, forge_error, text_arg};
+use super::{Outcome, agent, forge_error, text_arg};
 
 mod merge;
 use crate::ChannelContext;
@@ -259,15 +258,6 @@ pub(super) async fn send_message(
     ));
     outcome.structured = Some(json!({ "prompt_id": message.id, "status": status }));
     Ok(outcome)
-}
-
-fn agent(rc: &RunContext) -> Principal {
-    Principal::agent(
-        rc.persona.id,
-        rc.persona.display_name.clone(),
-        Some(rc.run.id),
-        rc.task.id,
-    )
 }
 
 /// The `depends_on` argument; a problem names the entry.

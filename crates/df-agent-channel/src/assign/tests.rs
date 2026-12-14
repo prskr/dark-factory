@@ -41,6 +41,7 @@ fn embedded_tools_are_exactly_the_factory_tools() {
             "set_task_title",
             "complete_task",
             "ask_question",
+            "answer_question",
             "request_approval",
             "read_pull_request_feedback",
             "comment_on_pull_request",
@@ -212,7 +213,7 @@ async fn assign_for_the_first_run_of_df_1() -> anyhow::Result<()> {
     assert_eq!(workspace.base_branch, "main");
     assert_eq!(workspace.rewrite_policy(), RewritePolicyProto::WithLease);
     assert!(!workspace.existing_branch);
-    assert_eq!(assign.tools.len(), 23);
+    assert_eq!(assign.tools.len(), 24);
     assert_eq!(assign.task.expect("task").task_key, "DF-1");
     assert!(assign.continuation.is_none());
     let Some(harness_kind::Kind::Acp(acp)) = assign.harness.expect("harness").kind else {
@@ -351,6 +352,7 @@ async fn assign_for_a_chat_run_is_read_only_without_branches_and_offers_the_chat
     assert!(tools.contains(&"list_issues"), "{tools:?}");
     assert!(tools.contains(&"create_issue"), "{tools:?}");
     assert!(tools.contains(&"ask_question"), "{tools:?}");
+    assert!(tools.contains(&"answer_question"), "{tools:?}");
     for excluded in ["complete_task", "update_pull_request", "comment_on_issue"] {
         assert!(!tools.contains(&excluded), "{excluded} in {tools:?}");
     }

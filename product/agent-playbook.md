@@ -61,8 +61,8 @@
   - Give every option an `id` of your own (lowercase letters, digits, `-`, `_`; 2 to 10 options) and a short plain-text `label`. The answer names the ids you chose.
   - A choice question also offers Other, a free text. Set `allow_other: false` only for a strict choice where no other answer is usable.
   - The answer arrives as a message with a fenced JSON block (`kind`, `selected` with `id` and `label`, `other`, or `text`) followed by the readable answer. Read the JSON block, not the prose.
-  - Asking the same text again while it is pending returns the pending question with its original options (`merged: true`).
-  - Address the parent or creating agent for questions about the delegated work, a human for everything else.
+  - Asking the same text again while it is pending returns the pending question with its original options and addressee (`merged: true`). To take a question pending with your parent to the humans, ask a separate question in other words with `to: human`.
+  - Address the question with `to`: `parent` (the default in a subtask) for questions about the delegated work, `human` for everything else, such as a decision that is outside the delegated work or that your parent can't take. A task without a parent can't ask `parent`. If your parent has ended, the question goes to the humans and the result says so.
   - In a chat, use it for choices and decisions the human should see in the inbox; converse in plain replies.
 - **Request an approval** (`request_approval`) when you need something you're not allowed to do or use: network access, a tool or MCP server, an exception for a rejected push, an instance operation.
   - Request exactly what you need (one host, one tool), with a reason that names the step it unblocks.
@@ -103,8 +103,9 @@
 - Your commits carry your persona's identity (author and committer), and the push checks reject rewriting commits of another persona (`df:identity`). A task that rebases or amends such commits goes to the persona that wrote them, or the commits stay untouched (ADR-0062).
 
 ### Escalating (ADR-0043)
-- A question from a child task reaches you as a message. Answer it with `answer_question` if the decision is within your task and reversible.
-- If you can't decide, ask your own parent or a human with `ask_question` (context, options, recommendation) and relay the answer to the child. Approvals are never yours to give; send the need up.
+- A question from a subtask reaches you as a message that names the request id, the kind and the options. Answer it with `answer_question` (`request_id`, and `selected` and optionally `other` for a choice question or `text` for a text question) if the decision is within your task and reversible. The subtask receives your answer as a message.
+- If you can't decide, ask your own parent or a human with `ask_question` (`to: parent` or `to: human`; context, options, recommendation), wait for the answer and relay it to the subtask with `answer_question`. Approvals are never yours to give; send the need up.
+- A question you don't answer stays pending until your task is done, cancelled or failed, or your chat is archived; then it goes to the humans. Answer or escalate it before you complete.
 - Don't pass a question up unchanged; state what you already know and what is still open.
 
 ## 2. Patterns

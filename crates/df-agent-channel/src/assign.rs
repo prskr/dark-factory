@@ -106,6 +106,7 @@ const OUTLIVE_MEMORY_CLAUSE: &str = ", and what later runs need belongs in memor
 const CHAT_TAIL: &str = "\
 Set a short topic for the chat with `set_task_title` in your first reply. \
 Ask a choice, or a decision the board member should see in the inbox, with `ask_question`; answer conversation in plain replies. \
+A question from a subtask you created arrives as a message: answer it with `answer_question` when the decision is yours, otherwise ask the board member and relay the answer. \
 A chat is never completed: there is no `complete_task`, you just answer and wait for the next message. \
 These chat instructions take precedence over `dark-factory-basics`: its sections about branches, commits, pushes, \
 pull requests and `complete_task` do not apply in a chat.";
@@ -128,6 +129,7 @@ pub const CHAT_TOOLS: &[&str] = &[
     "list_personas",
     "send_message",
     "ask_question",
+    "answer_question",
     "request_approval",
     "write_artifact",
     "list_artifacts",

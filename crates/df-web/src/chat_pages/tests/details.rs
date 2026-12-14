@@ -2,7 +2,7 @@
 //! view.
 
 use df_core::{PersonaId, Principal, ProjectId, TaskStatus};
-use df_db::requests::{Raise, raise_approval, raise_question};
+use df_db::requests::{Addressee, Raise, raise_approval, raise_question};
 use serde_json::json;
 
 use super::{between, idle_chat};
@@ -216,6 +216,7 @@ async fn archive_is_disabled_with_its_reason_while_the_chat_runs_or_has_an_open_
         &app.pool,
         from,
         df_core::QuestionSpec::text_question("Which one?"),
+        Addressee::Human,
     )
     .await
     .unwrap();

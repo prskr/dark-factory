@@ -246,6 +246,7 @@ pub async fn raise_from_hold(
             payload,
             reason: &reason,
             fingerprint,
+            addressee_task_id: None,
         },
     )
     .await?;

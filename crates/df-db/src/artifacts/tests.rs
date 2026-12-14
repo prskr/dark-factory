@@ -12,7 +12,7 @@ use crate::artifacts::{
     NewArtifact, WriteArtifactError, list_artifacts, read_artifact_content, readable_task,
     text_previews, write_artifact,
 };
-use crate::tasks::test_support::child_ended_messages;
+use crate::tasks::tests::child_ended_messages;
 use crate::tasks::tests::{human, new_task, seed_project_and_persona};
 use crate::tasks::{NewDependency, NewTask, TaskRow, cancel_task, create_task};
 use df_core::ProjectKey;

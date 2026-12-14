@@ -35,6 +35,83 @@ sessions:
           prompt_contains: '"selected":[{"id":"split","label":"Split charts"}]'
           steps:
             - say: "The chat got the split layout."
+      # `[pq-chat]` and `[pq-chat-archive]` (crates/df-e2e/tests/parent_questions.rs): the chat
+      # creates a subtask that asks its parent, the chat, a blocking question. The chat answers
+      # the greeting (`request_id` comes from the question message) and leaves the farewell to the
+      # board; the subtask says what it received.
+      - when:
+          prompt_contains: "[pq-chat]"
+          steps:
+            - mcp:
+                server: factory
+                tool: create_task
+                args:
+                  persona: e2e
+                  title: Greeting question
+                  prompt: "[pq-sub] Ask your parent which greeting to use."
+            - say: "Delegated the greeting question."
+      - when:
+          prompt_contains: "[pq-chat-archive]"
+          steps:
+            - mcp:
+                server: factory
+                tool: create_task
+                args:
+                  persona: e2e
+                  title: Farewell question
+                  prompt: "[pq-sub-archive] Ask your parent which farewell to use."
+            - say: "Delegated the farewell question."
+      - when:
+          prompt_contains: "[pq-sub]"
+          steps:
+            - mcp:
+                server: factory
+                tool: ask_question
+                args:
+                  text: "Which greeting do you want?"
+                  kind: single_choice
+                  options:
+                    - { id: hello, label: "Hello" }
+                    - { id: hi, label: "Hi" }
+                  to: parent
+            - say: "Asked my parent about the greeting."
+      - when:
+          prompt_contains: "[pq-sub-archive]"
+          steps:
+            - mcp:
+                server: factory
+                tool: ask_question
+                args:
+                  text: "Which farewell do you want?"
+                  kind: single_choice
+                  options:
+                    - { id: bye, label: "Goodbye" }
+                    - { id: later, label: "See you later" }
+                  to: parent
+            - say: "Asked my parent about the farewell."
+      - when:
+          # The question message quotes the text; the decision message only names it.
+          prompt_contains: "> Which greeting do you want?"
+          steps:
+            - mcp:
+                server: factory
+                tool: answer_question
+                args:
+                  request_id: "${request_id}"
+                  selected: [hello]
+            - say: "Answered the greeting."
+      - when:
+          prompt_contains: "> Which farewell do you want?"
+          steps:
+            - say: "Left the farewell question for the board."
+      - when:
+          prompt_contains: '"selected":[{"id":"hello","label":"Hello"}]'
+          steps:
+            - say: "The subtask got the hello greeting."
+      - when:
+          prompt_contains: '"selected":[{"id":"bye","label":"Goodbye"}]'
+          steps:
+            - say: "The subtask got the goodbye."
       # `[chat-hello]` and `[chat-again]` (crates/df-e2e/tests/chat_session.rs): one answer per
       # run, the chat's session is loaded in the second.
       - when:
