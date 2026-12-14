@@ -31,6 +31,22 @@ pub(crate) fn frame(kind: JobKind, input: &str, mut nonce: impl FnMut() -> Strin
     }
 }
 
+/// The user message of the retry: the first one, the previous answer and its exact length, and the
+/// length to shorten it to. The shorter target leaves a margin below `limit`.
+pub(crate) fn shorten_input(
+    framed_input: &str,
+    previous: &str,
+    chars: usize,
+    limit: usize,
+) -> String {
+    let target = limit / 10 * 9;
+    format!(
+        "{framed_input}\n\nYour previous answer:\n{previous}\n\nYour previous answer has {chars} \
+         characters. Shorten it to at most {target} characters, without losing the main points. \
+         Answer with the shortened text only."
+    )
+}
+
 /// A random nonce of 16 hexadecimal characters.
 pub(crate) fn random_nonce() -> String {
     let mut bytes = [0_u8; 8];

@@ -101,6 +101,42 @@ pub fn sanitize_single_line(raw: &str, max_chars: usize) -> Option<String> {
     (!cut.is_empty()).then(|| cut.to_string())
 }
 
+/// Like [`sanitize_single_line`], but a text over `max_chars` is cut at a boundary, never inside
+/// a word: after the last sentence end (`. `, `! `, `? `) in the second half of the limit, else
+/// at the last word with `…` appended, the `…` counted inside the limit. An earlier sentence end
+/// (`e.g. `, a short first sentence) would drop most of the text. A single word longer than the
+/// limit is cut hard, with `…`.
+pub fn sanitize_single_line_at_boundary(raw: &str, max_chars: usize) -> Option<String> {
+    let flat = collapse(raw);
+    if flat.chars().count() <= max_chars {
+        return (!flat.is_empty()).then_some(flat);
+    }
+    let chars: Vec<char> = flat.chars().take(max_chars + 1).collect();
+    let sentence_end = (max_chars / 2..max_chars).rev().find(|&i| {
+        matches!(chars.get(i), Some('.' | '!' | '?'))
+            && chars.get(i + 1).is_some_and(|c| c.is_whitespace())
+    });
+    let cut: String = match sentence_end {
+        Some(i) => chars.iter().take(i + 1).collect(),
+        None => cut_at_word(&chars, max_chars),
+    };
+    let cut = cut.trim_end();
+    (!cut.is_empty()).then(|| cut.to_string())
+}
+
+/// The words of `chars` (one more than `max_chars` long) that fit with a `…`.
+fn cut_at_word(chars: &[char], max_chars: usize) -> String {
+    let room = max_chars.saturating_sub(1);
+    let head = chars.get(..room).unwrap_or_default();
+    let ends_at_word = chars.get(room).is_none_or(|c| c.is_whitespace());
+    let words = match head.iter().rposition(|c| c.is_whitespace()) {
+        Some(i) if !ends_at_word => head.get(..i).unwrap_or_default(),
+        _ => head,
+    };
+    let words: String = words.iter().collect();
+    format!("{}…", words.trim_end())
+}
+
 /// The placeholder title of a description: its first sentence (ends at `. `, `! `, `? ` or a
 /// line break), cut at a word boundary with `…` when longer than [`TITLE_MAX_CHARS`].
 pub fn placeholder_title(description: &str) -> Option<String> {
@@ -165,6 +201,65 @@ mod tests {
             "b".repeat(39)
         )));
         assert!(title_too_long(&"a".repeat(TITLE_MAX_CHARS + 1)));
+    }
+
+    #[test]
+    fn a_text_that_fits_is_kept_by_the_boundary_cut() {
+        assert_eq!(
+            sanitize_single_line_at_boundary("One.\nTwo.", 20).as_deref(),
+            Some("One. Two.")
+        );
+        assert_eq!(sanitize_single_line_at_boundary(" \n", 20), None);
+    }
+
+    #[test]
+    fn a_long_text_is_cut_after_the_last_sentence_end_that_fits() {
+        let text = "First one. Second one! Third sentence goes on and on.";
+
+        let cut = sanitize_single_line_at_boundary(text, 30).unwrap();
+
+        assert_eq!(cut, "First one. Second one!");
+    }
+
+    #[test]
+    fn a_sentence_end_in_the_first_half_of_the_limit_does_not_win_over_a_word_cut() {
+        let text = "Use it for reviews, e.g. patches and the like for many projects and teams";
+
+        let cut = sanitize_single_line_at_boundary(text, 60).unwrap();
+
+        assert_eq!(
+            cut,
+            "Use it for reviews, e.g. patches and the like for many…"
+        );
+    }
+
+    #[test]
+    fn a_sentence_end_exactly_at_the_limit_fits() {
+        let cut = sanitize_single_line_at_boundary("Abcd. Efgh ijkl", 5).unwrap();
+
+        assert_eq!(cut, "Abcd.");
+    }
+
+    #[test]
+    fn without_a_sentence_end_the_cut_is_at_a_word_with_an_ellipsis_inside_the_limit() {
+        let cut = sanitize_single_line_at_boundary("alpha beta gamma delta", 14).unwrap();
+
+        assert_eq!(cut, "alpha beta…");
+        assert!(cut.chars().count() <= 14);
+    }
+
+    #[test]
+    fn a_word_that_ends_exactly_before_the_ellipsis_is_kept() {
+        let cut = sanitize_single_line_at_boundary("alpha beta gamma", 11).unwrap();
+
+        assert_eq!(cut, "alpha beta…");
+    }
+
+    #[test]
+    fn a_single_word_over_the_limit_is_cut_hard_with_an_ellipsis() {
+        let cut = sanitize_single_line_at_boundary(&"x".repeat(50), 10).unwrap();
+
+        assert_eq!(cut, format!("{}…", "x".repeat(9)));
     }
 
     #[test]
