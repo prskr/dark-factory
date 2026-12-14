@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Configuration forms as modals
-Creating a project or a model provider, and creating and editing a persona, credential reference or routine, SHALL happen in a modal over the corresponding list (a full-height sheet below 768 px). A validation error SHALL keep the modal open with the entered values and the error at the field. Saving a persona, credential reference or routine SHALL close the modal and update the list without a page load. Creating a project or a model provider SHALL close the modal and open its settings page.
+Creating a project, a model provider or a persona, and creating and editing a credential reference or a routine, SHALL happen in a modal over its list (a full-height sheet below 768 px). A validation error SHALL keep the modal open with the entered values and the error at the field. Saving SHALL close the modal; a saved credential reference or routine SHALL update the list without a page load, and a new project, model provider or persona SHALL open its settings page.
 
 #### Scenario: Validation error in the modal
 - **WHEN** a credential reference is submitted without a key
