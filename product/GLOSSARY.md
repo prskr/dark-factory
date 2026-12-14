@@ -162,6 +162,10 @@ _Avoid_: Log, session, chat history
 One entry of a transcript, written either by the agent runtime or by the control plane.
 _Avoid_: Message, row
 
+**Continuation summary**:
+A text built from a task's transcript that starts a new agent session when the earlier one cannot be continued. It is background for the agent, never a request. A project chooses how it is written: mechanically from the transcript (the default) or by the factory minion.
+_Avoid_: Compaction, context, handover, recap
+
 **Notice**:
 A transcript event in which the agent runtime reports something that is not model output, such as a diverged task branch.
 _Avoid_: System event, warning
@@ -287,7 +291,7 @@ An upstream model service together with the one credential Dark Factory uses for
 _Avoid_: Connection, provider account, LLM backend
 
 **Factory minion**:
-The control plane's own optional model call: no tools, one text answer, off until a board member selects one model of a model provider. It writes task titles, persona descriptions and skill descriptions. Its calls go through the gateway and count as usage.
+The control plane's own optional model call: no tools, one text answer, off until a board member selects one model of a model provider. It writes task titles, persona descriptions, skill descriptions and, where a project chooses it, continuation summaries. Its calls go through the gateway and count as usage.
 _Avoid_: Assistant, helper agent, summarizer
 
 **Minion job**:
