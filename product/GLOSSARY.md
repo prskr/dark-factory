@@ -108,6 +108,14 @@ _Avoid_: Read-only path, locked path
 A repository path of a project whose content agents do not get in their workspace. Every hidden path is also a protected path. Its content can still reach the agent through the repository history.
 _Avoid_: Protected path, secret path, excluded path, private file
 
+**Project link**:
+A board member's decision that one project may use another project of the same instance, with flags for what it may do. With "read", every run of the linking project gets a read-only clone of the linked project's repository. Links are not transitive.
+_Avoid_: Repo link, sub-repo, dependency, related repository
+
+**Linked project**:
+The project a project link points to, seen from the linking project.
+_Avoid_: Sub-project, child project
+
 ### Images
 
 **Project image**:
