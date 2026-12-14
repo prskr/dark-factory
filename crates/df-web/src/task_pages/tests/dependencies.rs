@@ -76,6 +76,55 @@ async fn an_agent_created_task_shows_its_creator_and_parent_after_the_branch() {
     assert!(html.contains("Plan the release"), "{html}");
 }
 
+// Scenario "A task details show a routine as creator": the name links to the routine's list while
+// the routine exists, and is plain text after it was deleted.
+#[tokio::test]
+async fn a_routine_created_task_links_the_routine_name_only_while_the_routine_exists() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let admin = Principal::human(df_core::UserId::new(), "Admin");
+    let roles = vec!["board-member".to_owned()];
+    let actor = df_db::catalog::Actor {
+        principal: &admin,
+        roles: &roles,
+    };
+    let input = df_db::routines::RoutineInput {
+        name: "Nightly deps".into(),
+        persona_id: PersonaId::from_uuid(seed.persona),
+        prompt: "Check the dependencies.".into(),
+        schedule: "0 2 * * *".into(),
+        timezone: "UTC".into(),
+        enabled: true,
+    };
+    let routine = df_db::routines::create(
+        &app.pool,
+        actor,
+        ProjectId::from_uuid(seed.project),
+        &input,
+        jiff::Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    let creator = Principal::routine(routine, "Nightly deps");
+    create(&app, &seed, "Check", creator, None, &[]).await;
+
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+    assert!(
+        html.contains(
+            r#"Routine · <a href="/routines?project=DF" class="text-accent-strong underline">Nightly deps</a>"#
+        ),
+        "{html}"
+    );
+
+    df_db::routines::delete(&app.pool, actor, routine)
+        .await
+        .unwrap();
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+    assert!(html.contains("Routine · Nightly deps"), "{html}");
+    assert!(!html.contains("/routines?project=DF"), "{html}");
+}
+
 // A chat has no `/tasks/` page: the creator link of a task a chat created goes to the chat page,
 // like its parent link.
 #[test]

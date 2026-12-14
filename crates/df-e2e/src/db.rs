@@ -286,6 +286,57 @@ pub async fn task_title(pool: &PgPool, key: &str) -> Result<(String, String)> {
         .with_context(|| format!("title of task {key}"))
 }
 
+/// The key of the task that the last firing of the routine `name` created, once it fired.
+pub async fn routine_last_task(pool: &PgPool, name: &str) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT t.key FROM routines r JOIN tasks t ON t.id = r.last_task_id WHERE r.name = $1",
+    )
+    .bind(name)
+    .fetch_optional(pool)
+    .await
+    .with_context(|| format!("last task of routine {name}"))
+}
+
+/// The date of the last firing of routine `name` in its timezone, like `2026-11-04`.
+pub async fn routine_fired_on(pool: &PgPool, name: &str) -> Result<String> {
+    sqlx::query_scalar(
+        "SELECT to_char(last_fired_at AT TIME ZONE timezone, 'YYYY-MM-DD')
+         FROM routines WHERE name = $1 AND last_fired_at IS NOT NULL",
+    )
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .with_context(|| format!("date of the last firing of routine {name}"))
+}
+
+/// Deletes routine `name`, if it exists, so it fires no more.
+pub async fn delete_routine(pool: &PgPool, name: &str) -> Result<()> {
+    sqlx::query("DELETE FROM routines WHERE name = $1")
+        .bind(name)
+        .execute(pool)
+        .await
+        .with_context(|| format!("delete routine {name}"))?;
+    Ok(())
+}
+
+/// The database's clock: the boundary for rows whose `created_at` the database sets.
+pub async fn now(pool: &PgPool) -> Result<SystemTime> {
+    let micros: i64 = sqlx::query_scalar("SELECT (extract(epoch FROM now()) * 1000000)::bigint")
+        .fetch_one(pool)
+        .await
+        .context("the database clock")?;
+    Ok(UNIX_EPOCH + std::time::Duration::from_micros(u64::try_from(micros)?))
+}
+
+/// Whether a routine `name` exists.
+pub async fn routine_exists(pool: &PgPool, name: &str) -> Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM routines WHERE name = $1)")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("routine {name}"))
+}
+
 /// Waits until task `key` has `status`; fails at once when the task ended in another final status
 /// (see [`status_reached`]).
 pub async fn wait_for_status(pool: &PgPool, key: &str, status: TaskStatus) -> Result<()> {

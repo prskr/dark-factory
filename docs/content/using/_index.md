@@ -20,7 +20,8 @@ flowchart LR
 ```
 
 On a desktop screen (768 px and wider), the navigation rail on the left holds Chats, Tasks,
-Requests and Network traffic. On a phone the bottom bar has Chats, Tasks, Requests and Projects.
+Requests, [Routines](routines.md) and Network traffic. On a phone the bottom bar has Requests, Tasks,
+Chats, Routines and Projects, in this order, with Chats in the middle and a little larger.
 The **Settings** link (gear) at its bottom opens the projects page inside the
 settings area, whose sidebar lists **Projects**, **Personas**, **Skills**, **Credentials**, **Model providers**,
 **MCP servers** and **Egress rules**, in this order. A project is edited on its settings page at `/projects/<key>`.

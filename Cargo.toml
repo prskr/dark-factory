@@ -75,6 +75,7 @@ bytes = "1"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 clap = { version = "4", features = ["derive", "env"] }
 comrak = { version = "1.1", default-features = false }
+croner = { version = "5.0.2", default-features = false, features = ["std", "jiff"] }
 df-agent-channel = { path = "crates/df-agent-channel" }
 df-artifact-types = { path = "crates/df-artifact-types" }
 df-core = { path = "crates/df-core" }

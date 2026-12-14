@@ -19,14 +19,14 @@ Creating a project or a model provider, and creating and editing a persona, cred
 
 #### Scenario: Invalid routine schedule
 - **WHEN** a routine is submitted with schedule `every night`
-- **THEN** the modal stays open with the error at the Schedule field and the other values kept
+- **THEN** the modal stays open with "Not a cron expression. Use five fields: minute, hour, day of month, month, day of week." at the Schedule field and the other values kept
 
 ### Requirement: Configuration pages on phones
-Project, persona, credential and routine pages SHALL be reachable on any screen. Below 768 px, the navigation SHALL include Projects but not Personas, Credentials or Routines.
+Project, persona, credential and routine pages SHALL be reachable on any screen. Below 768 px, the navigation SHALL include Projects and Routines but not Personas or Credentials.
 
 #### Scenario: Phone navigation
 - **WHEN** the UI is opened at 390 px width
-- **THEN** the navigation shows Tasks and Projects but not Personas, Credentials or Routines
+- **THEN** the navigation shows Tasks, Routines and Projects but not Personas or Credentials
 
 #### Scenario: Routines on a phone
 - **WHEN** `/routines` is opened at 390 px width

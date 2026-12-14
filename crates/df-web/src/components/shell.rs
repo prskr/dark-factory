@@ -9,10 +9,11 @@ use crate::layout::{Nav, Shell};
 /// Where the docs of every version live (`docs/` of the repository, published per release).
 pub(crate) const DOCS_URL: &str = "https://www.dark-factory.eu/docs";
 
-const SECTIONS: [(Nav, &str, &str, Icon); 4] = [
+const SECTIONS: [(Nav, &str, &str, Icon); 5] = [
     (Nav::Chats, "/chats", "Chats", Icon::Chat),
     (Nav::Tasks, "/tasks", "Tasks", Icon::Tasks),
     (Nav::Requests, "/requests", "Requests", Icon::Inbox),
+    (Nav::Routines, "/routines", "Routines", Icon::CalendarClock),
     (
         Nav::EgressLog,
         "/egress/log",
@@ -166,15 +167,17 @@ fn rail_link(current: bool, href: &str, label: &str, glyph: Icon, requests: bool
     }
 }
 
-/// Bottom bar below 768 px: Chats, Tasks, Requests and Projects at equal widths. Personas and
-/// credentials are not part of it.
+/// Bottom bar below 768 px: Requests, Tasks, Chats, Routines and Projects. Chats sits in the
+/// middle and is a bit larger; the others have equal widths. Personas and credentials are not
+/// part of it.
 pub fn bottom_bar(active: Nav) -> Markup {
     html! {
         nav id="mobile-menu" aria-label="Main"
-            class="bottombar fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-border bg-panel md:hidden [body[data-view=task]_&]:hidden" {
-            (bar_link(active, Nav::Chats, "/chats", "Chats", Icon::Chat))
-            (bar_link(active, Nav::Tasks, "/tasks", "Tasks", Icon::Tasks))
+            class="bottombar fixed inset-x-0 bottom-0 z-30 flex h-16 items-stretch border-t border-border bg-panel px-2 md:hidden [body[data-view=task]_&]:hidden" {
             (bar_link(active, Nav::Requests, "/requests", "Requests", Icon::Inbox))
+            (bar_link(active, Nav::Tasks, "/tasks", "Tasks", Icon::Tasks))
+            (bar_link(active, Nav::Chats, "/chats", "Chats", Icon::Chat))
+            (bar_link(active, Nav::Routines, "/routines", "Routines", Icon::CalendarClock))
             (bar_link(active, Nav::Projects, "/projects", "Projects", Icon::Projects))
         }
     }
@@ -189,12 +192,20 @@ pub fn floating_create(create: &CreateAction<'_>) -> Markup {
     )
 }
 
+/// An entry of the bottom bar. The widths are proportions of the bar (86 for Chats, 72 for the
+/// rest, which are the design's 86 and 72 px at 390 px with 8 px padding). The icon sits in a
+/// 24 px box so that all labels share one baseline; the count badge hangs over the box's corner.
 fn bar_link(active: Nav, target: Nav, href: &str, label: &str, glyph: Icon) -> Markup {
     let current = active == target;
+    let size = if target == Nav::Chats {
+        "flex-[86] text-meta [&_svg]:size-[18px]"
+    } else {
+        "flex-[72] text-xs [&_svg]:size-4"
+    };
     html! {
         a href=(href) aria-current=[current.then_some("page")]
-            class={"flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-xs " (if current { "text-accent-strong font-medium" } else { "text-muted" })} {
-            span class="relative" {
+            class={"flex min-h-11 flex-col items-center justify-center gap-0.5 " (size) " " (if current { "text-accent-strong font-medium" } else { "text-muted" })} {
+            span class="relative flex size-6 items-center justify-center" {
                 (icon(glyph))
                 @if target == Nav::Requests { (count_badge("request-count-bar", 0)) }
             }
@@ -422,17 +433,16 @@ mod tests {
     }
 
     #[test]
-    fn bottom_bar_shows_chats_tasks_requests_and_projects_without_a_create_action() {
+    fn bottom_bar_shows_requests_tasks_chats_routines_and_projects_without_a_create_action() {
         let html = bottom_bar(Nav::Tasks).into_string();
         assert!(html.contains("md:hidden") && html.contains("min-h-11"));
-        for href in ["/chats", "/tasks", "/requests", "/projects"] {
-            assert!(html.contains(&format!("href=\"{href}\"")), "{href}");
-        }
-        assert!(
-            html.find("href=\"/chats\"").unwrap() < html.find("href=\"/tasks\"").unwrap(),
-            "Chats is the first entry: {html}"
-        );
-        assert_eq!(html.matches("flex-1 flex-col").count(), 4, "equal widths");
+        let order: Vec<usize> = ["/requests", "/tasks", "/chats", "/routines", "/projects"]
+            .iter()
+            .map(|href| html.find(&format!("href=\"{href}\"")).expect(href))
+            .collect();
+        assert!(order.is_sorted(), "{html}");
+        assert_eq!(html.matches("flex-[72]").count(), 4, "equal widths");
+        assert_eq!(html.matches("flex-[86]").count(), 1, "Chats is larger");
         for hidden in ["/personas", "/credentials", "Log out", "logout", "hx-get"] {
             assert!(!html.contains(hidden), "{hidden}");
         }
@@ -458,7 +468,7 @@ mod tests {
     fn bottom_bar_on_projects_marks_projects() {
         let html = bottom_bar(Nav::Projects).into_string();
         let current = &html[html.find("aria-current").unwrap()..];
-        assert!(current.starts_with("aria-current=\"page\" class=\"flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-xs text-accent-strong"), "{html}");
+        assert!(current.starts_with("aria-current=\"page\" class=\"flex min-h-11 flex-col items-center justify-center gap-0.5 flex-[72] text-xs [&amp;_svg]:size-4 text-accent-strong"), "{html}");
         assert!(current.contains("Projects"));
     }
 

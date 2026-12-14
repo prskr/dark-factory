@@ -68,7 +68,7 @@ pub use table::{
 pub use tabs::{MarkerInset, TAB_CLASS, TabCount, TabItem, TabsStyle, tab_class, tab_marker, tabs};
 pub use task_row::{RowLevel, TaskRow, task_row};
 pub use time::short_time;
-pub use toast::{ToastTone, error_toast, toast, toast_answer};
+pub use toast::{ToastTone, error_toast, toast, toast_answer, with_toast};
 pub use transcript::QueuedState;
 
 #[cfg(test)]

@@ -106,6 +106,10 @@ define_id!(
     /// Identifier for an egress allowlist entry (`egress_allowlist.id`).
     EgressEntryId
 );
+define_id!(
+    /// Identifier for a routine (`routines.id`).
+    RoutineId
+);
 
 #[cfg(test)]
 mod tests {

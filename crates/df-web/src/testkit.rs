@@ -1383,6 +1383,7 @@ pub(crate) fn task_detail(key: &str) -> df_db::task_views::TaskDetail {
         auto_resumes: 0,
         created_by: df_core::Principal::human(df_core::UserId::new(), "Owner"),
         creator_task_key: None,
+        creator_routine_exists: false,
         parent_key: None,
         parent_title: None,
         parent_persona_display_name: None,

@@ -259,6 +259,12 @@ async fn teardown(world: &World, failed: bool) -> Teardown {
     // After the diagnostics, which need the page: its event streams would hold the connections of
     // the fresh pages that cancel.
     world.session.close_page().await;
+    // Before the tasks are cancelled, so a routine creates no new one.
+    for name in world.session.routines() {
+        if let Err(e) = db::delete_routine(&world.pool, &name).await {
+            teardown.lookup_failures.push(format!("{e:#}"));
+        }
+    }
     cancel_tasks(world, &mut teardown).await;
     teardown
 }

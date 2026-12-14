@@ -45,6 +45,7 @@ mod personas;
 mod project_page;
 mod providers;
 mod push_policy;
+mod routines;
 mod signing_key;
 mod skill_choice;
 mod skill_files;
@@ -72,6 +73,7 @@ pub(crate) fn routes() -> Router<WebState> {
             get(project_page::page).post(project_update),
         )
         .merge(personas::routes())
+        .merge(routines::routes())
         .merge(skills::routes())
 }
 

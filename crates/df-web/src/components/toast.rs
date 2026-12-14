@@ -51,12 +51,25 @@ pub fn error_toast(title: &str, message: &str) -> Markup {
 /// The answer that shows `body` (a [`toast`]) in the toast region and changes nothing else: one
 /// `<hx-partial>` for `Region::Toasts`, and `HX-Reswap: none` so the request's own target stays.
 pub fn toast_answer(status: StatusCode, body: Markup) -> Response {
-    let partial = partial(Region::Toasts.selector(), "innerHTML", body);
-    let mut response = (status, partial).into_response();
+    let mut response = (status, toast_partial(body)).into_response();
     response
         .headers_mut()
         .insert("HX-Reswap", HeaderValue::from_static("none"));
     response
+}
+
+/// `main` for the request's own target, plus `body` (a [`toast`]) in the toast region: for an
+/// action that re-renders its region and reports what it did.
+pub fn with_toast(main: Markup, body: Markup) -> Markup {
+    html! {
+        (main)
+        (toast_partial(body))
+    }
+}
+
+/// `body` as the content of the toast region.
+fn toast_partial(body: Markup) -> Markup {
+    partial(Region::Toasts.selector(), "innerHTML", body)
 }
 
 #[cfg(test)]
@@ -88,5 +101,19 @@ mod tests {
             .unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
         crate::testkit::assert_toast(&body);
+    }
+
+    #[test]
+    fn with_toast_keeps_the_main_markup_and_adds_one_toast_partial() {
+        let html = with_toast(
+            html! { div id="list" { "rows" } },
+            toast(ToastTone::Success, html! { "done" }),
+        )
+        .into_string();
+
+        let toast_part = html
+            .strip_prefix("<div id=\"list\">rows</div>")
+            .unwrap_or_else(|| panic!("main markup first: {html}"));
+        crate::testkit::assert_toast(toast_part);
     }
 }
