@@ -17,7 +17,7 @@ This change builds on the sibling change `project-links-read-only-repos`, which 
   - its questions escalate to the parent (no change);
   - artifacts are readable both ways as ancestor and descendant (no change in the code, which has no project filter; the spec and ADR-0044 say so now).
 - **Not a subtask**: a delegated task does not count as an open subtask of its parent, so it never blocks the parent's `complete_task` and does not count against `tasks.maxOpenSubtasks`. `merge_subtask_pr` refuses it. It still counts for `tasks.maxDepth`, across projects.
-- **Pending `create-task` request on Completion**: stays pending; it is closed when the requesting task is Done, failed or cancelled, as other requests (recommended default, question to the board member pending, see design D6).
+- **Pending `create-task` request on Completion**: stays pending; it is closed when the requesting task is Done, failed or cancelled, as other requests (decided by the board member, design D6).
 - **Cancelling**: cancelling the home task does not cancel its delegated tasks; cancelling stops at the project boundary (decided by the board member, design D7).
 - **Instructions**: the instructions of a run list the delegate links of the run's project (key, name), so the agent knows where it may delegate.
 - **Task UI**: a delegated task is a top-level task in its own project's list. Under its parent it is listed with its project name and a "Delegated" marker. The task details of a delegated task show the parent with its project.
