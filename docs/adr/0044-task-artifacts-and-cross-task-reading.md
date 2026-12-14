@@ -1,6 +1,6 @@
 # ADR-0044: Task artifacts and cross-task reading
 
-- **Status:** Accepted (planned for iteration 3; amended by [ADR-0048](0048-image-artifacts.md): image artifacts, and on 2026-11-03: tool details, UI)
+- **Status:** Accepted (planned for iteration 3; amended by [ADR-0048](0048-image-artifacts.md): image artifacts, and on 2026-11-03: tool details, UI; amended by change `project-links-delegation`: related tasks across a delegation)
 - **Date:** 2026-10-27
 - **Related:** [ADR-0012](0012-postgresql-and-blob-store.md), [ADR-0027](0027-agent-protocol-delivery-and-typed-tool-calls.md), [ADR-0034](0034-task-hierarchy-subtask-branches-and-merging.md), [ADR-0041](0041-tasks-based-on-another-tasks-branch.md), [ADR-0043](0043-delegation-chain-chats-as-tasks.md), [ADR-0057](0057-factory-activity-in-the-transcript.md)
 
@@ -30,6 +30,7 @@ Artifacts (Markdown documents an agent writes for the human or as intermediate r
 - A chat can leave a brief for the tasks it creates; they find it as an ancestor artifact.
 - Artifacts are not versioned; a replaced artifact is gone. Add history only if it proves necessary.
 - Binary artifacts, images and cross-project reading are out of scope.
+  Amended by change `project-links-delegation`: the relation rules apply across projects for delegated tasks (ADR-0043). A delegated task and its parent chain are ancestors and descendants of each other, whatever project each belongs to; no other cross-project read is allowed.
 
 ## Alternatives considered
 

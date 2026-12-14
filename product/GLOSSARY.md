@@ -31,15 +31,19 @@ One answer a choice question offers, with an id chosen by the asking agent and a
 _Avoid_: Suggested answer, choice, alternative
 
 **Subtask**:
-A task whose parent task is set.
+A task whose parent task is set and belongs to the same project.
 _Avoid_: Child task, sub-task
+
+**Delegated task**:
+A task in a linked project whose parent task is in the project that links to it, created when a board member approves an agent's request for it. Its parent is woken by it, as by a subtask, but does not wait for it or merge its work.
+_Avoid_: Cross-project subtask, remote task, sub-project task
 
 **Read-only subtask**:
 A subtask that works in a read-only checkout of its base task's branch: it holds no branch, gets no pull request of its own and can't push. Its purpose, such as a review or research, comes from its prompt.
 _Avoid_: Review task, read-only task, reviewer task
 
 **Top-level task**:
-A task without a parent task, or whose parent task is a chat. A subtask of a chat is a top-level task.
+A task without a parent task in its own project, or whose parent task is a chat. A subtask of a chat and a delegated task are top-level tasks.
 _Avoid_: Root task, parent-less task
 
 **Needs you**:
@@ -59,7 +63,7 @@ A condition under which a task may start for the first time: another task of the
 _Avoid_: Blocker, blocked by, prerequisite
 
 **Delegation**:
-An agent handing part of its work to another persona by creating a task whose parent task is its own.
+An agent handing part of its work to another persona by creating a task whose parent task is its own: a subtask in its own project, or a delegated task in a linked project.
 _Avoid_: Sub-agent, hand-off
 
 ### Branches
@@ -103,6 +107,10 @@ _Avoid_: Closed chat, completed chat, deleted chat
 **Protected path**:
 A repository path whose content agents can read but may not change in what they push.
 _Avoid_: Read-only path, locked path
+
+**Project link**:
+A board member's grant from one project to another project of the instance: agents of the first may read the other's repository, may delegate tasks to it, or both. A link is one-way and is never followed further to the projects the other project links to.
+_Avoid_: Sub-project, project dependency, related project
 
 **Hidden path**:
 A repository path of a project whose content agents do not get in their workspace. Every hidden path is also a protected path. Its content can still reach the agent through the repository history.
