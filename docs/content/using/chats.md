@@ -10,7 +10,7 @@ pull request: it reads the repository, talks, and creates tasks for personas tha
 
 ## Start a chat
 
-Open **Chats** in the navigation rail (on a phone, the first entry of the bottom bar). The page shows
+Open **Chats** in the navigation rail (on a phone, the middle entry of the bottom bar). The page shows
 the project of the chat that was active last; the left column lists the projects with their number
 of chats, then the chats of the selected project.
 

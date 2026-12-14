@@ -92,6 +92,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Config - MCP Servers | MCP servers: two-line list rows (full screen); new server modal per credential scheme with errors, edit (modal only); project tab MCP servers (full screen), none registered (panel only); phone project tab and form sheet; OAuth connection states (main column only) |
 | Config - Project memory | Memory tab of the project settings page (full screen); empty, memory off, filter open (main column only); edit and new memory modals (modal only); delete confirmation (dialog only); phone |
 | Config - Project memory undo | Memory tab filtered by a run (main column only); undo confirmation (dialog only); undo result with skipped memories (main column only) |
+| Config - Routines | Routines: list (full screen); new routine with next-firing preview, edit with an invalid schedule (modal only); delete confirmation (dialog only); task details created by a routine and by a deleted routine (partial boards: details Properties only); phone list and form sheet |
 | Empty states | One board per empty state |
 | Network | Egress rules: table with task entries (full screen); deny rule listed, search (partial boards: main column only); new and edit modals (modal only) |
 | Network - Graph | Traffic view: live traffic (full screen); node hover (graph panel and popover); allow modals (modal only); deny always (events panel only) |
@@ -357,6 +358,17 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Config - Skill page / Projects · settings page, skills | `/projects/<key>?tab=skills` | project `DF` with `release-notes`, login as admin. Partial board: main column only | 1440 |
 | Config - Skills / Skill page · delete confirmation | `/skills/<name>` | `release-notes` used by persona `linus` and project `DF`; "Delete" clicked. Partial board: dialog only | 1440 |
 | Config - Skills / Phone · skill page, general | `/skills/<name>` | as Skill page · general | 390 |
+| Components / Rail · Active=Routines | `/routines` | any. Component only | 1440 |
+| Components / Bottom bar · Active=Routines | `/routines` | any. Component only | 390 |
+| Config - Routines / Routines · list | `/routines` | manual seed (not built): DF "Nightly deps" (CEO, `0 2 * * *` Europe/Berlin, last created DF-41), DF "Stale Renovate PRs" (CEO, `0 8 * * 1` UTC, last skipped, DF-37 open), WEB "Weekly report" (Grace, `30 17 * * 5` Europe/Berlin, disabled, last created WEB-12), WEB "Docs link check" (Grace, `0 6 1 * *` UTC, never fired) | 1440 |
+| Config - Routines / Routines · new, next-firing preview | `/routines/new` | projects DF and WEB, persona CEO; schedule `0 2 * * *`, timezone `Europe/Berlin` entered. Partial board: modal only | 1440 |
+| Config - Routines / Routines · edit, invalid schedule | `/routines/<id>/edit` | as Routines · list; "Nightly deps" saved with schedule `every night`. Partial board: modal only | 1440 |
+| Config - Routines / Routines · delete confirmation | `/routines` | as Routines · list; Delete of "Nightly deps" clicked. Partial board: dialog only | 1440 |
+| Config - Routines / Phone · routines list | `/routines` | as Routines · list | 390 |
+| Config - Routines / Phone · new routine | `/routines/new` | as Routines · new, next-firing preview | 390 |
+| Config - Routines / Desktop · created by a routine | `/tasks/<id>` | DF-41 (persona CEO) created by routine "Nightly deps", which exists. Partial board: details Properties only | 1440 |
+| Config - Routines / Desktop · created by a deleted routine | `/tasks/<id>` | as above after "Nightly deps" was deleted. Partial board: details Properties only | 1440 |
+| Empty states / Empty · no routines | `/routines` | no routine | 1440 |
 | Tasks / Desktop · persona identity | `/tasks/<id>` | as Desktop · light, personas with handles: rows show the persona avatar before the time, transcript author "Linus @linus", details Persona "Linus @linus" with avatar | 1440 |
 | Tasks - Details Sidebar / Desktop · run usage, requests without usage | `/tasks/<id>` | manual seed (not built): run #8 with usage records and two records without usage. Partial board: details only | 1440 |
 | Tasks - Details Sidebar / Desktop · factory minion usage | `/tasks/<id>` | as Desktop · run usage, requests without usage, plus one minion record of job `task-title`: `claude-haiku-5-5`, 300 input, 12 output tokens. Partial board: Runs section only | 1440 |

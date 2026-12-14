@@ -644,6 +644,9 @@ fn principal(p: &Principal) -> transcript::Principal {
             Principal::System { reason } => Kind::System(transcript::SystemPrincipal {
                 reason: reason.clone(),
             }),
+            Principal::Routine { .. } => Kind::System(transcript::SystemPrincipal {
+                reason: "routine".to_string(),
+            }),
         }),
     }
 }

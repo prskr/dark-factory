@@ -21,6 +21,7 @@ pub mod question;
 pub mod renewal;
 pub mod routing;
 pub mod run_transition;
+pub mod schedule;
 pub mod sealed;
 pub mod seams;
 pub mod secret_cache;
@@ -54,8 +55,8 @@ pub use domain::{
 };
 pub use forge::ForgeKind;
 pub use ids::{
-    CredentialRefId, EgressEntryId, PersonaId, ProjectId, PromptId, RequestId, RunId, TaskId,
-    ToolCallId, UserId,
+    CredentialRefId, EgressEntryId, PersonaId, ProjectId, PromptId, RequestId, RoutineId, RunId,
+    TaskId, ToolCallId, UserId,
 };
 pub use keys::{KeyError, ProjectKey, TaskKey, is_chat_key};
 pub use lifecycle::{EventType, InstanceSubscription, LifecycleEventsConfig};

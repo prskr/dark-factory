@@ -1,0 +1,196 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT r.id, r.project_id, p.key AS project_key, r.name, r.persona_id,\n               pe.display_name AS persona_name, r.prompt, r.schedule, r.timezone, r.enabled,\n               r.next_fire_at, r.last_fired_at, r.last_outcome, r.last_task_id,\n               t.key AS \"last_task_key?\"\n        FROM routines r\n        JOIN projects p ON p.id = r.project_id\n        JOIN personas pe ON pe.id = r.persona_id\n        LEFT JOIN tasks t ON t.id = r.last_task_id\n        WHERE $1::uuid IS NULL OR r.project_id = $1\n        ORDER BY p.key, r.name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "persona_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "persona_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "prompt",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "prompt"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "schedule",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "schedule"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "next_fire_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "next_fire_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "last_fired_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "last_fired_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "last_outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "last_outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "last_task_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "routines",
+            "name": "last_task_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "last_task_key?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "3556598dab7e0162488281720e829af955d01e2a94c7380c79f438791bab2820"
+}

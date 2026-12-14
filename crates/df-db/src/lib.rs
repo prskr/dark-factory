@@ -39,6 +39,7 @@ pub mod pool;
 pub mod projects;
 pub mod push_checks;
 pub mod requests;
+pub mod routines;
 pub mod run_events;
 pub mod runs;
 pub mod skills;

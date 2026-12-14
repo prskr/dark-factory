@@ -20,6 +20,7 @@ mod stop;
 mod stop_ordering;
 mod title;
 mod title_job;
+mod transactions;
 mod tree;
 
 fn prompt_text(msg: &TaskMessageRow) -> String {
