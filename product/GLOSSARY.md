@@ -7,11 +7,11 @@ A single-tenant control plane that delegates tasks to coding agents running in K
 ### Tasks
 
 **Completion**:
-The agent's declaration that its work on a task is finished for now; the task then waits for review. A task can complete several times.
+The agent's declaration that its work on a task is finished for now; the task then waits for review, except a read-only subtask, which is Done at once (or queued again when a message for it is waiting). A task can complete several times.
 _Avoid_: Done, finished
 
 **Done**:
-The final state of a task whose pull request was merged or that a board member marked done.
+The final state of a task whose pull request was merged, that a board member marked done, or of a read-only subtask that completed.
 _Avoid_: Completed, closed, merged
 
 **Parent task**:
@@ -33,6 +33,10 @@ _Avoid_: Suggested answer, choice, alternative
 **Subtask**:
 A task whose parent task is set.
 _Avoid_: Child task, sub-task
+
+**Read-only subtask**:
+A subtask that works in a read-only checkout of its base task's branch: it holds no branch, gets no pull request of its own and can't push. Its purpose, such as a review or research, comes from its prompt.
+_Avoid_: Review task, read-only task, reviewer task
 
 **Top-level task**:
 A task without a parent task, or whose parent task is a chat. A subtask of a chat is a top-level task.
