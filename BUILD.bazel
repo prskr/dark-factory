@@ -31,6 +31,7 @@ bazel_env(
         "cargo-nextest": TOOLS["cargo-nextest"],
         "editorconfig-checker": TOOLS["editorconfig-checker"],
         "esbuild": TOOLS["esbuild"],
+        "git-cliff": TOOLS["git-cliff"],
         "hadolint": TOOLS["hadolint"],
         "helm": TOOLS["helm"],
         "helm-unittest": TOOLS["helm-unittest"],

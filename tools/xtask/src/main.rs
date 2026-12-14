@@ -109,7 +109,7 @@ struct GithubTool {
 /// Tools pinned for the Linux platforms only (no macOS build upstream; used in Linux image builds).
 const LINUX_ONLY: [&str; 1] = ["patchelf"];
 
-const TOOLS: [GithubTool; 20] = [
+const TOOLS: [GithubTool; 21] = [
     GithubTool {
         name: "patchelf",
         repo: "NixOS/patchelf",
@@ -283,6 +283,22 @@ const TOOLS: [GithubTool; 20] = [
             (
                 format!("cargo-nextest-{v}-{target}.tar.gz"),
                 "cargo-nextest".into(),
+            )
+        },
+    },
+    GithubTool {
+        name: "git-cliff",
+        repo: "orhun/git-cliff",
+        // Release notes (cliff.toml). Static musl builds on Linux; the archive holds a versioned directory.
+        asset: |v, p| {
+            let cpu = if p.cpu == "arm64" { "aarch64" } else { p.cpu };
+            let target = match p.os {
+                "macos" => format!("{cpu}-apple-darwin"),
+                _ => format!("{cpu}-unknown-linux-musl"),
+            };
+            (
+                format!("git-cliff-{v}-{target}.tar.gz"),
+                format!("git-cliff-{v}/git-cliff"),
             )
         },
     },
@@ -811,6 +827,31 @@ mod tests {
         assert!(out.contains("\"$schema\""));
         assert!(out.find("\"aa\"").unwrap() < out.find("\"zz\"").unwrap());
         assert!(out.ends_with('\n'));
+    }
+
+    #[test]
+    fn git_cliff_asset_names() {
+        let assets: Vec<_> = PLATFORMS
+            .iter()
+            .map(|&p| (tool("git-cliff").asset)("2.14.2", p))
+            .collect();
+        assert_eq!(
+            assets,
+            [
+                (
+                    "git-cliff-2.14.2-x86_64-unknown-linux-musl.tar.gz".to_owned(),
+                    "git-cliff-2.14.2/git-cliff".to_owned()
+                ),
+                (
+                    "git-cliff-2.14.2-aarch64-unknown-linux-musl.tar.gz".to_owned(),
+                    "git-cliff-2.14.2/git-cliff".to_owned()
+                ),
+                (
+                    "git-cliff-2.14.2-aarch64-apple-darwin.tar.gz".to_owned(),
+                    "git-cliff-2.14.2/git-cliff".to_owned()
+                ),
+            ]
+        );
     }
 
     #[test]
