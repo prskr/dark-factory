@@ -69,10 +69,10 @@ Lock order: `apply` runs after `lock_request` (task lock of the requester); `cre
 - Why no open-subtask count for delegations: every delegation is approved by a human, and pending requests are capped at 20 per task (`agent-requests`). Counting them would need the parent project's lock in a creation that holds the target project's lock (the fit check's lock concern), for no gain while a human gates each one.
 - When DF-29 adds "allow" links, the count comes back as a check in the allow path; DF-29's design owns it.
 
-### D6. Pending `create-task` requests survive Completion (question pending)
+### D6. Pending `create-task` requests survive Completion (decided by Peter Kurfer, 2026-12-14)
 
 The close on Completion (`close_pending_for_task` and its helpers in `crates/df-db/src/requests.rs`, called from the task events) skips `approval_type = 'create-task'`; such requests close on Done (including a board member's "mark done"), failed and cancelled. Reason: "delegated tasks do not block the parent's `complete_task`" (board decision) would be hollow if completing drops the request. A board member's approval after Completion queues the decision message on the `in_review` home task, which wakes it once; that is the existing behavior of any message.
-- Alternative: close it as all other requests; the tool text tells the agent to wait. Asked as a non-blocking question to the board member (2026-12-14); this design follows the recommended answer until it arrives.
+- Alternative: close it as all other requests; the tool text tells the agent to wait. Rejected by the board member.
 
 ### D7. Cancelling stops at the project boundary (decided by Peter Kurfer, 2026-12-14)
 
@@ -114,6 +114,3 @@ The glossary defined "Subtask" as any task with a parent. A board member's decis
 - No new approval-type migration (free text column).
 - Rollback: restore the database backup (`docs/content/operations/upgrades.md`); a binary without this change ignores the column, but pending `create-task` requests would be undecidable (unknown type), so deny them before a rollback.
 
-## Open Questions
-
-- D6 waits for the board member's answer. Either answer changes one predicate and its scenarios, not the approach or the task breakdown.
