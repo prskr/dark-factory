@@ -74,10 +74,10 @@ Lock order: `apply` runs after `lock_request` (task lock of the requester); `cre
 The close on Completion (`close_pending_for_task` and its helpers in `crates/df-db/src/requests.rs`, called from the task events) skips `approval_type = 'create-task'`; such requests close on Done (including a board member's "mark done"), failed and cancelled. Reason: "delegated tasks do not block the parent's `complete_task`" (board decision) would be hollow if completing drops the request. A board member's approval after Completion queues the decision message on the `in_review` home task, which wakes it once; that is the existing behavior of any message.
 - Alternative: close it as all other requests; the tool text tells the agent to wait. Asked as a non-blocking question to the board member (2026-12-14); this design follows the recommended answer until it arrives.
 
-### D7. Cancelling stops at the project boundary (question pending)
+### D7. Cancelling stops at the project boundary (decided by Peter Kurfer, 2026-12-14)
 
 The recursive descendant walk of the cancel cascade adds `AND child.project_id = parent.project_id`. A delegated task is its own unit of approved work with its own PR, like a task created by a chat ("cancelling it doesn't cancel the tasks it created", ADR-0043). The parent link stays; a cancelled parent is final, so the delegated task's later end wakes nobody and its questions go to a human (existing rules).
-- Alternative: cascade as for subtasks. Asked as a non-blocking question to the board member (2026-12-14); this design follows the recommended answer until it arrives.
+- Alternative: cascade as for subtasks. Rejected by the board member: delegated tasks go on and are cancelled one by one if needed.
 
 ### D8. Relaxed parent lookups
 
@@ -116,4 +116,4 @@ The glossary defined "Subtask" as any task with a parent. A board member's decis
 
 ## Open Questions
 
-- D6 and D7 wait for the board member's answers. Either answer changes one predicate and its scenarios, not the approach or the task breakdown.
+- D6 waits for the board member's answer. Either answer changes one predicate and its scenarios, not the approach or the task breakdown.
