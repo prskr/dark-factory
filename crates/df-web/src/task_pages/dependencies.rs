@@ -21,6 +21,15 @@ pub(super) fn creator(task: &TaskDetail) -> Markup {
             (display_name)
         },
         Principal::System { .. } => html! { "System" },
+        // The name links to the routine's list while the routine exists.
+        Principal::Routine { name, .. } => html! {
+            "Routine · "
+            @if task.creator_routine_exists {
+                a href={"/routines?project=" (task.project_key)} class="text-accent-strong underline" { (name) }
+            } @else {
+                (name)
+            }
+        },
     }
 }
 

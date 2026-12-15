@@ -22,7 +22,7 @@ Board members SHALL create, edit and delete routines. A routine SHALL have a pro
 - **THEN** both are stored
 
 #### Scenario: Deleted routine
-- **WHEN** a board member deletes "Nightly deps", which created `DF-41`
+- **WHEN** a board member deletes "Nightly deps", which created `DF-41`, and confirms with Delete in the dialog "Delete Nightly deps?" (actions Keep routine and Delete)
 - **THEN** the routine is gone and `DF-41` is unchanged
 
 ### Requirement: Schedule validation
@@ -30,7 +30,7 @@ Saving a routine SHALL fail with a validation error at the field when the schedu
 
 #### Scenario: Seconds field
 - **WHEN** a routine with schedule `0 0 2 * * *` is saved
-- **THEN** the form shows a validation error at the schedule and nothing is stored
+- **THEN** the form shows "Not a cron expression. Use five fields: minute, hour, day of month, month, day of week." at the Schedule field and nothing is stored
 
 #### Scenario: Unknown timezone
 - **WHEN** a routine with timezone `Europe/Atlantis` is saved
@@ -38,7 +38,7 @@ Saving a routine SHALL fail with a validation error at the field when the schedu
 
 #### Scenario: Next firing preview
 - **WHEN** a board member enters `0 2 * * *` and `Europe/Berlin` at 2026-11-03 10:00 UTC
-- **THEN** the form shows 2026-11-04 02:00 Europe/Berlin as next firing
+- **THEN** the form shows "Wed, Nov 4, 2026, 02:00 (Europe/Berlin)" under Next firing
 
 ### Requirement: Firing creates a task
 When an enabled routine is due, Dark Factory SHALL create a new task in the routine's project with the routine's persona, the prompt as description, no parent, the title `<name> <date>` (the date of the firing in the routine's timezone, `YYYY-MM-DD`) and the routine (with its name at firing time) as creator. The task SHALL start like any task created by a board member.
@@ -102,9 +102,21 @@ Board members SHALL be able to fire a routine immediately with Run now, also whe
 ### Requirement: Routines page
 The routines page SHALL list all routines with name, project, persona, schedule with timezone, enabled state, next firing (none while disabled), last firing time and last outcome (a link to the created task, or "skipped" with the open task's key linked). It SHALL filter by project, as part of the URL. Create and edit SHALL use a modal form.
 
+#### Scenario: Columns on desktop
+- **WHEN** the routines page is opened at 1440 px width
+- **THEN** the columns are Routine (name, persona below), Project, Schedule (cron expression, timezone below), Enabled (a switch), Next firing, Last firing and Last outcome, followed by the actions Run now, Edit and Delete
+
+#### Scenario: Modal titles
+- **WHEN** a board member presses New routine, or Edit on a routine
+- **THEN** the modal is titled "New routine" with the action Create routine, or "Edit routine" with the action Save
+
 #### Scenario: Routine with a created task
 - **WHEN** "Nightly deps" last fired at 02:00 and created `DF-41`
 - **THEN** its row shows 02:00, "created DF-41" with `DF-41` linked, and the next firing
+
+#### Scenario: Disabled routine that never fired
+- **WHEN** a routine is disabled and has never fired
+- **THEN** its row shows "—" as next firing, "Never" as last firing and "—" as last outcome
 
 #### Scenario: Project filter
 - **WHEN** `/routines?project=DF` is opened
@@ -112,7 +124,7 @@ The routines page SHALL list all routines with name, project, persona, schedule 
 
 #### Scenario: No routines yet
 - **WHEN** the routines page is opened and no routine exists
-- **THEN** it explains in one sentence what a routine does and offers a New routine button
+- **THEN** it shows "No routines yet", the sentence "A routine creates a task in its project on a schedule, for example a nightly dependency check." and a New routine button
 
 ### Requirement: Skipped firings are logged
 Every firing SHALL emit a log event with the routine, its project and the outcome (the created task's key, or the key of the open task that caused the skip).

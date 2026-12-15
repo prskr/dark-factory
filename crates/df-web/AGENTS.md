@@ -23,7 +23,7 @@ JavaScript that is code lives in TypeScript files, not in Rust strings.
 - Page-local IDs, which only one file sets and selects (`#form` of a single page, `#save-status`), and per-item IDs built with `format!` (`#row-DF-12`), stay literals next to their `id=`.
 - Every `<hx-partial>` goes through `htmx::partial(target, swap, inner)`. Do not write the element by hand.
 - Error answers go through `auth::error_page` (directly or through `responses::not_found` and `responses::internal_error`). For an htmx request, the `htmx::error_answers` middleware turns that page into a toast in `Region::Toasts` and keeps the status and the headers; a handler that answers an error with another response swaps text or nothing into its target. Invalid forms (422) and conflicts (409) show their message in place and do not use `error_page`.
-- Toasts go through `components::toast_answer(status, toast(...))` or `components::error_toast`. The toast region of the layout is the live region, so a toast has no `role` of its own.
+- Toasts go through `components::toast_answer(status, toast(...))` or `components::error_toast`; an action that re-renders its own target and also shows a toast answers with `components::with_toast(main, toast(...))`, because `toast_answer` sets `HX-Reswap: none`. The toast region of the layout is the live region, so a toast has no `role` of its own.
 
 ## Checking the UI in a browser
 

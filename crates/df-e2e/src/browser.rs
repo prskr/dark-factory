@@ -89,6 +89,8 @@ pub struct Session {
     /// Creations that were submitted but whose page never opened: the task may exist, the fixture
     /// looks it up.
     unlanded: Mutex<Vec<UnlandedTask>>,
+    /// Routines the test creates: the fixture deletes them before it cancels the tasks.
+    routines: Mutex<Vec<String>>,
     cookie: Mutex<Option<String>>,
     /// Appended to every description the session submits, see [`Session::set_description_suffix`].
     description_suffix: OnceLock<String>,
@@ -214,6 +216,7 @@ impl Session {
             page,
             created: Mutex::new(Vec::new()),
             unlanded: Mutex::new(Vec::new()),
+            routines: Mutex::new(Vec::new()),
             cookie: Mutex::new(None),
             description_suffix: OnceLock::new(),
         })
@@ -301,9 +304,35 @@ impl Session {
         self.description_suffix.set(suffix.to_owned()).ok();
     }
 
+    /// Records a task creation that the UI submits without opening the task (a routine's Run
+    /// now), so the fixture finds and cancels it.
+    pub fn record_unlanded(&self, task: UnlandedTask) {
+        self.unlanded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(task);
+    }
+
     /// The creations whose task page never opened.
     pub fn unlanded_tasks(&self) -> Vec<UnlandedTask> {
         self.unlanded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Records routine `name` before the test creates it, so the fixture deletes it on any exit,
+    /// also when the creation's response failed.
+    pub fn record_routine(&self, name: &str) {
+        self.routines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(name.to_owned());
+    }
+
+    /// The routines the test created or tried to create.
+    pub fn routines(&self) -> Vec<String> {
+        self.routines
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -521,14 +550,11 @@ impl Session {
         // From here on the task may exist although the page never shows it.
         let landed = self.landed_task(project_key).await;
         if landed.is_err() {
-            self.unlanded
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(UnlandedTask {
-                    project: project_key.to_owned(),
-                    description: description.to_owned(),
-                    submitted_at,
-                });
+            self.record_unlanded(UnlandedTask {
+                project: project_key.to_owned(),
+                description: description.to_owned(),
+                submitted_at,
+            });
         }
         landed
     }

@@ -234,6 +234,8 @@ pub struct TaskDetail {
     pub created_by: Principal,
     /// Key of the task whose agent created this one, if an agent did.
     pub creator_task_key: Option<String>,
+    /// The task was created by a routine that still exists.
+    pub creator_routine_exists: bool,
     pub parent_key: Option<String>,
     pub parent_title: Option<String>,
     /// The persona of the parent, which a chat parent shows next to its key.
@@ -275,6 +277,7 @@ struct TaskDetailRow {
     auto_resumes: i32,
     created_by: serde_json::Value,
     creator_task_key: Option<String>,
+    creator_routine_exists: bool,
     parent_key: Option<String>,
     parent_title: Option<String>,
     parent_persona_display_name: Option<String>,
@@ -317,6 +320,7 @@ impl TryFrom<TaskDetailRow> for TaskDetail {
             auto_resumes: row.auto_resumes,
             created_by: serde_json::from_value(row.created_by)?,
             creator_task_key: row.creator_task_key,
+            creator_routine_exists: row.creator_routine_exists,
             parent_key: row.parent_key,
             parent_title: row.parent_title,
             parent_persona_display_name: row.parent_persona_display_name,
@@ -606,6 +610,10 @@ pub async fn get_task_detail_by_key(
                 AS "has_pending_approval!",
             t.branch,
             t.resume_at, t.auto_resumes, t.created_by, creator.key AS "creator_task_key?",
+            EXISTS (SELECT 1 FROM routines r
+                    WHERE t.created_by->>'kind' = 'routine'
+                      AND r.id = (t.created_by->>'routine_id')::uuid)
+                AS "creator_routine_exists!",
             parent.key AS "parent_key?", parent.title AS "parent_title?",
             parent_persona.display_name AS "parent_persona_display_name?",
             base.key AS "base_task_key?", base.title AS "base_task_title?"
@@ -645,6 +653,10 @@ pub async fn get_task_detail(pool: &PgPool, id: TaskId) -> Result<Option<TaskDet
                 AS "has_pending_approval!",
             t.branch,
             t.resume_at, t.auto_resumes, t.created_by, creator.key AS "creator_task_key?",
+            EXISTS (SELECT 1 FROM routines r
+                    WHERE t.created_by->>'kind' = 'routine'
+                      AND r.id = (t.created_by->>'routine_id')::uuid)
+                AS "creator_routine_exists!",
             parent.key AS "parent_key?", parent.title AS "parent_title?",
             parent_persona.display_name AS "parent_persona_display_name?",
             base.key AS "base_task_key?", base.title AS "base_task_title?"

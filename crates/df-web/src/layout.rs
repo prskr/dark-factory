@@ -108,6 +108,8 @@ pub enum Nav {
     SkillSettings,
     /// Pending questions and approval requests.
     Requests,
+    /// Routines: tasks created on a schedule.
+    Routines,
     /// Egress rules (desktop only).
     Allowlist,
     /// Network traffic (desktop only).
@@ -236,6 +238,11 @@ pub fn layout(title: &str, nav: Nav, shell: &Shell, body: Markup) -> Markup {
     document(title, nav, None, "/tasks/compose", shell, body)
 }
 
+/// Renders the routines page; `new_href` is what its floating button opens.
+pub(crate) fn routines_layout(shell: &Shell, new_href: &str, body: Markup) -> Markup {
+    document("Routines", Nav::Routines, None, new_href, shell, body)
+}
+
 /// Renders a full-width page of the task workspace. `compose_href` opens the composer with the
 /// current project filter as default.
 pub(crate) fn workspace_layout(
@@ -322,8 +329,8 @@ fn document(
                 x-data=[workspace.map(|_| "pageView")]
                 "x-on:popstate.window"=[workspace.map(|_| "syncView()")] {
                 div class="flex min-h-dvh" {
-                    // The rail creates tasks everywhere; the chat page's compose link is for the floating button.
-                    @if nav != Nav::None { (rail(nav, if nav == Nav::Chats { "/tasks/compose" } else { compose_href }, shell)) }
+                    // The rail creates tasks everywhere; the compose link of the chat and routine pages is for the floating button.
+                    @if nav != Nav::None { (rail(nav, if matches!(nav, Nav::Chats | Nav::Routines) { "/tasks/compose" } else { compose_href }, shell)) }
                     @if is_settings(nav) { (settings_sidebar(nav)) }
                     main class={"min-w-0 flex-1 " (if workspace.is_some() { "" } else { "w-full px-4 py-4 pb-38 md:px-10 md:py-8 md:pb-8" })} {
                         (board_alert(&shell.alerts, workspace.is_some()))
@@ -354,8 +361,8 @@ fn document(
     }
 }
 
-/// What the floating create action does on this screen: a project on Projects, a task
-/// everywhere else.
+/// What the floating create action does on this screen: a project on Projects, a chat on Chats, a
+/// routine on Routines, a task everywhere else.
 fn create_action(nav: Nav, compose_href: &str) -> CreateAction<'_> {
     match nav {
         Nav::Projects => CreateAction {
@@ -364,6 +371,10 @@ fn create_action(nav: Nav, compose_href: &str) -> CreateAction<'_> {
         },
         Nav::Chats => CreateAction {
             label: "New chat",
+            href: compose_href,
+        },
+        Nav::Routines => CreateAction {
+            label: "New routine",
             href: compose_href,
         },
         _ => CreateAction {
@@ -376,6 +387,7 @@ fn create_action(nav: Nav, compose_href: &str) -> CreateAction<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::tag_around;
 
     fn nav_html(page: &str, id: &str) -> String {
         let start = page.find(&format!("id=\"{id}\"")).expect(id);
@@ -862,6 +874,82 @@ mod tests {
                 && page.contains("x-on:popstate.window=\"syncView()\""),
             "back on a phone follows the history (`pageView.ts` handles both sections)"
         );
+    }
+
+    /// The hrefs of the links of a nav element, in order.
+    fn hrefs(nav: &str) -> Vec<&str> {
+        nav.split("<a href=\"")
+            .skip(1)
+            .map(|a| &a[..a.find('"').unwrap()])
+            .collect()
+    }
+
+    #[test]
+    fn the_rail_has_routines_below_requests_and_above_network_traffic() {
+        let page = layout("R", Nav::Routines, &Shell::default(), html! {}).into_string();
+        let rail = nav_html(&page, "desktop-menu");
+
+        assert_eq!(
+            hrefs(&rail),
+            ["/chats", "/tasks", "/requests", "/routines", "/egress/log"]
+        );
+        assert!(
+            rail.contains(
+                "href=\"/routines\" aria-label=\"Routines\" title=\"Routines\" aria-current=\"page\""
+            ),
+            "{rail}"
+        );
+        assert_eq!(rail.matches("aria-current=\"page\"").count(), 1, "{rail}");
+    }
+
+    #[test]
+    fn the_phone_bottom_bar_orders_requests_tasks_chats_routines_projects_with_a_larger_chats() {
+        let page = layout("T", Nav::Tasks, &Shell::default(), html! {}).into_string();
+        let bar = nav_html(&page, "mobile-menu");
+
+        assert_eq!(
+            hrefs(&bar),
+            ["/requests", "/tasks", "/chats", "/routines", "/projects"]
+        );
+        let chats = tag_around(&bar, "href=\"/chats\"");
+        assert!(
+            chats.contains("flex-[86]") && !chats.contains("flex-[72]"),
+            "{chats}"
+        );
+        for href in ["/requests", "/tasks", "/routines", "/projects"] {
+            let link = tag_around(&bar, &format!("href=\"{href}\""));
+            assert!(
+                link.contains("flex-[72]") && !link.contains("flex-[86]"),
+                "{href}: {link}"
+            );
+        }
+        // Every icon sits in a 24 px box, so the labels share one baseline.
+        assert_eq!(bar.matches("size-6").count(), 5, "{bar}");
+        assert!(!bar.contains("hx-get"), "the bar holds no create action");
+    }
+
+    #[test]
+    fn the_phone_bottom_bar_marks_routines_current_on_the_routines_page() {
+        let page = layout("R", Nav::Routines, &Shell::default(), html! {}).into_string();
+        let bar = nav_html(&page, "mobile-menu");
+
+        let current = &bar[bar.find("aria-current").unwrap()..];
+        assert!(current.contains("Routines"), "{bar}");
+        assert_eq!(bar.matches("aria-current=\"page\"").count(), 1, "{bar}");
+    }
+
+    #[test]
+    fn the_floating_create_button_on_the_routines_page_is_new_routine() {
+        let page = routines_layout(&Shell::default(), "/routines/new", html! {}).into_string();
+
+        let button = floating_button(&page);
+        assert!(
+            button.contains("aria-label=\"New routine\"")
+                && button.contains("hx-get=\"/routines/new\""),
+            "{button}"
+        );
+        // The rail keeps the new-task action.
+        assert!(page.contains("aria-label=\"New task\""));
     }
 
     #[test]

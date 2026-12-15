@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::ids::{PersonaId, RunId, TaskId, UserId};
+use crate::ids::{PersonaId, RoutineId, RunId, TaskId, UserId};
 
 /// Longest persona description, in characters (`personas.description`).
 pub const PERSONA_DESCRIPTION_MAX_CHARS: usize = 500;
@@ -651,9 +651,22 @@ pub enum Principal {
     System {
         reason: String,
     },
+    /// A routine that created a task. `name` is the routine's name at firing time.
+    Routine {
+        routine_id: RoutineId,
+        name: String,
+    },
 }
 
 impl Principal {
+    /// Creates a routine principal.
+    pub fn routine(routine_id: RoutineId, name: impl Into<String>) -> Self {
+        Self::Routine {
+            routine_id,
+            name: name.into(),
+        }
+    }
+
     /// Creates a human principal.
     pub fn human(user_id: UserId, display_name: impl Into<String>) -> Self {
         Self::Human {
@@ -688,6 +701,7 @@ impl Principal {
     pub fn display_name(&self) -> &str {
         match self {
             Self::Human { display_name, .. } | Self::Agent { display_name, .. } => display_name,
+            Self::Routine { name, .. } => name,
             Self::System { reason } => system_reason::NAMES
                 .iter()
                 .find(|(known, _)| known == reason)
@@ -699,7 +713,9 @@ impl Principal {
     pub fn non_human_name(&self) -> Option<&str> {
         match self {
             Self::Human { .. } => None,
-            Self::Agent { .. } | Self::System { .. } => Some(self.display_name()),
+            Self::Agent { .. } | Self::System { .. } | Self::Routine { .. } => {
+                Some(self.display_name())
+            }
         }
     }
 }
@@ -1073,6 +1089,7 @@ mod tests {
             Principal::human(UserId::new(), "Peter"),
             Principal::agent(PersonaId::new(), "Linus", Some(RunId::new()), TaskId::new()),
             Principal::system("task.assigned"),
+            Principal::routine(RoutineId::new(), "Nightly deps"),
         ];
 
         for p in principals {

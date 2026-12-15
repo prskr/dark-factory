@@ -129,6 +129,7 @@ D4 and D5 share one function, `fire_locked(tx, routine, now) -> Outcome`. They d
 - **Next-firing preview**: uses the `/projects/forge` pattern. Schedule and timezone trigger `hx-get` to the preview fragment, which shows either the next firing in the routine's timezone or the field error.
 - **List row**: name, project key, persona, schedule and timezone, an enabled toggle, next firing, last firing, last outcome with the task link, Run now, Edit and Delete. Run now and the toggle re-render the row.
 - **Rail**: the Routines icon goes below Requests (Projects left the rail with `ui-settings-and-task-sort`).
+- **Bottom bar**: Routines joins the phone bottom bar, and the bar is reordered to Requests, Tasks, Chats, Routines, Projects, with Chats in the middle and slightly larger (sizes in `design-boards.md`). The floating create button already keeps the bar independent of an odd or even entry count; on `/routines` it reads "New routine" and replaces the header's New routine button.
 - **Task details**: for `Principal::Routine` they show "Routine · \<name\>". The link to `/routines?project=<key>` is shown only while a routine with that id exists, found by one lookup when the page is rendered.
 
 ## Risks / Trade-offs

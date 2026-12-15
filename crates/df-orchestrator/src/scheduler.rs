@@ -26,6 +26,7 @@ use crate::run_context::load_run_context;
 use crate::runs::{end_overdue, end_run, finish_run, teardown};
 use df_core::run_transition::RunEnd;
 use df_db::persona_keys::sync_signing_key;
+use df_db::routines::fire_due;
 use df_db::runs::{
     RunRow, begin_provisioning, get_run, list_active_runs, list_overdue_runs,
     list_unprovisioned_runs, mark_started, start_queued_runs,
@@ -35,6 +36,8 @@ use df_db::runs::{
 const REPROVISION_AFTER: SignedDuration = SignedDuration::from_secs(60);
 /// Runs started per tick; the next tick (or notification) picks up the rest.
 const START_BATCH: i64 = 10;
+/// Routines fired per tick; the next tick picks up the rest.
+const ROUTINE_BATCH: u32 = 10;
 /// Time granted to in-flight provisioning when the scheduler stops.
 const SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
 /// Detail of a run the startup sweep ends because its sandbox is gone (design D4).
@@ -123,8 +126,17 @@ impl Scheduler {
         now: Timestamp,
     ) -> Result<(), OrchestratorError> {
         self.reprovision_stale(background, now).await;
+        self.fire_due_routines(now).await;
         self.start_in_background(background).await;
         self.enforce_timeouts_in(background, now).await
+    }
+
+    /// Fires the routines that are due, so the tasks they create start in this tick. `fire_due`
+    /// logs each firing; a failure is logged and retried on the next tick.
+    async fn fire_due_routines(&self, now: Timestamp) {
+        if let Err(e) = fire_due(&self.ctx.pool, now, ROUTINE_BATCH).await {
+            tracing::error!(error = %e, "failed to fire due routines");
+        }
     }
 
     /// Provisions runs again that stayed `pending`/`provisioning` for [`REPROVISION_AFTER`], for
@@ -533,6 +545,8 @@ impl Drop for InFlight {
 mod base_branch_tests;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod routine_tests;
 #[cfg(test)]
 mod teardown_tests;
 #[cfg(test)]
