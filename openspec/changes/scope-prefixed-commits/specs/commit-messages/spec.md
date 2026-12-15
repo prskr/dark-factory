@@ -1,11 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Scope-prefixed subject
-The first line of a commit message SHALL be `<scope>[, <scope>]: <summary>` with one to three scopes separated by `, `, a summary that is not empty and does not end with a period, and at most 72 characters in total. The subject SHALL NOT carry a type.
+The first line of a commit message SHALL be `<scope>[, <scope>]: <summary>` with one to three scopes separated by `, `, a summary that is not empty and does not end with a period, and at most 72 characters in total. The subject SHALL NOT carry a type. The length limit SHALL NOT apply to subjects with the scope `deps` (Renovate writes them and bot commits are not reworded).
 
 #### Scenario: Long subject
 - **WHEN** a commit's subject is 73 characters long
 - **THEN** the check fails
+
+#### Scenario: Long dependency subject
+- **WHEN** a commit's subject is `deps: update dependency @agentclientprotocol/claude-agent-acp to v0.115.0` (73 characters)
+- **THEN** the length check passes
 
 ### Requirement: Allowed scopes
 A scope SHALL be one of a fixed list: the components `web`, `control-plane`, `runtime`, `gateway`, `minion`, `kubernetes`, `plugins`, the shipped plugins `forgejo`, `github`, `openbao`, and the areas `helm`, `images`, `e2e`, `testing`, `contract`, `openspec`, `adr`, `docs`, `agents`, `ci`, `build`, `tools`, `deps`, `xtask`, `release`. It MAY be followed by `/` and a sub-scope of lowercase letters, digits, `-`, `.`, `_` and `/`.
@@ -38,7 +42,11 @@ A scope SHALL be one of a fixed list: the components `web`, `control-plane`, `ru
 - **THEN** the repository checks fail and name `crates/df-foo`
 
 ### Requirement: Type trailer
-The last paragraph of a commit message SHALL be a git trailer block with exactly one `Type:` trailer whose value is one of `feat`, `fix`, `security`, `perf`, `docs`, `deps`, `refactor`, `test`, `build`, `ci`, `chore`. Other trailers (`Co-Authored-By`, `Breaking`, …) MAY appear in the same block.
+The last paragraph of a commit message SHALL be a git trailer block with exactly one `Type:` trailer whose value is one of `feat`, `fix`, `security`, `perf`, `docs`, `deps`, `refactor`, `test`, `build`, `ci`, `chore`. The trailer SHALL be written `Type: <type>` with exactly one space after the colon, because the release notes read it in that form. Other trailers (`Co-Authored-By`, `Breaking`, …) MAY appear in the same block.
+
+#### Scenario: Type spelled without the space
+- **WHEN** the trailer block holds `Type:feat` or `Type:  fix`
+- **THEN** the check fails and names the form `Type: <type>`
 
 #### Scenario: Type with attribution
 - **WHEN** a commit message ends with the paragraph `Type: feat` / `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
@@ -57,7 +65,11 @@ The last paragraph of a commit message SHALL be a git trailer block with exactly
 - **THEN** the check fails
 
 ### Requirement: Breaking trailer
-A commit that breaks an existing installation, configuration, API or workflow SHALL carry one `Breaking:` trailer per breaking change in its trailer block. Its text SHALL say what breaks and what to do and MAY continue on following lines indented by whitespace. A `Breaking:` trailer with an empty text SHALL fail the check.
+A commit that breaks an existing installation, configuration, API or workflow SHALL carry one `Breaking:` trailer per breaking change in its trailer block. Its text SHALL say what breaks and what to do and MAY continue on following lines indented by whitespace. A `Breaking:` trailer with an empty text SHALL fail the check. The footers `BREAKING CHANGE:`, `BREAKING-CHANGE:` and `BREAKING:` SHALL fail the check.
+
+#### Scenario: Old breaking footer
+- **WHEN** the trailer block holds `BREAKING-CHANGE: the column moved`
+- **THEN** the check fails and names the trailer `Breaking: <text>`
 
 #### Scenario: Breaking change with migration
 - **WHEN** the trailer block holds `Breaking: The probes moved to port 8081. Update custom` followed by `  probes and network policies.`
@@ -68,7 +80,15 @@ A commit that breaks an existing installation, configuration, API or workflow SH
 - **THEN** the check fails
 
 ### Requirement: Git-generated subjects
-The check of a single message (commit hook) SHALL accept subjects that start with `fixup! `, `squash! ` or `amend! ` without further checks, and subjects `Revert "<subject>"` without a `Type:` trailer. The check of a revision range (CI) SHALL reject `fixup! ` and `squash! ` subjects and SHALL accept `Revert "<subject>"` without a `Type:` trailer.
+The check of a single message (commit hook) SHALL accept subjects that start with `fixup! `, `squash! ` or `amend! ` or with `wip(` (the `wip(<change>): …` commits of the OpenSpec implementation workflow, squashed when the change is completed) without further checks, and subjects `Revert "<subject>"` without a `Type:` trailer. The check of a revision range (CI) SHALL reject `fixup! `, `squash! ` and `wip(` subjects and SHALL accept `Revert "<subject>"` without a `Type:` trailer.
+
+#### Scenario: WIP commit while implementing
+- **WHEN** an agent commits `wip(scope-prefixed-commits): iteration 1` without a trailer
+- **THEN** the commit hook passes
+
+#### Scenario: WIP commit left in a pull request
+- **WHEN** a pull request contains a commit `wip(scope-prefixed-commits): iteration 1`
+- **THEN** the CI check fails and names the commit
 
 #### Scenario: Fixup while working
 - **WHEN** an agent commits `fixup! web: add a filter` without a trailer
@@ -80,6 +100,10 @@ The check of a single message (commit hook) SHALL accept subjects that start wit
 
 ### Requirement: Enforcement
 The repository SHALL check every new commit message in the `commit-msg` hook of `lefthook.yml`, and CI SHALL check every commit of a pull request that is not on the base branch, for pull requests that change any path. A failed check SHALL name the commit (CI) and every rule it broke. Merge commits SHALL NOT be checked (the history is linear).
+
+#### Scenario: Merge in progress
+- **WHEN** git runs the `commit-msg` hook for the message `Merge branch 'topic'` of a merge
+- **THEN** the hook passes
 
 #### Scenario: Agent commit with the old format
 - **WHEN** an agent runs `git commit -m "feat(web): x"` in a checkout with lefthook installed

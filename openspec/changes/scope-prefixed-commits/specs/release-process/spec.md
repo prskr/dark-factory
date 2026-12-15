@@ -32,11 +32,15 @@ After the artifacts, the notes SHALL list, in this order and each only when not 
 - **THEN** the notes do not list it
 
 ### Requirement: Old commit format in the notes
-Commits in the Conventional Commit form `<type>(<scope>): <summary>` SHALL be listed as `<scope>: <summary>` with type `<type>`, and their `BREAKING CHANGE:` footers as `Breaking:` texts.
+Commits in the Conventional Commit form `<type>(<scope>): <summary>` SHALL be listed as `<scope>: <summary>` with type `<type>`, and commits without scope (`<type>: <summary>`, for the types that are not scopes of the new format) as `<summary>`. A `!` after the type or scope SHALL count as a breaking change, and their `BREAKING CHANGE:`, `BREAKING-CHANGE:` and `BREAKING:` footers, with their unindented continuation lines up to the next blank line or trailer, SHALL be listed as `Breaking:` texts.
 
 #### Scenario: Old commit format
 - **WHEN** a commit since the previous release has the subject `feat(df-web): add a filter`
 - **THEN** the notes list `df-web: add a filter` under `Features`
+
+#### Scenario: Old commit without scope and with a breaking footer
+- **WHEN** a commit since the previous release has the subject `feat: health probes only on a private port` and a paragraph `BREAKING: the gateway's health port default moves` followed by the unindented line `from 8080 to 8081.`
+- **THEN** the notes list `health probes only on a private port` under `Features` and the whole footer text under `Breaking changes`
 
 ### Requirement: Release notes preview
 A contributor SHALL be able to render the notes of the commits after the latest release tag locally, with a placeholder for each digest.
