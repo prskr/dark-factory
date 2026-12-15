@@ -54,4 +54,6 @@ toml = "1.1.8"
 ureq = { version = "3", features = ["json", "platform-verifier"] }
 
 [dev-dependencies]
+# The same engine as git-cliff: `cliff_rules.rs` applies the rules of cliff.toml to sample commits.
+regex = "1"
 tempfile = "=3.27.0"

@@ -38,6 +38,8 @@ Production code reads and writes the database only through `df-db`: every query 
 
 ## General Rules
 
+Commit messages follow `docs/commits.md`: subject `<scope>: <summary>` without a type, a `Type:` trailer in the last paragraph, `Breaking:` trailers for breaking changes. `cargo xtask check-commit-msg` checks it in the `commit-msg` hook and in CI.
+
 Prioritize simplicity. If there is a simple solution that might be sufficient for a high percentage of cases, suggest that one instead of a - supposedly - "perfect" solution that is significantly more complicated.
 Readability and maintainability have a higher priority than performance (in a sense of how fast is the application) and raw allocations.
 Even if an algorithm has a few more allocations but can be understood in seconds, it is generally to be preferred over a slightly more performant one, if that one increases the maintenance burden significantly.
