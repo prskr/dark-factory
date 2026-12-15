@@ -51,15 +51,19 @@ Each checked commit's author and committer email SHALL equal the commit email of
 - **THEN** the commit passes the identity check
 
 ### Requirement: Protected paths
-A checked commit that adds, modifies, deletes or renames a path matching a protected glob SHALL be a `df:protected-path` finding. `.dark-factory/**` SHALL always be protected with mode `reject`; project globs SHALL use the project's configured mode.
+A checked commit that adds, modifies, deletes or renames a path matching one of the project's protected globs SHALL be a `df:protected-path` finding with the project's protected path mode. No path SHALL be protected outside the project's globs: `.dark-factory/**` SHALL be protected only while the project lists it.
 
 #### Scenario: Workflow edited
 - **WHEN** a commit changes `.forgejo/workflows/ci.yml` and the project protects `.forgejo/workflows/**` with mode `approval`
 - **THEN** the push is rejected with `df:protected-path` and a `push-check-exception` request is raised
 
 #### Scenario: Repository configuration edited
-- **WHEN** a commit changes `.dark-factory/config.toml`
-- **THEN** the push is rejected with `df:protected-path` and no request is raised
+- **WHEN** a commit changes `.dark-factory/Containerfile` and the project protects `.dark-factory/**` with mode `approval`
+- **THEN** the push is rejected with `df:protected-path` and a `push-check-exception` request is raised
+
+#### Scenario: Repository configuration unprotected
+- **WHEN** a board member removed `.dark-factory/**` from the protected globs of `DF` and a commit of a `DF` task changes `.dark-factory/Containerfile`
+- **THEN** the push produces no `df:protected-path` finding
 
 ### Requirement: Blob size limit
 A blob added by a checked commit that is larger than the project's limit (default 5 MiB) SHALL be a `df:blob-too-large` finding.
@@ -90,7 +94,7 @@ Pushes to the WIP branch SHALL get only the secret scan, the size limit and the 
 - **THEN** the WIP push is rejected with `df:secret-scan` and no request exists
 
 ### Requirement: Per-project push policy
-Board members SHALL configure per project: protected path globs (default `.forgejo/workflows/**`, `.github/workflows/**`, `.gitea/workflows/**`, `CODEOWNERS`), protected path mode (default `approval`), hidden path globs (default none), secret scan mode (default `approval`), blob size limit (default 5 MiB), blob size mode (default `approval`) and linear history (default off). Changes SHALL be audited and reach gateways within a second.
+Board members SHALL configure per project: protected path globs (default `.dark-factory/**`, `.forgejo/workflows/**`, `.github/workflows/**`, `.gitea/workflows/**`, `CODEOWNERS`), protected path mode (default `approval`), hidden path globs (default none), secret scan mode (default `approval`), blob size limit (default 5 MiB), blob size mode (default `approval`) and linear history (default off). Changes SHALL be audited and reach gateways within a second.
 
 #### Scenario: Policy change applies to the next push
 - **WHEN** a board member adds `deploy/**` as protected path to project `DF`
@@ -99,6 +103,10 @@ Board members SHALL configure per project: protected path globs (default `.forge
 #### Scenario: Hidden path applies to the next push
 - **WHEN** a board member adds `talos/**` as hidden path to project `HL`
 - **THEN** the next push of an `HL` task that changes `talos/cp.yaml` is rejected with `df:hidden-path`
+
+#### Scenario: New project
+- **WHEN** a board member creates project `NP`
+- **THEN** its push policy page lists `.dark-factory/**` as the first protected glob with mode `approval`
 
 ### Requirement: Exception requests
 A task-branch push rejected only by approval-mode findings without a matching exception SHALL raise one `push-check-exception` request on the task listing the findings (check, path, line, masked preview). The merge fingerprint SHALL be the set of finding fingerprints.
@@ -184,3 +192,14 @@ The gateway SHALL exempt a push from `df:signature` only when its target ref is 
 #### Scenario: Unsigned commit from the WIP branch
 - **WHEN** an unsigned commit is on `refs/heads/factory/wip/DF-7` and the task branch is then pushed pointing at it
 - **THEN** the task-branch push is rejected with `df:signature` and detail "missing signature"
+
+### Requirement: Repository configuration protected on upgrade
+A push policy stored before `.dark-factory/**` became a default protected glob SHALL get it as its first protected glob on upgrade, unless it already lists it. Its protected path mode SHALL stay unchanged.
+
+#### Scenario: Existing project after upgrade
+- **WHEN** project `DF` protects `deploy/**` with mode `reject` before the upgrade
+- **THEN** after the upgrade its protected globs are `.dark-factory/**` and `deploy/**`, both with mode `reject`
+
+#### Scenario: Glob already listed
+- **WHEN** project `HL` protects `CODEOWNERS` and `.dark-factory/**` before the upgrade
+- **THEN** after the upgrade its protected globs are unchanged
