@@ -57,6 +57,14 @@ jobs:
     permissions:
       contents: read
       packages: write # push to ghcr.io/prskr/dark-factory/*
+    # The digests the push uploads, for the artifact table of the release notes
+    outputs:
+      control-plane-digest: ${{ steps.digests.outputs.control-plane }}
+      runtime-digest: ${{ steps.digests.outputs.runtime }}
+      test-project-digest: ${{ steps.digests.outputs.test-project }}
+      plugin-forgejo-digest: ${{ steps.digests.outputs.plugin-forgejo }}
+      plugin-github-digest: ${{ steps.digests.outputs.plugin-github }}
+      plugin-openbao-digest: ${{ steps.digests.outputs.plugin-openbao }}
     env:
       # BuildBuddy remote execution, as in ci.yaml (docs/development.md, ADR-0058); the push tool runs on this
       # runner. To go back to the remote cache only, replace `rbe` with `cache`. No platform flag: the image
@@ -90,6 +98,21 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: bazel run $BAZEL_ARGS --//build:version="$VERSION" //deploy:push_images
 
+      # The digests of the image indexes that `push_images` uploads, computed by the build, not read back by
+      # tag. The version flag must be the one of the push (the binaries carry it), and build and cquery need
+      # the same flags, or cquery names the file of another configuration.
+      - name: Image digests
+        id: digests
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for name in control_plane runtime test_project plugin_forgejo plugin_github plugin_openbao; do
+            bazel build $BAZEL_ARGS --//build:version="$VERSION" "//deploy:${name}_digest"
+            digest="$(cat "$(bazel cquery $BAZEL_ARGS --//build:version="$VERSION" --output=files "//deploy:${name}_digest")")"
+            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $name"; exit 1; }
+            echo "${name//_/-}=$digest" >> "$GITHUB_OUTPUT"
+          done
+
   # claude-project (Dockerfile), claude-harness and opencode-harness (Bazel); the harness digests go into the chart
   reference-images:
     needs: version
@@ -99,7 +122,10 @@ jobs:
       packages: write # push to ghcr.io/prskr/dark-factory/*
     outputs:
       harness-digest: ${{ steps.harness.outputs.digest }}
+      harness-tag: ${{ steps.harness.outputs.tag }}
       opencode-digest: ${{ steps.opencode.outputs.digest }}
+      opencode-tag: ${{ steps.opencode.outputs.tag }}
+      project-digest: ${{ steps.project.outputs.digest }}
     env:
       # Remote execution, see the `images` job.
       BAZEL_ARGS: >-
@@ -130,6 +156,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push claude-project (linux/amd64, linux/arm64)
+        id: project
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: deploy/images/claude-project
@@ -151,6 +178,7 @@ jobs:
           digest="$(cat "$(bazel cquery $BAZEL_ARGS --output=files //deploy/images/claude-harness:digest)")"
           [[ "$digest" == sha256:* ]] || { echo "::error::no digest for claude-harness:$version"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
 
       # Tagged with the OpenCode version of OPENCODE_VERSION in MODULE.bazel; the chart pins the digest.
       - name: Push opencode-harness
@@ -163,6 +191,7 @@ jobs:
           digest="$(cat "$(bazel cquery $BAZEL_ARGS --output=files //deploy/images/opencode-harness:digest)")"
           [[ "$digest" == sha256:* ]] || { echo "::error::no digest for opencode-harness:$version"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
 
   # After all images: the chart references them by the release version, and it is installable
   # from the registry even without a GitHub Release.
@@ -216,14 +245,52 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # tag and release
+    env:
+      BAZEL_ARGS: >-
+        --config=cache --config=ci
+        --remote_header=x-buildbuddy-api-key=${{ secrets.BUILDBUDDY_ORG_API_KEY }}
     steps:
+      # The released commit with all tags: the notes list the commits since the previous release tag
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # the pinned git-cliff of the repo (docs/development.md, "Pinned linters")
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+
+      # cliff.toml reads the digests and harness tags of the artifact table from the environment
+      - name: Render the release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_DIGEST_CONTROL_PLANE: ${{ needs.images.outputs.control-plane-digest }}
+          RELEASE_DIGEST_RUNTIME: ${{ needs.images.outputs.runtime-digest }}
+          RELEASE_DIGEST_TEST_PROJECT: ${{ needs.images.outputs.test-project-digest }}
+          RELEASE_DIGEST_PLUGIN_FORGEJO: ${{ needs.images.outputs.plugin-forgejo-digest }}
+          RELEASE_DIGEST_PLUGIN_GITHUB: ${{ needs.images.outputs.plugin-github-digest }}
+          RELEASE_DIGEST_PLUGIN_OPENBAO: ${{ needs.images.outputs.plugin-openbao-digest }}
+          RELEASE_DIGEST_CLAUDE_PROJECT: ${{ needs.reference-images.outputs.project-digest }}
+          RELEASE_DIGEST_CLAUDE_HARNESS: ${{ needs.reference-images.outputs.harness-digest }}
+          RELEASE_TAG_CLAUDE_HARNESS: ${{ needs.reference-images.outputs.harness-tag }}
+          RELEASE_DIGEST_OPENCODE_HARNESS: ${{ needs.reference-images.outputs.opencode-digest }}
+          RELEASE_TAG_OPENCODE_HARNESS: ${{ needs.reference-images.outputs.opencode-tag }}
+        run: |
+          # bazel_env exits 1 when direnv is missing (runners), after it has written .bazel_env/bin
+          bazel run $BAZEL_ARGS //:bazel_env || test -x .bazel_env/bin/git-cliff
+          build/with_tools.sh git-cliff --unreleased --tag "v$VERSION" --strip all --output "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Create the tag and the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           SHA: ${{ needs.version.outputs.sha }}
         run: |
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "$VERSION" --generate-notes
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
   # The tag exists: build the docs from the released commit and publish them. Re-run this job alone
   # when it fails; publishing the same version again replaces its directory.

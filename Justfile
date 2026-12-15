@@ -198,6 +198,10 @@ release-build:
 release-test:
     bazel test --skip_incompatible_explicit_targets //deploy:images_structure_test
 
+# Preview the release notes of the commits since the latest release tag (digests are placeholders; needs `just tools`)
+release-notes:
+    build/with_tools.sh git-cliff --unreleased --tag vPREVIEW --strip all
+
 # Push the release images to ghcr.io/prskr/dark-factory (log in with `docker login ghcr.io` first)
 release-push TAG="dev":
     bazel run --//build:version={{TAG}} //deploy:push_images
