@@ -11,8 +11,9 @@
 //! [`CONFIG_REVISION`], because reuse matches by name only: changing the image or its settings
 //! starts a new container.
 //!
-//! Tests never share a database. Databases older than [`STALE_AFTER`] (1 minute; the creation time
-//! is in the `UUIDv7` of the name) are dropped when the server is first used by a test binary and
+//! Tests never share a database. Test databases older than [`STALE_AFTER`] (10 s; temporary
+//! templates [`TEMPLATE_STALE_AFTER`], 1 minute; the creation time is in the `UUIDv7` of the name)
+//! are dropped when the server is first used by a test binary and
 //! then while tests create databases, at most every [`SWEEP_INTERVAL`] (30 s) per process, so a
 //! long run does not fill the container. Only databases without connections are dropped, and
 //! `DROP DATABASE` has no `FORCE`: a database whose pool is still open, also in another test
@@ -75,8 +76,15 @@ const TEMPLATE_PREFIX: &str = "df_tpl_";
 const TEMPLATE_TMP_PREFIX: &str = "df_tpl_tmp_";
 /// How test databases are cloned from the template: `FILE_COPY` or `WAL_LOG` (PostgreSQL 15+).
 const CLONE_STRATEGY: &str = "FILE_COPY";
-/// Databases older than this (and without connections) are dropped by the sweep.
-const STALE_AFTER: Duration = Duration::from_mins(1);
+/// Test databases older than this (and without connections) are dropped by the sweep. A test
+/// holds a connection from right after it creates its database, so the grace only covers that
+/// gap. Short, because the databases of finished tests fill the container's disk: nextest creates
+/// about 45 per second, each about 8 MB.
+const STALE_AFTER: Duration = Duration::from_secs(10);
+/// Temporary templates older than this (and without connections) are dropped by the sweep. Longer
+/// than [`STALE_AFTER`]: a template has no connection between the end of its migrations and its
+/// rename, and its age then includes the time the migrations took.
+const TEMPLATE_STALE_AFTER: Duration = Duration::from_mins(1);
 /// The sweep during a run happens at most this often per process.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -491,8 +499,9 @@ async fn drop_stale_databases(admin: &PgPool, grace: Duration) {
     }
 }
 
-/// Test and temporary template databases older than `grace` that have no connection. Databases in
-/// use are left out up front: `DROP DATABASE` would wait up to 5 s for their connections to end.
+/// Test databases older than `grace` and temporary templates older than [`TEMPLATE_STALE_AFTER`]
+/// that have no connection. Databases in use are left out up front: `DROP DATABASE` would wait up
+/// to 5 s for their connections to end.
 async fn stale_databases(admin: &PgPool, grace: Duration) -> Vec<String> {
     let names: Vec<String> = sqlx::query_scalar(
         "SELECT datname FROM pg_database d
@@ -501,13 +510,18 @@ async fn stale_databases(admin: &PgPool, grace: Duration) -> Vec<String> {
     .fetch_all(admin)
     .await
     .unwrap_or_default();
-    let cutoff = SystemTime::now() - grace;
+    let now = SystemTime::now();
     names
         .into_iter()
         .filter(|name| {
-            [TEMPLATE_TMP_PREFIX, DATABASE_PREFIX]
-                .into_iter()
-                .any(|prefix| created_at(name, prefix).is_some_and(|created| created < cutoff))
+            [
+                (TEMPLATE_TMP_PREFIX, TEMPLATE_STALE_AFTER),
+                (DATABASE_PREFIX, grace),
+            ]
+            .into_iter()
+            .any(|(prefix, grace)| {
+                created_at(name, prefix).is_some_and(|created| created < now - grace)
+            })
         })
         .collect()
 }
@@ -698,12 +712,25 @@ mod tests {
         let admin = server().await.admin_pool(1).await;
         let old = aged_name(DATABASE_PREFIX, STALE_AFTER + Duration::from_secs(60));
         let fresh = aged_name(DATABASE_PREFIX, Duration::ZERO);
-        let old_tmp = aged_name(TEMPLATE_TMP_PREFIX, STALE_AFTER + Duration::from_secs(60));
+        let old_tmp = aged_name(
+            TEMPLATE_TMP_PREFIX,
+            TEMPLATE_STALE_AFTER + Duration::from_secs(60),
+        );
         let fresh_tmp = aged_name(TEMPLATE_TMP_PREFIX, Duration::ZERO);
+        // A template whose migrations ran longer than a test database's grace period: between
+        // closing its pool and the rename it has no connection.
+        let migrating_tmp = aged_name(TEMPLATE_TMP_PREFIX, STALE_AFTER + Duration::from_secs(5));
         let unparsable = format!("{DATABASE_PREFIX}not_a_uuid_{}", Uuid::now_v7().simple());
         migrated_pool(&MIGRATOR).await;
         let template = template_name(&MIGRATOR);
-        for name in [&old, &fresh, &old_tmp, &fresh_tmp, &unparsable] {
+        for name in [
+            &old,
+            &fresh,
+            &old_tmp,
+            &fresh_tmp,
+            &migrating_tmp,
+            &unparsable,
+        ] {
             create_database(&admin, name).await;
         }
         // A build that died between marking the database as template and renaming it.
@@ -717,7 +744,7 @@ mod tests {
 
         assert!(!database_exists(&admin, &old).await);
         assert!(!database_exists(&admin, &old_tmp).await);
-        for kept in [&fresh, &fresh_tmp, &unparsable, &template] {
+        for kept in [&fresh, &fresh_tmp, &migrating_tmp, &unparsable, &template] {
             assert!(database_exists(&admin, kept).await, "{kept} was dropped");
         }
         Ok(())
@@ -730,8 +757,8 @@ mod tests {
         let admin = server.admin_pool(1).await;
         // Younger than STALE_AFTER, so sweeps of concurrent tests ignore these databases; this
         // test sweeps with a shorter grace period.
-        let grace = Duration::from_secs(10);
-        let age = grace + Duration::from_secs(10);
+        let grace = Duration::from_secs(1);
+        let age = grace + Duration::from_secs(2);
         let released = aged_name(DATABASE_PREFIX, age);
         let open = aged_name(DATABASE_PREFIX, age);
         create_database(&admin, &released).await;
