@@ -45,7 +45,7 @@ This skill rewrites local history and publishes the result. Every step that push
 ## 3. Rebase (only if needed)
 
 - If step 0.7 listed commits, or `origin/main` is not an ancestor of HEAD (`git merge-base --is-ancestor origin/main HEAD`), ask "Rebase onto origin/main (Recommended)" / "Push without rebase".
-- On rebase: if commits below BASE landed on `main` under other SHAs, move only this change's commits with `git rebase --onto origin/main BASE`. Otherwise use `git rebase origin/main`. On conflicts, use the `resolving-merge-conflicts` skill. After the rebase, run `cargo build --workspace` and `openspec validate --all --strict`. If any `Cargo.toml` or `Cargo.lock` changed in the rebase, also run the Bazel build with `--lockfile_mode=error` (skill `rust`).
+- On rebase: if commits below BASE landed on `main` under other SHAs, move only this change's commits with `git rebase --onto origin/main BASE`. Otherwise use `git rebase origin/main`. On conflicts, use the `resolving-merge-conflicts` skill. After the rebase, run `cargo build --workspace`, `openspec validate --all --strict` and the tests of every crate the change touches (skill `rust`; container-backed ones with a socket): `main` can change an API, a required setting or a migration version the build alone does not catch. If any `Cargo.toml` or `Cargo.lock` changed in the rebase, also run the Bazel build with `--lockfile_mode=error` (skill `rust`).
 
 ## 4. Push
 
