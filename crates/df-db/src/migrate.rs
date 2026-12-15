@@ -215,6 +215,21 @@ mod tests {
         f
     }
 
+    /// Two branches that each add a migration on the same day can pick the same version; sqlx
+    /// only notices when it applies them, so a rebase onto such a branch fails every database test.
+    #[test]
+    fn every_migration_has_its_own_version() {
+        let mut seen = std::collections::BTreeMap::new();
+        for migration in MIGRATOR.iter() {
+            if let Some(other) = seen.insert(migration.version, &migration.description) {
+                panic!(
+                    "migrations `{other}` and `{}` share version {}: rename the newer file",
+                    migration.description, migration.version
+                );
+            }
+        }
+    }
+
     #[test]
     fn quote_sql_identifier_accepts_hyphenated_database_names() {
         assert_eq!(

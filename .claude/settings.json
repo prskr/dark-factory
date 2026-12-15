@@ -3,7 +3,27 @@
     "frontend-design@claude-plugins-official": true,
     "rust-analyzer-lsp@claude-plugins-official": true
   },
+  "permissions": {
+    "allow": [
+      "Bash(docker rm -fv df-test-postgres-17-alpine-r1)",
+      "Bash(podman rm -fv df-test-postgres-17-alpine-r1)",
+      "Bash(DOCKER_HOST=* docker rm -fv df-test-postgres-17-alpine-r1)",
+      "Bash(docker system prune -f)",
+      "Bash(podman system prune -f)",
+      "Bash(DOCKER_HOST=* docker system prune -f)"
+    ]
+  },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" 2>/dev/null || exit 0; hooks=$(git rev-parse --git-path hooks 2>/dev/null) || exit 0; missing=; for h in pre-commit commit-msg pre-push; do grep -qs lefthook \"$hooks/$h\" || missing=\"$missing $h\"; done; [ -z \"$missing\" ] && exit 0; bin=\"$PWD/.bazel_env/bin/lefthook\"; [ -x \"$bin\" ] || exit 0; if LEFTHOOK_BIN=\"$bin\" \"$bin\" install >/dev/null 2>&1; then echo \"Installed the git hooks (lefthook):$missing.\"; else echo \"Git hooks missing:$missing; lefthook install failed, run LEFTHOOK_BIN=$bin $bin install to see why.\"; fi"
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",

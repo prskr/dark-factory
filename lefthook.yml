@@ -6,7 +6,7 @@ pre-commit:
   commands:
     fmt:
       glob: '*.rs'
-      # Bazel's rustfmt aspect: the standalone rustfmt binary is not runnable (missing librustc_driver)
+      # Bazel's rustfmt aspect: hermetic, the same rustfmt as `cargo fmt` through .bazel_env (MODULE.bazel)
       run: bazel build --config=fmt //crates/... //plugins/...
 
     kingfisher:
