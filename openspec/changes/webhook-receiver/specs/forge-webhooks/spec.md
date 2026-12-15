@@ -14,7 +14,7 @@ The direct endpoint `POST /webhooks/{plugin}` and the receiver link SHALL call t
 - **THEN** the control plane acks it as `rejected` and applies nothing
 
 ### Requirement: Trust in the receiver's check for static credentials
-For a plugin whose declared scheme is `static-credential`, the control plane SHALL accept an event from the receiver marked `verified-by-receiver` without its own check. It SHALL decide by the plugin's declared scheme, not by the mark alone: it SHALL ack `rejected` an event of an `hmac-sha256` plugin that carries the mark, and an event of a `static-credential` plugin that lacks it.
+For an opted-in plugin whose declared scheme is `static-credential`, the control plane SHALL accept an event from the receiver marked `verified-by-receiver` without its own check. It SHALL decide by the plugin's declared scheme, not by the mark alone: it SHALL ack `rejected` an event of an `hmac-sha256` plugin that carries the mark, and an event of a `static-credential` plugin that lacks it.
 
 #### Scenario: Static credential event from the receiver
 - **WHEN** the receiver delivers an event of a `static-credential` plugin marked `verified-by-receiver`, without the credential header
@@ -23,6 +23,28 @@ For a plugin whose declared scheme is `static-credential`, the control plane SHA
 #### Scenario: Mark on an HMAC plugin
 - **WHEN** the receiver delivers an event of `github` marked `verified-by-receiver`
 - **THEN** the control plane acks it `rejected` and applies nothing
+
+### Requirement: Receiver events only for opted-in plugins
+The control plane SHALL ack `rejected` and apply nothing for every receiver event of a plugin whose `webhookReceiver` is not `true`, whatever its scheme and mark. Only the direct endpoint serves plugins that are not opted in.
+
+#### Scenario: Static event of a plugin that is not opted in
+- **WHEN** the receiver delivers an event marked `verified-by-receiver` for a `static-credential` plugin that is not opted in
+- **THEN** the control plane acks it `rejected` and applies nothing
+
+#### Scenario: Plugin opted out while events wait
+- **WHEN** `plugins.github.webhookReceiver` was set to `false` and the receiver still delivers an older `github` event
+- **THEN** the control plane acks it `rejected`, even though its signature is valid
+
+### Requirement: Static credential as webhook secret
+For a `static-credential` plugin the `webhookSecret` SHALL hold the credential: the token for `raw`, `user:password` for `basic`. A generated `basic` credential SHALL be `dark-factory:<64 hex characters>`. The project webhook page SHALL show a `basic` credential to admins as user and password, masked like the secret today.
+
+#### Scenario: Generated Basic credential
+- **WHEN** a `basic` plugin's `webhookSecret` has `generate: true` and no value
+- **THEN** the stored value is `dark-factory:` followed by 64 hex characters
+
+#### Scenario: Basic credential on the project page
+- **WHEN** an admin opens the "Integrations" tab of a project served by a `basic` plugin
+- **THEN** the group shows the stored user and the masked password, each with a copy button
 
 ### Requirement: One transaction per delivery
 On both paths the writes of one delivery (queued messages, merge completions) SHALL commit in one database transaction, so a delivery is applied completely or not at all. Forge lookups of the filters SHALL run before that transaction.
@@ -77,7 +99,7 @@ An event whose ULID is already recorded SHALL be acked with the recorded outcome
 - **THEN** the event is applied once; the second transaction finds the row and acks the recorded outcome
 
 ### Requirement: Ack outcome
-The control plane SHALL ack `applied` when the event was applied, ignored or matched no task, and `rejected` when the failure is permanent: a signature mismatch, a payload the plugin rejects, an unknown or unrouted plugin. It SHALL NOT ack a transient failure (a database error, a failed plugin call, or a failed forge lookup of the wake filter).
+The control plane SHALL ack `applied` when the event was applied, ignored or matched no task, and `rejected` when the failure is permanent: a signature mismatch, a payload the plugin rejects, an unknown plugin, or a plugin that is not opted in. It SHALL NOT ack a transient failure (a database error, a failed plugin call, or a failed forge lookup of the wake filter).
 
 #### Scenario: Ignored event kind
 - **WHEN** the receiver delivers a push event

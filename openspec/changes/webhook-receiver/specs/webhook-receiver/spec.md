@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Public webhook endpoint
-The receiver SHALL serve `POST /webhooks/{plugin}` on its webhook port, and nothing else except the ACME challenge path when built-in ACME is on. It SHALL answer `404` for a plugin without a route, `413` for a body over 1 MiB, `401` when the signature check fails, `429` over the per-IP rate limit and `202` once the event is in the spool. Every response body SHALL be empty.
+The receiver SHALL serve `POST /webhooks/{plugin}` on its webhook port, and nothing else except the ACME challenge path when built-in ACME is on. It SHALL answer `404` for a plugin without a route, `413` for a body over 1 MiB, `401` when the signature check fails, `429` over the per-IP rate limit, `503` when the spool write fails, and `202` once the event is in the spool. Every response body SHALL be empty.
 
 #### Scenario: Valid delivery
 - **WHEN** GitHub posts a correctly signed event to `/webhooks/github` and the route exists
@@ -75,7 +75,11 @@ The receiver SHALL keep webhook secrets and static credentials in memory only. I
 
 #### Scenario: Unverified static credential event
 - **WHEN** a request arrives on a known static-credential route before the credential is back
-- **THEN** the spool file holds a SHA-256 digest of the presented header value and not the value
+- **THEN** the spool file holds the SHA-256 digest of the normalised presented credential (`raw`: the trimmed token; `basic`: the decoded `user:password`) and neither the header nor the credential
+
+#### Scenario: Unverified Basic event accepted later
+- **WHEN** an unverified `basic` event arrived with `authorization: basic <base64>` (lower-case scheme word) and the correct credential, and the credential returns
+- **THEN** the event becomes deliverable and is marked `verified-by-receiver`
 
 ### Requirement: Spool directory
 The receiver SHALL store each accepted event as one file named by a ULID in the spool directory, written to a temporary file, fsynced and renamed into place before it answers `202`. If the write fails, it SHALL answer `503` and leave no partial file. After a restart it SHALL ignore temporary files and remove them.
@@ -141,7 +145,7 @@ After connecting, the control plane SHALL push the route list: per opted-in plug
 - **THEN** `/webhooks/github` answers `202` for a request and spools it as unverified
 
 ### Requirement: Unverified events
-While a route has no secret, the receiver SHALL spool its events as unverified and SHALL NOT deliver them. When the secret arrives, it SHALL verify each unverified event, mark valid ones deliverable and delete and count the rest as rejected. Unverified events of a route that the new list no longer holds SHALL be deleted and counted as rejected. Verified events of a removed route SHALL stay deliverable.
+While a route has no secret, the receiver SHALL spool its events as unverified and SHALL NOT deliver them. When the secret arrives, it SHALL verify each unverified event, mark valid ones deliverable and delete and count the rest as rejected. All events of a route that the new list no longer holds, verified or not, SHALL be deleted and counted as rejected: the control plane would reject them (`forge-webhooks` "Receiver events only for opted-in plugins").
 
 #### Scenario: Secrets return
 - **WHEN** three events are unverified and one has a wrong signature
@@ -153,14 +157,14 @@ While a route has no secret, the receiver SHALL spool its events as unverified a
 
 #### Scenario: Verified events of a removed route
 - **WHEN** a verified event of `github` waits for delivery and a route list without `github` arrives
-- **THEN** the event is still delivered to the control plane
+- **THEN** the event is deleted and counted as rejected, and it is not delivered
 
 #### Scenario: Flood while unverified
 - **WHEN** verified events wait for delivery and unverified events push the spool over `retention.maxBytes`
 - **THEN** the oldest unverified events are dropped and counted, and the verified events stay
 
 ### Requirement: Ordered delivery with acks
-The receiver SHALL send deliverable events in ULID order with at most `delivery.inFlight` (default 8) unacked events, each with its ULID, plugin, raw headers and raw body. It SHALL delete an event's file only after an ack with outcome `applied` or `rejected`. A rejected event SHALL be counted. Without an ack the receiver SHALL resend it after a backoff that grows from 1 s to a cap of 5 min, and after a reconnect.
+The receiver SHALL send deliverable events in ULID order with at most `delivery.inFlight` (default 8) unacked events, each with its ULID, plugin, raw headers and raw body. It SHALL delete an event's file only after an ack with outcome `applied` or `rejected`. A rejected event SHALL be counted. Without an ack the receiver SHALL resend it after a backoff that grows from 1 s to a cap of 5 min, and after a reconnect. Retention and route removal delete an event without an ack.
 
 #### Scenario: Ack deletes
 - **WHEN** the control plane acks a ULID as `applied`
@@ -169,6 +173,10 @@ The receiver SHALL send deliverable events in ULID order with at most `delivery.
 #### Scenario: No ack
 - **WHEN** the control plane does not ack within the backoff
 - **THEN** the same event is sent again with the same ULID
+
+#### Scenario: Route removed while in flight
+- **WHEN** an event of `github` is sent but not acked and a route list without `github` arrives
+- **THEN** the event is deleted and counted as rejected, it is not resent, and a later ack for it is ignored
 
 #### Scenario: Window
 - **WHEN** 20 events are deliverable and `delivery.inFlight` is 8
