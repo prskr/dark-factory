@@ -10,7 +10,7 @@
 - [x] 2.2 `cargo xtask check-commit-msg <file>` and `--range <a>..<b>` (non-merge commits, errors name hash and subject); test with a temporary repository; usage line updated
 - [ ] 2.3 `lefthook.yml` `commit-msg` hook; verified by `lefthook run commit-msg` with a good and a bad message file (open: `lefthook run commit-msg`, lefthook is not installed in the sandbox; the hook command `cargo xtask check-commit-msg <file>` passed a good and refused a bad file)
 - [x] 2.4 `cargo xtask check-commit-msg --head` and a `PostToolUse` hook on `Bash` in `.claude/settings.json` (shell, no Python; the board keeps D5's agent hook); verified by test `head_mode_checks_the_last_commit_and_lets_fixups_pass` and by piping a hook payload for `git commit` into the command in a temporary repository
-- [ ] 2.5 `.github/workflows/commits.yaml` (all paths, PR head, base ref range); verified by the check run on this change's pull request (protected path: push approval) (open: check run on the pull request; file written; `ci.yaml` also runs the `commit_scopes` tests)
+- [x] 2.5 `.github/workflows/commits.yaml` (all paths, PR head, base ref range); verified by the check run on this change's pull request (protected path: push approval) (check `check-commit-msg` succeeded on `15c2cab4`; `ci.yaml` also runs the `commit_scopes` tests)
 
 ## 3. Bot commits
 
