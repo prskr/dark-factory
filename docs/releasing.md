@@ -6,7 +6,7 @@ A release is one manually started GitHub Actions workflow. It computes the versi
 
 1. Make sure `main` contains what should be released and CI is green.
 2. In GitHub: Actions, workflow **Release**, **Run workflow**, branch `main` (no inputs). With the GitHub CLI: `gh workflow run release.yaml --ref main`.
-3. Follow the run (`gh run watch`). When it succeeds, release `v<version>` exists with generated notes.
+3. Follow the run (`gh run watch`). When it succeeds, release `v<version>` exists with the notes rendered from the commits (see "Release notes").
 
 A failed run leaves no tag and no GitHub Release; start it again and it computes the same version. Images and the chart pushed by the failed run stay in GHCR and are overwritten by the next run.
 
@@ -33,10 +33,10 @@ flowchart LR
 | Job | What it does |
 |---|---|
 | `version` | Fails unless the run is on `main`. Outputs the version and the commit SHA that all later jobs check out. |
-| `images` | Verifies the images and pushes control plane, runtime, both plugins and test project with `--//build:version=<version>`. |
-| `reference-images` | Pushes `claude-project:<version>`, `claude-harness:<adapter version>` and `opencode-harness:<OpenCode version>`; outputs the digests of the harness images. |
+| `images` | Verifies the images and pushes control plane, runtime, the plugins and test project with `--//build:version=<version>`; outputs the digest of each (computed by the build with the same flags). |
+| `reference-images` | Pushes `claude-project:<version>`, `claude-harness:<adapter version>` and `opencode-harness:<OpenCode version>`; outputs their digests and the harness tags. The chart pins the harness digests. |
 | `chart` | Runs after both image jobs, so a published chart never references a missing image. Copies the chart, writes the harness digests into `image.harness.claudeCode.digest` and `image.harness.opencode.digest`, packages it with `--version` and `--app-version` set to the release version and pushes it to `oci://ghcr.io/prskr/dark-factory/charts/dark-factory`. |
-| `publish` | Creates tag `v<version>` on the built commit and the GitHub Release with generated notes. Only job with `contents: write`. |
+| `publish` | Checks out the built commit with all tags, renders the notes with `git-cliff` (`cliff.toml`) and creates tag `v<version>` on that commit and the GitHub Release with `--notes-file`. Only job with `contents: write`. |
 | `docs` | Runs after `publish`, so no docs exist for a version without a tag. Builds the docs from the released commit and publishes `/docs/<version>/`, `/docs/latest/` and `/versions.json` to `gh-pages` (see "Docs site"). Re-run this job alone when it fails. |
 
 Two releases never run at the same time (`concurrency: release`).
@@ -44,6 +44,18 @@ Two releases never run at the same time (`concurrency: release`).
 The Bazel steps of `images` and `reference-images` build and test with `--config=rbe` (BuildBuddy remote execution, [ADR-0058](adr/0058-hermetic-c-toolchain.md)); the push tools (`bazel run`) run on the runner and download the image layers first. If BuildBuddy is unavailable, replace `--config=rbe` with `--config=cache` in `BAZEL_ARGS` of both jobs (and of `ci.yaml`). The first release after the switch is the end-to-end check of the push step under `--config=rbe`: watch it.
 
 The binaries report the version as `df_telemetry::VERSION`: Bazel passes `--//build:version`, plain `cargo` builds report `dev` unless `DF_VERSION` is set at build time. It is shown in the profile menu of the web UI and exported as OTel `service.version`.
+
+## Release notes
+
+The notes are rendered by `git-cliff` from the commits between the previous release tag and the released commit; the commit format is in [commits.md](commits.md). They hold, in this order:
+
+1. The `helm install` command and a table of the chart and every pushed image as `<repository>:<tag>@<digest>` (the `images` and `reference-images` jobs pass the digests to `cliff.toml` as `RELEASE_DIGEST_*` and `RELEASE_TAG_*` environment variables).
+2. **Breaking changes**: every `Breaking:` trailer with its commit's subject.
+3. **Features**, **Fixes**, **Security**, **Performance**, **Documentation** by `Type:` trailer, and a collapsed **Dependencies** section. Commits of type `refactor`, `test`, `build`, `ci` and `chore` are not listed.
+
+Commits in the old form `type(scope): summary` are listed as `scope: summary` with their type, unscoped ones (`feat: summary`) as `summary` (`docs:`, `ci:`, `build:` and `deps:` without parentheses read as scopes of the new format and are not listed), a `!` after the type as a breaking change, and `BREAKING CHANGE:`, `BREAKING-CHANGE:` and `BREAKING:` footers, with their continuation lines, as breaking changes. These preprocessors in `cliff.toml` are marked `TRANSITION` and are deleted after the first release in the new format.
+
+Preview the notes of the commits since the latest release tag, with placeholders instead of digests: `just release-notes` (or `git cliff --unreleased --tag vPREVIEW --strip all` with the pinned tools on `PATH`).
 
 ## Docs site
 

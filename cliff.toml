@@ -1,0 +1,119 @@
+# Release notes of the GitHub Release (`git cliff --unreleased --tag v<version> --strip all`).
+# Used by the `publish` job of .github/workflows/release.yaml and by `just release-notes`.
+# Commit format: docs/commits.md. Release notes: docs/releasing.md.
+#
+# The digests and harness tags of the artifact table come from the environment (`RELEASE_DIGEST_*`,
+# `RELEASE_TAG_*`); a variable that is not set prints a placeholder.
+
+[changelog]
+trim = true
+# A TOML literal string: `\n` reaches Tera unescaped.
+body = '''
+{%- set version = version | default(value="unreleased") | trim_start_matches(pat="v") -%}
+{%- set registry = "ghcr.io/prskr/dark-factory" -%}
+{%- set unknown = "sha256:<unknown>" -%}
+```bash
+helm install df oci://{{ registry }}/charts/dark-factory --version {{ version }}
+```
+
+| Artifact | Reference |
+|---|---|
+| Helm chart | `oci://{{ registry }}/charts/dark-factory` version `{{ version }}` |
+| Control plane | `{{ registry }}/control-plane:{{ version }}@{{ get_env(name="RELEASE_DIGEST_CONTROL_PLANE", default=unknown) }}` |
+| Runtime | `{{ registry }}/runtime:{{ version }}@{{ get_env(name="RELEASE_DIGEST_RUNTIME", default=unknown) }}` |
+| Forgejo plugin | `{{ registry }}/plugin-forgejo:{{ version }}@{{ get_env(name="RELEASE_DIGEST_PLUGIN_FORGEJO", default=unknown) }}` |
+| GitHub plugin | `{{ registry }}/plugin-github:{{ version }}@{{ get_env(name="RELEASE_DIGEST_PLUGIN_GITHUB", default=unknown) }}` |
+| OpenBao plugin | `{{ registry }}/plugin-openbao:{{ version }}@{{ get_env(name="RELEASE_DIGEST_PLUGIN_OPENBAO", default=unknown) }}` |
+| Test project | `{{ registry }}/test-project:{{ version }}@{{ get_env(name="RELEASE_DIGEST_TEST_PROJECT", default=unknown) }}` |
+| Reference project | `{{ registry }}/claude-project:{{ version }}@{{ get_env(name="RELEASE_DIGEST_CLAUDE_PROJECT", default=unknown) }}` |
+| Claude harness | `{{ registry }}/claude-harness:{{ get_env(name="RELEASE_TAG_CLAUDE_HARNESS", default="<tag>") }}@{{ get_env(name="RELEASE_DIGEST_CLAUDE_HARNESS", default=unknown) }}` |
+| OpenCode harness | `{{ registry }}/opencode-harness:{{ get_env(name="RELEASE_TAG_OPENCODE_HARNESS", default="<tag>") }}@{{ get_env(name="RELEASE_DIGEST_OPENCODE_HARNESS", default=unknown) }}` |
+{% set_global breaking = [] -%}
+{% for commit in commits -%}
+{% set subject = commit.message | split(pat="\n") | first -%}
+{% set short = commit.id | truncate(length=7, end="") -%}
+{#- A `Breaking:` text goes on over the following lines that are not blank and not another trailer
+    (old footers continue on unindented lines; new ones were unfolded by the preprocessor). -#}
+{% set_global open = "" -%}
+{% for line in commit.message | split(pat="\n") -%}
+{% set text = line | trim -%}
+{% if line is starting_with("Breaking: ") -%}
+{% if open != "" -%}{% set_global breaking = breaking | concat(with=open) -%}{% endif -%}
+{% set first = text | trim_start_matches(pat="Breaking: ") -%}
+{% set_global open = "- " ~ subject ~ " (" ~ short ~ "): " ~ first -%}
+{% elif open != "" and text != "" and not line is matching("^[A-Za-z][A-Za-z-]*: ") -%}
+{% set_global open = open ~ " " ~ text -%}
+{% elif open != "" -%}
+{% set_global breaking = breaking | concat(with=open) -%}
+{% set_global open = "" -%}
+{% endif -%}
+{% endfor -%}
+{% if open != "" -%}{% set_global breaking = breaking | concat(with=open) -%}{% endif -%}
+{% endfor %}
+{% if breaking | length > 0 -%}
+### Breaking changes
+
+{% for item in breaking -%}
+{{ item }}
+{% endfor %}
+{% endif -%}
+{% for group, commits in commits | group_by(attribute="group") -%}
+{% if group is containing("Internal") -%}{% continue %}{% endif -%}
+{% if group is containing("Dependencies") -%}
+<details>
+<summary>Dependencies</summary>
+
+{% else -%}
+### {{ group | striptags | trim }}
+
+{% endif -%}
+{% for commit in commits -%}
+- {{ commit.message | split(pat="\n") | first }} ({{ commit.id | truncate(length=7, end="") }})
+{% endfor %}
+{% if group is containing("Dependencies") -%}
+</details>
+
+{% endif -%}
+{% endfor -%}
+'''
+
+[git]
+conventional_commits = false
+filter_unconventional = false
+filter_commits = false
+topo_order = false
+sort_commits = "oldest"
+# `Type:` and `Breaking:` are trailers; the notes read them from the message (docs/commits.md).
+commit_preprocessors = [
+  # Continuation lines of a trailer (`Breaking:` text on several lines) become one line.
+  { pattern = '\n[ \t]+', replace = " " },
+  # TRANSITION (the next four rules): old Conventional Commit subjects read as the new format.
+  # `type(scope)!: summary` becomes `scope: summary`, with `Type: type` (and a `Breaking:` text for
+  # `!`) appended as the last paragraph. The regex crate has no look-around, so `!` and no `!` are
+  # separate rules. Unscoped subjects (`feat: summary`) lose the scope; `docs:`, `ci:`, `build:`
+  # and `deps:` without parentheses are valid scopes of the new format and stay as they are.
+  # Delete these rules after the first release in the new format.
+  { pattern = '(?s)^(feat|fix|security|perf|docs|deps|refactor|test|build|ci|chore)\(([^)\n]*)\)!: (.*)$', replace = "$2: $3\n\nType: $1\nBreaking: Marked as breaking in the commit subject, see the commit." },
+  { pattern = '(?s)^(feat|fix|security|perf|docs|deps|refactor|test|build|ci|chore)\(([^)\n]*)\): (.*)$', replace = "$2: $3\n\nType: $1" },
+  { pattern = '(?s)^(feat|fix|security|perf|refactor|test|chore)!: (.*)$', replace = "$2\n\nType: $1\nBreaking: Marked as breaking in the commit subject, see the commit." },
+  { pattern = '(?s)^(feat|fix|security|perf|refactor|test|chore): (.*)$', replace = "$2\n\nType: $1" },
+  # TRANSITION: old footers `BREAKING CHANGE:`, `BREAKING-CHANGE:` and `BREAKING:` become
+  # `Breaking:` trailers (their unindented continuation lines are joined by the template).
+  # Delete this rule after the first release in the new format.
+  { pattern = '(?m)^BREAKING(?:[ -]CHANGE)?: ', replace = "Breaking: " },
+]
+# The group names carry an HTML comment that fixes their order in the notes (`group_by` sorts by
+# name); the template strips it. `Internal` is never listed, but its `Breaking:` lines are.
+# A parser matches `Type: <type>` only in the last paragraph, the trailer block that
+# `cargo xtask check-commit-msg` reads (`\z` is the end of the message), and only as written
+# there: the checker refuses every other spelling, so none is dropped without notice
+# (tools/xtask/src/cliff_rules.rs runs both on the same samples).
+commit_parsers = [
+  { message = '(?m)^Type: feat[ \t]*(?:\n[^\n]+)*\s*\z', group = "<!-- 1 -->Features" },
+  { message = '(?m)^Type: fix[ \t]*(?:\n[^\n]+)*\s*\z', group = "<!-- 2 -->Fixes" },
+  { message = '(?m)^Type: security[ \t]*(?:\n[^\n]+)*\s*\z', group = "<!-- 3 -->Security" },
+  { message = '(?m)^Type: perf[ \t]*(?:\n[^\n]+)*\s*\z', group = "<!-- 4 -->Performance" },
+  { message = '(?m)^Type: docs[ \t]*(?:\n[^\n]+)*\s*\z', group = "<!-- 5 -->Documentation" },
+  { message = '(?m)^Type: deps[ \t]*(?:\n[^\n]+)*\s*\z', group = "<!-- 6 -->Dependencies" },
+  { message = '(?s).*', group = "<!-- 9 -->Internal" },
+]
