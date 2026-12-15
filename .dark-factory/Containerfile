@@ -2,7 +2,7 @@
 # Reference Claude Code project image for Dark Factory sandboxes (openspec change harness-images, design D8).
 # Debian Trixie (13) with git, bash, curl, CA certificates and the OpenSSH client, UID 1000 and /workspace.
 # Also ships the OpenSpec CLI and the Rust toolchain of rust-toolchain.toml. Bazel is deliberately left out (sandbox too small for now).
-# Also ships jq, python3, helm and helm-unittest (DF-36 retro).
+# Also ships jq, helm, helm-unittest (DF-36 retro) and no-shell-edits, the Bash hook that blocks shell file edits.
 # It contains no Node.js and no adapter: the control plane mounts the harness image at /opt/harness/claude-code.
 
 # Rust toolchain source. Keep the version in sync with `channel` in rust-toolchain.toml (Renovate updates both).
@@ -35,8 +35,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         git \
         jq \
         libc6-dev \
-        openssh-client \
-        python3
+        openssh-client
+
+# no-shell-edits: static binary at /no-shell-edits; the index digest pins linux/amd64 and linux/arm64.
+COPY --from=registry.icb4dc0.de/tools/no-shell-edits:0.1.1@sha256:228d78603542be0f0f162393c01eae4a5a9384252ef564ba49ca487dfef58800 /no-shell-edits /usr/local/bin/no-shell-edits
 
 # OpenSpec release assets use x64/arm64 naming.
 RUN case "${TARGETARCH}" in \
@@ -91,3 +93,6 @@ RUN useradd --uid 1000 --create-home --shell /bin/bash dev \
 
 USER 1000:1000
 WORKDIR /workspace
+# cargo writes its registry and caches to CARGO_HOME: a writable /tmp/cargo lets `cargo xtask` run in the
+# sandbox. The tools stay on PATH under /usr/local/cargo/bin; rustup finds its toolchains through RUSTUP_HOME.
+ENV CARGO_HOME=/tmp/cargo
