@@ -733,6 +733,7 @@ pub(crate) fn details_region(
                         (status_dot(now_tone))
                         span class="break-words" { (now_text) }
                     }
+                    @if let Some(wait) = &resume.image_wait { (wait.line()) }
                 }))
                 (section("Links", html! {
                     @if pr.is_some() || issue.is_some() {

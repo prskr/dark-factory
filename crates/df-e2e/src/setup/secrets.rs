@@ -44,8 +44,26 @@ pub fn manifest(namespace: &str) -> Value {
             "token",
             data::MCP_TOKEN,
         ),
+        push_secret(),
     ];
     json!({ "apiVersion": "v1", "kind": "List", "items": items })
+}
+
+/// The push Secret of the image builds in the build namespace: a `kubernetes.io/dockerconfigjson`
+/// with a made-up credential. The fake pusher reads nothing from it; a build pod needs it because
+/// the pod mounts it (`imageBuild.pushSecret` of `deploy/values-e2e.yaml`).
+fn push_secret() -> Value {
+    let config = json!({ "auths": { "registry.e2e.test": { "auth": "ZTJlOmUyZQ==" } } });
+    json!({
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "kubernetes.io/dockerconfigjson",
+        "metadata": {
+            "name": data::IMAGE_BUILD_PUSH_SECRET,
+            "namespace": data::IMAGE_BUILD_NAMESPACE,
+        },
+        "stringData": { ".dockerconfigjson": config.to_string() },
+    })
 }
 
 fn secret(namespace: &str, name: &str, key: &str, value: &str) -> Value {
@@ -103,8 +121,17 @@ mod tests {
                     "fake-mcp-token",
                     json!({ "token": "e2e-mcp-token" })
                 ),
+                (
+                    "dark-factory-builds",
+                    "df-push",
+                    json!({ ".dockerconfigjson": r#"{"auths":{"registry.e2e.test":{"auth":"ZTJlOmUyZQ=="}}}"# })
+                ),
             ]
         );
         assert_eq!(manifest["kind"], "List");
+        assert_eq!(
+            manifest["items"][5]["type"],
+            "kubernetes.io/dockerconfigjson"
+        );
     }
 }

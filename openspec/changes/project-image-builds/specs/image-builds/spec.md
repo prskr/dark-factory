@@ -5,11 +5,11 @@ Build a project's sandbox image from the `.dark-factory/` directory of its repos
 ## ADDED Requirements
 
 ### Requirement: Feature enablement
-Image builds SHALL be offered only when the instance configuration section `imageBuild` sets namespace, registry prefix, push Secret name, builder image and pusher image. Otherwise the project form SHALL NOT offer "Build from repository" and SHALL name the missing keys to board members. The push Secret's existence SHALL NOT be checked.
+Image builds SHALL be offered only when the instance configuration section `imageBuild` sets namespace, registry prefix, push Secret name, builder image and pusher image. Otherwise the project form SHALL NOT offer "Build from repository" and SHALL name the missing keys to board members in a hint below the image choices: "Build from repository is not available: the instance configuration lacks <keys>." The push Secret's existence SHALL NOT be checked.
 
 #### Scenario: Incomplete configuration
 - **WHEN** `imageBuild` sets everything but the push Secret name
-- **THEN** the project form offers no "Build from repository" and names `imageBuild.pushSecret` as missing
+- **THEN** the project form offers no "Build from repository" and shows "Build from repository is not available: the instance configuration lacks imageBuild.pushSecret."
 
 #### Scenario: Missing push Secret
 - **WHEN** the configured push Secret doesn't exist and a build's pod is created
@@ -34,11 +34,11 @@ A board member who may edit a project SHALL be able to start a build of a projec
 - **THEN** build 4 starts and produces a new image tag with the same context hash
 
 ### Requirement: Build context
-A build SHALL read every file under `.dark-factory/` at its commit. It SHALL fail before a pod is created when `.dark-factory/Containerfile` is missing, the directory holds more than 200 entries or more than 900 KiB of file content, it contains a symlink or submodule, or the forge doesn't support repository reads. The failure reason SHALL be shown on the build.
+A build SHALL read every file under `.dark-factory/` at its commit. It SHALL fail before a pod is created when `.dark-factory/Containerfile` is missing, the directory holds more than 200 entries or more than 900 KiB of file content, it contains a symlink or submodule, or the forge doesn't support repository reads. The failure reason SHALL be shown on the build page as a danger notice "Failed: <reason>" above the build's details.
 
 #### Scenario: Missing Containerfile
-- **WHEN** a build starts and `.dark-factory/` has no `Containerfile`
-- **THEN** the build fails with a reason naming `.dark-factory/Containerfile` and no pod is created
+- **WHEN** a build starts at commit `9e3d1aa` and `.dark-factory/` has no `Containerfile`
+- **THEN** the build fails with the reason ".dark-factory/Containerfile is missing at commit 9e3d1aa." and no pod is created, and its build page shows Context hash "Not computed", Image "Not built", Digest "Not pushed" and the log as "No output: the build failed before its pod started."
 
 #### Scenario: Symlink in the context
 - **WHEN** `.dark-factory/` contains a symlink
@@ -100,15 +100,22 @@ A board member who may edit a project SHALL be able to cancel its queued or runn
 - **THEN** the pod is deleted within one scheduler tick
 
 ### Requirement: Build logs
-The control plane SHALL store the output of builder and pusher for each build, in order, while it runs, keeping at most the last 10 MiB. A build page SHALL show the build's state, number, commit, context hash, image and digest, who started it and its log, and SHALL append new log output live.
+The control plane SHALL store the output of builder and pusher for each build, in order, while it runs, keeping at most the last 10 MiB. A build page (`/projects/<key>/builds/<number>`) SHALL show "Build #<number>" with its state badge, "Cancel build" while queued or running, the rows Commit, Context hash, Image, Digest and Started, and the log under "Log" with a "Live" badge while the build runs, appending new log output live.
 
 #### Scenario: Live log
-- **WHEN** a board member opens the page of a running build
-- **THEN** new builder output appears without a reload
+- **WHEN** a board member opens the page of running build 3 of `DF`, started by Jane Doe at commit `4f1c2ab` of `main`
+- **THEN** it shows Commit "4f1c2ab on main", Digest "Not pushed yet", Started "<time> by Jane Doe · running for <duration>", and new builder output appears without a reload
+
+### Requirement: Build log view
+The build log SHALL be monospace with escape codes removed, with a line-number gutter counting the stored lines. Each container's output SHALL start with an unnumbered line naming it ("builder", "pusher"). Lines that start a Containerfile instruction (`FROM`, `RUN`, `COPY`, `ADD`, `WORKDIR`, `ENV`, `ARG`, `USER`, `ENTRYPOINT`, `CMD`, `LABEL`, `EXPOSE`, optionally after an `INFO[<n>]` prefix) or with `STEP <n>/<m>` SHALL be semibold. Long lines SHALL scroll sideways inside the log.
+
+#### Scenario: Step lines
+- **WHEN** the builder prints `INFO[0011] RUN apt-get update` and `Reading package lists...`
+- **THEN** the first line is semibold and the second regular, each with its line number
 
 #### Scenario: Long log
 - **WHEN** a build writes 15 MiB of output
-- **THEN** the stored log holds the last 10 MiB and says that earlier output was dropped
+- **THEN** the stored log holds the last 10 MiB and starts with "Earlier output dropped: 5.0 MiB. The log keeps the last 10 MiB."
 
 #### Scenario: Escaped output
 - **WHEN** builder output contains HTML
@@ -126,11 +133,15 @@ For a project that builds its image, the project image SHALL be the image of its
 - **THEN** `DF` uses build 5's image
 
 ### Requirement: Build list
-The project settings page SHALL list the project's builds, newest first, with number, state, start time and duration, each linking to its build page, and SHALL offer "Build image" and "Cancel build" to board members who may edit the project.
+While a project uses "Build from repository", the group "Sandbox" of its settings page SHALL show "Builds" below the image choices: the project's builds, newest first, each linking to its build page, and to board members who may edit the project "Build image" next to the heading and "Cancel build" on a queued or running build's row.
 
 #### Scenario: Build list
-- **WHEN** a board member opens the settings of a project with three builds
-- **THEN** the builds are listed newest first with their states
+- **WHEN** a board member opens the settings of a project with builds 1 `succeeded`, 2 `failed` and 3 `running`, started by Jane Doe
+- **THEN** the rows show "#3", "#2", "#1" in this order, each with its state badge and "Started <time> by Jane Doe · <duration>", "Cancel build" only on #3 (a queued build reads "Queued <time> by <name>" instead of "Started …"), and below the list "Builds read .dark-factory/ at the base branch. Runs start once the latest build succeeded."
+
+#### Scenario: Build source chosen before saving
+- **WHEN** a board member chooses "Build from repository" for project `DF`, which has no builds, and hasn't saved yet
+- **THEN** the list shows "No builds yet" and "Saving the project starts build 1."
 
 ### Requirement: Build actions are audited
 Starting and cancelling a build SHALL write an audit entry with the project, build number and board member.

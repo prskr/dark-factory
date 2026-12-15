@@ -28,7 +28,10 @@ async fn assert_repositories_of_the_projects(pool: &df_db::PgPool) -> Result<()>
             data::FORGE_EXISTING_BRANCH_REPO,
         ),
         (data::LIFECYCLE_PROJECT_KEY, data::FORGE_REPO),
-    ] {
+    ]
+    .into_iter()
+    .chain(data::IMAGE_BUILD_PROJECTS.map(|build| (build.key, build.repository)))
+    {
         let project = get_project_by_key(pool, key)
             .await?
             .with_context(|| format!("project {key}"))?;

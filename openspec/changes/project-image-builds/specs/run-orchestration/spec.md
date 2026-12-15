@@ -4,8 +4,12 @@
 A due task SHALL NOT start a run while its project has no usable image: a project using "Build from repository" whose builds give no usable image (`image-builds`, "Project image state"), or a misconfigured project (`configuration-management`, "Project without usable image source"). The task SHALL stay `queued` and show why; its run SHALL start within one scheduler tick once the image is usable. Started runs SHALL NOT be affected.
 
 #### Scenario: Build failed
-- **WHEN** task `DF-4` is queued, `DF` uses "Build from repository" and its latest build failed
-- **THEN** no run starts and the task shows that it waits for a successful image build
+- **WHEN** task `DF-4` is queued, `DF` uses "Build from repository" and its latest build, build 2, failed
+- **THEN** no run starts and the "Now" section of the task's details shows, below "queued", "Waits for a successful image build of DF. Build #2 failed." with "Build #2" linking to the build page
+
+#### Scenario: Other waiting reasons
+- **WHEN** task `DF-4` is queued and `DF` has no usable image because its latest build 3 is queued or running, because it has no build, or because it is misconfigured
+- **THEN** the second line reads "Waits for a successful image build of DF. Build #3 is running." (or "is queued."), "Waits for a successful image build of DF. No build yet.", or "Waits for a project image: DF has no usable image source." with "DF" linking to the project's settings page
 
 #### Scenario: Failed build of a former build project
 - **WHEN** `DF` switched from "Build from repository" to "Image" after its latest build failed, and task `DF-4` is queued

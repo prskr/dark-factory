@@ -147,7 +147,7 @@ pub(crate) fn panel(values: &PushPolicyForm, errors: &FormErrors) -> Markup {
         }
         (globs_field(&GlobsField::HIDDEN, &values.hidden_globs, errors))
         p class="text-xs text-faint" {
-            "Always rejected, whatever the policy: commits whose author or committer is not the instance's bot identity, and changes to .dark-factory/**."
+            "Always rejected, whatever the policy: commits whose author or committer is not the instance's bot identity."
         }
     }
 }

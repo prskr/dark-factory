@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET image = COALESCE(image, $2) WHERE id = $1 RETURNING image AS \"image!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "image!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "image"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "328fbba2482ed1b372d205a59d3ca43d80ed20d94ebfa9244918c2acbd098137"
+}

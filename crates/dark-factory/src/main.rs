@@ -34,7 +34,7 @@ use kube::Client;
 use policy_watch::{PolicyWatchContext, serve_policy_watch};
 #[cfg(any(test, feature = "dev-tools"))]
 use sandbox::UnconfiguredBackend;
-use sandbox::{KubernetesBackend, RelayFlows, SandboxBackend, SandboxWiring};
+use sandbox::{KubernetesBackend, RelayFlows, SandboxBackend};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -330,6 +330,22 @@ async fn run_serve_command(
     .await
 }
 
+/// Logs one warning that lists the projects whose image source the instance does not offer; the
+/// control plane starts anyway, the tasks of these projects stay queued.
+async fn warn_about_projects_without_image(cfg: &InstanceConfig, pool: &PgPool) {
+    let projects = match df_db::catalog::list_projects(pool).await {
+        Ok(projects) => projects,
+        Err(error) => {
+            tracing::warn!(error = %error, "could not check the image sources of the projects");
+            return;
+        }
+    };
+    let listed = projects.iter().map(|p| (p.key.as_str(), &p.image));
+    if let Some(listed) = cfg.image_sources().startup_warning(listed) {
+        tracing::warn!(projects = %listed, "projects without a usable image source; their tasks stay queued");
+    }
+}
+
 /// The agent port's context: the replica's orchestration context plus the port's own parts.
 fn channel_context(
     cfg: &InstanceConfig,
@@ -369,18 +385,14 @@ where
     let mut forge_plugins =
         forge::load_forge_plugins(&plugin_engine, &cfg.plugins, cfg.network.allow_plain_http)?;
     let pool = df_db::connect_pool(&cfg.database).await?;
+    warn_about_projects_without_image(&cfg, &pool).await;
     let notifier = Arc::new(df_db::Notifier::start(&pool).await?);
     let (stop_tx, stop_rx) = watch::channel(false);
-    let SandboxWiring {
-        provider,
-        kubernetes_secrets,
-        tasks: sandbox_tasks,
-        services,
-        is_leader,
-    } = backend
+    let wiring = backend
         .start(&cfg, &pool, &notifier, stop_rx.clone())
         .await?;
-    let secrets = secret_store::build(&cfg, &plugin_engine, kubernetes_secrets)?;
+    let provider = wiring.provider.clone();
+    let secrets = secret_store::build(&cfg, &plugin_engine, wiring.kubernetes_secrets)?;
     let oauth = oauth_grants(&cfg, &pool, &secrets).await?;
     // Webhook secrets are generated and read at startup: never from the cache.
     forge_plugins
@@ -412,7 +424,10 @@ where
             data_keys: oauth.data_keys,
             minion: minion.clone(),
         },
-        EgressDeps { flows, services },
+        EgressDeps {
+            flows,
+            services: wiring.services,
+        },
         approval_types.clone(),
         &delivery,
     )?;
@@ -443,10 +458,11 @@ where
     spawn_leader_tasks(
         &mut listeners,
         &orch,
-        is_leader,
+        wiring.is_leader,
         &stop_rx,
         (delivery, oauth.refresh_sweep, minion),
     )?;
+    spawn_build_manager(&mut listeners, &cfg, &orch, wiring.builds, stop_rx.clone());
     spawn_scheduler(&mut listeners, orch, stop_rx.clone());
     listeners.spawn(serve_policy_watch(
         cfg.gateway.identity_name(&cfg.instance_name),
@@ -454,7 +470,7 @@ where
         df_tls::mtls_incoming(sockets.internal, internal_tls),
         stop_rx.clone(),
     ));
-    for task in sandbox_tasks {
+    for task in wiring.tasks {
         listeners.spawn(task);
     }
 
@@ -496,6 +512,32 @@ fn spawn_agent_port(
         if let Err(err) = df_agent_channel::serve(ctx, listener, tls, stop).await {
             error!(error = %err, "agent port failed");
         }
+    });
+}
+
+/// Runs the image build manager of this replica until `stop` is set; without a build provider
+/// (image builds are not enabled) nothing runs.
+fn spawn_build_manager(
+    listeners: &mut JoinSet<()>,
+    cfg: &InstanceConfig,
+    orch: &OrchestratorContext,
+    builds: Option<Arc<dyn df_core::BuildProvider>>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let Some(builds) = builds else {
+        return;
+    };
+    let manager = df_orchestrator::image_builds::BuildManager::new(
+        orch.pool.clone(),
+        orch.forge.clone(),
+        builds,
+        orch.notifier.clone(),
+        Arc::new(cfg.image_build.clone()),
+        cfg.scheduling.tick(),
+    );
+    listeners.spawn(async move {
+        let stop = async move { stop_requested(&mut stop).await };
+        manager.run(stop).await;
     });
 }
 
@@ -907,6 +949,7 @@ fn web_router(
     let oidc = df_web::auth::OidcClient::new(auth, public_url.as_str())
         .context("invalid `auth` configuration")?;
     Ok(df_web::router(df_web::WebState {
+        image_sources: cfg.image_sources(),
         pool: pool.clone(),
         notifier: notifier.clone(),
         oidc: Arc::new(oidc),

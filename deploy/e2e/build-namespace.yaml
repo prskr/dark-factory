@@ -1,0 +1,10 @@
+# Build namespace of the e2e cluster (`imageBuild` of deploy/values-e2e.yaml): the chart does not
+# create it (`buildNamespace.create: false`), so the push Secret from `setup secrets` has a home
+# before the first helm install. Pod Security `baseline` like the one the chart renders.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dark-factory-builds
+  labels:
+    kubernetes.io/metadata.name: dark-factory-builds
+    pod-security.kubernetes.io/enforce: baseline

@@ -39,6 +39,8 @@ pub(crate) struct SandboxWiring {
     pub(crate) services: Option<Arc<dyn df_web::egress::ServiceLookup>>,
     /// Whether this replica holds the instance Lease; `None` without a cluster.
     pub(crate) is_leader: Option<watch::Receiver<bool>>,
+    /// Runs image builds as pods; `None` while image builds are not enabled or without a cluster.
+    pub(crate) builds: Option<Arc<dyn df_core::BuildProvider>>,
 }
 
 /// The live egress log: the relay to the gateway pods.
@@ -86,6 +88,7 @@ impl SandboxBackend for UnconfiguredBackend {
             tasks: Vec::new(),
             services: None,
             is_leader: None,
+            builds: None,
         })
     }
 }
@@ -126,6 +129,7 @@ impl SandboxBackend for KubernetesBackend {
             prov_config.clone(),
             targets_provider.clone(),
         );
+        let (builds, build_watcher_task) = start_builds(&kube_client, cfg, stop.clone()).await?;
 
         let (is_leader_tx, is_leader_rx) = watch::channel(false);
         let (notify_tx, notify_rx) = tokio::sync::mpsc::channel(16);
@@ -161,20 +165,48 @@ impl SandboxBackend for KubernetesBackend {
             stop.clone(),
         );
 
+        let mut tasks: Vec<Task> = vec![
+            Box::pin(until_stopped(stop.clone(), kube_watcher_task)),
+            Box::pin(until_stopped(stop.clone(), forwarder_task)),
+            Box::pin(until_stopped(stop, target_watch_task)),
+            Box::pin(leader_task),
+            Box::pin(reconcile_task),
+        ];
+        tasks.extend(build_watcher_task);
         Ok(SandboxWiring {
             provider: provider as Arc<dyn df_core::SandboxProvider>,
             kubernetes_secrets,
             services: Some(services),
             is_leader: Some(is_leader_rx),
-            tasks: vec![
-                Box::pin(until_stopped(stop.clone(), kube_watcher_task)),
-                Box::pin(until_stopped(stop.clone(), forwarder_task)),
-                Box::pin(until_stopped(stop, target_watch_task)),
-                Box::pin(leader_task),
-                Box::pin(reconcile_task),
-            ],
+            tasks,
+            builds,
         })
     }
+}
+
+/// Image builds, when enabled: verifies the build namespace (it is never created) and starts the
+/// watcher of the build pods.
+async fn start_builds(
+    client: &Client,
+    cfg: &InstanceConfig,
+    stop: watch::Receiver<bool>,
+) -> anyhow::Result<(Option<Arc<dyn df_core::BuildProvider>>, Option<Task>)> {
+    if !cfg.image_build.enabled() {
+        return Ok((None, None));
+    }
+    df_k8s::verify_build_namespace(client, &cfg.image_build.namespace)
+        .await
+        .context("startup check of the build namespace failed")?;
+    let (provider, task) = df_k8s::K8sBuildProvider::start(
+        client.clone(),
+        cfg.image_build.clone(),
+        cfg.instance_name.clone(),
+    );
+    let task: Task = Box::pin(until_stopped(stop, task));
+    Ok((
+        Some(provider as Arc<dyn df_core::BuildProvider>),
+        Some(task),
+    ))
 }
 
 /// Cluster targets from the egress allowlist in the database, resolved against the cluster.

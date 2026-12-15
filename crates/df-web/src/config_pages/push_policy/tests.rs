@@ -36,8 +36,7 @@ fn edit_body(push: &[(&str, &str)]) -> String {
     form(&pairs)
 }
 
-const DEFAULT_GLOBS: &str =
-    ".forgejo/workflows/**\n.github/workflows/**\n.gitea/workflows/**\nCODEOWNERS";
+const DEFAULT_GLOBS: &str = ".dark-factory/**\n.forgejo/workflows/**\n.github/workflows/**\n.gitea/workflows/**\nCODEOWNERS";
 
 #[test]
 fn the_form_of_the_default_policy_validates_to_it() {
@@ -91,7 +90,7 @@ fn an_invalid_glob_names_its_line_and_the_reason() {
     let errors = validate(&with_globs(&format!("{DEFAULT_GLOBS}\ndeploy/[\nsrc/{{a"))).unwrap_err();
     assert_eq!(
         errors.get("protected_globs"),
-        Some("Line 5: \"deploy/[\" is not a valid glob (unclosed character class).")
+        Some("Line 6: \"deploy/[\" is not a valid glob (unclosed character class).")
     );
 }
 
@@ -108,7 +107,7 @@ fn the_globs_textarea_shows_every_line_and_at_least_four() {
 
     assert_eq!(
         rows(&format!("{DEFAULT_GLOBS}\ndeploy/[")).as_deref(),
-        Some("5")
+        Some("6")
     );
     assert_eq!(rows("CODEOWNERS").as_deref(), Some("4"));
     assert_eq!(rows("").as_deref(), Some("4"));
@@ -213,10 +212,11 @@ async fn the_settings_page_has_a_security_tab_with_the_default_policy() {
         "Every added file, binary files included. Matches are masked.",
         "Largest file a commit may add.",
         "Reject merge commits.",
-        "Always rejected, whatever the policy: commits whose author or committer is not the instance's bot identity, and changes to .dark-factory/**.",
+        "Always rejected, whatever the policy: commits whose author or committer is not the instance's bot identity.",
     ] {
         assert!(html.contains(text), "{text}");
     }
+    assert!(!html.contains("changes to .dark-factory/**"));
     let textarea = &html[html.find("id=\"protected_globs\"").unwrap()..];
     assert!(
         textarea.contains(&format!(">{DEFAULT_GLOBS}</textarea>")),
@@ -286,7 +286,7 @@ async fn a_saved_policy_is_stored_audited_announced_and_shown_again() {
             .await
             .unwrap();
     assert_eq!(audit.len(), 1);
-    assert_eq!(audit[0]["after"]["protected_globs"][4], "deploy/**");
+    assert_eq!(audit[0]["after"]["protected_globs"][5], "deploy/**");
     tokio::time::timeout(Duration::from_secs(5), async {
         while notifications.recv().await.unwrap() != Notification::EgressPolicy {}
     })
@@ -396,7 +396,7 @@ async fn an_invalid_glob_reopens_the_security_tab_with_the_error_on_the_field() 
     let error = &html[html.find("id=\"protected_globs-error\"").unwrap()..];
     assert!(
         error.starts_with(
-            "id=\"protected_globs-error\" class=\"text-sm text-failed\" role=\"alert\">Line 5: &quot;deploy/[&quot; is not a valid glob (unclosed character class).</p>"
+            "id=\"protected_globs-error\" class=\"text-sm text-failed\" role=\"alert\">Line 6: &quot;deploy/[&quot; is not a valid glob (unclosed character class).</p>"
         ),
         "{error}"
     );

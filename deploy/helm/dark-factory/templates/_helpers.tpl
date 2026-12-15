@@ -144,17 +144,6 @@ OpenCode harness image reference (supports digest or tag)
 {{- end }}
 
 {{/*
-Test project image reference (supports digest or tag)
-*/}}
-{{- define "dark-factory.testProject.image" -}}
-{{- if .Values.image.testProject.digest }}
-{{- printf "%s@%s" .Values.image.testProject.repository .Values.image.testProject.digest }}
-{{- else }}
-{{- printf "%s:%s" .Values.image.testProject.repository (.Values.image.testProject.tag | default .Chart.AppVersion) }}
-{{- end }}
-{{- end }}
-
-{{/*
 Control plane ServiceAccount name
 */}}
 {{- define "dark-factory.controlPlane.serviceAccountName" -}}
@@ -270,6 +259,9 @@ The `sandbox:` section of the instance configuration (shared by the config and m
 {{- define "dark-factory.sandboxConfig" -}}
 {{- include "dark-factory.sandbox.refuseOldKeys" . -}}
 sandbox:
+  {{- with .Values.sandbox.defaultImage }}
+  defaultImage: {{ . | quote }}
+  {{- end }}
   logLevel: {{ .Values.sandbox.logLevel | quote }}
   landlock: {{ .Values.sandbox.landlock | quote }}
   namespace: {{ .Values.sandboxNamespace.name | quote }}
@@ -330,6 +322,56 @@ sandbox:
   {{- if .Values.sandboxNamespace.gatewayIp }}
   gatewayIp: {{ .Values.sandboxNamespace.gatewayIp | quote }}
   {{- end }}
+{{- end }}
+
+{{/*
+The `imageBuild:` section of the instance configuration; nothing while image builds are off.
+The namespace is `buildNamespace.name`.
+*/}}
+{{- define "dark-factory.imageBuildConfig" -}}
+{{- with .Values.imageBuild }}
+{{- if .enabled }}
+imageBuild:
+  namespace: {{ $.Values.buildNamespace.name | quote }}
+  registryPrefix: {{ required "imageBuild.registryPrefix is required with imageBuild.enabled" .registryPrefix | quote }}
+  pushSecret: {{ required "imageBuild.pushSecret is required with imageBuild.enabled" .pushSecret | quote }}
+  builder:
+    image: {{ .builder.image | quote }}
+    {{- with .builder.args }}
+    args: {{ toJson . }}
+    {{- end }}
+  pusher:
+    image: {{ .pusher.image | quote }}
+    {{- with .pusher.args }}
+    args: {{ toJson . }}
+    {{- end }}
+  deadlineSeconds: {{ .deadlineSeconds }}
+  {{- if hasKey . "maxConcurrent" }}
+  maxConcurrent: {{ .maxConcurrent }}
+  {{- end }}
+  {{- with .nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  resources:
+    {{- $resources := .resources | default dict }}
+    {{- range $kind := list "requests" "limits" }}
+    {{- $entries := get $resources $kind | default dict }}
+    {{- if $entries }}
+    {{ $kind }}:
+      {{- range $name, $quantity := $entries }}
+      {{ $name | quote }}: {{ $quantity | quote }}
+      {{- end }}
+    {{- else }}
+    {{ $kind }}: {}
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*

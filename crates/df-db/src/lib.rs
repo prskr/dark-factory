@@ -21,6 +21,7 @@ pub mod egress;
 pub mod event_subscriptions;
 pub mod git_pushes;
 pub mod history_search;
+pub mod image_builds;
 pub mod lifecycle_events;
 pub mod mcp_servers;
 pub mod memories;

@@ -23,6 +23,7 @@ use crate::OrchestratorContext;
 use crate::base_branch::ensure_base_branch;
 use crate::error::OrchestratorError;
 use crate::run_context::load_run_context;
+use crate::run_image::resolve_run_image;
 use crate::runs::{end_overdue, end_run, finish_run, teardown};
 use df_core::run_transition::RunEnd;
 use df_db::persona_keys::sync_signing_key;
@@ -92,7 +93,11 @@ impl Scheduler {
                     }
                 }
                 note = notifications.recv() => match note {
-                    Ok(Notification::TaskMessageQueued { .. } | Notification::Reconnected)
+                    Ok(
+                        Notification::TaskMessageQueued { .. }
+                        | Notification::ImageBuildChanged { .. }
+                        | Notification::Reconnected,
+                    )
                         | Err(RecvError::Lagged(_)) => self.start_in_background(&mut background).await,
                     // A stop of a run without a connection ends it here, not on the tick.
                     Ok(Notification::RunChanged { .. }) => {
@@ -271,6 +276,7 @@ impl Scheduler {
             START_BATCH,
             self.ctx.config.runs.max_concurrent,
             self.ctx.config.runs.max_concurrent_chats,
+            &self.ctx.config.image_sources,
         )
         .await;
         match started {
@@ -318,7 +324,7 @@ impl Scheduler {
         };
         // A refused base branch is no infrastructure failure: a resume would fail the same way.
         let outcome = match error {
-            OrchestratorError::BaseBranch(_) => RunOutcome::Failed,
+            OrchestratorError::BaseBranch(_) | OrchestratorError::NoImage(_) => RunOutcome::Failed,
             _ => RunOutcome::ProvisioningFailed,
         };
         let end = RunEnd::failure(run_id, outcome, detail);
@@ -374,7 +380,7 @@ impl Scheduler {
             project_id: rc.project.id,
             project_key,
             persona_id: rc.persona.id,
-            image: rc.project.image.clone(),
+            image: resolve_run_image(&self.ctx, &rc).await?,
             harness: rc
                 .project
                 .mounts_harness()
@@ -545,6 +551,8 @@ impl Drop for InFlight {
 mod base_branch_tests;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod image_tests;
 #[cfg(test)]
 mod routine_tests;
 #[cfg(test)]

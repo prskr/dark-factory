@@ -337,6 +337,35 @@ async fn the_branch_rewrite_policy_defaults_to_with_lease_and_changes_are_audite
 }
 
 #[tokio::test]
+async fn switching_a_project_away_from_build_cancels_its_active_build_and_audits_it() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (principal, roles) = actor();
+    let actor = Actor {
+        principal: &principal,
+        roles: &roles,
+    };
+    let mut input = project("DF", None);
+    input.image = ProjectImage::Build;
+    let p = save_project(&pool, actor, None, &input).await.unwrap();
+
+    save_project(&pool, actor, Some(p.id), &project("DF", None))
+        .await
+        .unwrap();
+
+    let cancelled = audit_details(&pool, "image_build.cancel").await;
+    assert_eq!(cancelled.len(), 1, "{cancelled:?}");
+    assert_eq!(cancelled[0]["project"], "DF");
+    assert_eq!(cancelled[0]["number"], 1);
+    let who: String = sqlx::query_scalar(
+        "SELECT actor ->> 'display_name' FROM audit_log WHERE action = 'image_build.cancel'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(who, "Peter");
+}
+
+#[tokio::test]
 async fn subtask_merge_defaults_to_human_and_changes_are_audited() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let (principal, roles) = actor();
@@ -497,7 +526,7 @@ async fn a_changed_push_policy_is_stored_audited_and_announced_with_the_project(
     let created = audit_details(&pool, "push_policy.create").await;
     assert_eq!(created.len(), 1);
     assert!(created[0]["before"].is_null());
-    assert_eq!(created[0]["after"]["protected_globs"][4], "deploy/**");
+    assert_eq!(created[0]["after"]["protected_globs"][5], "deploy/**");
     assert_eq!(created[0]["after"]["secret_mode"], "reject");
     tokio::time::timeout(Duration::from_secs(5), async {
         while notifications.recv().await.unwrap() != Notification::EgressPolicy {}

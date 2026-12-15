@@ -80,6 +80,8 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Config - Project integrations | Integrations tab (full screen) and its subscription states (partial boards: main column only) |
 | Config - Project integrations off | Integrations tab without the feature, publicUrl, webhook support or forge integration, with unrestricted URLs (partial boards: main column only); phone |
 | Config - Project egress | Egress tab (full screen) and its states (partial boards: main column only); phone |
+| Config - Project image | General tab with image source and build list (full screen); image source states (Sandbox group only); no project image notice (header, notice and Sandbox group); phone |
+| Config - Image build page | Build page running with live log, details column, Wrap lines and Follow switches (full screen); failed and succeeded with dropped log (main and details columns); task waiting for an image build (details only); phone |
 | Config - Personas | Personas: cards (full screen), identity (main column only), edit modal and its states (modal only); phone edit sheet |
 | Config - Personas Signing | Grouped persona edit modal with the Commits group (modal only); Commits group states (group only); rotate key confirmations (dialog only); "Verify key on Forgejo" dialog and its states (dialog only); phone edit sheet |
 | Config - Persona page | Persona settings page: general, with a model error, commits (main column only); system prompt in the split, preview and editor views and the Markdown field states (partial boards); new persona modal (modal only); phone |
@@ -234,6 +236,14 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Config - Projects / Projects · settings page, saved | `/projects/<key>` | as above; "Save project" clicked without changes. Partial board: main column only | 1440 |
 | Config - Projects / Projects · settings page, security | `/projects/<key>?tab=security` | as Projects · settings page, general; default policy; groups "Push checks" and "Branches" (branch rewrites `with-lease`, agent branches `renovate/**`, `dependabot/**`). Partial board: main column only | 1440 |
 | Config - Projects / Projects · settings page, security, invalid glob | `/projects/<key>?tab=security` | as above; `deploy/[` added as fifth glob and saved. Partial board: main column only | 1440 |
+| Config - Project image / Projects · settings page, image build | `/projects/<key>` | project `DF` with source "Build from repository"; builds #3 `running`, #2 `failed`, #1 `succeeded`, started by Jane Doe | 1440 |
+| Config - Project image / Projects · image source states | `/projects/<key>` | Image with empty reference saved; Instance default (`sandbox.defaultImage` `ghcr.io/example/base:1`); `imageBuild.pushSecret` unset; "Build from repository" chosen before the first save. Partial board: Sandbox group only | 1440 |
+| Config - Project image / Projects · settings page, no project image | `/projects/<key>` | `DF` on "Instance default", no `sandbox.defaultImage`. Partial board: header, notice and Sandbox group | 1440 |
+| Config - Project image / Phone · project settings, image build | `/projects/<key>` | as Projects · settings page, image build; scrolled to Sandbox | 390 |
+| Config - Image build page / Build page · running, live log | `/projects/<key>/builds/<n>` | build #3 of `DF` `running`, builder output with step lines and HTML in a line; Wrap lines off, Follow on | 1440 |
+| Config - Image build page / Build page · failed, succeeded with dropped log | `/projects/<key>/builds/<n>` | build #2 `failed` before its pod (missing Containerfile at `9e3d1aa`); build #1 `succeeded` with digest, 15 MiB of output. Partial board: main and details columns | 1440 |
+| Config - Image build page / Task details · waiting for image build | `/tasks/<key>` | task DF-23 `queued`, `DF` builds its image, latest build #2 `failed`. Partial board: details only | 1440 |
+| Config - Image build page / Phone · build page | `/projects/<key>/builds/<n>` | as Build page · running, live log | 390 |
 | Config - Project integrations / Projects · settings page, integrations | `/projects/<key>?tab=integrations` | `just serve-local`, login as `admin@example.com`; two subscriptions (all event types, last delivery `HTTP 204`; three event types, last delivery `HTTP 503`; needs receivers that answer so); `publicUrl` set, forgejo plugin with a webhook secret | 1440 |
 | Config - Project integrations / Projects · settings page, integrations, secret revealed | `/projects/<key>?tab=integrations` | as above; "Show secret" clicked. Partial board: main column only | 1440 |
 | Config - Project integrations / Projects · settings page, integrations, secret copied | `/projects/<key>?tab=integrations` | as above over HTTPS or a loopback host; "Copy secret" clicked (within 2 s). Partial board: main column only | 1440 |
@@ -266,6 +276,14 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Config - Project memory undo / Memory · undo confirmation | `/projects/<key>?tab=memory&run=<run id>` | as Memory · run filter; "Undo memory changes of this run" clicked. Partial board: dialog only | 1440 |
 | Config - Project memory undo / Memory · undo result, skipped | `/projects/<key>?tab=memory&run=<run id>` | as Memory · run filter, plus run 1 of `DF-41` replaced `m55` later and the persona scope of `linus` filled to 200; undo confirmed. Partial board: main column only | 1440 |
 | Config - Projects / Phone · projects | `/projects` | projects (not built) | 390 |
+| Config - Project image / Projects · settings page, image build | `/projects/<key>` | project `DF` with source "Build from repository"; builds #3 `running`, #2 `failed`, #1 `succeeded` (not built) | 1440 |
+| Config - Project image / Projects · image source states | `/projects/<key>` | Image with empty reference saved; Instance default; `imageBuild.pushSecret` unset; "Build from repository" chosen before the first save. Partial board: Sandbox group only | 1440 |
+| Config - Project image / Projects · settings page, no project image | `/projects/<key>` | `DF` on "Instance default", no `sandbox.defaultImage`. Partial board: header, notice and Sandbox group | 1440 |
+| Config - Project image / Phone · project settings, image build | `/projects/<key>` | as Projects · settings page, image build; scrolled to Sandbox | 390 |
+| Config - Image build page / Build page · running, live log | `/projects/<key>/builds/<n>` | build #3 of `DF` `running` (not built) | 1440 |
+| Config - Image build page / Build page · failed, succeeded with dropped log | `/projects/<key>/builds/<n>` | build #2 `failed` before its pod; build #1 `succeeded` with 15 MiB of output. Partial board: main and details columns | 1440 |
+| Config - Image build page / Task details · waiting for image build | `/tasks/<key>` | task DF-23 `queued`, latest build #2 of `DF` `failed`. Partial board: details only | 1440 |
+| Config - Image build page / Phone · build page | `/projects/<key>/builds/<n>` | as Build page · running, live log | 390 |
 | Tasks - Filter and new task / Desktop · task list sort | `/tasks` | fixture tasks (not built); pointer on the sort button (tooltip). Partial board: task list and tooltip | 1440 |
 | Tasks - Filter and new task / Desktop · task list sort open | `/tasks` | as above; sort button clicked. Partial board: task list and menu | 1440 |
 | Tasks - Filter and new task / Desktop · new task, options open | `/tasks` | new-task action clicked, options menu open; issue 7 and existing branch `renovate/serde-1.x` entered (chips "Issue #7", "Branch renovate/serde-1.x"). Partial board: dialog and popover only | 1440 |

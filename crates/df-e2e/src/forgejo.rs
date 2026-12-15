@@ -228,6 +228,58 @@ impl Forgejo {
         Ok(())
     }
 
+    /// Sets the content of `path` on `branch` to `content`: creates the file, or replaces it when
+    /// it exists (a test that runs again against the same repository). The commit is the
+    /// persona's, like the one of [`Self::create_file`].
+    pub async fn put_file(
+        &self,
+        branch: &str,
+        path: &str,
+        content: &str,
+        message: &str,
+    ) -> Result<()> {
+        let existing = self
+            .call(
+                reqwest::Method::GET,
+                &self.repo_path(&format!("contents/{path}?ref={branch}")),
+                None,
+                &[404],
+            )
+            .await?;
+        if existing.status() == reqwest::StatusCode::NOT_FOUND {
+            return self.create_file(branch, path, content, message).await;
+        }
+        let found = existing
+            .json::<Value>()
+            .await
+            .with_context(|| format!("decode {path} on {branch}"))?;
+        let sha = found
+            .get("sha")
+            .and_then(Value::as_str)
+            .with_context(|| format!("{path} on {branch} has no sha"))?
+            .to_owned();
+        let person = serde_json::json!({
+            "name": data::PERSONA_NAME,
+            "email": data::PERSONA_EMAIL,
+        });
+        let path = self.repo_path(&format!("contents/{path}"));
+        self.call(
+            reqwest::Method::PUT,
+            &path,
+            Some(&serde_json::json!({
+                "branch": branch,
+                "message": message,
+                "content": STANDARD.encode(content),
+                "sha": sha,
+                "author": person,
+                "committer": person,
+            })),
+            &[],
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Opens a pull request from `head` into `base`; a draft has the `WIP: ` title prefix that
     /// Forgejo recognizes. Returns its number.
     pub async fn open_pull(&self, head: &str, base: &str, title: &str, draft: bool) -> Result<u64> {

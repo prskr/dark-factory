@@ -265,8 +265,10 @@ mod tests {
         // `row-focus`); raise the budget only when nothing is left to trim. It was raised from
         // 60 KB to 61 KB for the board-faithful 🪄 buttons and the Factory minion panel, after
         // nothing was left to trim, to 61.5 KB for the resizable list and details columns, and to
-        // 62.5 KB for the Memory tab and the source-only Markdown field.
-        const BUDGET: usize = 62_500;
+        // 62.5 KB for the Memory tab and the source-only Markdown field, to 63 KB for the
+        // project image choice and the build pages, and to 64 KB for the build page's fixed
+        // details column and wrapping log lines (already in `@layer components`).
+        const BUDGET: usize = 64_000;
         let css = app_css().expect("app.css is embedded");
         assert!(
             css.len() < BUDGET,

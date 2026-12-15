@@ -35,9 +35,6 @@ Every key in `values.yaml` is documented below:
 | `image.harness.opencode.repository` | `string` | `"ghcr.io/prskr/dark-factory/opencode-harness"` | OCI repository of the OpenCode harness image (release binary and the musl runtime it needs) that sandboxes mount at `/opt/harness/opencode`. Rendered as `harness.opencode.image`. |
 | `image.harness.opencode.tag` | `string` | `"2.5.1"` | Tag of the OpenCode harness image when `digest` is empty (the OpenCode version). Required when `digest` is empty; the render fails otherwise. |
 | `image.harness.opencode.digest` | `string` | `""` | Immutable SHA-256 digest (`sha256:...`) overriding `image.harness.opencode.tag`. |
-| `image.testProject.repository` | `string` | `"ghcr.io/prskr/dark-factory/test-project"` | OCI repository for the `fake-acp-agent` test project image. Create its project with the adapter command `/opt/harness/bin/fake-acp-agent`, so that no harness image is mounted. |
-| `image.testProject.tag` | `string` | `""` | Tag used for the test project image when `digest` is empty; empty falls back to the chart `appVersion`. |
-| `image.testProject.digest` | `string` | `""` | Immutable SHA-256 digest (`sha256:...`) overriding `image.testProject.tag`. |
 | `database.host` | `string` | `"postgres.default.svc"` | PostgreSQL server hostname. |
 | `database.port` | `int` | `5432` | PostgreSQL server TCP port. |
 | `database.database` | `string` | `"dark_factory"` | PostgreSQL database name. |
@@ -108,6 +105,23 @@ Every key in `values.yaml` is documented below:
 | `enforcement.mode` | `string` | `"kubernetes"` | Network policy enforcement backend (`"kubernetes"` for `networking.k8s.io/v1` or `"cilium"` to also grant `ciliumnetworkpolicies`). |
 | `clusterTargets.anyNamespace` | `bool` | `false` | When `true`, creates a read-only `ClusterRole`/`ClusterRoleBinding` `<base>-cluster-targets-reader` for `services` and `endpointslices` (names: [Several instances in one cluster](#several-instances-in-one-cluster)). |
 | `clusterTargets.namespaces` | `list` | `[]` | List of cluster-target namespaces in which per-namespace read-only `Role`/`RoleBinding`s `<base>-cluster-target-reader` are created when `anyNamespace` is `false`. |
+| `sandbox.defaultImage` | `string` | unset | Image of the projects that use "Instance default". Rendered as `sandbox.defaultImage`; unset, the project form does not offer the choice. |
+| `imageBuild.enabled` | `bool` | `false` | Turns image builds on: renders the `imageBuild` section of the instance config, the NetworkPolicy and the RBAC of the build namespace. The values schema then requires `imageBuild.registryPrefix` and `imageBuild.pushSecret`. |
+| `imageBuild.registryPrefix` | `string` | `""` | Registry path the images are pushed under: `<registryPrefix>/<project key in lower case>:<context hash>-<build number>`. |
+| `imageBuild.pushSecret` | `string` | `""` | `kubernetes.io/dockerconfigjson` Secret in the build namespace that you create; only the pusher mounts it. The chart creates no Secret there. |
+| `imageBuild.builder.image` | `string` | Kaniko fork, pinned by digest | Image of the builder init container; it writes an image tarball in the format of `docker save` and gets no credentials. |
+| `imageBuild.builder.args` | `list` | `[]` | Arguments of the builder; empty uses the control plane's Kaniko arguments. They may use `$(DF_CONTEXT_DIR)`, `$(DF_CONTAINERFILE)`, `$(DF_OUTPUT)` and `$(DF_IMAGE_REF)`. |
+| `imageBuild.pusher.image` | `string` | `crane`, pinned by digest | Image of the pusher; it pushes the tarball and writes `<ref>@sha256:<hex>` to its termination message. |
+| `imageBuild.pusher.args` | `list` | `[]` | Arguments of the pusher; empty uses `push $(DF_OUTPUT) $(DF_IMAGE_REF) --image-refs /dev/termination-log`. They may use `$(DF_OUTPUT)` and `$(DF_IMAGE_REF)`. |
+| `imageBuild.deadlineSeconds` | `int` | `1800` | Longest run of a build pod (`activeDeadlineSeconds`); a build that exceeds it fails with "deadline exceeded". |
+| `imageBuild.maxConcurrent` | `int` | unset | Builds that run at the same time across projects; further builds wait as `queued`. Unset: no limit. |
+| `imageBuild.resources` | `object` | `{}` | `requests` and `limits` (resource name to quantity) of both containers of a build pod. |
+| `imageBuild.nodeSelector` | `object` | `{}` | Node labels a build pod must match. The image gets the architecture of its node: in a mixed cluster pin `kubernetes.io/arch` to that of the sandbox nodes. |
+| `imageBuild.tolerations` | `list` | `[]` | Kubernetes tolerations of the build pods, the format of `sandbox.tolerations`. |
+| `buildNamespace.create` | `bool` | `false` | Creates the build namespace with Pod Security `baseline`. Without it the namespace must exist; the control plane never creates it. |
+| `buildNamespace.name` | `string` | `"dark-factory-builds"` | Namespace of the build pods (`imageBuild.namespace` of the instance config). It must differ from the release namespace and from `sandboxNamespace.name`. |
+| `buildNamespace.excludedCidrs` | `list` | `[]` | The cluster's pod and service ranges. The NetworkPolicy lets build pods reach every address except these and the link-local ranges `169.254.0.0/16` and `fe80::/10` (cloud metadata). |
+| `buildNamespace.clusterTargets` | `list` | `[]` | In-cluster destinations build pods may reach, for example a registry: `{ namespace, podSelector, ports }` or `{ cidr, ports }`. Without `ports`, every port. |
 | `plugins.forgejo.image.repository` | `string` | forgejo: `"ghcr.io/prskr/dark-factory/plugin-forgejo"` | Plugin image. With an image, the control plane pod mounts it read-only as an image volume at `/plugins/<name>` and the instance config sets `plugins.<name>.path` to `/plugins/<name>/plugin.wasm`. Set `plugins.<name>.image: null` for an entry without an image. |
 | `plugins.forgejo.image.tag` | `string` | `""` | Tag when `digest` is empty; empty falls back to the chart `appVersion`. |
 | `plugins.forgejo.image.digest` | `string` | `""` | Immutable SHA-256 digest (`sha256:...`) overriding the tag. |
@@ -375,6 +389,10 @@ From this chart version on, harnesses reach their model provider through the gat
 ## Cluster targets
 
 `clusterTargets.anyNamespace` and `clusterTargets.namespaces` are also written to the control plane config (`clusterTargets.*`). The control plane watches `services` and `endpointslices` exactly in these namespaces (cluster-wide with `anyNamespace`) to keep run NetworkPolicies current, and verifies the matching permissions at startup. An egress allowlist rule that names a Service outside these namespaces cannot be resolved, which fails provisioning of the affected runs. The egress allowlist page applies the same restriction when a `cluster-service` entry is saved: Services outside these namespaces are rejected.
+
+## Image builds
+
+With `imageBuild.enabled: true` board members can let a project build its project image from `.dark-factory/` of its repository ([operator guide](../../../docs/content/operations/image-builds.md)). The chart renders, in the build namespace, a NetworkPolicy (no ingress; egress to DNS, to the internet except `buildNamespace.excludedCidrs` and the link-local ranges, and to `buildNamespace.clusterTargets`) and a Role for the control plane: `pods` create, get, list, watch, delete, `pods/log` get, `configmaps` create, get, delete and `events` get, list, watch. A ClusterRole `<base>-build-ns-reader` lets it check at startup that the namespace exists. No Secret access, `pods/exec` or `pods/attach`. You create the push Secret in the build namespace.
 
 ## Several instances in one cluster
 

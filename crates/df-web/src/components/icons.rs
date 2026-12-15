@@ -116,6 +116,8 @@ pub enum Icon {
     Hourglass,
     /// Routines (Lucide `calendar-clock`).
     CalendarClock,
+    /// Build an image (Lucide `hammer`).
+    Hammer,
 }
 
 impl Icon {
@@ -183,6 +185,7 @@ impl Icon {
         Self::Undo,
         Self::Hourglass,
         Self::CalendarClock,
+        Self::Hammer,
     ];
 
     /// Inner SVG elements of the 24x24 icon, from `icons/<name>.svg` (Lucide, same inner markup
@@ -242,6 +245,7 @@ impl Icon {
             Self::Undo => include_str!("icons/undo.svg"),
             Self::Hourglass => include_str!("icons/hourglass.svg"),
             Self::CalendarClock => include_str!("icons/calendar_clock.svg"),
+            Self::Hammer => include_str!("icons/hammer.svg"),
             Self::SquareCheck => include_str!("icons/square_check.svg"),
             Self::Brain => include_str!("icons/brain.svg"),
             Self::Webhook => include_str!("icons/webhook.svg"),

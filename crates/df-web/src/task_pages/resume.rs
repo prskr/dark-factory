@@ -17,9 +17,18 @@ pub(crate) struct ResumeNote {
     pub count: i32,
     /// `runs.maxAutoResumes`.
     pub max: u32,
+    /// Why a queued task has no run: its project has no usable image.
+    pub image_wait: Option<super::ImageWait>,
 }
 
 impl ResumeNote {
+    /// The note with what the task waits for besides a resume time.
+    #[must_use]
+    pub(crate) fn with_image_wait(mut self, wait: Option<super::ImageWait>) -> Self {
+        self.image_wait = wait;
+        self
+    }
+
     pub(crate) fn new(task: &TaskDetail, runs: &[RunView], max: u32) -> Self {
         // Runs are newest first.
         let last = runs.first();
@@ -41,6 +50,7 @@ impl ResumeNote {
             reason,
             count: task.auto_resumes,
             max,
+            image_wait: None,
         }
     }
 }

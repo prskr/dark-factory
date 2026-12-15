@@ -6,7 +6,7 @@
 
 ## Context
 
-Each project names its own sandbox image (ADR-0022); building and publishing it is left to the project's team. Dark Factory can build the image itself from the repository's `.dark-factory/` directory, which agents can never change (always-protected path). A build runs `RUN` steps from that directory, needs the internet to fetch packages and base images, and needs credentials to push to a registry. Sandboxes on the other hand have no direct internet and reach hosts only through the gateway's per-run allowlist (ADR-0029).
+Each project names its own project image (ADR-0022); building and publishing it is left to the project's team. Dark Factory can build the image itself from the repository's `.dark-factory/` directory, which is protected by default (ADR-0039). A build runs `RUN` steps from that directory, needs the internet to fetch packages and base images, and needs credentials to push to a registry. Sandboxes on the other hand have no direct internet and reach hosts only through the gateway's per-run allowlist (ADR-0029).
 
 ## Decision
 
@@ -18,9 +18,9 @@ Each project names its own sandbox image (ADR-0022); building and publishing it 
 
 ## Consequences
 
-- Build steps can reach any internet host. This is accepted because only humans write `.dark-factory/`, and the builder holds no secret it could leak.
+- Build steps can reach any internet host. This is accepted because the builder holds no secret it could leak, builds start only on a human's request, and a change by an agent reaches the base branch only through a reviewed pull request and, while `.dark-factory/**` is protected (the default, ADR-0039), an approved `push-check-exception`.
 - The build namespace is a second namespace with control plane write access (pods, pod logs, ConfigMaps); the operator manages the push Secret there. The control plane never reads it.
-- A project whose build fails is stopped until someone fixes the build context or retries. Unpinned dependencies can break a rebuild of an unchanged context.
+- A project whose build fails is stopped until someone fixes the build context or retries. Unpinned dependencies can break a new image build of an unchanged context.
 - Builds without a registry-backed cache start cold.
 - Kaniko runs as root, so the build namespace uses Pod Security level `baseline`, not `restricted`.
 

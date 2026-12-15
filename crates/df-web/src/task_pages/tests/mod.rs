@@ -6,6 +6,7 @@ mod create;
 mod dependencies;
 mod detail;
 mod existing_branch;
+mod image_wait;
 mod layout;
 mod list;
 mod memory;

@@ -110,19 +110,21 @@ fn is_label_value(value: &str) -> bool {
                     .all(|c| edge(c) || matches!(c, '-' | '_' | '.'))))
 }
 
+/// Checks a node selector; `option` names it in the error (`sandbox.nodeSelector`).
 pub(super) fn validate_node_selector(
+    option: &str,
     node_selector: &BTreeMap<String, String>,
 ) -> Result<(), ConfigError> {
     for (key, value) in node_selector {
         if !is_qualified_name(key) {
             return Err(ConfigError::Invalid(format!(
-                "`sandbox.nodeSelector` key {key:?} is not a valid label key: use `[prefix/]name`, \
+                "`{option}` key {key:?} is not a valid label key: use `[prefix/]name`, \
                  a name of at most 63 alphanumerics, `-`, `_` or `.` that starts and ends with an alphanumeric"
             )));
         }
         if !is_label_value(value) {
             return Err(ConfigError::Invalid(format!(
-                "`sandbox.nodeSelector` value {value:?} of key {key:?} is not a valid label value: \
+                "`{option}` value {value:?} of key {key:?} is not a valid label value: \
                  use at most 63 alphanumerics, `-`, `_` or `.`, starting and ending with an alphanumeric"
             )));
         }
@@ -130,7 +132,11 @@ pub(super) fn validate_node_selector(
     Ok(())
 }
 
-pub(super) fn validate_tolerations(tolerations: &[SandboxToleration]) -> Result<(), ConfigError> {
+/// Checks tolerations; `option` names them in the error (`sandbox.tolerations`).
+pub(super) fn validate_tolerations(
+    option: &str,
+    tolerations: &[SandboxToleration],
+) -> Result<(), ConfigError> {
     for (index, t) in tolerations.iter().enumerate() {
         let key = t.key.as_deref().unwrap_or_default();
         let problem = if !key.is_empty() && !is_qualified_name(key) {
@@ -146,7 +152,7 @@ pub(super) fn validate_tolerations(tolerations: &[SandboxToleration]) -> Result<
         };
         if let Some(problem) = problem {
             return Err(ConfigError::Invalid(format!(
-                "`sandbox.tolerations` entry {index} is invalid: {problem}"
+                "`{option}` entry {index} is invalid: {problem}"
             )));
         }
     }

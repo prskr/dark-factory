@@ -25,6 +25,9 @@ pub enum OrchestratorError {
     /// The forge refused to create the branch of a base task; the run fails with this reason.
     #[error("base branch: {0}")]
     BaseBranch(IntegrationError),
+    /// The project has no usable image at provisioning, although the start query found one.
+    #[error("no project image: {0}")]
+    NoImage(String),
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
     /// A stored value is not a known enum value.

@@ -84,11 +84,12 @@ async fn insert_request(pool: &PgPool, task: TaskId) -> RequestId {
 }
 
 #[test]
-fn the_default_policy_asks_for_approval_and_protects_ci_workflows_and_codeowners() {
+fn the_default_policy_protects_repository_configuration_first_and_asks_for_approval() {
     let policy = PushPolicy::default();
     assert_eq!(
         policy.protected_globs,
         [
+            ".dark-factory/**",
             ".forgejo/workflows/**",
             ".github/workflows/**",
             ".gitea/workflows/**",

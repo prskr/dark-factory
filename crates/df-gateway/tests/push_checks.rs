@@ -202,6 +202,7 @@ fn policy(forge_port: u16, fingerprints: &[String], signing_public_key: &str) ->
     };
     let push_policy = PushPolicy {
         protected_globs: [
+            ".dark-factory/**",
             ".forgejo/workflows/**",
             ".github/workflows/**",
             ".gitea/workflows/**",

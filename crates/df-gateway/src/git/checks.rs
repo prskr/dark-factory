@@ -7,13 +7,10 @@ use df_core::secrets::SecretMatch;
 use df_core::signing_key::{VerifyError, verify};
 use df_proto::gateway::v1::{CheckMode, MaskedSecret, PushCheck, PushPolicy};
 use df_sandbox_contract::glob::{GlobError, hidden_glob_set, protected_glob};
-use globset::{GlobMatcher, GlobSet, GlobSetBuilder};
+use globset::{GlobSet, GlobSetBuilder};
 
 use super::view::{AddedBlob, PushView};
 use crate::upstream::BoxError;
-
-/// Always protected with mode [`Mode::Reject`], next to the project's globs.
-pub const DARK_FACTORY_GLOB: &str = ".dark-factory/**";
 
 /// A check of a push; [`PushCheck::reason_code`] names its `df:` rejection reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +101,6 @@ pub struct Finding {
 
 /// A project's push policy, with its globs compiled.
 pub struct CheckPolicy {
-    always_protected: GlobMatcher,
     protected: GlobSet,
     globs: Vec<String>,
     hidden: GlobSet,
@@ -124,7 +120,6 @@ impl CheckPolicy {
             protected.add(protected_glob(text)?);
         }
         Ok(Self {
-            always_protected: protected_glob(DARK_FACTORY_GLOB)?.compile_matcher(),
             protected: protected.build()?,
             globs: policy.protected_globs.clone(),
             hidden: hidden_glob_set(&policy.hidden_globs)?,
@@ -145,9 +140,6 @@ impl CheckPolicy {
 
     /// The mode and the matching glob if `path` is protected.
     fn protection(&self, path: &str) -> Option<(Mode, &str)> {
-        if self.always_protected.is_match(path) {
-            return Some((Mode::Reject, DARK_FACTORY_GLOB));
-        }
         let first = self.protected.matches(path).into_iter().next()?;
         let glob = self.globs.get(first)?;
         Some((self.protected_mode, glob))

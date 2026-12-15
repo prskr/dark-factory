@@ -285,9 +285,10 @@ async fn project_row_body(world: Arc<World>) -> Result<()> {
         .page
         .goto(&format!("{}/projects", env.base_url), None)
         .await?;
-    let repo = session
-        .page
-        .locator(format!("{row} span.truncate"))
+    let repo_url = session.page.locator(format!("{row} span.truncate"));
+    // The row can lie below the fold: the mouse clicks at viewport coordinates.
+    repo_url.scroll_into_view_if_needed().await?;
+    let repo = repo_url
         .bounding_box()
         .await?
         .context("box of the repository URL")?;

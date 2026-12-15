@@ -75,6 +75,11 @@ spec:
 
 The replica that moved a build to `running` follows `pods/log` of `builder`, then `pusher` (`follow=true`), and stores lines in chunks of up to 64 KiB or 1 s. Another replica takes over a build whose follower is gone (advisory lock per build, `pg_try_advisory_lock`), deletes the build's stored chunks and follows from the start; the log is complete again within the container's log retention. The pod is deleted only after the follower reached the end of both logs.
 
+- **Chunks end at a line break:** the follower holds a partial line until its newline (or until 64 KiB, then cuts it), so line numbers and step lines (spec "Build log view") are decided per stored line, on the server and for each SSE event alike. A `\r` inside a line keeps only the text after the last `\r` (progress output).
+- **Rendering:** escape codes are removed and the step pattern is applied when rendering, not when storing; the 10 MiB cap counts the raw output. The page renders the stored lines numbered from 1 and passes the next number on, so SSE events continue the numbering; a "builder"/"pusher" line is emitted when the container of the next chunk differs from the last one.
+- **End of a build:** besides log chunks, the stream sends the build's state when it changes; the page then swaps header and details (badge, digest, duration, failure notice), drops "Live" and "Cancel build", and closes the stream. The build list on the settings page is rendered on load only.
+- **Long values:** context hash and digest show the first 12 and last 4 hex digits with an ellipsis (the image tag too); the full value is in the element's `title`. No copy button.
+
 ### D5: Run gate and image resolution
 
 - `start_queued_runs` joins the project's image state: `image_source = 'image'` → ready; `'default'` → ready if `sandbox.defaultImage` is set; `'build'` → ready if image builds are enabled and the latest non-cancelled build is `succeeded`.
@@ -108,13 +113,20 @@ The feature is enabled when `namespace`, `registryPrefix`, `pushSecret`, `builde
 
 Tests cover: switching a project to build, a failed build blocking a task, a rebuild releasing it, cancel, and the sandbox pod's image by digest. If kind can't run a preloaded image by digest reference, the suite adds an in-cluster registry (implementation check, see Risks).
 
+### D8: `.dark-factory/` as a default protected path
+
+- The gateway drops its hardcoded rule (`.dark-factory/**` always `reject`). `DEFAULT_PROTECTED_GLOBS` starts with `.dark-factory/**`.
+- The D1 migration prepends the glob to `project_push_policies.protected_globs` where it is missing (`array_prepend`, guarded by `NOT ('.dark-factory/**' = ANY(protected_globs))`). Projects without a stored policy get it through the defaults.
+- The glob uses the project's protected path mode: there is one mode per project, not per glob. Projects on `approval` (the default) let an approved exception through; projects on `reject` keep rejecting. Per-glob modes: rejected, a bigger change to the policy table, UI and gateway for no requested case.
+- Trust: an agent's change to `.dark-factory/` reaches the base branch only through the forge's PR and, while protected, an approved `push-check-exception`. Builds still start only on a human's request (ADR-0060). `.dark-factory/config.toml` still activates only after the `project-config` approval (ADR-0039), so removing the glob doesn't bypass it. ADR-0039 ("Self-protection") and ADR-0060 (Consequences) are amended accordingly.
+
 ## Risks / Trade-offs
 
 - **[Unpinned dependencies]** A rebuild of an unchanged context can fail or differ → the tag carries the build number; the failure blocks runs visibly instead of drifting.
 - **[Preloaded images by digest in kind]** `kind load` may not record a repo digest usable in a `@sha256:` reference → first e2e task checks it; fallback is a registry Deployment in `deploy/e2e`.
 - **[File modes lost]** Scripts in the context aren't executable → documented, `COPY --chmod`.
 - **[Kaniko maintenance]** Upstream is archived → the default points to a maintained fork; builder is configuration.
-- **[Open egress from builds]** `RUN` steps reach any host → builder has no credentials, and only humans write `.dark-factory/` (ADR-0060).
+- **[Open egress from builds]** `RUN` steps reach any host → builder has no credentials, builds start only on a human's request, and agent changes to `.dark-factory/` reach the base branch only through a reviewed PR (and an approval while the glob is protected, D8).
 - **[ConfigMap limit]** 1 MiB per object → context capped at 900 KiB; a fetcher container is the upgrade path.
 
 ## Migration Plan

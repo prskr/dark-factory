@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE image_builds SET context_hash = $2, image_ref = $3, heartbeat_at = now()\n         WHERE id = $1 AND state = 'preparing'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c23f4d1773b50dfc967c9da4e4741b2609e6a122d7e205b36f7886cacc5b6ea5"
+}

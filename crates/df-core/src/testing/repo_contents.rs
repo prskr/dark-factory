@@ -19,9 +19,17 @@ pub(super) struct FakeRepo {
     tags: HashMap<String, String>,
     /// `(commit, path)` of every file, symlink and submodule; directories follow from the paths.
     nodes: BTreeMap<(String, String), RepoContent>,
+    /// The project's plugin has no `contents` capability.
+    unsupported: bool,
 }
 
 impl FakeForgeClient {
+    /// Makes the repository reads of the project fail with `Unsupported`, like a plugin without
+    /// the `contents` capability.
+    pub fn set_repo_reads_unsupported(&self, p: &ProjectId) {
+        self.with_repo(p, |repo| repo.unsupported = true);
+    }
+
     /// Makes branch `name` of the project's repository point at `commit`.
     pub fn set_repo_branch(&self, p: &ProjectId, name: &str, commit: &str) {
         self.with_repo(p, |repo| {
@@ -97,6 +105,11 @@ fn join(dir: &str, name: &str) -> String {
 
 impl FakeRepo {
     fn resolve(&self, rev: &Revision) -> Result<String, IntegrationError> {
+        if self.unsupported {
+            return Err(IntegrationError::Unsupported(
+                "the plugin has no `contents` capability".into(),
+            ));
+        }
         let found = match rev {
             Revision::Branch(name) => self.branches.get(name).cloned(),
             Revision::Tag(name) => self.tags.get(name).cloned(),

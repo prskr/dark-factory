@@ -1,6 +1,8 @@
 //! Kubernetes client, rendering, and provisioning logic for Dark Factory sandboxes.
 
 mod affinity;
+pub mod build_pod;
+pub mod builds;
 pub mod config;
 pub mod provider;
 pub mod reconcile;
@@ -14,6 +16,7 @@ mod test_support;
 pub const K8S_API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub use affinity::{AffinityError, parse_affinity};
+pub use builds::K8sBuildProvider;
 pub use config::{ControlPlaneEndpoint, GatewayEndpoint, ProvisioningConfig};
 pub use provider::{
     ClusterServiceRef, ClusterTargetResolution, ClusterTargetResolver, ClusterTargetsProvider,
@@ -30,5 +33,5 @@ pub use render::{
 pub use secrets::K8sSecretStore;
 pub use startup::{
     ALL_NAMESPACES, INSTANCE_PERMISSIONS, RequiredPermission, SANDBOX_PERMISSIONS,
-    StartupCheckError, TARGET_PERMISSIONS, verify_startup,
+    StartupCheckError, TARGET_PERMISSIONS, verify_build_namespace, verify_startup,
 };

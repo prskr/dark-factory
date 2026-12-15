@@ -6,12 +6,16 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
+mod build_provider;
 mod credential_tokens;
+mod image_sources;
 mod repo_contents;
 mod sandbox_provider;
 mod secret_store;
 
+pub use build_provider::{BuildCall, FakeBuildProvider};
 pub use credential_tokens::{FakeCredentialTokens, TokenCall, fixed as fixed_token};
+pub use image_sources::{building_image_sources, default_image_sources};
 pub use sandbox_provider::{FakeSandboxProvider, SandboxCall};
 pub use secret_store::{FakeSecretStore, Gate};
 

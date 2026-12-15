@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE image_builds SET log_dropped_bytes = 0 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "30a95259e451191ffbf1ab9255dc96a83e93b6bc6f5a5600c17184cf4b7a4a09"
+}

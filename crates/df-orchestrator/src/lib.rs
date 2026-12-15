@@ -24,12 +24,14 @@ use sqlx::PgPool;
 
 pub mod base_branch;
 pub mod error;
+pub mod image_builds;
 pub mod issues;
 pub mod oauth;
 pub mod outbound;
 pub mod pr;
 pub mod retention;
 pub mod run_context;
+pub mod run_image;
 pub mod runs;
 pub mod scheduler;
 pub mod webhooks;
@@ -55,6 +57,8 @@ pub struct OrchestratorConfig {
     pub scheduling: SchedulingConfig,
     /// Size limit of the `/data` volume of a read-only workspace (`sandbox.readOnlyDataSizeLimit`).
     pub read_only_data_size_limit: String,
+    /// The project image sources the instance offers.
+    pub image_sources: df_core::ImageSources,
 }
 
 impl Default for OrchestratorConfig {
@@ -66,6 +70,7 @@ impl Default for OrchestratorConfig {
             scheduling: SchedulingConfig::default(),
             read_only_data_size_limit: SandboxProvisioningConfig::default()
                 .read_only_data_size_limit,
+            image_sources: df_core::ImageSources::default(),
         }
     }
 }
@@ -78,6 +83,7 @@ impl From<&InstanceConfig> for OrchestratorConfig {
             events: EventSinks::new(&cfg.lifecycle_events),
             scheduling: cfg.scheduling,
             read_only_data_size_limit: cfg.sandbox.provisioning.read_only_data_size_limit.clone(),
+            image_sources: cfg.image_sources(),
         }
     }
 }

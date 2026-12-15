@@ -111,7 +111,7 @@ The **General** tab and the new-project form group the fields:
 | | Base branch | Where task branches start and pull requests point to. |
 | | Forge credential | The credential reference for the forge. |
 | | Issue tracker URL | Optional. |
-| Sandbox | Sandbox image | The image the agent works in. It needs `git` and a shell; the runtime and the harness are mounted into it. |
+| Sandbox | Project image | Where the image the agent works in comes from: **Image** (a reference you type), **Build from repository** or **Instance default**. See [Project image](#project-image). The image needs `git` and a shell; the runtime and the harness are mounted into it. |
 | | Adapter command | Optional. Replaces the instance's harness image for this project (a harness installed in the sandbox image). Arguments use shell-style quoting: `/opt/adapter '--config=/workspace/my config.json'` is two arguments, the second with a space. Nothing is expanded (`$HOME` stays literal). A word that starts with `#` must be quoted (`'#fff'`), otherwise it starts a comment and the rest of the field is dropped. A literal backslash is written `\\`. An unclosed quote is refused. The field shows the stored arguments quoted the same way. |
 | Forge events | Wake tasks on reviews and mentions | Whose PR reviews and `@mentions` of the bot account wake a task when [forge webhooks](../integrations/forges/webhooks.md) are set up: *Nobody*, *Members with write access* (default) or *Anyone*. Merged or closed pull requests and failed checks apply regardless. |
 
@@ -149,6 +149,70 @@ Users with the role `admin` also see the tab **Integrations**, with two groups:
   still works. When no webhook applies, the group says why: no forge credential or no integration
   serves the project, the integration did not load, it does not support webhooks, or no webhook
   secret is configured.
+
+### Project image
+
+A project runs its tasks in one of three images. **Project image** in the group **Sandbox** offers:
+
+| Choice | Image |
+| --- | --- |
+| **Image** | The reference you type, for example `ghcr.io/example/sandbox:1`. It is required for this choice ("Enter an image reference."). |
+| **Build from repository** | An image built from `.dark-factory/Containerfile` at the base branch. Offered only while the instance has [image builds](../operations/image-builds.md) turned on; otherwise the form says which keys of the instance configuration are missing. |
+| **Instance default** | The `sandbox.defaultImage` of the instance. Offered only while one is configured; its description shows the reference. |
+
+A project that existed before this choice keeps its image as **Image**. A project that uses a choice
+the instance no longer offers (the operator removed `sandbox.defaultImage`, or turned image builds
+off) keeps it selected, described as not configured, and its settings page shows the notice **No
+project image**. Its tasks stay queued until a board member picks another choice and saves; the control
+plane logs one warning at startup that names such projects.
+
+**Builds.** While **Build from repository** is chosen, **Sandbox** shows **Builds** below the
+choices: the project's builds, newest first, each with its state (queued, preparing, running,
+succeeded, failed, cancelled), who started it and when, and a link to its build page. Saving the
+project with this choice starts build 1; **Build image** starts another one (also when nothing
+changed). A new build cancels the project's queued or running build, **Cancel build** cancels one,
+and switching the project to another choice cancels the running build and keeps the history.
+
+A build page (`/projects/<key>/builds/<n>`) shows the log of the builder and the pusher, and in
+**Details** the state, the commit and branch it read, the context hash, the image and its digest;
+**Cancel** there cancels a queued or running build. On a wide screen the details are a column on
+the right that stays in view while you scroll the log. While the build runs the log grows live and
+**Follow** keeps the page at its end; scroll up to read and it turns off, scroll back down and it
+turns on again. **Wrap lines** wraps long lines instead of scrolling them sideways. Each stored
+line has a number, and lines that start a Containerfile instruction (`FROM`, `RUN`, `COPY`, …) are
+bold. The log keeps the last 10 MiB of output and says how
+much earlier output was dropped. A failed build says why at the top, for example
+`.dark-factory/Containerfile is missing at commit 9e3d1aa.`
+
+**Runs wait for the build.** The tasks of a project that builds its image start once the latest
+build that was not cancelled has succeeded. While the latest build is queued, preparing, running or
+failed, or does not exist, the task details say "Waits for a successful image build of DF. Build #2
+failed." and link to the build. A run uses the image of the build **by digest** and keeps it for its
+whole life.
+
+**The build context.** Put a `.dark-factory/Containerfile` into the repository, with everything it
+copies next to it under `.dark-factory/`:
+
+```dockerfile
+FROM docker.io/library/debian:12
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+COPY --chmod=0755 setup.sh /usr/local/bin/setup.sh
+```
+
+- The context is the directory `.dark-factory/` at the current commit of the base branch, at most
+  200 entries and 900 KiB, without symlinks or submodules.
+- The forge reads carry no file modes: every file arrives as `0644`. Set modes with `COPY --chmod`.
+- The image is tagged `<registry prefix>/<project key in lower case>:<context hash>-<build number>`;
+  the hash is computed from the paths and Git blob IDs of the files, so an unchanged context gives
+  the same hash.
+- The build starts only when a board member asks for it: nothing builds on a push.
+
+**Agents and the Containerfile.** `.dark-factory/**` is a [protected path](../security/git-proxy.md#push-checks)
+of every project (the first of the default protected globs, with the project's protected path mode,
+*approval* by default). An agent that prepares or updates `.dark-factory/Containerfile` pushes it; the
+push is rejected with an exception request, a board member approves it and reviews the pull
+request, and after the merge starts a build. A project on mode *reject* keeps rejecting such
+pushes, and a project can remove the glob on the **Security** tab.
 
 ## Personas
 

@@ -414,7 +414,7 @@ async fn the_message_to_an_archived_chat_waits_for_the_chat() {
     assert_ne!(chat.status, TaskStatus::Running);
     let started = |runs: Vec<crate::runs::RunRow>| runs.iter().any(|run| run.task_id == chat.id);
     assert!(!started(
-        crate::runs::start_queued_runs(&pool, 10, 10, 10)
+        crate::runs::start_queued_runs(&pool, 10, 10, 10, &df_core::ImageSources::default())
             .await
             .unwrap()
     ));
@@ -424,7 +424,7 @@ async fn the_message_to_an_archived_chat_waits_for_the_chat() {
     let chat = get_task(&pool, chat.id).await.unwrap().unwrap();
     assert_eq!(chat.status, TaskStatus::Queued);
     assert!(started(
-        crate::runs::start_queued_runs(&pool, 10, 10, 10)
+        crate::runs::start_queued_runs(&pool, 10, 10, 10, &df_core::ImageSources::default())
             .await
             .unwrap()
     ));

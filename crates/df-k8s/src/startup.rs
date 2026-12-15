@@ -126,6 +126,61 @@ pub const SANDBOX_PERMISSIONS: &[RequiredPermission] = &[
     },
 ];
 
+/// Required permissions checked in the build namespace at startup while image builds are enabled
+/// (`pods/log` is the resource `pods` with the subresource `log`).
+pub const BUILD_PERMISSIONS: &[RequiredPermission] = &[
+    RequiredPermission {
+        group: "",
+        resource: "pods",
+        verb: "create",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "pods",
+        verb: "get",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "pods",
+        verb: "list",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "pods",
+        verb: "watch",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "pods",
+        verb: "delete",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "pods/log",
+        verb: "get",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "configmaps",
+        verb: "create",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "configmaps",
+        verb: "delete",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "events",
+        verb: "list",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "events",
+        verb: "watch",
+    },
+];
+
 /// Required permissions checked in the instance namespace at startup (e.g. Lease coordination, Services).
 pub const INSTANCE_PERMISSIONS: &[RequiredPermission] = &[
     RequiredPermission {
@@ -271,6 +326,51 @@ pub async fn verify_startup(
     Ok(())
 }
 
+/// Verifies that the build namespace `namespace` exists and that the client holds
+/// [`BUILD_PERMISSIONS`] there. The control plane never creates the namespace.
+///
+/// # Errors
+///
+/// The namespace is missing, a permission is missing (every one is named), or the API fails.
+pub async fn verify_build_namespace(
+    client: &Client,
+    namespace: &str,
+) -> Result<(), StartupCheckError> {
+    let namespaces: Api<Namespace> = Api::all(client.clone());
+    match tokio::time::timeout(K8S_API_TIMEOUT, namespaces.get(namespace)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(kube::Error::Api(err))) if err.code == 404 => {
+            return Err(StartupCheckError::NamespaceNotFound(namespace.to_string()));
+        }
+        Ok(Err(kube::Error::Api(err))) if err.code == 403 => {
+            return Err(StartupCheckError::MissingPermissions {
+                missing: vec![format!("get namespaces/{namespace} (cluster-wide)")],
+            });
+        }
+        Ok(Err(err)) => return Err(StartupCheckError::Api(err.to_string())),
+        Err(_) => {
+            return Err(StartupCheckError::Api(format!(
+                "timeout checking existence of build namespace `{namespace}`"
+            )));
+        }
+    }
+    let ssar_api: Api<SelfSubjectAccessReview> = Api::all(client.clone());
+    let missing = check_permissions(&ssar_api, Some(namespace), BUILD_PERMISSIONS).await?;
+    if !missing.is_empty() {
+        return Err(StartupCheckError::MissingPermissions {
+            missing: missing
+                .into_iter()
+                .map(|perm| format!("{perm} in namespace `{namespace}`"))
+                .collect(),
+        });
+    }
+    info!(
+        namespace,
+        "build namespace and its RBAC permissions verified"
+    );
+    Ok(())
+}
+
 async fn check_permissions(
     ssar_api: &Api<SelfSubjectAccessReview>,
     namespace: Option<&str>,
@@ -278,6 +378,10 @@ async fn check_permissions(
 ) -> Result<Vec<String>, StartupCheckError> {
     let mut missing = Vec::new();
     for perm in permissions {
+        let (resource, subresource) = match perm.resource.split_once('/') {
+            Some((resource, subresource)) => (resource, Some(subresource.to_string())),
+            None => (perm.resource, None),
+        };
         let req = SelfSubjectAccessReview {
             spec: SelfSubjectAccessReviewSpec {
                 resource_attributes: Some(ResourceAttributes {
@@ -287,7 +391,8 @@ async fn check_permissions(
                     } else {
                         Some(perm.group.to_string())
                     },
-                    resource: Some(perm.resource.to_string()),
+                    resource: Some(resource.to_string()),
+                    subresource,
                     verb: Some(perm.verb.to_string()),
                     ..Default::default()
                 }),
@@ -380,7 +485,7 @@ mod tests {
             let mut seen = Vec::new();
             while let Some((req, send)) = handle.next_request().await {
                 let path = req.uri().path().to_string();
-                let body = if path == "/api/v1/namespaces/sandboxes" {
+                let body = if path.starts_with("/api/v1/namespaces/") {
                     serde_json::to_string(&Namespace::default()).unwrap()
                 } else {
                     let bytes = http_body_util::BodyExt::collect(req.into_body())
@@ -389,9 +494,13 @@ mod tests {
                         .to_bytes();
                     let review: SelfSubjectAccessReview = serde_json::from_slice(&bytes).unwrap();
                     let attrs = review.spec.resource_attributes.clone().unwrap();
+                    let resource = match &attrs.subresource {
+                        Some(sub) => format!("{}/{sub}", attrs.resource.clone().unwrap()),
+                        None => attrs.resource.clone().unwrap(),
+                    };
                     let (ns, resource, verb) = (
                         attrs.namespace.clone(),
-                        attrs.resource.clone().unwrap(),
+                        resource,
                         attrs.verb.clone().unwrap(),
                     );
                     let allowed = allow(ns.as_deref(), &resource, &verb);
@@ -613,6 +722,105 @@ mod tests {
         );
         drop(client);
         responder.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_missing_pod_log_permission_in_the_build_namespace_is_named() {
+        let (mock_service, handle) = mock::pair();
+        let responder = spawn_ssar_responder(handle, |_, resource, _| resource != "pods/log");
+        let client = Client::new(mock_service, "default");
+
+        let err = verify_build_namespace(&client, "df-builds")
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            err,
+            StartupCheckError::MissingPermissions {
+                missing: vec!["get pods/log in namespace `df-builds`".to_string()],
+            }
+        );
+        drop(client);
+        responder.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn missing_list_and_watch_on_events_in_the_build_namespace_are_named() {
+        let (mock_service, handle) = mock::pair();
+        let responder = spawn_ssar_responder(handle, |_, resource, verb| {
+            !(resource == "events" && (verb == "list" || verb == "watch"))
+        });
+        let client = Client::new(mock_service, "default");
+
+        let err = verify_build_namespace(&client, "df-builds")
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            err,
+            StartupCheckError::MissingPermissions {
+                missing: vec![
+                    "list events in namespace `df-builds`".to_string(),
+                    "watch events in namespace `df-builds`".to_string(),
+                ],
+            }
+        );
+        drop(client);
+        responder.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_build_namespace_is_verified_and_never_created() {
+        let (mock_service, handle) = mock::pair();
+        let responder = spawn_ssar_responder(handle, |_, _, _| true);
+        let client = Client::new(mock_service, "default");
+
+        verify_build_namespace(&client, "df-builds").await.unwrap();
+
+        drop(client);
+        let seen = responder.await.unwrap();
+        for (verb, resource) in [
+            ("create", "pods"),
+            ("get", "pods/log"),
+            ("create", "configmaps"),
+            ("delete", "configmaps"),
+            ("watch", "events"),
+        ] {
+            assert!(
+                seen.contains(&(Some("df-builds".into()), resource.into(), verb.into())),
+                "{verb} {resource}"
+            );
+        }
+        // No Secret access is asked for: the chart grants none.
+        assert!(seen.iter().all(|(_, resource, _)| resource != "secrets"));
+    }
+
+    #[tokio::test]
+    async fn a_missing_build_namespace_is_reported() {
+        let (mock_service, mut handle) = mock::pair();
+        let client = Client::new(mock_service, "default");
+        let check = tokio::spawn(async move { verify_build_namespace(&client, "df-builds").await });
+
+        let (req, send_resp) = handle.next_request().await.expect("received request");
+        assert_eq!(req.uri().path(), "/api/v1/namespaces/df-builds");
+        send_resp.send_response(
+            http::Response::builder()
+                .status(404)
+                .header("Content-Type", "application/json")
+                .body(
+                    serde_json::to_string(&serde_json::json!({
+                        "kind": "Status", "apiVersion": "v1", "code": 404,
+                        "message": "namespaces \"df-builds\" not found"
+                    }))
+                    .unwrap(),
+                )
+                .unwrap(),
+        );
+
+        assert_eq!(
+            check.await.unwrap().unwrap_err(),
+            StartupCheckError::NamespaceNotFound("df-builds".to_string())
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                INSERT INTO projects (id, key, name, repo_url, issue_tracker_url, image,\n                    base_branch, forge_credential_id, adapter_command, webhook_wake,\n                    branch_rewrite_policy, agent_branch_globs, subtask_merge)\n                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id\n                ",
+  "query": "\n                UPDATE projects SET key = $2, name = $3, repo_url = $4, issue_tracker_url = $5,\n                    image = $6, base_branch = $7, forge_credential_id = $8, adapter_command = $9,\n                    webhook_wake = $10, branch_rewrite_policy = $11, agent_branch_globs = $12,\n                    subtask_merge = $13, image_source = $14, updated_at = now()\n                WHERE id = $1 RETURNING id\n                ",
   "describe": {
     "columns": [
       {
@@ -29,6 +29,7 @@
         "Text",
         "Text",
         "TextArray",
+        "Text",
         "Text"
       ]
     },
@@ -36,5 +37,5 @@
       false
     ]
   },
-  "hash": "2fc6eb5456df2ac10738c875534e7cf64efc72812dd8485f4dd3a60c5bca9825"
+  "hash": "2f8c1d3ba67cb7492a3241c66ac46b8648c48597cd978443ea87a682b0ab3ecf"
 }

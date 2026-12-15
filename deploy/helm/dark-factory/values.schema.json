@@ -27,7 +27,7 @@
     "publicUrl": { "type": "string" },
     "image": {
       "type": "object",
-      "required": ["pullPolicy", "controlPlane", "runtime", "harness", "testProject"],
+      "required": ["pullPolicy", "controlPlane", "runtime", "harness"],
       "properties": {
         "pullPolicy": {
           "type": "string",
@@ -52,8 +52,7 @@
             "claudeCode": { "$ref": "#/$defs/imageRef" },
             "opencode": { "$ref": "#/$defs/imageRef" }
           }
-        },
-        "testProject": { "$ref": "#/$defs/imageRef" }
+        }
       }
     },
     "database": {
@@ -155,6 +154,7 @@
       "additionalProperties": false,
       "required": ["logLevel", "landlock", "serviceAccountName"],
       "properties": {
+        "defaultImage": { "type": "string" },
         "logLevel": { "type": "string" },
         "landlock": { "enum": ["enforce", "disabled"] },
         "runtimeClassName": { "type": "string" },
@@ -246,6 +246,74 @@
         "namespaces": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "imageBuild": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "registryPrefix": { "type": "string" },
+        "pushSecret": { "type": "string" },
+        "builder": { "$ref": "#/$defs/buildContainer" },
+        "pusher": { "$ref": "#/$defs/buildContainer" },
+        "deadlineSeconds": { "type": "integer", "minimum": 1 },
+        "maxConcurrent": { "type": "integer", "minimum": 1 },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "tolerations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/toleration" }
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requests": { "$ref": "#/$defs/quantities" },
+            "limits": { "$ref": "#/$defs/quantities" }
+          }
+        }
+      },
+      "if": {
+        "properties": { "enabled": { "const": true } },
+        "required": ["enabled"]
+      },
+      "then": {
+        "properties": {
+          "registryPrefix": { "type": "string", "minLength": 1 },
+          "pushSecret": { "type": "string", "minLength": 1 },
+          "builder": { "required": ["image"] },
+          "pusher": { "required": ["image"] }
+        },
+        "required": ["registryPrefix", "pushSecret", "builder", "pusher"]
+      }
+    },
+    "buildNamespace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string", "minLength": 1 },
+        "excludedCidrs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "clusterTargets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "namespace": { "type": "string", "minLength": 1 },
+              "podSelector": { "type": "object", "additionalProperties": { "type": "string" } },
+              "cidr": { "type": "string", "minLength": 1 },
+              "ports": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 } }
+            },
+            "oneOf": [{ "required": ["namespace"] }, { "required": ["cidr"] }]
+          }
         }
       }
     },
@@ -513,6 +581,14 @@
     }
   ],
   "$defs": {
+    "buildContainer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "affinity": {
       "type": "object",
       "additionalProperties": false,

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE image_builds b SET state = 'cancelled', finished_at = now()\n           FROM projects p\n           WHERE b.id = $1 AND p.id = b.project_id AND b.state = ANY($2)\n           RETURNING p.key AS \"project_key!\", b.number AS \"number!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "number!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a857f11a5af39fa32b3b8620632ae5acf9ce6f9cd1ea5d274404776b4465e484"
+}

@@ -109,7 +109,7 @@ bazel test //deploy/images/opencode-harness:test --test_env=CONTAINER_CLI=podman
 ### How a project uses the harness
 
 - **Injected harness (default).** The project's adapter command is empty. The control plane mounts the harness image of the persona's harness and starts `harness.claudeCode.adapterCommand` (`/opt/harness/claude-code/bin/node` with the adapter's `dist/index.js`) or `harness.opencode.adapterCommand` (`/opt/harness/opencode/bin/opencode acp`). The bundled musl runtime lets it run in glibc (Debian, Ubuntu), Alpine and distroless project images; the binaries need no shell and no libc of the project image. The CLI starts through `bin/claude` of the same mount (`CLAUDE_CODE_EXECUTABLE`).
-- **Own adapter.** Set "Adapter command" on the project when its image already contains an adapter (for example `/usr/local/bin/my-acp-adapter`). No harness image is mounted and the command is started as is. The `fake-acp-agent` test project (`image.testProject`) is created this way with `/opt/harness/bin/fake-acp-agent`.
+- **Own adapter.** Set "Adapter command" on the project when its image already contains an adapter (for example `/usr/local/bin/my-acp-adapter`). No harness image is mounted and the command is started as is. The `fake-acp-agent` test project (image `ghcr.io/prskr/dark-factory/test-project`, pushed by `dev.sh`) is created this way with `/opt/harness/bin/fake-acp-agent`.
 
 ### Build and check locally
 

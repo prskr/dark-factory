@@ -6,10 +6,9 @@ use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
-use df_core::RewritePolicy;
 use df_core::routing::{ForgeRoutes, ForgeServing};
 use df_core::webhooks::WebhookWake;
-use df_core::{CredentialRef, StatusSet};
+use df_core::{CredentialRef, ProjectImage, RewritePolicy, StatusSet};
 use df_db::DbError;
 use df_db::catalog::{Actor, ProjectInput, ProjectRecord};
 use df_db::push_checks::PushPolicy;
@@ -38,6 +37,7 @@ use crate::{project_subscriptions, project_webhook};
 mod branches;
 mod credential_detail;
 mod credentials;
+mod image_source;
 mod mcp_servers;
 mod memory_tab;
 mod persona_page;
@@ -88,7 +88,10 @@ pub(crate) struct ProjectForm {
     name: String,
     repo_url: String,
     issue_tracker_url: String,
+    /// The image reference of the source `image`.
     image: String,
+    /// `image`, `build` or `default`; empty (a form without the choice) means `image`.
+    image_source: String,
     base_branch: String,
     adapter_command: String,
     forge_credential_id: String,
@@ -159,8 +162,10 @@ fn optional_uuid(
 fn validate_project(
     form: &ProjectForm,
     credentials: &[Uuid],
-    allow_plain_http: bool,
+    state: &WebState,
+    stored: Option<&ProjectImage>,
 ) -> Result<ProjectInput, FormErrors> {
+    let allow_plain_http = state.allow_plain_http;
     let mut errors = FormErrors::default();
     let key = form.key.trim().to_string();
     if df_core::ProjectKey::new(key.clone()).is_err() {
@@ -177,7 +182,13 @@ fn validate_project(
     if let Some(url) = &issue_tracker_url {
         forge_url(&mut errors, "issue_tracker_url", url, allow_plain_http);
     }
-    let image = required(&mut errors, "image", &form.image, "Sandbox image");
+    let image = image_source::validate(
+        &state.image_sources,
+        stored,
+        &form.image_source,
+        &form.image,
+        &mut errors,
+    );
     let base_branch = required(&mut errors, "base_branch", &form.base_branch, "Base branch");
     let forge_credential_id = optional_uuid(
         &mut errors,
@@ -464,6 +475,16 @@ pub(crate) fn saved_response(
     heading: Markup,
     message: &str,
 ) -> Response {
+    saved_markup(form, heading_id, heading, message).into_response()
+}
+
+/// The body of [`saved_response`], for a page that adds more out-of-band parts.
+pub(crate) fn saved_markup(
+    form: Markup,
+    heading_id: &str,
+    heading: Markup,
+    message: &str,
+) -> Markup {
     html! {
         (form)
         template hx type="partial" hx-target={"#" (heading_id)} hx-swap="outerHTML" { (heading) }
@@ -471,7 +492,6 @@ pub(crate) fn saved_response(
             span class="inline-flex items-center gap-1.5 text-accent-strong" { (icon(Icon::Check)) (message) }
         }
     }
-    .into_response()
 }
 
 /// The rows of a modal form: one column on phones, two from 768 px.
@@ -612,7 +632,8 @@ fn project_values(p: &ProjectRecord, push_policy: &PushPolicy) -> ProjectForm {
         name: p.name.clone(),
         repo_url: p.repo_url.clone(),
         issue_tracker_url: p.issue_tracker_url.clone().unwrap_or_default(),
-        image: p.image.clone(),
+        image: p.image.reference().unwrap_or_default().to_owned(),
+        image_source: p.image.source().to_owned(),
         base_branch: p.base_branch.clone(),
         adapter_command: adapter_command_text(&p.adapter_command),
         forge_credential_id: p.forge_credential_id.map_or_default(|id| id.to_string()),
@@ -763,8 +784,9 @@ fn general_groups(
     errors: &FormErrors,
     credentials: &[CredentialRef],
     state: &WebState,
-    editing: Editing,
+    context: &FormContext<'_>,
 ) -> Markup {
+    let editing = context.editing;
     let feedback = forge_feedback(&state.forges, &values.repo_url, &values.issue_tracker_url);
     let repo_hint = (!state.allow_plain_http).then_some("HTTPS only.");
     html! {
@@ -783,7 +805,7 @@ fn general_groups(
             (full_row(url_field("Issue tracker URL", "issue_tracker_url", "issue-forge", &values.issue_tracker_url, errors, &feedback.issue_icon, Some("Optional."))))
         })))
         (form_group("Sandbox", form_grid(html! {
-            (full_row(text_field("Sandbox image", "image", &values.image, errors, None)))
+            (full_row(project_image(values, errors, state, context)))
             (full_row(text_field("Adapter command (optional)", "adapter_command", &values.adapter_command, errors,
                 Some("Leave empty to use the instance's harness image. Set it when the project image already contains the adapter. Arguments use shell-style quoting: 'two words' is one argument."))))
         })))
@@ -796,12 +818,47 @@ fn general_groups(
     }
 }
 
+/// The choice of the project image and, for a stored project, its builds: the build list shows
+/// while "Build from repository" is chosen, also before it is saved.
+fn project_image(
+    values: &ProjectForm,
+    errors: &FormErrors,
+    state: &WebState,
+    context: &FormContext<'_>,
+) -> Markup {
+    let stored = context.project.map(|project| &project.image);
+    html! {
+        div x-data=(image_source::source_state(&values.image_source)) class="space-y-4" {
+            (image_source::choices(
+                &state.image_sources,
+                &image_source::Values { source: &values.image_source, image: &values.image, stored },
+                errors,
+            ))
+            @if let Some(project) = context.project {
+                div "x-show"="source === 'build'" x-cloak[values.image_source != "build"] {
+                    (crate::image_builds::section(
+                        &crate::image_builds::Section {
+                            project,
+                            builds: context.builds,
+                            enabled: state.image_sources.build.enabled(),
+                            refusal: None,
+                        },
+                        jiff::Timestamp::now(),
+                    ))
+                }
+            }
+        }
+    }
+}
+
 /// What the project form is rendered for.
 #[derive(Clone, Copy)]
 struct FormContext<'a> {
     editing: Editing,
     /// The stored project; the Integrations tab describes it, not the values typed into the form.
     project: Option<&'a ProjectRecord>,
+    /// The builds of the stored project, newest first.
+    builds: &'a [df_db::image_builds::ImageBuild],
     /// The tab to open (the URL's or the posted one); a re-rendered form with errors opens the tab
     /// of its first error instead.
     tab: &'a str,
@@ -826,8 +883,9 @@ fn project_form(
         tab: requested_tab,
         skills,
         memory_filters,
+        ..
     } = context;
-    let general = general_groups(values, errors, credentials, state, editing);
+    let general = general_groups(values, errors, credentials, state, &context);
     if editing == Editing::No {
         return html! {
             form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" {
@@ -1192,6 +1250,7 @@ async fn project_new(State(state): State<WebState>, headers: HeaderMap) -> Respo
             FormContext {
                 editing: Editing::No,
                 project: None,
+                builds: &[],
                 tab: "",
                 skills: None,
                 memory_filters: None,
@@ -1252,6 +1311,27 @@ async fn skill_choice_of(
         .map(Some),
         None => Ok(None),
     }
+}
+
+/// What a re-rendered form shows of the stored project besides its fields: the skills with the
+/// boxes as posted and the image builds, newest first; none for a new project.
+async fn stored_choices(
+    state: &WebState,
+    existing: Option<&ProjectRecord>,
+    form: &ProjectForm,
+) -> Result<
+    (
+        Option<skill_choice::SkillChoice>,
+        Vec<df_db::image_builds::ImageBuild>,
+    ),
+    DbError,
+> {
+    let skills = skill_choice_of(state, existing, form).await?;
+    let builds = match existing {
+        Some(project) => df_db::image_builds::list_builds(&state.pool, project.id.into()).await?,
+        None => Vec::new(),
+    };
+    Ok((skills, builds))
 }
 
 /// Saves the project. A credential of another forge never serves this repository
@@ -1321,7 +1401,7 @@ async fn save_project(
     }
     let known: Vec<Uuid> = credentials.iter().map(|c| c.id.as_uuid()).collect();
     let mut errors = FormErrors::default();
-    let input = validate_project(&form, &known, state.allow_plain_http)
+    let input = validate_project(&form, &known, &state, existing.as_ref().map(|p| &p.image))
         .map_err(|e| errors.extend(e))
         .ok();
     let push_policy = match &existing {
@@ -1374,8 +1454,8 @@ async fn save_project(
     let action = existing_key
         .as_ref()
         .map_or_else(|| "/projects".to_string(), |k| format!("/projects/{k}"));
-    let choice = match skill_choice_of(&state, existing.as_ref(), &form).await {
-        Ok(choice) => choice,
+    let (choice, builds) = match stored_choices(&state, existing.as_ref(), &form).await {
+        Ok(stored) => stored,
         Err(e) => return internal_error(&e),
     };
     invalid(project_form(
@@ -1387,6 +1467,7 @@ async fn save_project(
         FormContext {
             editing: Editing::of(existing.is_some(), &user),
             project: existing.as_ref(),
+            builds: &builds,
             tab: &form.tab,
             skills: choice.as_ref(),
             memory_filters: None,

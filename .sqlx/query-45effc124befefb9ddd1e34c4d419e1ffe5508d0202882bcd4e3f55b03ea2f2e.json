@@ -1,0 +1,220 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.id, b.project_id, p.key AS project_key, b.number, b.state, b.commit_sha,\n                  b.base_branch, b.context_hash, b.image_ref, b.digest, b.failure_reason,\n                  b.created_by, b.created_at AS \"created_at: jiff_sqlx::Timestamp\",\n                  b.started_at AS \"started_at: jiff_sqlx::Timestamp\",\n                  b.heartbeat_at AS \"heartbeat_at: jiff_sqlx::Timestamp\",\n                  b.finished_at AS \"finished_at: jiff_sqlx::Timestamp\", b.log_dropped_bytes\n           FROM image_builds b JOIN projects p ON p.id = b.project_id\n           WHERE b.project_id = $1 ORDER BY b.number DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "number",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "commit_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "commit_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "base_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "base_branch"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "context_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "context_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "image_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "image_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "digest"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "failure_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "failure_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "started_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "heartbeat_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "heartbeat_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "finished_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "log_dropped_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "log_dropped_bytes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "45effc124befefb9ddd1e34c4d419e1ffe5508d0202882bcd4e3f55b03ea2f2e"
+}

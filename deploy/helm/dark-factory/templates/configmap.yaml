@@ -40,6 +40,9 @@ data:
       holdSeconds: {{ .Values.gateway.holdSeconds }}
       blockedCidrs: {{ .Values.gateway.blockedCidrs | toJson }}
     {{- include "dark-factory.sandboxConfig" . | nindent 4 }}
+    {{- with include "dark-factory.imageBuildConfig" . }}
+    {{- . | trim | nindent 4 }}
+    {{- end }}
     runs:
       keepAliveSeconds: {{ .Values.runs.keepAliveSeconds }}
       chatKeepAliveSeconds: {{ .Values.runs.chatKeepAliveSeconds }}

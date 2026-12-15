@@ -70,6 +70,15 @@ regions! {
     ConfigList => "config-list",
     Form => "form",
     ProjectEgress => "project-egress",
+    // The notice "No project image" of the project settings page; a save answer replaces it.
+    ImageNotice => "image-notice",
+    // The build page and the parts its stream replaces.
+    BuildDetails => "build-details",
+    BuildLog => "build-log",
+    BuildLogEmpty => "build-log-empty",
+    BuildLive => "build-live",
+    BuildFollow => "build-follow",
+    BuildStream => "build-stream",
     // The panel of the Memory tab of a project: every answer of the tab replaces it.
     MemoryPanel => "memory-panel",
     ArchiveBody => "archive-body",

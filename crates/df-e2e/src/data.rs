@@ -239,8 +239,76 @@ pub const FORGE_REPO: &str = "demo";
 /// the other tests of `factory/demo` must not see (created by `just e2e-local`).
 pub const FORGE_EXISTING_BRANCH_REPO: &str = "existing-branch";
 
+/// A project of the image build tests with its own repository: a test commits the Containerfile
+/// of its build to `main` and owns the builds of the project, so the tests share nothing. Each
+/// starts on an explicit image, the test switches it to "Build from repository"; it runs the demo
+/// script and its tasks are `<key>-<n>`.
+#[derive(Debug, Clone, Copy)]
+pub struct ImageBuildProject {
+    pub key: &'static str,
+    pub name: &'static str,
+    /// The repository of the owner (created by `just e2e-local`).
+    pub repository: &'static str,
+}
+
+/// The build succeeds and the project runs a task on the built image.
+pub const IMAGE_BUILD_RUN_PROJECT: ImageBuildProject = ImageBuildProject {
+    key: "IB",
+    name: "Image Build",
+    repository: "image-build",
+};
+
+/// The build fails, then a fixed Containerfile releases the waiting task.
+pub const IMAGE_BUILD_FAILED_PROJECT: ImageBuildProject = ImageBuildProject {
+    key: "IF",
+    name: "Image Build Failed",
+    repository: "image-build-failed",
+};
+
+/// The build is cancelled while it runs.
+pub const IMAGE_BUILD_CANCEL_PROJECT: ImageBuildProject = ImageBuildProject {
+    key: "IC",
+    name: "Image Build Cancel",
+    repository: "image-build-cancel",
+};
+
+/// The pages of the project and of its builds are checked at the width of a phone.
+pub const IMAGE_BUILD_PHONE_PROJECT: ImageBuildProject = ImageBuildProject {
+    key: "IW",
+    name: "Image Build Phone",
+    repository: "image-build-phone",
+};
+
+/// The projects of the image build tests.
+pub const IMAGE_BUILD_PROJECTS: [ImageBuildProject; 4] = [
+    IMAGE_BUILD_RUN_PROJECT,
+    IMAGE_BUILD_FAILED_PROJECT,
+    IMAGE_BUILD_CANCEL_PROJECT,
+    IMAGE_BUILD_PHONE_PROJECT,
+];
+
 /// The repositories of the suite, created by `setup forgejo`.
-pub const FORGE_REPOSITORIES: [&str; 2] = [FORGE_REPO, FORGE_EXISTING_BRANCH_REPO];
+pub const FORGE_REPOSITORIES: [&str; 6] = [
+    FORGE_REPO,
+    FORGE_EXISTING_BRANCH_REPO,
+    IMAGE_BUILD_RUN_PROJECT.repository,
+    IMAGE_BUILD_FAILED_PROJECT.repository,
+    IMAGE_BUILD_CANCEL_PROJECT.repository,
+    IMAGE_BUILD_PHONE_PROJECT.repository,
+];
+
+/// The build namespace of the cluster (`deploy/e2e/build-namespace.yaml`), the push Secret in it
+/// (`setup secrets`), and the registry prefix of the instance (`deploy/values-e2e.yaml`). No
+/// registry answers there: the fake pusher of `deploy/e2e/fake-build.sh` pushes nothing, and
+/// `just e2e-local` names the preloaded test project image by digest under the prefix.
+pub const IMAGE_BUILD_NAMESPACE: &str = "dark-factory-builds";
+pub const IMAGE_BUILD_PUSH_SECRET: &str = "df-push";
+pub const IMAGE_BUILD_REGISTRY_PREFIX: &str = "registry.e2e.test/df";
+
+/// What the build context of the test holds: the Containerfile, and the word that makes the fake
+/// builder fail.
+pub const IMAGE_BUILD_CONTAINERFILE: &str = ".dark-factory/Containerfile";
+pub const IMAGE_BUILD_FAIL_WORD: &str = "FAIL";
 
 /// Passwords of the bot (the owner of the repositories) and the reviewer; `setup forgejo` creates
 /// the users with them and authenticates with them to create their tokens (throwaway cluster).

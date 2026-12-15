@@ -8,7 +8,7 @@ use df_core::{
     ApiUrl, CredentialKind, CredentialKindName, CredentialRef, CredentialRefId, Principal,
     SecretRef,
 };
-use df_core::{RewritePolicy, SubtaskMerge};
+use df_core::{ProjectImage, RewritePolicy, SubtaskMerge};
 use df_sandbox_contract::glob::protected_glob;
 use serde::Serialize;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
@@ -58,7 +58,8 @@ pub struct ProjectInput {
     pub name: String,
     pub repo_url: String,
     pub issue_tracker_url: Option<String>,
-    pub image: String,
+    /// Where the project image comes from.
+    pub image: ProjectImage,
     pub base_branch: String,
     /// Command that starts the adapter inside the project image; empty means the instance's
     /// harness image and adapter are used.
@@ -82,7 +83,7 @@ pub struct ProjectRecord {
     pub name: String,
     pub repo_url: String,
     pub issue_tracker_url: Option<String>,
-    pub image: String,
+    pub image: ProjectImage,
     pub base_branch: String,
     pub adapter_command: Vec<String>,
     pub forge_credential_id: Option<Uuid>,
@@ -358,7 +359,8 @@ struct ProjectRow {
     name: String,
     repo_url: String,
     issue_tracker_url: Option<String>,
-    image: String,
+    image: Option<String>,
+    image_source: String,
     base_branch: String,
     adapter_command: Vec<String>,
     forge_credential_id: Option<Uuid>,
@@ -379,7 +381,8 @@ impl TryFrom<ProjectRow> for ProjectRecord {
             name: row.name,
             repo_url: row.repo_url,
             issue_tracker_url: row.issue_tracker_url,
-            image: row.image,
+            image: ProjectImage::from_columns(&row.image_source, row.image)
+                .map_err(|e| DbError::InvalidData(e.to_string()))?,
             base_branch: row.base_branch,
             adapter_command: row.adapter_command,
             forge_credential_id: row.forge_credential_id,
@@ -433,7 +436,8 @@ pub async fn list_projects(pool: &PgPool) -> Result<Vec<ProjectRecord>, DbError>
     sqlx::query_as!(
         ProjectRow,
         r#"
-        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.base_branch,
+        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,
+               p.base_branch,
                p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,
                p.agent_branch_globs, p.subtask_merge,
                EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS "has_tasks!"
@@ -454,7 +458,8 @@ pub async fn get_project_by_key(
     sqlx::query_as!(
         ProjectRow,
         r#"
-        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.base_branch,
+        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,
+               p.base_branch,
                p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,
                p.agent_branch_globs, p.subtask_merge,
                EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS "has_tasks!"
@@ -475,7 +480,8 @@ pub async fn get_project(
     sqlx::query_as!(
         ProjectRow,
         r#"
-        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.base_branch,
+        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,
+               p.base_branch,
                p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,
                p.agent_branch_globs, p.subtask_merge,
                EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS "has_tasks!"
@@ -947,7 +953,7 @@ async fn save_project_in(
                 UPDATE projects SET key = $2, name = $3, repo_url = $4, issue_tracker_url = $5,
                     image = $6, base_branch = $7, forge_credential_id = $8, adapter_command = $9,
                     webhook_wake = $10, branch_rewrite_policy = $11, agent_branch_globs = $12,
-                    subtask_merge = $13, updated_at = now()
+                    subtask_merge = $13, image_source = $14, updated_at = now()
                 WHERE id = $1 RETURNING id
                 "#,
                 b.id,
@@ -955,14 +961,15 @@ async fn save_project_in(
                 input.name,
                 input.repo_url,
                 input.issue_tracker_url,
-                input.image,
+                input.image.reference(),
                 input.base_branch,
                 input.forge_credential_id,
                 &input.adapter_command,
                 input.webhook_wake.as_str(),
                 input.branch_rewrite_policy.as_str(),
                 &input.agent_branch_globs,
-                input.subtask_merge.as_str()
+                input.subtask_merge.as_str(),
+                input.image.source()
             )
             .fetch_one(&mut **tx)
             .await
@@ -972,22 +979,24 @@ async fn save_project_in(
                 r#"
                 INSERT INTO projects (id, key, name, repo_url, issue_tracker_url, image,
                     base_branch, forge_credential_id, adapter_command, webhook_wake,
-                    branch_rewrite_policy, agent_branch_globs, subtask_merge)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id
+                    branch_rewrite_policy, agent_branch_globs, subtask_merge, image_source)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                RETURNING id
                 "#,
                 Uuid::now_v7(),
                 input.key,
                 input.name,
                 input.repo_url,
                 input.issue_tracker_url,
-                input.image,
+                input.image.reference(),
                 input.base_branch,
                 input.forge_credential_id,
                 &input.adapter_command,
                 input.webhook_wake.as_str(),
                 input.branch_rewrite_policy.as_str(),
                 &input.agent_branch_globs,
-                input.subtask_merge.as_str()
+                input.subtask_merge.as_str(),
+                input.image.source()
             )
             .fetch_one(&mut **tx)
             .await
@@ -1001,7 +1010,27 @@ async fn save_project_in(
     let before_input = before.as_ref().map(project_input);
     let owner = (SkillOwner::Project, record.key.as_str(), record.id);
     audit_with_skills(tx, actor, owner, before_input.as_ref(), input, skills).await?;
+    follow_image_source(tx, actor, before.as_ref(), &record).await?;
     Ok(record)
+}
+
+/// Switching a project to "Build from repository" starts a build; switching it away cancels its
+/// active build and keeps the history.
+async fn follow_image_source(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Actor<'_>,
+    before: Option<&ProjectRecord>,
+    record: &ProjectRecord,
+) -> Result<(), DbError> {
+    let built_before = before.is_some_and(|b| b.image == ProjectImage::Build);
+    match (built_before, record.image == ProjectImage::Build) {
+        (false, true) => {
+            crate::image_builds::start_build_in(tx, actor, record.id).await?;
+        }
+        (true, false) => crate::image_builds::cancel_active_in(tx, actor, record.id).await?,
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Creates or updates a persona and audits the change.
