@@ -4,6 +4,17 @@
     "rust-analyzer-lsp@claude-plugins-official": true
   },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v no-shell-edits >/dev/null || { echo 'Blocked: no-shell-edits is missing, so the shell-edit hook cannot run. Install it (see https://code.icb4dc0.de/prskr/tools/src/branch/main/no-shell-edits/README.md).' >&2; exit 2; }; no-shell-edits"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Bash",
