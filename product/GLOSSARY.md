@@ -271,7 +271,7 @@ The shared secret Dark Factory checks webhooks against: the key a forge signs th
 _Avoid_: HMAC key, webhook token, signing key (that names the key the control plane signs the webhook receiver's tokens with, `webhookReceiver.signingKey`)
 
 **Webhook receiver**:
-An optional, separately deployed component that is the only public endpoint for webhooks, so the control plane needs no inbound internet exposure. It checks each webhook's signature, keeps the event in its spool and hands it to the control plane when the control plane asks for it. Only forge plugins that opt in are routed through it.
+An optional, separately deployed component that is the only public endpoint for webhooks, so the control plane needs no inbound internet exposure. It checks each webhook's signature, keeps the event in its spool and streams it to the control plane once the control plane connects. Only forge plugins that opt in are routed through it.
 _Avoid_: Webhook proxy, webhook gateway, "the edge" as a noun ("edge" as an adjective, as in ADR-0074's title, is fine)
 
 **Spool**:

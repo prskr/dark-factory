@@ -25,6 +25,10 @@ A plugin that exports `webhooks` SHALL declare how its deliveries are authentica
 - **WHEN** a plugin exports no `webhooks` interface
 - **THEN** the host calls no scheme export and sends no route for it
 
+#### Scenario: Plugin built before the export
+- **WHEN** a plugin exports `webhooks` from an older contract, without `signature-scheme`
+- **THEN** the host refuses to load it with an error naming the plugin and the missing export `signature-scheme`
+
 ### Requirement: Scheme matches the host check
 For an `hmac-sha256` plugin, the scheme SHALL describe the signature its `handle-webhook` passes to `webhook-signature.verify`: the hex-decoded value of the declared header (name matched case-insensitively, whitespace trimmed) after the declared prefix. Each forge plugin SHALL have a conformance test that checks this.
 
