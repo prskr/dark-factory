@@ -100,6 +100,12 @@ pre-commit:
       glob: 'openspec/**'
       run: npx --yes @fission-ai/openspec@2.3.0 validate --all --strict --no-interactive
 
+# Message format of docs/commits.md; CI checks every commit of a pull request too (commits.yaml).
+commit-msg:
+  commands:
+    check-commit-msg:
+      run: build/with_tools.sh cargo xtask check-commit-msg {1}
+
 pre-push:
   # Sequential execution prevents Cargo target/ lock contention
   parallel: false

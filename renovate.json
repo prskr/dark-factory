@@ -13,6 +13,9 @@
   "labels": [
     "dependencies"
   ],
+  "semanticCommits": "disabled",
+  "commitMessagePrefix": "deps:",
+  "commitBody": "Type: deps",
   "postUpgradeTasks": {
     "commands": [
       "bazel mod tidy"
