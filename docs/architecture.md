@@ -25,6 +25,7 @@ flowchart TD
     sbx[df-sandbox-contract]
     art[df-artifact-types]
     agent[factory-agent<br/>sandbox runtime]
+    recv[df-webhook-receiver<br/>target: edge webhook receiver]
 
     bin --> web & orch & chan & gwc & gw & k8s & plug & tel & tls & db & core & proto & minion
     web --> db & core & proto & sbx & minion
@@ -38,6 +39,7 @@ flowchart TD
     db --> core & proto & sbx
     core --> art & sbx
     agent --> proto & sbx & art & tel
+    recv --> proto & tls & tel
 ```
 
 ## Crates
@@ -67,6 +69,7 @@ flowchart TD
 | `plugins/test-probe` | Misbehaving test plugin for the plugin host tests (`crates/df-plugins/tests`) | none | current |
 | `plugins/openbao` | Secret store plugin (WASM component, crate `openbao-plugin`, world `secret-store` of `contract/wit/secret-store`) for OpenBao KV version 2; setup in its `README.md` | `forge-common` only | current |
 | `plugins/test-secret-store` | Test secret store plugin that behaves as the reference asks, for the host tests (`crates/df-plugins/tests`, `crates/dark-factory`) | `forge-common` only | current |
+| `df-webhook-receiver` | Optional edge component: public `POST /webhooks/{plugin}`, edge signature check, spool directory, gRPC link the control plane leader dials (JWT ES384), metrics; binary and library, no database, no WASM; change `webhook-receiver`, ADR-0074 | `df-proto`, `df-tls`, `df-telemetry` | **target** (`webhook-receiver`) |
 | `df-test-postgres` | PostgreSQL test containers for database tests (dev-dependency only) | none | current |
 | `fake-acp-agent` | Scripted ACP agent for tests (dev-dependency only) | none | current |
 | `df-e2e` | End-to-end suite (Playwright) and the demo seed for `just e2e-local`; cargo only, no Bazel targets; may run SQL (rule 2) | `df-core`, `df-db`, `df-proto` | current |
@@ -75,11 +78,11 @@ flowchart TD
 
 1. **Dependency direction.** A crate depends only on the crates listed for it above. This covers normal dependencies; dev-dependencies may add the test crates (`df-test-postgres`, `fake-acp-agent`) and the `test-util` features of crates already listed, and `df-telemetry` with `test-util` (log capture, metric probe) and `df-tls` with `test-util` (test PKI) in any crate. `df-web` has the external dev-dependency `flate2`, for the test that gzip-compresses the editor bundle (level 9) to check its size. Domain (`df-core`) and wire types (`df-proto`) never depend on adapters, storage or binaries. Only `dark-factory` depends on `df-k8s`.
 2. **Database access only via `df-db`.** Other crates call `df-db` functions and never run `sqlx` queries; they may pass `PgPool`/`Transaction` through. Exceptions: `df-test-postgres` at crate level, `df-e2e` per module (`db.rs`, `seed/memories.rs`, `seed/demo/write.rs`; `disallowed-macros` at crate level, which clippy does not apply per module), a runtime query in `df-db` with the per-function opt-out of `AGENTS.md`, "Database access"; module level `df-web/src/auth/store.rs` (`web_sessions`); test code, including `test-util` fixture modules. Enforced by clippy (`disallowed-methods`, `disallowed-macros`, `disallowed-types` in `clippy.toml`).
-3. **Wire types at the edges.** `df-proto` types are used by the gRPC edges (`df-agent-channel`, `df-gateway`, `df-gateway-control`, `factory-agent`, `dark-factory`) and as the stored or rendered payload format (`df-db`, `df-web`, `df-orchestrator`) where a decision says so: transcript events as canonical protobuf JSON (ADR-0017, `transcript-storage`) and egress flow events. Domain rules take `df-core` types, not wire types.
-4. **Infrastructure in infrastructure crates.** TLS, telemetry and the sandbox contract live in their own crates. A crate never depends on another domain or adapter crate only to reuse its infrastructure.
+3. **Wire types at the edges.** `df-proto` types are used by the gRPC edges (`df-agent-channel`, `df-gateway`, `df-gateway-control`, `factory-agent`, `dark-factory`, `df-webhook-receiver`) and as the stored or rendered payload format (`df-db`, `df-web`, `df-orchestrator`, `df-webhook-receiver`) where a decision says so: transcript events as canonical protobuf JSON (ADR-0017, `transcript-storage`), egress flow events, and the webhook receiver's spool files as binary protobuf `Event`s (ADR-0074). Domain rules take `df-core` types, not wire types.
+4. **Infrastructure in infrastructure crates.** TLS, telemetry and the sandbox contract live in their own crates. A crate never depends on another domain or adapter crate only to reuse its infrastructure. Exception: the ACME client of `df-webhook-receiver` stays in that crate (feature `acme`); it is its only user, and certificate files and their reload still come from `df-tls`.
 5. **The sandbox runtime stays small.** `factory-agent` depends on no control-plane crate (`df-core`, `df-db`, `df-agent-channel`, …); everything it shares with the control plane is in `df-proto`, `df-sandbox-contract` or `df-artifact-types`. It may also use the infrastructure crate `df-telemetry`.
 6. **Traits where consumed.** A trait seam with several consuming crates lives in `df-core::seams`; otherwise it is declared in the crate that consumes it (CODING_STANDARDS.md, "Traits over closures").
-7. **Configuration.** Config types live in `df-core::config`, the binary loads them. Not a separate crate: domain modules (`routing`, `artifacts`, `lifecycle`) and the config types depend on each other.
+7. **Configuration.** The control plane's config types live in `df-core::config`, the binary loads them. The binaries that may not depend on `df-core` have their own config module: `factory-agent` and `df-webhook-receiver`. Not a separate crate: domain modules (`routing`, `artifacts`, `lifecycle`) and the config types depend on each other.
 
 ## When this changes
 

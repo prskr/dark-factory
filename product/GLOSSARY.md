@@ -267,8 +267,16 @@ An HTTP request a forge sends to Dark Factory. Notifications Dark Factory sends 
 _Avoid_: Incoming webhook, forge event
 
 **Webhook secret**:
-The shared secret a forge signs webhooks with and Dark Factory checks them against. There is one per forge plugin, shared by every repository that plugin serves.
-_Avoid_: Signing key, HMAC key, webhook token
+The shared secret Dark Factory checks webhooks against: the key a forge signs them with (HMAC), or, for a forge that signs nothing, the static credential it sends (a token or Basic auth). There is one per forge plugin, shared by every repository that plugin serves.
+_Avoid_: HMAC key, webhook token, signing key (that names the key the control plane signs the webhook receiver's tokens with, `webhookReceiver.signingKey`)
+
+**Webhook receiver**:
+An optional, separately deployed component that is the only public endpoint for webhooks, so the control plane needs no inbound internet exposure. It checks each webhook's signature, keeps the event in its spool and hands it to the control plane when the control plane asks for it. Only forge plugins that opt in are routed through it.
+_Avoid_: Webhook proxy, webhook gateway, "the edge" as a noun ("edge" as an adjective, as in ADR-0074's title, is fine)
+
+**Spool**:
+The receiver's on-disk queue of webhooks that the control plane has not yet confirmed. An event leaves the spool when the control plane confirms it or when a retention limit drops it.
+_Avoid_: Buffer, inbox, webhook queue
 
 ### Network
 
