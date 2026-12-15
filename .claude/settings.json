@@ -14,6 +14,17 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v jq >/dev/null && command -v cargo >/dev/null || exit 0; jq -e '.tool_input.command | test(\"(^|[;&|]\\\\s*)git(\\\\s+-C\\\\s+\\\\S+|\\\\s+-c\\\\s+\\\\S+)*\\\\s+commit(\\\\s|$)\") and (test(\"\\\\s--dry-run(\\\\s|$)\") | not)' >/dev/null || exit 0; cd \"$CLAUDE_PROJECT_DIR\" && out=$(cargo xtask check-commit-msg --head 2>&1) || case \"$out\" in *violation\\(s\\)*) echo \"Fix the commit message with git commit --amend (docs/commits.md): $out\" >&2; exit 2;; *) echo \"commit message not checked: $(printf '%s\\n' \"$out\" | head -n 1)\" >&2;; esac"
+          }
+        ]
+      }
     ]
   }
 }

@@ -1,0 +1,35 @@
+name: Commits
+
+# Every commit of a pull request follows docs/commits.md. A separate workflow without the path filter of
+# ci.yaml: planning-only pull requests, commits made in the web UI and bot commits are checked too.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-commit-msg:
+    runs-on: ubuntu-latest
+    steps:
+      # The head commit of the pull request, not the merge commit: the range is the pull request's own commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # xtask is its own Cargo workspace; the rustup toolchain is pinned by rust-toolchain.toml.
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/xtask -> target
+          save-if: false
+
+      - name: Check commit messages
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: cargo xtask check-commit-msg --range "origin/${BASE_REF}..${HEAD_SHA}"
