@@ -16,11 +16,13 @@ use thiserror::Error;
 use crate::secret_ref::SecretRef;
 
 mod data_key;
+mod image_build;
 mod quantity;
 mod sandbox_pod;
 mod secret_store;
 
 pub use data_key::DataKeyConfig;
+pub use image_build::{BuildContainerConfig, ImageBuildConfig};
 
 pub use secret_store::{
     BASE_URL_SETTING, MAX_CACHE_TTL_SECONDS, SecretStoreConfig, SecretStorePluginConfig,
@@ -112,9 +114,20 @@ pub struct InstanceConfig {
     pub scheduling: SchedulingConfig,
     #[serde(default)]
     pub tasks: TasksConfig,
+    /// Builds of project images from `.dark-factory/`; offered once the section is complete.
+    #[serde(default)]
+    pub image_build: ImageBuildConfig,
 }
 
 impl InstanceConfig {
+    /// The project image sources this instance offers.
+    pub fn image_sources(&self) -> crate::ImageSources {
+        crate::ImageSources {
+            default_image: self.sandbox.provisioning.default_image.clone(),
+            build: self.image_build.clone(),
+        }
+    }
+
     /// Parses an [`InstanceConfig`] from a YAML string.
     pub fn from_yaml_str(yaml: &str) -> Result<Self, ConfigError> {
         let cfg: Self = serde_saphyr::from_str(yaml)?;
@@ -135,6 +148,7 @@ impl InstanceConfig {
         cfg.tasks.validate()?;
         cfg.gateway.validate()?;
         cfg.sandbox.provisioning.validate()?;
+        cfg.image_build.validate()?;
         cfg.secret_store.validate(cfg.network.allow_plain_http)?;
         if cfg.auth.is_some() && cfg.public_url.is_none() {
             return Err(ConfigError::Invalid(
@@ -493,6 +507,9 @@ pub struct SandboxProvisioningConfig {
     pub certificate_duration: String,
     pub certificate_renew_before: String,
     pub runtime_image: String,
+    /// Image of projects that use the instance default; unset (or blank) offers no such choice.
+    #[serde(deserialize_with = "empty_string_is_none")]
+    pub default_image: Option<String>,
     pub cluster_domain: String,
     /// `RUST_LOG` directive of the sandbox runtime. Passed on as is; an invalid value makes the
     /// runtime fall back to `info`.
@@ -540,8 +557,8 @@ impl SandboxProvisioningConfig {
                  use at most 253 lowercase alphanumerics, `-` or `.`, starting and ending with an alphanumeric"
             )));
         }
-        sandbox_pod::validate_node_selector(&self.node_selector)?;
-        sandbox_pod::validate_tolerations(&self.tolerations)?;
+        sandbox_pod::validate_node_selector("sandbox.nodeSelector", &self.node_selector)?;
+        sandbox_pod::validate_tolerations("sandbox.tolerations", &self.tolerations)?;
         sandbox_pod::validate_resources(&self.resources)?;
         match &self.affinity {
             Some(serde_json::Value::Object(_)) | None => Ok(()),
@@ -606,6 +623,7 @@ impl Default for SandboxProvisioningConfig {
             certificate_duration: "6h".to_string(),
             certificate_renew_before: "2h".to_string(),
             runtime_image: String::new(),
+            default_image: None,
             cluster_domain: "cluster.local".to_string(),
             log_level: "info".to_string(),
             landlock: LandlockMode::default(),

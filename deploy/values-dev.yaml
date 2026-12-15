@@ -21,10 +21,6 @@ image:
       repository: ghcr.io/prskr/dark-factory/opencode-harness
       tag: 'dev'
       digest: ''
-  testProject:
-    repository: ghcr.io/prskr/dark-factory/test-project
-    tag: 'dev'
-    digest: ''
 
 plugins:
   forgejo:
@@ -77,6 +73,18 @@ database:
 
 publicUrl: https://df-dev.home.icb4dc0.de
 
+imageBuild:
+  enabled: true
+  registryPrefix: harbor.home.icb4dc0.de/dark-factory/dev
+  pushSecret: df-push
+  nodeSelector:
+    kubernetes.io/arch: amd64
+    home.icb4dc0.de/worker-type: compute
+  tolerations:
+    - key: home.icb4dc0.de/worker-type
+      operator: Exists
+      effect: NoSchedule
+
 oidc:
   issuerUrl: https://auth.icb4dc0.de/realms/dev
   rolesClaim: roles
@@ -102,6 +110,16 @@ sandbox:
       cpu: 8
       memory: 6Gi
 
+buildNamespace:
+  create: true
+  name: dark-factory-dev-builds
+  excludedCidrs: ['10.96.0.0/12', '10.244.0.0/16']
+  clusterTargets:
+    - namespace: harbor
+      podSelector:
+        app.kubernetes.io/name: harbor
+        app.kubernetes.io/instance: harbor
+      ports: [8080]
 
 sandboxNamespace:
   create: false

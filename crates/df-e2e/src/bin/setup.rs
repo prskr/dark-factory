@@ -36,6 +36,14 @@ enum Command {
     /// test driver agree (run from the repository root); prints
     /// `{"playwright": …, "node": …}` for the driver install.
     PlaywrightVersions,
+    /// Reads the listing of `ctr images ls name==<source>` from stdin; prints
+    /// `{"digest": …, "names": […]}`: the digest the fake pusher reports and the names the node
+    /// must give the loaded image for the projects of the image build tests.
+    BuiltImage {
+        /// The loaded image, by its tag.
+        #[arg(long)]
+        source: String,
+    },
     /// Prints the Secrets of the fake credentials as a `List` for `kubectl apply -f -`: the ones
     /// of the credential references in the release namespace and the keys the fake upstreams
     /// expect in theirs.
@@ -58,6 +66,12 @@ async fn main() -> Result<()> {
             &df_e2e::setup::forgejo::run(&url, &admin_user, &admin_password, &webhook_url).await?,
         ),
         Command::PlaywrightVersions => print_json(&df_e2e::setup::versions::read(Path::new("."))?),
+        Command::BuiltImage { source } => {
+            let mut listing = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut listing)
+                .context("read the image listing")?;
+            print_json(&df_e2e::setup::built_image::plan(&listing, &source)?)
+        }
         Command::Secrets { namespace } => print_json(&df_e2e::setup::secrets::manifest(&namespace)),
     }
 }

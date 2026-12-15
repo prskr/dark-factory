@@ -114,8 +114,6 @@ helm upgrade --install "$RELEASE" "$CHART_DIR" \
   --set "image.controlPlane.digest=${CP_DIGEST}" \
   --set "image.runtime.repository=${RT_REPO}" \
   --set "image.runtime.digest=${RT_DIGEST}" \
-  --set "image.testProject.repository=${TP_REPO}" \
-  --set "image.testProject.digest=${TP_DIGEST}" \
   "${PLUGIN_SETS[@]}" \
   --set "image.harness.claudeCode.repository=${HARNESS_REPO}" \
   --set "image.harness.claudeCode.digest=${HARNESS_DIGEST}" \

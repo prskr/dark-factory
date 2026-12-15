@@ -45,7 +45,8 @@ const RE_SIGN_HINT: &str = "To re-sign the listed commits, rewrite them so that 
 const EXCEPTION_REASON: &str = "Approving lets exactly these findings pass for this task.";
 
 /// Protected path globs of a project without a stored policy.
-pub const DEFAULT_PROTECTED_GLOBS: [&str; 4] = [
+pub const DEFAULT_PROTECTED_GLOBS: [&str; 5] = [
+    ".dark-factory/**",
     ".forgejo/workflows/**",
     ".github/workflows/**",
     ".gitea/workflows/**",
@@ -88,8 +89,7 @@ impl FromStr for CheckMode {
     }
 }
 
-/// A project's push policy. The identity check and `.dark-factory/**` are always on and not part
-/// of it.
+/// A project's push policy. The identity and signature checks are always on and not part of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PushPolicy {
     pub protected_globs: Vec<String>,

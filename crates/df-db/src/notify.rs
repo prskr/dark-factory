@@ -11,10 +11,12 @@
 //! - `release_idle` `{run_id}` (the scheduler needs the slot of an idle chat run)
 //! - `egress_policy` `{}`
 //! - `outbox` `{}` (a job was enqueued)
+//! - `image_build_changed` `{build_id}` (an image build started, changed state or was cancelled)
+//! - `image_build_log` `{build_id, id}` (a log chunk of an image build was stored)
 
 use std::time::Duration;
 
-use df_core::{RequestId, RunId, TaskId};
+use df_core::{ImageBuildId, RequestId, RunId, TaskId};
 use serde::{Deserialize, Serialize};
 use sqlx::PgExecutor;
 use sqlx::postgres::{PgListener, PgPool};
@@ -38,8 +40,12 @@ pub const CHANNEL_RUN_INTERRUPT: &str = "run_interrupt";
 pub const CHANNEL_RELEASE_IDLE: &str = "release_idle";
 pub const CHANNEL_EGRESS_POLICY: &str = "egress_policy";
 pub const CHANNEL_OUTBOX: &str = "outbox";
+pub const CHANNEL_IMAGE_BUILD_CHANGED: &str = "image_build_changed";
+pub const CHANNEL_IMAGE_BUILD_LOG: &str = "image_build_log";
 
 pub const ALL_CHANNELS: &[&str] = &[
+    CHANNEL_IMAGE_BUILD_CHANGED,
+    CHANNEL_IMAGE_BUILD_LOG,
     CHANNEL_TASK_CHANGED,
     CHANNEL_RUN_CHANGED,
     CHANNEL_TRANSCRIPT_EVENT,
@@ -93,6 +99,16 @@ pub enum Notification {
     EgressPolicy,
     /// An outbox job was enqueued.
     Outbox,
+    /// An image build was started, changed its state or was cancelled; a succeeded build lets
+    /// the scheduler start the runs that wait for the image.
+    ImageBuildChanged {
+        build_id: ImageBuildId,
+    },
+    /// A log chunk of the image build was stored (`id` of `image_build_logs`).
+    ImageBuildLog {
+        build_id: ImageBuildId,
+        id: i64,
+    },
     /// Emitted after the listener recovers from a connection loss so subscribers
     /// can resynchronize against the database.
     Reconnected,
@@ -136,6 +152,17 @@ struct RunIdPayload {
 #[derive(Serialize, Deserialize)]
 struct EmptyPayload {}
 
+#[derive(Serialize, Deserialize)]
+struct ImageBuildPayload {
+    build_id: ImageBuildId,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ImageBuildLogPayload {
+    build_id: ImageBuildId,
+    id: i64,
+}
+
 impl Notification {
     /// Returns the PostgreSQL channel name for this notification, or `None` for local-only
     /// variants (`Reconnected`).
@@ -151,6 +178,8 @@ impl Notification {
             Self::ReleaseIdle { .. } => Some(CHANNEL_RELEASE_IDLE),
             Self::EgressPolicy => Some(CHANNEL_EGRESS_POLICY),
             Self::Outbox => Some(CHANNEL_OUTBOX),
+            Self::ImageBuildChanged { .. } => Some(CHANNEL_IMAGE_BUILD_CHANGED),
+            Self::ImageBuildLog { .. } => Some(CHANNEL_IMAGE_BUILD_LOG),
             Self::Reconnected => None,
         }
     }
@@ -187,6 +216,12 @@ impl Notification {
             }),
             Self::ReleaseIdle { run_id } => serde_json::to_string(&RunIdPayload { run_id }),
             Self::EgressPolicy | Self::Outbox => serde_json::to_string(&EmptyPayload {}),
+            Self::ImageBuildChanged { build_id } => {
+                serde_json::to_string(&ImageBuildPayload { build_id })
+            }
+            Self::ImageBuildLog { build_id, id } => {
+                serde_json::to_string(&ImageBuildLogPayload { build_id, id })
+            }
             Self::Reconnected => Err(serde::ser::Error::custom(
                 "Notification::Reconnected is local-only and has no wire payload",
             )),
@@ -251,6 +286,19 @@ impl Notification {
             CHANNEL_OUTBOX => {
                 let _: EmptyPayload = serde_json::from_str(payload)?;
                 Ok(Self::Outbox)
+            }
+            CHANNEL_IMAGE_BUILD_CHANGED => {
+                let p: ImageBuildPayload = serde_json::from_str(payload)?;
+                Ok(Self::ImageBuildChanged {
+                    build_id: p.build_id,
+                })
+            }
+            CHANNEL_IMAGE_BUILD_LOG => {
+                let p: ImageBuildLogPayload = serde_json::from_str(payload)?;
+                Ok(Self::ImageBuildLog {
+                    build_id: p.build_id,
+                    id: p.id,
+                })
             }
             other => Err(serde::de::Error::custom(format!(
                 "unknown notification channel `{other}`"
@@ -426,6 +474,13 @@ mod tests {
             },
             Notification::EgressPolicy,
             Notification::Outbox,
+            Notification::ImageBuildChanged {
+                build_id: ImageBuildId::new(),
+            },
+            Notification::ImageBuildLog {
+                build_id: ImageBuildId::new(),
+                id: 7,
+            },
         ];
 
         for expected in &notifications {

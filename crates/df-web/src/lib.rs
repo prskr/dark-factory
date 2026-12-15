@@ -26,6 +26,7 @@ pub mod components;
 mod config_pages;
 pub mod egress;
 mod htmx;
+mod image_builds;
 pub mod layout;
 mod lifecycle_events;
 pub mod markdown;
@@ -67,9 +68,13 @@ const SESSION_COOKIE: &str = "df_session";
 const SESSION_INACTIVITY: CookieDuration = CookieDuration::hours(8);
 const READY_TIMEOUT: Duration = Duration::from_secs(2);
 
+pub use df_core::ImageSources;
+
 /// Shared state of all handlers.
 #[derive(Clone)]
 pub struct WebState {
+    /// The project image sources the project form offers.
+    pub image_sources: ImageSources,
     pub pool: PgPool,
     /// The factory minion; the 🪄 buttons call it.
     pub minion: Arc<df_minion::Minion>,
@@ -164,6 +169,7 @@ pub fn router(state: WebState) -> Router {
         .merge(chat_pages::routes())
         .merge(requests::routes())
         .merge(config_pages::routes())
+        .merge(image_builds::routes())
         .merge(oauth_connect::routes())
         .merge(markdown_preview::routes())
         .merge(minion_pages::routes())

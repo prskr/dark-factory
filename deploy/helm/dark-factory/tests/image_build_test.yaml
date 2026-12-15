@@ -1,0 +1,331 @@
+suite: Dark Factory Helm Chart - image builds
+templates:
+  - build-namespace.yaml
+  - configmap.yaml
+tests:
+  - it: renders nothing of image builds by default
+    template: build-namespace.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: creates the build namespace with Pod Security baseline
+    template: build-namespace.yaml
+    set:
+      buildNamespace.create: true
+      buildNamespace.name: df-builds
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Namespace
+      - equal:
+          path: metadata.name
+          value: df-builds
+      - equal:
+          path: metadata.labels["pod-security.kubernetes.io/enforce"]
+          value: baseline
+
+  - it: references an existing build namespace without creating it
+    template: build-namespace.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+      buildNamespace.name: df-builds
+    asserts:
+      - hasDocuments:
+          count: 5
+      - isKind:
+          of: NetworkPolicy
+        documentIndex: 0
+      - equal:
+          path: metadata.namespace
+          value: df-builds
+        documentIndex: 0
+
+  - it: rejects a build namespace equal to the release namespace
+    template: build-namespace.yaml
+    release:
+      namespace: dark-factory
+    set:
+      buildNamespace.create: true
+      buildNamespace.name: dark-factory
+    asserts:
+      - failedTemplate:
+          errorPattern: "buildNamespace.name must differ from the release namespace"
+
+  - it: rejects a build namespace equal to the sandbox namespace
+    template: build-namespace.yaml
+    set:
+      buildNamespace.create: true
+      buildNamespace.name: dark-factory-sandboxes
+    asserts:
+      - failedTemplate:
+          errorPattern: "buildNamespace.name must differ from sandboxNamespace.name"
+
+  - it: denies all ingress and allows DNS and the internet except the link-local ranges
+    template: build-namespace.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress, Egress]
+        documentIndex: 0
+      - notExists:
+          path: spec.ingress
+        documentIndex: 0
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+        documentIndex: 0
+      - equal:
+          path: spec.egress[1].to[0].ipBlock
+          value:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+        documentIndex: 0
+      - equal:
+          path: spec.egress[1].to[1].ipBlock
+          value:
+            cidr: ::/0
+            except:
+              - fe80::/10
+        documentIndex: 0
+
+  - it: excludes the cluster ranges per address family
+    template: build-namespace.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+      buildNamespace.excludedCidrs:
+        - 10.0.0.0/8
+        - fd00::/8
+    asserts:
+      - equal:
+          path: spec.egress[1].to[0].ipBlock.except
+          value:
+            - 169.254.0.0/16
+            - 10.0.0.0/8
+        documentIndex: 0
+      - equal:
+          path: spec.egress[1].to[1].ipBlock.except
+          value:
+            - fe80::/10
+            - fd00::/8
+        documentIndex: 0
+
+  - it: allows the configured in-cluster registry and nothing else in the cluster
+    template: build-namespace.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+      buildNamespace.clusterTargets:
+        - namespace: registry
+          podSelector:
+            app: registry
+          ports: [5000]
+        - cidr: 10.96.40.0/24
+          ports: [443]
+    asserts:
+      - equal:
+          path: spec.egress[2]
+          value:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: registry
+                podSelector:
+                  matchLabels:
+                    app: registry
+            ports:
+              - protocol: TCP
+                port: 5000
+        documentIndex: 0
+      - equal:
+          path: spec.egress[3]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 10.96.40.0/24
+            ports:
+              - protocol: TCP
+                port: 443
+        documentIndex: 0
+      - lengthEqual:
+          path: spec.egress
+          count: 4
+        documentIndex: 0
+
+  - it: grants the control plane pods, pod logs, ConfigMaps and events in the build namespace, no Secrets
+    template: build-namespace.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+      buildNamespace.name: df-builds
+    asserts:
+      - isKind:
+          of: ClusterRole
+        documentIndex: 1
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["namespaces"]
+              resourceNames: ["df-builds"]
+              verbs: ["get"]
+        documentIndex: 1
+      - isKind:
+          of: Role
+        documentIndex: 3
+      - equal:
+          path: metadata.namespace
+          value: df-builds
+        documentIndex: 3
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["create", "get", "list", "watch", "delete"]
+            - apiGroups: [""]
+              resources: ["pods/log"]
+              verbs: ["get"]
+            - apiGroups: [""]
+              resources: ["configmaps"]
+              verbs: ["create", "get", "delete"]
+            - apiGroups: [""]
+              resources: ["events"]
+              verbs: ["get", "list", "watch"]
+        documentIndex: 3
+      - isKind:
+          of: RoleBinding
+        documentIndex: 4
+      - equal:
+          path: subjects[0].kind
+          value: ServiceAccount
+        documentIndex: 4
+
+  - it: renders no build RBAC while image builds are off
+    template: build-namespace.yaml
+    set:
+      buildNamespace.create: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Namespace
+
+  - it: fails naming imageBuild.registryPrefix when image builds are on without it
+    template: configmap.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.pushSecret: df-push
+    asserts:
+      - failedTemplate:
+          errorPattern: "registryPrefix"
+
+  - it: fails naming imageBuild.pushSecret when image builds are on without it
+    template: configmap.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+    asserts:
+      - failedTemplate:
+          errorPattern: "pushSecret"
+
+  - it: renders the build namespace and the values into the instance configuration
+    template: configmap.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+      imageBuild.deadlineSeconds: 900
+      imageBuild.maxConcurrent: 2
+      imageBuild.resources.limits.memory: 4Gi
+      buildNamespace.name: df-builds
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^imageBuild:\n  namespace: "df-builds"\n  registryPrefix: "registry.example.org/df"\n  pushSecret: "df-push"\n'
+        documentIndex: 0
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  deadlineSeconds: 900\n  maxConcurrent: 2\n'
+        documentIndex: 0
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  builder:\n    image: "ghcr.io/osscontainertools/kaniko:v[0-9.]+@sha256:[0-9a-f]{64}"$'
+        documentIndex: 0
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  pusher:\n    image: "gcr.io/go-containerregistry/crane:v[0-9.]+@sha256:[0-9a-f]{64}"$'
+        documentIndex: 0
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^    limits:\n      "memory": "4Gi"$'
+        documentIndex: 0
+
+  - it: renders the placement of the build pods into the instance configuration
+    template: configmap.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+      imageBuild.nodeSelector:
+        kubernetes.io/arch: amd64
+      imageBuild.tolerations:
+        - key: example.org/builds
+          operator: Exists
+          effect: NoSchedule
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  nodeSelector:\n    kubernetes.io/arch: amd64\n  tolerations:\n    - effect: NoSchedule\n      key: example.org/builds\n      operator: Exists\n'
+        documentIndex: 0
+
+  - it: rejects an unknown toleration field of the build pods
+    template: configmap.yaml
+    set:
+      imageBuild.tolerations:
+        - key: example.org/builds
+          effects: NoSchedule
+    asserts:
+      - failedTemplate: {}
+
+  - it: renders no image build section while image builds are off
+    template: configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^imageBuild:'
+        documentIndex: 0
+
+  - it: renders the default image of the sandboxes when it is set
+    template: configmap.yaml
+    set:
+      sandbox.defaultImage: ghcr.io/example/base:1
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  defaultImage: "ghcr.io/example/base:1"$'
+        documentIndex: 0
+
+  - it: renders no default image when none is set
+    template: configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'defaultImage'
+        documentIndex: 0

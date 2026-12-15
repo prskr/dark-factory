@@ -1,7 +1,7 @@
 //! A run with its task, project and persona, loaded from the database. The scheduler provisions
 //! the sandbox from it; the agent port builds `Assign` from it.
 
-use df_core::{PersonaId, ProjectId, RewritePolicy};
+use df_core::{PersonaId, ProjectId, ProjectImage, RewritePolicy};
 use df_db::TaskRow;
 use df_db::catalog;
 use df_db::get_task;
@@ -16,7 +16,8 @@ pub struct ProjectInfo {
     pub id: ProjectId,
     pub key: String,
     pub repo_url: String,
-    pub image: String,
+    /// Where the project image comes from; see [`crate::run_image::resolve_run_image`].
+    pub image: ProjectImage,
     pub base_branch: String,
     /// Command that starts the adapter in the project image; empty means the harness image.
     pub adapter_command: Vec<String>,

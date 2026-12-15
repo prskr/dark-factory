@@ -310,26 +310,38 @@ fn a_changed_workflow_in_approval_mode_requests_approval() {
 }
 
 #[test]
-fn a_changed_repository_configuration_is_always_rejected() {
+fn a_changed_repository_configuration_follows_the_protected_path_mode() {
     let mut policy = default_policy();
     policy.protected_globs.push(".dark-factory/**".to_owned());
-    let view = view(vec![commit(2, &[".dark-factory/config.toml"])], vec![]);
+    let view = view(vec![commit(2, &[".dark-factory/Containerfile"])], vec![]);
 
     let findings = check(&view, &policy);
 
-    assert_eq!(kinds(&findings), [(Check::ProtectedPath, Mode::Reject)]);
+    assert_eq!(kinds(&findings), [(Check::ProtectedPath, Mode::Approval)]);
     assert_eq!(
         findings[0].fingerprint.as_deref(),
-        Some("path:.dark-factory/config.toml")
+        Some("path:.dark-factory/Containerfile")
     );
     assert_eq!(findings[0].detail, "matches .dark-factory/**");
     assert!(matches!(
-        verdict(findings, &[]),
+        verdict(findings.clone(), &[]),
         Verdict::Reject {
-            approval_requested: false,
+            approval_requested: true,
             ..
         }
     ));
+
+    policy.protected_mode = CheckMode::Reject.into();
+    let findings = check(&view, &policy);
+    assert_eq!(kinds(&findings), [(Check::ProtectedPath, Mode::Reject)]);
+}
+
+#[test]
+fn a_repository_configuration_outside_the_protected_globs_passes() {
+    let policy = default_policy();
+    let view = view(vec![commit(2, &[".dark-factory/Containerfile"])], vec![]);
+
+    assert!(check(&view, &policy).is_empty());
 }
 
 #[test]

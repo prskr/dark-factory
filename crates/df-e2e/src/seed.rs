@@ -296,6 +296,10 @@ fn projects() -> Vec<SeedProject> {
             ))
         },
     ]);
+    all.extend(data::IMAGE_BUILD_PROJECTS.map(|build| SeedProject {
+        repository: build.repository,
+        ..project((build.key, build.name, data::DEMO_SCRIPT))
+    }));
     all
 }
 

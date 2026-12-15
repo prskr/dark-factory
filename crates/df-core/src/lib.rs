@@ -9,6 +9,7 @@ pub mod harness;
 pub mod header_template;
 pub mod host;
 pub mod ids;
+pub mod image_build;
 pub mod keys;
 pub mod lifecycle;
 pub mod mcp;
@@ -44,9 +45,9 @@ pub use branch::{
 };
 pub use config::{
     ArtifactsConfig, AuthConfig, AuthScheme, CLAUDE_CODE_HARNESS, ClusterTargetsConfig,
-    ConfigError, DatabaseConfig, InstanceConfig, MAX_PLUGIN_CALL_TIMEOUT_SECONDS, NetworkConfig,
-    PluginConfig, SandboxEndpointsConfig, SandboxProvisioningConfig, SandboxSectionConfig,
-    WebhookSecretConfig,
+    ConfigError, DatabaseConfig, ImageBuildConfig, InstanceConfig, MAX_PLUGIN_CALL_TIMEOUT_SECONDS,
+    NetworkConfig, PluginConfig, SandboxEndpointsConfig, SandboxProvisioningConfig,
+    SandboxSectionConfig, WebhookSecretConfig,
 };
 pub use domain::{
     CAPACITY_DETAIL, DependencyKind, PERSONA_DESCRIPTION_MAX_CHARS, ParseEnumError, Principal,
@@ -55,9 +56,10 @@ pub use domain::{
 };
 pub use forge::ForgeKind;
 pub use ids::{
-    CredentialRefId, EgressEntryId, PersonaId, ProjectId, PromptId, RequestId, RoutineId, RunId,
-    TaskId, ToolCallId, UserId,
+    CredentialRefId, EgressEntryId, ImageBuildId, PersonaId, ProjectId, PromptId, RequestId,
+    RoutineId, RunId, TaskId, ToolCallId, UserId,
 };
+pub use image_build::{ImageBuildState, ImageProblem, ImageSources, ImageStatus, ProjectImage};
 pub use keys::{KeyError, ProjectKey, TaskKey, is_chat_key};
 pub use lifecycle::{EventType, InstanceSubscription, LifecycleEventsConfig};
 pub use persona::{CommitIdentity, IdentityError, PersonaIdentity};
@@ -66,7 +68,8 @@ pub use question::{
     RawOption, RawQuestion, SpecError,
 };
 pub use seams::{
-    ApiUrl, ApiUrlError, Author, AuthorRole, AuthorizationNeededReason, CiCheck, CiJobLog, CiState,
+    ApiUrl, ApiUrlError, Author, AuthorRole, AuthorizationNeededReason, BuildContainer, BuildFile,
+    BuildPodEvent, BuildPodOutcome, BuildPodSpec, BuildProvider, CiCheck, CiJobLog, CiState,
     CiStatus, Comment, CredentialKind, CredentialKindName, CredentialRef, CredentialToken,
     CredentialTokenError, CredentialTokens, DataVolume, Feedback, ForgeClient, IntegrationError,
     Issue, IssueFilter, IssuePage, IssueRef, IssueState, IssueStateFilter, ListedPullRequest,

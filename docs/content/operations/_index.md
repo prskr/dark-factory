@@ -10,4 +10,5 @@ weight: 7
 - [Troubleshooting](troubleshooting.md): runs that do not start or end unexpectedly.
 - [Several instances in one cluster](multiple-instances.md): production and dev side by side.
 - [Private sandbox images](private-sandbox-images.md): image pull secrets for sandbox pods.
+- [Image builds](image-builds.md): build namespace, push Secret, registry and the settings that let a project build its image from its repository.
 - [Sandbox nodes and resources](sandbox-nodes-and-resources.md): dedicated nodes, spreading, sandbox size and anti-affinity of the control plane and gateway.

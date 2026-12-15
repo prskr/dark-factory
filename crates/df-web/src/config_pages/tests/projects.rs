@@ -225,12 +225,15 @@ async fn the_project_form_pairs_key_with_name_and_base_branch_with_credential() 
     for full in [
         "repo_url",
         "issue_tracker_url",
-        "image",
         "adapter_command",
         "webhook_wake",
     ] {
         assert!(spans_two(full), "{full} is full width");
     }
+    assert!(
+        html.contains("<div class=\"md:col-span-2\"><div x-data="),
+        "the project image choice is full width"
+    );
     for half in ["key", "name", "base_branch", "forge_credential_id"] {
         assert!(!spans_two(half), "{half} shares a row");
         assert!(

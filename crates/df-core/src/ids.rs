@@ -110,6 +110,10 @@ define_id!(
     /// Identifier for a routine (`routines.id`).
     RoutineId
 );
+define_id!(
+    /// Identifier for an image build (`image_builds.id`).
+    ImageBuildId
+);
 
 #[cfg(test)]
 mod tests {

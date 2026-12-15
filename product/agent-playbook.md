@@ -35,7 +35,8 @@
   - Never rewrite commits that are already pushed (see "Tasks and branches").
 - A leaked secret stays leaked: remove it from the commits and say in your summary that it should be rotated. Read secrets from the environment or configuration, never from the repository.
 - If the change is intended (a CI workflow the task asks for, a false positive), don't rewrite it. Say why in your turn and continue with other work; if an approval was requested, the same commits pass on the first push after the approval. If you can't continue without it, ask a blocking question and end your turn.
-- Findings that can't be approved (identity, signature, `.dark-factory/**`, merge commits) must be removed. Don't change the Git identity or configuration to get around one.
+- Findings that can't be approved (identity, signature, merge commits) must be removed. Don't change the Git identity or configuration to get around one.
+- `.dark-factory/**` (the repository configuration, including the image build files) is a protected path like CI workflows: a change to it is a finding a human can approve, unless the project rejects protected paths.
 - `df:signature` means a commit has no valid signature of your persona's current key: it was made with signing off, or signed before a board member rotated the key. Sign the listed commits again: `git rebase --exec 'git commit --amend --no-edit' <base>` makes git sign every rewritten commit, with `<base>` the branch your task is based on. Commits that are already on the forge are not checked again.
 - After 3 rejections in a row you get no further messages until a push passes; check that every finding is fixed before you end the turn.
 

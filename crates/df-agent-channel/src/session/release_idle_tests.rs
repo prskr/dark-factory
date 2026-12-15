@@ -262,9 +262,10 @@ async fn a_message_queued_on_an_archived_chat_does_not_keep_the_idle_run_and_wai
         .await
         .unwrap();
     assert_eq!(state_and_task_status(&env, run_id, chat).await.1, "queued");
-    let started = df_db::runs::start_queued_runs(&pool, 10, 100, 100)
-        .await
-        .unwrap();
+    let started =
+        df_db::runs::start_queued_runs(&pool, 10, 100, 100, &df_core::ImageSources::default())
+            .await
+            .unwrap();
     // (the fixture's own queued task may start)
     assert!(started.iter().all(|run| run.task_id != chat), "{started:?}");
 
@@ -272,9 +273,10 @@ async fn a_message_queued_on_an_archived_chat_does_not_keep_the_idle_run_and_wai
     df_db::chats::unarchive_chat(&pool, chat, env.human())
         .await
         .unwrap();
-    let started = df_db::runs::start_queued_runs(&pool, 10, 100, 100)
-        .await
-        .unwrap();
+    let started =
+        df_db::runs::start_queued_runs(&pool, 10, 100, 100, &df_core::ImageSources::default())
+            .await
+            .unwrap();
     assert_eq!(
         started.iter().filter(|run| run.task_id == chat).count(),
         1,

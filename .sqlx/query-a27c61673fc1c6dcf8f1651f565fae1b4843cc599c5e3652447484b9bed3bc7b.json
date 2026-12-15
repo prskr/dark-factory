@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE image_builds SET state = 'preparing', started_at = now(), heartbeat_at = now()\n           WHERE id IN (SELECT id FROM image_builds WHERE state = 'queued'\n                        ORDER BY created_at, number LIMIT $1)\n           RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a27c61673fc1c6dcf8f1651f565fae1b4843cc599c5e3652447484b9bed3bc7b"
+}

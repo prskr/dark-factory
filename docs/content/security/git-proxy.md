@@ -88,7 +88,7 @@ checked again):
 | Commit identity | `df:identity`: author and committer email must be the commit email of the run's persona | no, always enforced |
 | Commit signature | `df:signature`: every commit must carry an SSH signature of the run's persona's current signing key; the finding says "missing signature", "signed by another key" or "invalid signature" and names the commit. Not checked on the WIP branch (see [Verify persona commits on the forge](../using/verify-persona-commits.md)) | no, always enforced; always `reject`, no exception request |
 | Hidden paths | `df:hidden-path`: a change to a path below a hidden glob (see [Hide files from agents](../using/hidden-paths.md)); also on the WIP branch | globs (default none); always `reject`, no exception request |
-| Protected paths | `df:protected-path`: a change below a protected glob; `.dark-factory/**` is always protected | globs (default CI workflow directories and `CODEOWNERS`) and mode |
+| Protected paths | `df:protected-path`: a change below a protected glob | globs (default `.dark-factory/**`, the CI workflow directories and `CODEOWNERS`) and mode. `.dark-factory/**` is the first default glob and protected like the others: a project can change its mode or remove it, and a push that changes the repository configuration or the image build files is held for approval (mode `approval`) or rejected (mode `reject`). |
 | Blob size | `df:blob-too-large`: a file larger than the limit | limit (default 5 MiB) and mode |
 | Linear history | `df:merge-commit` | on or off (default off) |
 | Commit limit | `df:push-too-large`: more than 10,000 commits | no |

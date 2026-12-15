@@ -7,6 +7,7 @@ mod credential_kinds;
 mod credentials;
 mod forge_hints;
 mod forms;
+mod image_source;
 mod integrations_tab;
 mod lists;
 mod oauth_credentials;

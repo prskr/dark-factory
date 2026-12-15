@@ -15,12 +15,13 @@ use serde::Deserialize;
 
 use super::skill_choice::SkillChoice;
 use super::{
-    Editing, FormContext, SettingsBack, project_form, project_values, saved_response,
+    Editing, FormContext, SettingsBack, project_form, project_values, saved_markup,
     settings_page_frame,
 };
 use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::{FormErrors, forge_icon, project_forge_kind};
+use crate::htmx::Region;
 use crate::layout::{Nav, Shell, layout};
 use crate::project_subscriptions;
 use crate::responses::{internal_error, not_found};
@@ -71,7 +72,10 @@ pub(super) async fn page(
         heading(&project, &state),
         "Save project",
         html! {
+            (super::image_source::notice_region(&state.image_sources, &project.key, &project.image))
             (form)
+            // The posting buttons of the build list belong to this empty form too.
+            (crate::image_builds::form_anchor())
             // The posting buttons of the Egress tab belong to this empty form, so they do not send
             // the fields of the project form around them.
             (crate::egress::project_tab::form_anchor())
@@ -113,12 +117,16 @@ pub(super) async fn saved(
         Ok(form) => form,
         Err(response) => return *response,
     };
-    saved_response(
-        form,
-        "project-heading",
-        heading(project, state),
-        "Project saved",
-    )
+    html! {
+        (saved_markup(form, "project-heading", heading(project, state), "Project saved"))
+        // The save may have fixed (or broken) the image source: the notice follows it.
+        template hx type="partial" hx-target=(Region::ImageNotice.selector()) hx-swap="innerHTML" {
+            @if let Some(notice) = super::image_source::notice(&state.image_sources, &project.key, &project.image) {
+                (notice)
+            }
+        }
+    }
+    .into_response()
 }
 
 /// The project form with the stored values, opened on `tab`.
@@ -136,6 +144,9 @@ async fn form_of(
     let choice = SkillChoice::of_project(&state.pool, project.id, None)
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
+    let builds = df_db::image_builds::list_builds(&state.pool, project.id.into())
+        .await
+        .map_err(|e| Box::new(internal_error(&e)))?;
     Ok(project_form(
         &format!("/projects/{}", project.key),
         &project_values(project, &policy),
@@ -145,6 +156,7 @@ async fn form_of(
         FormContext {
             editing,
             project: Some(project),
+            builds: &builds,
             tab: tab.unwrap_or_default(),
             skills: Some(&choice),
             memory_filters,

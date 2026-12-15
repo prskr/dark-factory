@@ -2,6 +2,7 @@
 //! the message input (`specs/task-ui/spec.md`, design D4 to D8).
 
 mod dependencies;
+mod image_wait;
 mod memory_block;
 mod resume;
 mod subtasks;
@@ -36,6 +37,7 @@ use crate::responses::{htmx_redirect, internal_error, invalid, not_found};
 use crate::sse;
 use crate::transcript::{Folder, render_transcript};
 pub(crate) use dependencies::dependencies_region;
+pub(crate) use image_wait::ImageWait;
 pub(crate) use memory_block::memory_block;
 pub(crate) use resume::ResumeNote;
 pub(crate) use subtasks::tab_panel as subtasks_panel;
@@ -108,6 +110,8 @@ pub(crate) struct DetailData {
     pub pending: Vec<df_db::TaskMessageRow>,
     /// The direct subtasks, for the Subtasks tab.
     pub subtasks: Vec<df_db::task_views::SubtaskItem>,
+    /// What a queued task waits for because its project has no usable image.
+    pub image_wait: Option<ImageWait>,
 }
 
 pub(crate) async fn load_detail(
@@ -115,14 +119,16 @@ pub(crate) async fn load_detail(
     task: TaskDetail,
 ) -> Result<DetailData, df_db::DbError> {
     let id = TaskId::from_uuid(task.id);
-    let (runs, minion, pending, dependencies, subtasks) = tokio::try_join!(
+    let (runs, minion, pending, dependencies, subtasks, image_wait) = tokio::try_join!(
         df_db::task_views::list_runs(&state.pool, id),
         df_db::model_usage::minion_usage_of_task(&state.pool, id),
         df_db::list_undelivered_messages(&state.pool, id),
         df_db::task_views::list_dependencies(&state.pool, id),
-        df_db::task_views::list_subtasks(&state.pool, id)
+        df_db::task_views::list_subtasks(&state.pool, id),
+        ImageWait::load(state, &task)
     )?;
     Ok(DetailData {
+        image_wait,
         task,
         dependencies,
         runs,
@@ -160,6 +166,7 @@ struct Selected {
     requests: Vec<crate::components::request_card::CardData>,
     artifacts: Vec<crate::artifacts::ArtifactCard>,
     subtasks: Vec<df_db::task_views::SubtaskItem>,
+    image_wait: Option<ImageWait>,
 }
 
 /// Renders the workspace page; the transcript and details columns exist only for a selected task.
@@ -236,7 +243,8 @@ fn selected_columns(s: &Selected) -> Markup {
                 minion: &s.minion,
             },
             &CancelNote::new(&s.runs, &s.pending),
-            &ResumeNote::new(&s.detail, &s.runs, s.max_auto_resumes),
+            &ResumeNote::new(&s.detail, &s.runs, s.max_auto_resumes)
+                .with_image_wait(s.image_wait.clone()),
             &s.subtasks,
             &s.artifacts,
         ))
@@ -360,6 +368,7 @@ async fn task_detail(
         requests,
         artifacts,
         subtasks: data.subtasks,
+        image_wait: data.image_wait,
     };
     workspace(&state, &user, &query.filters(), Some(selected)).await
 }
@@ -786,7 +795,8 @@ async fn details_answer(
             details_region(
                 &data.task,
                 &CancelNote::new(&data.runs, &data.pending),
-                &ResumeNote::new(&data.task, &data.runs, state.max_auto_resumes),
+                &ResumeNote::new(&data.task, &data.runs, state.max_auto_resumes)
+                    .with_image_wait(data.image_wait.clone()),
                 error,
             ),
         )

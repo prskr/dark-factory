@@ -37,10 +37,6 @@ image:
       repository: ghcr.io/prskr/dark-factory/opencode-harness
       tag: '2.5.1'
       digest: ''
-  testProject:
-    repository: ghcr.io/prskr/dark-factory/test-project
-    tag: ''
-    digest: ''
 
 database:
   host: postgres.default.svc
@@ -113,6 +109,10 @@ telemetry:
     headersSecret: ''
 
 sandbox:
+  # Image of the projects that use "Instance default" as their image source. Unset: the project
+  # form does not offer that choice; projects that use it then stay without runs. Rendered as
+  # sandbox.defaultImage.
+  # defaultImage: ghcr.io/example/base:1
   # RUST_LOG (EnvFilter syntax) of the sandbox runtime; rendered as sandbox.logLevel in the
   # instance config.
   logLevel: info
@@ -198,6 +198,55 @@ enforcement:
 clusterTargets:
   anyNamespace: false
   namespaces: []
+
+# Builds of project images from `.dark-factory/` of the repository. Off by default: with `false`
+# the chart renders nothing of it and the project form offers no "Build from repository". The
+# builder and the pusher images are pinned here, not in the control plane. Needs the namespace
+# `buildNamespace.name` (`buildNamespace.create`), a `kubernetes.io/dockerconfigjson` Secret
+# `pushSecret` in it that the operator creates, and a registry the pods and the sandboxes reach.
+imageBuild:
+  enabled: false
+  # Registry path the images are pushed under: `<registryPrefix>/<project key>:<tag>`. Required with
+  # `enabled`.
+  registryPrefix: ''
+  # Name of the push Secret in the build namespace. Required with `enabled`.
+  pushSecret: ''
+  # Writes the image tarball (Kaniko fork, `--no-push`); gets no credentials. Empty `args`: the
+  # defaults of the control plane (Kaniko), which use $(DF_CONTEXT_DIR), $(DF_CONTAINERFILE),
+  # $(DF_OUTPUT) and $(DF_IMAGE_REF).
+  builder:
+    image: ghcr.io/osscontainertools/kaniko:v1.29.3@sha256:8270cd5da1d57d522285d3761bbd3d8dbfea6d9cbf90e8105cc2f5251015827e
+    args: []
+  # Pushes the tarball with the push Secret and reports the digest (`crane push`). Empty `args`:
+  # the default of the control plane.
+  pusher:
+    image: gcr.io/go-containerregistry/crane:v0.20.3@sha256:fc86bcad43a000c2a1ca926a1e167db26c053cebc3fa5d14285c72773fb8c11d
+    args: []
+  # Longest run of a build pod.
+  deadlineSeconds: 1800
+  # Builds that run at the same time, all projects together. Unset: no limit.
+  # maxConcurrent: 3
+  # Requests and limits of both containers of a build pod (resource name to quantity).
+  resources: {}
+  # Node labels and taints of the build pods, as `sandbox.nodeSelector` / `sandbox.tolerations`.
+  # The image gets the architecture of the node it is built on: pin `kubernetes.io/arch` to the
+  # sandboxes' architecture in a mixed cluster.
+  nodeSelector: {}
+  tolerations: []
+
+# The namespace of the build pods. Pod Security `baseline` (the builder runs as root), no ingress,
+# egress to DNS, to the internet and to `clusterTargets` only.
+buildNamespace:
+  # Create the namespace; otherwise it must exist (the control plane never creates it).
+  create: false
+  name: dark-factory-builds
+  # The cluster's pod and service ranges: build pods may not reach them. Without them every
+  # address outside the link-local ranges is open, so set them (`kubectl cluster-info dump`).
+  excludedCidrs: []
+  # In-cluster destinations build pods may reach, for example a registry:
+  # `[{ namespace: registry, podSelector: { app: registry }, ports: [5000] }]` or
+  # `[{ cidr: 10.96.40.0/24, ports: [5000] }]`. Without `ports`: every port.
+  clusterTargets: []
 
 # Integration plugins (WebAssembly components). The control plane loads each entry from `path`. An
 # entry with an `image` is mounted as a read-only image volume at /plugins/<name> and loaded from

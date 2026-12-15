@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO image_builds (id, project_id, number, created_by)\n           VALUES ($1, $2,\n                   (SELECT COALESCE(MAX(number), 0) + 1 FROM image_builds WHERE project_id = $2),\n                   $3)\n           RETURNING number",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "number",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "03c979360f8b070c911962879a2e49539d2e2c90fc01d4ecf3e406597e30dd42"
+}

@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, container, chunk FROM image_build_logs\n         WHERE build_id = $1 AND id > $2 ORDER BY id LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "image_build_logs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "container",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_build_logs",
+            "name": "container"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "chunk",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_build_logs",
+            "name": "chunk"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0680a5b602d0e16481034aea95b14d4788446ad67d11884c49ba8c57ed286081"
+}

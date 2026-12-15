@@ -90,7 +90,9 @@ async fn task_runs_at_their_limit_do_not_block_a_queued_chat() {
     env.insert_run(env.task.id, 1, "running").await;
     let chat = chat_in(&env, "queued").await;
 
-    let started = start_queued_runs(&pool, 10, 1, 2).await.unwrap();
+    let started = start_queued_runs(&pool, 10, 1, 2, &ImageSources::default())
+        .await
+        .unwrap();
 
     assert_eq!(task_ids(&started), [chat]);
 }
@@ -106,7 +108,9 @@ async fn chat_runs_in_a_turn_at_their_limit_keep_a_third_chat_queued_and_release
 
     let mut started = Vec::new();
     let seen = notifications_during(&pool, async {
-        started = start_queued_runs(&pool, 10, 4, 2).await.unwrap();
+        started = start_queued_runs(&pool, 10, 4, 2, &ImageSources::default())
+            .await
+            .unwrap();
     })
     .await;
 
@@ -121,7 +125,9 @@ async fn a_chat_run_does_not_use_a_task_slot() {
     let env = Env::new(pool.clone()).await;
     running_chat(&env).await;
 
-    let started = start_queued_runs(&pool, 10, 1, 2).await.unwrap();
+    let started = start_queued_runs(&pool, 10, 1, 2, &ImageSources::default())
+        .await
+        .unwrap();
 
     assert_eq!(task_ids(&started), [env.task.id]);
 }
@@ -137,7 +143,9 @@ async fn a_queued_chat_without_a_free_slot_releases_the_chat_run_idle_the_longes
 
     let mut started = Vec::new();
     let seen = notifications_during(&pool, async {
-        started = start_queued_runs(&pool, 10, 4, 2).await.unwrap();
+        started = start_queued_runs(&pool, 10, 4, 2, &ImageSources::default())
+            .await
+            .unwrap();
     })
     .await;
 
@@ -162,7 +170,9 @@ async fn a_released_chat_keeps_its_status_and_the_queued_chat_takes_its_slot() {
         .await
         .unwrap();
 
-    let started = start_queued_runs(&pool, 10, 4, 1).await.unwrap();
+    let started = start_queued_runs(&pool, 10, 4, 1, &ImageSources::default())
+        .await
+        .unwrap();
 
     assert_eq!(task_ids(&started), [queued]);
     assert_eq!(status_of(&pool, idle).await, "waiting");
@@ -180,12 +190,19 @@ async fn an_archived_chat_with_a_queued_message_starts_no_run_until_it_is_unarch
         .await
         .unwrap();
 
-    assert!(start_queued_runs(&pool, 10, 4, 2).await.unwrap().is_empty());
+    assert!(
+        start_queued_runs(&pool, 10, 4, 2, &ImageSources::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     crate::chats::unarchive_chat(&pool, chat, env.human())
         .await
         .unwrap();
-    let started = start_queued_runs(&pool, 10, 4, 2).await.unwrap();
+    let started = start_queued_runs(&pool, 10, 4, 2, &ImageSources::default())
+        .await
+        .unwrap();
     assert_eq!(task_ids(&started), [chat]);
 }
 
@@ -200,7 +217,9 @@ async fn an_idle_task_run_is_not_released_for_a_queued_chat() {
     chat_in(&env, "queued").await;
 
     let seen = notifications_during(&pool, async {
-        start_queued_runs(&pool, 10, 4, 1).await.unwrap();
+        start_queued_runs(&pool, 10, 4, 1, &ImageSources::default())
+            .await
+            .unwrap();
     })
     .await;
 

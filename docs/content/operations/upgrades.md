@@ -42,6 +42,26 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Image builds and the project image source
+
+Projects can build their project image from the repository ([Image builds](image-builds.md)). Nothing
+changes until you opt in (`imageBuild.enabled: false` by default).
+
+- The migration gives every project the image source **Image** with its current image, creates the
+  tables of the builds and their logs, and adds a column to the runs for the image a run started with.
+  `projects.image` is optional now; roll back only after giving every project an image.
+- **Breaking:** `.dark-factory/**` is no longer always rejected by the push checks. It is the first
+  default protected glob, with the project's protected path mode (default *approval*): a push that
+  changes it raises an exception request that a board member can approve. The migration adds the glob
+  at the front of every stored push policy that does not list it, and leaves the mode alone: a
+  project on *reject* keeps rejecting. A project can remove the glob.
+- **Breaking:** the chart value `image.testProject` (unused) is gone; remove it from your values. The
+  instance configuration section `imageBuild` and the keys `sandbox.defaultImage`,
+  `buildNamespace.*` and `imageBuild.*` of the chart are new.
+- The scheduler starts a task only when its project has a usable image. A project that uses
+  **Instance default** without `sandbox.defaultImage`, or **Build from repository** without
+  `imageBuild`, keeps its tasks queued; the startup log lists such projects.
+
 ### Chats without volumes
 
 Chats have a [read-only workspace](../architecture/agent-runs.md#read-only-workspaces): their

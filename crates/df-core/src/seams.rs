@@ -1,5 +1,5 @@
-//! Provider and integration trait seams (`SandboxProvider`, `ForgeClient`, `SecretStore`)
-//! per design D3.
+//! Provider and integration trait seams (`SandboxProvider`, `BuildProvider`, `ForgeClient`,
+//! `SecretStore`) per design D3.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -11,7 +11,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::ids::{CredentialRefId, PersonaId, ProjectId, RunId};
+use crate::ids::{CredentialRefId, ImageBuildId, PersonaId, ProjectId, RunId};
 use crate::keys::{ProjectKey, TaskKey};
 use crate::secret_ref::SecretRef;
 
@@ -118,6 +118,93 @@ pub trait SandboxProvider: Send + Sync {
     async fn resolve_identity(&self, peer: &PeerIdentity) -> Option<RunId>;
     /// Stream of `Started { run_id, pod_ip }` and `Gone { run_id, reason }` transitions.
     fn events(&self) -> BoxStream<'static, SandboxEvent>;
+}
+
+// ---------------------------------------------------------------------------
+// BuildProvider
+// ---------------------------------------------------------------------------
+
+/// A container of a build pod, in the order they run: the builder, then the pusher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildContainer {
+    Builder,
+    Pusher,
+}
+
+impl BuildContainer {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Builder => "builder",
+            Self::Pusher => "pusher",
+        }
+    }
+}
+
+/// A file of the build context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildFile {
+    /// Relative to the context directory (`.dark-factory/`), `/`-separated, for example
+    /// `Containerfile` or `scripts/setup.sh`.
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What a build pod is created from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildPodSpec {
+    pub build_id: ImageBuildId,
+    pub project_key: String,
+    pub number: i64,
+    /// The tag the pusher pushes: `<registry prefix>/<project key in lower case>:<context hash>-<number>`.
+    pub image_ref: String,
+    pub files: Vec<BuildFile>,
+}
+
+/// How a build pod ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuildPodOutcome {
+    /// The pusher pushed the image; `digest` is `sha256:<hex>`.
+    Succeeded { digest: String },
+    /// Any other end: a failed container, a missing digest, the deadline, a missing push Secret
+    /// or a deleted pod. The text is shown on the build page after "Failed: ".
+    Failed { reason: String },
+}
+
+/// The end of the pod of a build, as the cluster reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildPodEvent {
+    pub build_id: ImageBuildId,
+    pub outcome: BuildPodOutcome,
+}
+
+/// Runs image builds as pods in the build namespace, one pod per build with the build context as
+/// `ConfigMap` (`specs/image-builds`, design D2, D3). Production: Kubernetes; tests:
+/// [`crate::testing::FakeBuildProvider`].
+#[async_trait]
+pub trait BuildProvider: Send + Sync {
+    /// Creates the pod of the build and its context `ConfigMap`, which the pod owns. A pod that
+    /// exists already (another replica created it) counts as created.
+    async fn create(&self, spec: &BuildPodSpec) -> Result<(), ProviderError>;
+
+    /// Deletes the pod of the build; its `ConfigMap` goes with it. A pod that doesn't exist counts as
+    /// deleted.
+    async fn delete(&self, build: ImageBuildId) -> Result<(), ProviderError>;
+
+    /// The builds that have a pod of this instance.
+    async fn pods(&self) -> Result<Vec<ImageBuildId>, ProviderError>;
+
+    /// The ends of build pods as they are seen from now on, and the state of the pods that exist
+    /// when the stream starts.
+    fn events(&self) -> BoxStream<'static, BuildPodEvent>;
+
+    /// The output of `container`, from its start until it ends. `Ok` with an empty stream when
+    /// the container never started (the builder failed before the pusher).
+    async fn logs(
+        &self,
+        build: ImageBuildId,
+        container: BuildContainer,
+    ) -> Result<BoxStream<'static, Result<String, ProviderError>>, ProviderError>;
 }
 
 // ---------------------------------------------------------------------------

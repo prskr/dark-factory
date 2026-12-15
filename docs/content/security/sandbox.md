@@ -256,6 +256,21 @@ cannot make the runtime change another file. Skill files and directories are wri
 harness runs as the same user and can change the modes, so this is a signal and not a barrier, and
 the next run replaces the directory anyway.
 
+## Image builds
+
+A project can build its project image from `.dark-factory/` of its repository ([operator
+guide](../operations/image-builds.md)). The Containerfile of that directory is code from the
+repository, so the build is kept away from what the factory protects:
+
+| Concern | What holds |
+| --- | --- |
+| Who starts a build | Only a board member. A push, a merge or an agent never starts one. |
+| How an agent changes the Containerfile | Through a push to its task branch, which the Git proxy holds as a change to the protected path `.dark-factory/**` until a board member approves it ([push checks](git-proxy.md#push-checks)); the change reaches the base branch only through the pull request. A project that removes the glob accepts that its agents change the file without approval. |
+| Credentials in the build | The builder container gets only the context: no Secret, no service account token. Only the pusher, which starts after the builder succeeded, mounts the push Secret. |
+| What the build can reach | A build pod runs in the build namespace under a NetworkPolicy: no ingress; egress to DNS, to the internet and to listed in-cluster destinations only. The cloud metadata and link-local ranges and the cluster's pod and service ranges (`buildNamespace.excludedCidrs`) are blocked. `RUN` steps can reach any public host. |
+| The control plane in the build namespace | Pods, pod logs, ConfigMaps and events; no Secrets, no `pods/exec` or `pods/attach`. |
+| The built image | Pushed under the operator's registry prefix, pinned by digest at provisioning. Runs use it under the same confinement as any project image. |
+
 ## Limits
 
 - The runtime process is unrestricted: it needs the rotated TLS key, the outbox and the workspace.

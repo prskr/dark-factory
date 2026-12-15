@@ -351,7 +351,8 @@ impl DetailStream {
                 details_region(
                     task,
                     &CancelNote::new(&data.runs, &data.pending),
-                    &ResumeNote::new(task, &data.runs, self.state.max_auto_resumes),
+                    &ResumeNote::new(task, &data.runs, self.state.max_auto_resumes)
+                        .with_image_wait(data.image_wait.clone()),
                     None,
                 ),
             ),
@@ -424,6 +425,11 @@ impl DetailStream {
                     }
                     Notification::RequestChanged { task_id, .. } if task_id == self.task_id => {
                         self.check_requests = true;
+                        return true;
+                    }
+                    // A build that ends releases or keeps the tasks that wait for the image.
+                    Notification::ImageBuildChanged { .. } => {
+                        self.check_regions = true;
                         return true;
                     }
                     Notification::Reconnected => {

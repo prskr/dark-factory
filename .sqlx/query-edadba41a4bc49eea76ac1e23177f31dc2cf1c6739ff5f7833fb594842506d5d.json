@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE image_builds\n         SET state = 'failed', finished_at = now(),\n             failure_reason = 'The control plane stopped preparing the build.'\n         WHERE state = 'preparing' AND heartbeat_at < $1 RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "edadba41a4bc49eea76ac1e23177f31dc2cf1c6739ff5f7833fb594842506d5d"
+}

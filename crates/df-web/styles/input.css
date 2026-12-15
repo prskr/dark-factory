@@ -410,6 +410,72 @@
   }
 }
 
+/* Build page (`image_builds/page.rs`). From 1280 px the details are a column fixed at the right
+   edge, 24rem wide, so they stay in view while the page scrolls; the page content, the board alert
+   included, ends 2.5rem before them (unlayered: it wins over the `md:px-10` utility of `main`).
+   Log lines keep their width and the box scrolls sideways, unless "Wrap lines" set `data-wrap`. */
+@media (min-width: 1280px) {
+  main:has(> #build-page) {
+    padding-right: 26.5rem;
+  }
+}
+@layer components {
+  /* Below 1280 px a card above the log. */
+  .build-details {
+    margin-bottom: 1.5rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-panel);
+  }
+  .build-details-body {
+    padding: 1rem;
+  }
+  .build-details-body > * + * {
+    margin-top: 0.75rem;
+  }
+  @media (min-width: 1280px) {
+    .build-details-body > * + *,
+    .build-details dl > * + * {
+      margin-top: 1rem;
+    }
+    .build-details {
+      margin-bottom: 0;
+      border-width: 0;
+      border-radius: 0;
+      position: fixed;
+      inset-block: 0;
+      right: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      width: 24rem;
+      border-left: 1px solid var(--color-border);
+    }
+    .build-details-body {
+      flex: 1 1 0%;
+      overflow-y: auto;
+      padding: 1.25rem;
+    }
+  }
+  .log-line {
+    display: flex;
+    gap: 0.75rem;
+    width: max-content;
+    min-width: 100%;
+  }
+  .log-line > :last-child {
+    min-width: 0;
+    white-space: pre;
+  }
+  [data-wrap="true"] .log-line {
+    width: 100%;
+  }
+  [data-wrap="true"] .log-line > :last-child {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* Tool and notice rows: a line above and below, consecutive rows share one. Live appends regroup
    without re-rendering. */
 @layer components {

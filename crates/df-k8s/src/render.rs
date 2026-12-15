@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
+use df_core::config::SandboxToleration;
 use df_core::seams::{DataVolume, RunSandboxSpec};
 use df_core::{RunId, TaskKey, TaskVolumeSpec};
 use k8s_openapi::api::core::v1::{
@@ -139,7 +140,7 @@ pub fn render_pod(
         volumes: Some(volumes),
         image_pull_secrets: image_pull_secrets(config),
         node_selector: non_empty(config.sandbox.node_selector.clone()),
-        tolerations: tolerations(config),
+        tolerations: tolerations(&config.sandbox.tolerations),
         affinity: config.affinity.clone(),
         ..Default::default()
     };
@@ -399,13 +400,12 @@ fn image_pull_secrets(config: &ProvisioningConfig) -> Option<Vec<LocalObjectRefe
 }
 
 /// `None` for an empty map so Pods without configured entries stay unchanged.
-fn non_empty(map: BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
+pub(crate) fn non_empty(map: BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
     (!map.is_empty()).then_some(map)
 }
 
-/// The tolerations of the instance configuration; `None` for an empty list.
-fn tolerations(config: &ProvisioningConfig) -> Option<Vec<Toleration>> {
-    let configured = &config.sandbox.tolerations;
+/// Configured tolerations as Kubernetes tolerations; `None` for an empty list.
+pub(crate) fn tolerations(configured: &[SandboxToleration]) -> Option<Vec<Toleration>> {
     (!configured.is_empty()).then(|| {
         configured
             .iter()

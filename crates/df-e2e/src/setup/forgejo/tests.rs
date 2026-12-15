@@ -92,7 +92,14 @@ async fn mock_repositories(server: &MockServer, deletes: [u16; data::FORGE_REPOS
             .mount(server)
             .await;
     }
-    mock(server, "POST", "/api/v1/user/repos", 201, 2).await;
+    mock(
+        server,
+        "POST",
+        "/api/v1/user/repos",
+        201,
+        u64::try_from(data::FORGE_REPOSITORIES.len()).unwrap(),
+    )
+    .await;
     Mock::given(method("POST"))
         .and(path("/api/v1/repos/factory/demo/issues"))
         .and(body_partial_json(
@@ -116,7 +123,7 @@ async fn mock_repositories(server: &MockServer, deletes: [u16; data::FORGE_REPOS
 async fn a_fresh_forgejo_gets_users_tokens_and_repositories() {
     let server = MockServer::start().await;
     mock_users(&server, false, ["bot-token", "reviewer-token"]).await;
-    mock_repositories(&server, [404, 404]).await;
+    mock_repositories(&server, [404; data::FORGE_REPOSITORIES.len()]).await;
 
     let tokens = run(&server.uri(), "admin", "pw", WEBHOOK_URL)
         .await
@@ -135,7 +142,7 @@ async fn a_fresh_forgejo_gets_users_tokens_and_repositories() {
 async fn a_second_run_keeps_the_users_and_replaces_their_tokens() {
     let server = MockServer::start().await;
     mock_users(&server, true, ["new-bot", "new-reviewer"]).await;
-    mock_repositories(&server, [204, 204]).await;
+    mock_repositories(&server, [204; data::FORGE_REPOSITORIES.len()]).await;
 
     let tokens = run(&server.uri(), "admin", "pw", WEBHOOK_URL)
         .await
@@ -146,12 +153,14 @@ async fn a_second_run_keeps_the_users_and_replaces_their_tokens() {
 }
 
 #[tokio::test]
-async fn a_missing_repository_does_not_stop_the_reset_and_both_are_created_again() {
+async fn a_missing_repository_does_not_stop_the_reset_and_all_are_created_again() {
     let server = MockServer::start().await;
     mock_users(&server, true, ["bot", "rev"]).await;
-    // `demo` is deleted, `existing-branch` is gone already; both are created again (the
-    // expectation of two creations is checked when the server drops).
-    mock_repositories(&server, [204, 404]).await;
+    // `demo` is deleted, the others are gone already; all are created again (the expectation of
+    // a creation each is checked when the server drops).
+    let mut deletes = [404; data::FORGE_REPOSITORIES.len()];
+    deletes[0] = 204;
+    mock_repositories(&server, deletes).await;
 
     run(&server.uri(), "admin", "pw", WEBHOOK_URL)
         .await

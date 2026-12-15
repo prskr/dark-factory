@@ -300,7 +300,25 @@ install_playwright() {
 # keys the fake upstreams expect (`setup secrets`, values from `src/data.rs`); the sandboxes never
 # see them. Needs the setup binary, so it runs after `start_suite_build`.
 apply_fake_credentials() {
+  # The push Secret of the image builds lives in the build namespace.
+  kc apply -f deploy/e2e/build-namespace.yaml
   setup secrets --namespace "$namespace" | kc apply -f -
+}
+
+# The fake pusher of the image builds (deploy/e2e/fake-build.sh) reports the digest of the preloaded
+# test project image, and the sandbox of a built image runs `<prefix>/<key>:<tag>@<digest>`. The
+# node knows a loaded image by its tag only, so it would try to pull that reference: this names the
+# image under `<prefix>/<key>@<digest>` as well (`ctr images tag`) for the projects of the image
+# build tests, and prints the digest, which `helm_install_release` passes to the pusher. The digest
+# and the names come from `setup built-image`. Needs the images loaded (`load_images`).
+tag_built_image() {
+  local node="$cluster-control-plane" source=ghcr.io/prskr/dark-factory/test-project:e2e plan name
+  plan="$("$cli" exec "$node" ctr --namespace k8s.io images ls "name==$source" |
+    setup built-image --source "$source")" || exit 1
+  while read -r name; do
+    "$cli" exec "$node" ctr --namespace k8s.io images tag --force "$source" "$name" >/dev/null
+  done < <(jq -r '.names[]' <<<"$plan")
+  jq -j '.digest' <<<"$plan"
 }
 
 # The fake upstream runs from the test project image, which is imported by `load_images`.
@@ -433,8 +451,11 @@ cluster_is_reusable() {
 }
 
 helm_install_release() {
+  local digest
+  digest="$(tag_built_image)"
   hc upgrade --install "$release" deploy/helm/dark-factory --namespace "$namespace" \
-    --values deploy/values-e2e.yaml --set "sandbox.landlock=$landlock" --wait --timeout 5m
+    --values deploy/values-e2e.yaml --set "sandbox.landlock=$landlock" \
+    --set "imageBuild.pusher.args[2]=$digest" --wait --timeout 5m
 }
 
 install_driver() {
@@ -463,7 +484,10 @@ install_driver() {
 
 # Tests that need a verified HTTPS connection from a pod to a public host: the gateway never connects
 # to private addresses, so no in-cluster host can stand in.
-internet_tests=(denied_host_is_requested_and_the_approval_lets_the_retry_through)
+internet_tests=(
+  denied_host_is_requested_and_the_approval_lets_the_retry_through
+  an_approval_within_the_hold_lets_the_fetch_through
+)
 
 # A pod with the CA store of the sandboxes (the test project image) fetches a public page. Fails
 # without egress and behind a TLS-intercepting proxy whose CA the image does not trust (agent sandboxes).

@@ -7,7 +7,7 @@
 use df_core::config::RunsConfig;
 use df_core::run_transition::{FinalizeReason, RunEnd, RunEvent, STOP_TIMEOUT_SECONDS};
 use df_core::task_transition::TaskEvent;
-use df_core::{Principal, RunId, RunOutcome, RunState, TaskId, TaskKind, TaskStatus};
+use df_core::{ImageSources, Principal, RunId, RunOutcome, RunState, TaskId, TaskKind, TaskStatus};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
@@ -302,11 +302,16 @@ fn skip_unreadable(record: RunRecord) -> Option<RunRow> {
 /// instance-wide advisory lock; a caller that doesn't get it starts nothing this time, so two
 /// replicas cannot both fill the last slot. The per-task `FOR UPDATE SKIP LOCKED` and the partial
 /// unique index on `runs` stay the guard against two runs of one task.
+///
+/// A task of a project without a usable image is not due: its source is not offered by the
+/// instance (`images`), or it builds its image and its latest build that wasn't cancelled has not
+/// succeeded (the SQL function `project_image_usable`).
 pub async fn start_queued_runs(
     pool: &PgPool,
     limit: i64,
     max_concurrent: u32,
     max_concurrent_chats: u32,
+    images: &ImageSources,
 ) -> Result<Vec<RunRow>, DbError> {
     let mut tx = pool.begin().await?;
     let locked = sqlx::query_scalar!(
@@ -340,11 +345,11 @@ pub async fn start_queued_runs(
     let mut tasks = Vec::new();
     for (kind, free) in [(TaskKind::Task, free_tasks), (TaskKind::Chat, free_chats)] {
         if free > 0 {
-            tasks.extend(due_tasks(&mut tx, kind, limit.min(free)).await?);
+            tasks.extend(due_tasks(&mut tx, kind, limit.min(free), images).await?);
         }
     }
     if free_chats <= 0 {
-        release_idle_chat_run(&mut tx).await?;
+        release_idle_chat_run(&mut tx, images).await?;
     }
     if tasks.is_empty() {
         // Releasing a run is published, so the transaction commits.
@@ -406,17 +411,20 @@ async fn due_tasks(
     tx: &mut Transaction<'_, Postgres>,
     kind: TaskKind,
     limit: i64,
+    images: &ImageSources,
 ) -> Result<Vec<DueTask>, DbError> {
     Ok(sqlx::query_as!(
         DueTask,
         r#"
         SELECT t.id, t.resume_at IS NOT NULL AS "resumed!" FROM tasks t
+        JOIN projects p ON p.id = t.project_id
         WHERE t.kind = $4
           AND t.archived_at IS NULL
           AND t.status = ANY($3)
           AND (t.resume_at IS NULL OR t.resume_at <= now())
           AND NOT EXISTS (
               SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state <> ALL($2))
+          AND project_image_usable(p.image_source, p.id, $5, $6)
         ORDER BY COALESCE(t.resume_at, t.updated_at), t.created_at
         LIMIT $1
         FOR UPDATE OF t SKIP LOCKED
@@ -424,7 +432,9 @@ async fn due_tasks(
         limit,
         &state_list(RunState::TERMINAL),
         &status_list(TaskStatus::WAITS_FOR_RESUME),
-        kind.as_str()
+        kind.as_str(),
+        images.default_image.is_some(),
+        images.build.enabled()
     )
     .fetch_all(&mut **tx)
     .await?)
@@ -433,8 +443,11 @@ async fn due_tasks(
 /// A chat is due and every chat slot is taken: asks the session of the chat run that has waited
 /// longest after a turn to release it (`ReleaseIdle`). Nothing happens without an idle chat run.
 /// The released chat keeps its status; the next pass starts the queued chat in the freed slot.
-async fn release_idle_chat_run(tx: &mut Transaction<'_, Postgres>) -> Result<(), DbError> {
-    if due_tasks(tx, TaskKind::Chat, 1).await?.is_empty() {
+async fn release_idle_chat_run(
+    tx: &mut Transaction<'_, Postgres>,
+    images: &ImageSources,
+) -> Result<(), DbError> {
+    if due_tasks(tx, TaskKind::Chat, 1, images).await?.is_empty() {
         return Ok(());
     }
     let idle = sqlx::query_scalar!(
@@ -618,6 +631,36 @@ pub async fn begin_provisioning(
     run_id: RunId,
 ) -> Result<bool, DbError> {
     apply_in_tx(pool, events, run_id, RunEvent::ProvisioningStarted).await
+}
+
+/// The image the run was provisioned with; `None` before its first provisioning.
+pub async fn run_image(
+    executor: impl PgExecutor<'_>,
+    run_id: RunId,
+) -> Result<Option<String>, DbError> {
+    Ok(
+        sqlx::query_scalar!("SELECT image FROM runs WHERE id = $1", run_id.as_uuid())
+            .fetch_optional(executor)
+            .await?
+            .flatten(),
+    )
+}
+
+/// Stores `image` as the image of the run unless it has one, and returns the stored value: a run
+/// provisioned again keeps the image it started with.
+pub async fn pin_run_image(
+    executor: impl PgExecutor<'_>,
+    run_id: RunId,
+    image: &str,
+) -> Result<String, DbError> {
+    sqlx::query_scalar!(
+        r#"UPDATE runs SET image = COALESCE(image, $2) WHERE id = $1 RETURNING image AS "image!""#,
+        run_id.as_uuid(),
+        image
+    )
+    .fetch_optional(executor)
+    .await?
+    .ok_or_else(|| DbError::NotFound(format!("run `{run_id}`")))
 }
 
 /// Moves the run to `finalizing` for `reason` in a transaction that holds the run and task row

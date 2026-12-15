@@ -1,6 +1,6 @@
 //! Status badges and chips.
 
-use df_core::{RunState, TaskStatus};
+use df_core::{ImageBuildState, RunState, TaskStatus};
 use df_db::memories::ChangeLabel;
 use maud::{Markup, html};
 
@@ -94,6 +94,33 @@ impl Tone {
             RunState::Cancelled => Self::Cancelled,
         }
     }
+}
+
+impl Tone {
+    /// Tone of an image build state; `queued` and `preparing` share one.
+    pub const fn of_build(state: ImageBuildState) -> Self {
+        match state {
+            ImageBuildState::Queued | ImageBuildState::Preparing => Self::Queued,
+            ImageBuildState::Running => Self::Running,
+            ImageBuildState::Succeeded => Self::Completed,
+            ImageBuildState::Failed => Self::Failed,
+            ImageBuildState::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+/// The badge of an image build state: "Queued", "Preparing", "Running", "Succeeded", "Failed" or
+/// "Cancelled".
+pub fn build_badge(state: ImageBuildState) -> Markup {
+    let label = match state {
+        ImageBuildState::Queued => "Queued",
+        ImageBuildState::Preparing => "Preparing",
+        ImageBuildState::Running => "Running",
+        ImageBuildState::Succeeded => "Succeeded",
+        ImageBuildState::Failed => "Failed",
+        ImageBuildState::Cancelled => "Cancelled",
+    };
+    tone_badge(Tone::of_build(state), label)
 }
 
 /// A badge with an arbitrary label.

@@ -13,10 +13,6 @@ image:
     repository: ghcr.io/prskr/dark-factory/runtime
     tag: 'e2e'
     digest: ''
-  testProject:
-    repository: ghcr.io/prskr/dark-factory/test-project
-    tag: 'e2e'
-    digest: ''
 
 # Forgejo of the cluster serves plain http (deploy/e2e/forgejo-values.yaml).
 network:
@@ -108,6 +104,25 @@ sandboxNamespace:
 
 enforcement:
   mode: kubernetes
+
+# Image builds with the fake builder and pusher (deploy/e2e/fake-build.sh, in the test project
+# image): they print the Containerfile, fail on `FAIL`, push nothing and report the digest of the
+# preloaded test project image, which `just e2e-local` passes as the third pusher argument (the
+# value below is replaced). The image has no entrypoint, so `args` is the command. The build
+# namespace comes from deploy/e2e/build-namespace.yaml; the registry prefix names no registry.
+imageBuild:
+  enabled: true
+  registryPrefix: registry.e2e.test/df
+  pushSecret: df-push
+  builder:
+    image: ghcr.io/prskr/dark-factory/test-project:e2e
+    args: [/opt/harness/bin/fake-build, builder]
+  pusher:
+    image: ghcr.io/prskr/dark-factory/test-project:e2e
+    args: [/opt/harness/bin/fake-build, pusher, 'sha256:replaced-by-e2e-local']
+buildNamespace:
+  create: false
+  name: dark-factory-builds
 
 # Short scheduling waits: tests that wait for a due task, an automatic resume or a forge retry don't
 # wait for production delays. The cost is control plane CPU (docs/demo.md, "Resource budget").

@@ -248,6 +248,86 @@ pub async fn task_status(pool: &PgPool, key: &str) -> Result<TaskStatus> {
     Ok(status.parse()?)
 }
 
+/// Puts project `key` back on an explicit image without builds, bypassing the UI: the start of a
+/// test that switches it to "Build from repository" itself. A build of an earlier test would
+/// count as the image of the project.
+pub async fn reset_image_source(pool: &PgPool, key: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE image_builds SET state = 'cancelled', finished_at = now()
+         WHERE state IN ('queued', 'preparing', 'running')
+           AND project_id = (SELECT id FROM projects WHERE key = $1)",
+    )
+    .bind(key)
+    .execute(pool)
+    .await
+    .with_context(|| format!("cancel the builds of project {key}"))?;
+    sqlx::query("UPDATE image_builds SET state = 'cancelled' WHERE state = 'succeeded' AND project_id = (SELECT id FROM projects WHERE key = $1)")
+        .bind(key)
+        .execute(pool)
+        .await
+        .with_context(|| format!("retire the builds of project {key}"))?;
+    sqlx::query("UPDATE projects SET image_source = 'image', image = $2 WHERE key = $1")
+        .bind(key)
+        .bind(crate::data::PROJECT_IMAGE)
+        .execute(pool)
+        .await
+        .with_context(|| format!("image source of project {key}"))?;
+    Ok(())
+}
+
+/// Number and state of the newest build of project `key`, if it has one.
+pub async fn latest_build(
+    pool: &PgPool,
+    key: &str,
+) -> Result<Option<(i64, df_core::ImageBuildState)>> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT b.number, b.state FROM image_builds b JOIN projects p ON p.id = b.project_id
+         WHERE p.key = $1 ORDER BY b.number DESC LIMIT 1",
+    )
+    .bind(key)
+    .fetch_optional(pool)
+    .await
+    .with_context(|| format!("newest build of project {key}"))?;
+    row.map(|(number, state)| Ok((number, state.parse()?)))
+        .transpose()
+}
+
+/// Waits until a build of project `key` that is newer than `after` (0: any) is in `state`; fails
+/// at once when it ended in another final state.
+pub async fn wait_for_build(
+    pool: &PgPool,
+    key: &str,
+    after: i64,
+    state: df_core::ImageBuildState,
+) -> Result<i64> {
+    eventually(
+        &format!("a build of {key} after #{after} to be {state}"),
+        RUN_TIMEOUT,
+        || async {
+            let Some((number, found)) = latest_build(pool, key).await? else {
+                return Ok(None);
+            };
+            if number <= after {
+                return Ok(None);
+            }
+            if found == state {
+                return Ok(Some(number));
+            }
+            if found.is_terminal() {
+                anyhow::bail!("build #{number} ended as `{found}`, not `{state}`");
+            }
+            Ok(None)
+        },
+    )
+    .await
+}
+
+/// The image the newest run of task `key` was provisioned with.
+pub async fn run_image(pool: &PgPool, key: &str) -> Result<Option<String>> {
+    let run = latest_run_id(pool, key).await?;
+    Ok(df_db::runs::run_image(pool, df_core::RunId::from_uuid(run)).await?)
+}
+
 /// The description of the persona with `handle`.
 pub async fn persona_description(pool: &PgPool, handle: &str) -> Result<String> {
     sqlx::query_scalar("SELECT description FROM personas WHERE handle = $1")

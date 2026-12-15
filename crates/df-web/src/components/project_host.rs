@@ -141,7 +141,7 @@ pub(crate) fn test_project(repo: &str, issue: Option<&str>, credential: bool) ->
         name: "DF".into(),
         repo_url: repo.into(),
         issue_tracker_url: issue.map(Into::into),
-        image: String::new(),
+        image: "".into(),
         base_branch: "main".into(),
         adapter_command: Vec::new(),
         forge_credential_id: credential.then(uuid::Uuid::nil),

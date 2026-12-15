@@ -1,0 +1,166 @@
+{{- /* Builds run next to neither the instance Secrets nor the sandboxes. */}}
+{{- if or .Values.buildNamespace.create .Values.imageBuild.enabled }}
+{{- if eq .Values.buildNamespace.name .Release.Namespace }}
+{{- fail "buildNamespace.name must differ from the release namespace: build pods must not run next to the instance Secrets" }}
+{{- end }}
+{{- if eq .Values.buildNamespace.name .Values.sandboxNamespace.name }}
+{{- fail "buildNamespace.name must differ from sandboxNamespace.name: builds run without the sandbox restrictions" }}
+{{- end }}
+{{- end }}
+{{- if .Values.buildNamespace.create }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.buildNamespace.name }}
+  labels:
+    {{- include "dark-factory.labels" . | nindent 4 }}
+    kubernetes.io/metadata.name: {{ .Values.buildNamespace.name }}
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+{{- end }}
+{{- if .Values.imageBuild.enabled }}
+{{- $ns := .Values.buildNamespace.name }}
+{{- $excluded := .Values.buildNamespace.excludedCidrs }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: build-pods
+  namespace: {{ $ns }}
+  annotations:
+    ignore-check.kube-linter.io/dangling-networkpolicy: "build pods are created at runtime"
+  labels:
+    {{- include "dark-factory.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.0.0/16
+              {{- range $excluded }}
+              {{- if not (contains ":" .) }}
+              - {{ . }}
+              {{- end }}
+              {{- end }}
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fe80::/10
+              {{- range $excluded }}
+              {{- if contains ":" . }}
+              - {{ . }}
+              {{- end }}
+              {{- end }}
+    {{- range .Values.buildNamespace.clusterTargets }}
+    - to:
+        {{- if .cidr }}
+        - ipBlock:
+            cidr: {{ .cidr }}
+        {{- else }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          {{- with .podSelector }}
+          podSelector:
+            matchLabels:
+              {{- toYaml . | nindent 14 }}
+          {{- end }}
+        {{- end }}
+      {{- with .ports }}
+      ports:
+        {{- range . }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+---
+# Startup check of the control plane: the build namespace exists.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "dark-factory.clusterScoped.base" . }}-build-ns-reader
+  labels:
+    {{- include "dark-factory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: [{{ $ns | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "dark-factory.clusterScoped.base" . }}-build-ns-reader
+  labels:
+    {{- include "dark-factory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "dark-factory.clusterScoped.base" . }}-build-ns-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "dark-factory.controlPlane.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "dark-factory.fullname" . }}-control-plane-builds
+  namespace: {{ $ns }}
+  labels:
+    {{- include "dark-factory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "get", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "dark-factory.fullname" . }}-control-plane-builds
+  namespace: {{ $ns }}
+  labels:
+    {{- include "dark-factory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+  annotations:
+    ignore-check.kube-linter.io/access-to-create-pods: "the control plane creates one Pod per image build in the build namespace (PSA baseline)"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "dark-factory.fullname" . }}-control-plane-builds
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "dark-factory.controlPlane.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
