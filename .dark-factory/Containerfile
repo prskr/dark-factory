@@ -2,7 +2,7 @@
 # Reference Claude Code project image for Dark Factory sandboxes (openspec change harness-images, design D8).
 # Debian Trixie (13) with git, bash, curl, CA certificates and the OpenSSH client, UID 1000 and /workspace.
 # Also ships the OpenSpec CLI and the Rust toolchain of rust-toolchain.toml. Bazel is deliberately left out (sandbox too small for now).
-# Also ships jq, python3 (the Bash hook .claude/hooks/no_shell_edits.py runs with `python3 -I`), helm and helm-unittest (DF-36 retro).
+# Also ships jq, python3, helm and helm-unittest (DF-36 retro).
 # It contains no Node.js and no adapter: the control plane mounts the harness image at /opt/harness/claude-code.
 
 # Rust toolchain source. Keep the version in sync with `channel` in rust-toolchain.toml (Renovate updates both).

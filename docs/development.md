@@ -267,7 +267,7 @@ On macOS use a case-sensitive APFS volume for the output base (`bazel --output_u
 
 ## Sandbox image
 
-`.dark-factory/Containerfile` defines the image of Dark Factory's own sandboxes: Debian Trixie with git, curl, OpenSSH, `jq`, `python3` (the Bash hook `.claude/hooks/no_shell_edits.py` needs it; without it the hook command in `.claude/settings.json` exits 2 and blocks), the OpenSpec CLI, `helm` and `helm-unittest` (versions as in `multitool.lock.json`, checksums verified) and the Rust toolchain. Bazel is not part of it.
+`.dark-factory/Containerfile` defines the image of Dark Factory's own sandboxes: Debian Trixie with git, curl, OpenSSH, `jq`, `python3`, the OpenSpec CLI, `helm` and `helm-unittest` (versions as in `multitool.lock.json`, checksums verified) and the Rust toolchain. Bazel is not part of it.
 
 ## Pinned linters (`bazel_env` + `rules_multitool`)
 
