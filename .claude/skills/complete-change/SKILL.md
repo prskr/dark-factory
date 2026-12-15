@@ -25,8 +25,9 @@ This skill rewrites local history and publishes the result. Every step that push
 ## 1. Squash
 
 1. Write the commit message from the proposal, `design.md`, the ledger and `git diff --stat BASE..HEAD`:
-   - Subject: a Conventional Commit, `<type>(<scope>): <summary>`, at most 72 characters. `feat` for new behavior, `fix` for a bug fix, `refactor` for neither. The scope is the main area of the change, for example `personas`, `sandbox` or `web`. See `git log --oneline origin/main` for the style.
-   - Body: two to five lines on what changed and why, then `BREAKING CHANGE: …` lines for each breaking change in the proposal, then the attribution lines from the session's system reminder.
+   - Format: `docs/commits.md` (`cargo xtask check-commit-msg` and CI refuse anything else). Subject `<scope>[, <scope>]: <summary>`, at most 72 characters, scopes from the list in that file (components such as `web` or `control-plane`, not crate names), no type in the subject.
+   - Body: two to five lines on what changed and why.
+   - Last paragraph, the trailer block: `Type: <type>` (`feat` for new behavior, `fix` for a bug fix, `refactor` for neither, others in `docs/commits.md`), one `Breaking: <what breaks and what to do>` for each breaking change in the proposal, then the attribution lines from the session's system reminder.
 2. Show the message and ask with `AskUserQuestion`: "Squash with this message (Recommended)" / "Change the message (say what)" / "Stop".
 3. Kept commits from step 0.5 must survive the squash. If there are any, squash only the WIP commits: rebase non-interactively with `git rebase --onto` per commit, or cherry-pick the kept commits after the squash commit. Otherwise:
    ```
@@ -39,7 +40,7 @@ This skill rewrites local history and publishes the result. Every step that push
 
 1. Invoke the `openspec-archive-change` skill with the change name and store. Follow it. It moves the change, the ledger included, to `openspec/changes/archive/<date>-<name>/` and syncs the delta specs into `openspec/specs/`. Its archive guidance (`openspec/config.yaml`) proposes backlog tasks for follow-ups that have no `DF-<n>` yet (skill `backlog`); they are created only after the user approves them.
 2. Run `openspec validate --all --strict` (with `--store`). A failure stops here.
-3. Commit the archive on its own: `docs(openspec): archive <name>`, with the attribution lines.
+3. Commit the archive on its own: `openspec/<name>: archive the change` with the trailers `Type: docs` and the attribution lines.
 
 ## 3. Rebase (only if needed)
 
@@ -49,7 +50,7 @@ This skill rewrites local history and publishes the result. Every step that push
 ## 4. Push
 
 1. Branch:
-   - On `main`, or on a branch whose name does not fit the change, create a branch first: `git switch -c <type>/<name>`, where `<type>` is the commit type from step 1 (`feat/persona-identity`).
+   - On `main`, or on a branch whose name does not fit the change, create a branch first: `git switch -c <type>/<name>`, where `<type>` is the `Type:` trailer of step 1 (`feat/persona-identity`).
    - Run `git status -sb` again and confirm HEAD is on the branch.
 2. Remote state: `git ls-remote --heads origin <branch>`.
    - No remote branch: `git push -u origin <branch>`.

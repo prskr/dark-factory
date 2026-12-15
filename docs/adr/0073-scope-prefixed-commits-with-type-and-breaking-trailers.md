@@ -1,6 +1,6 @@
 # ADR-0073: Scope-prefixed commits with type and breaking trailers
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Related:** ADR-0009
 

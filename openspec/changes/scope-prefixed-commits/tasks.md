@@ -6,30 +6,30 @@
 
 ## 2. Commit message check
 
-- [ ] 2.1 `tools/xtask`: scope table (design D1) with tests that every `crates/*` and `plugins/*` directory has a scope and `docs/commits.md` lists every scope; message rules (subject, scopes, crate name hint, trailer block, `Type:`, `Breaking:`, git-generated subjects in hook and range mode) as pure functions with unit tests for every scenario of spec `commit-messages`; `cargo test --manifest-path tools/xtask/Cargo.toml` passes
-- [ ] 2.2 `cargo xtask check-commit-msg <file>` and `--range <a>..<b>` (non-merge commits, errors name hash and subject); test with a temporary repository; usage line updated
-- [ ] 2.3 `lefthook.yml` `commit-msg` hook; verified by `lefthook run commit-msg` with a good and a bad message file
-- [ ] 2.4 `.claude/hooks/check_commit_msg.py` `PostToolUse` hook on `Bash` and its entry in `.claude/settings.json` (only if the board keeps D5's agent hook); verified by piping a hook payload for `git commit` into it in a temporary repository
-- [ ] 2.5 `.github/workflows/commits.yaml` (all paths, PR head, base ref range); verified by the check run on this change's pull request (protected path: push approval)
+- [x] 2.1 `tools/xtask`: scope table (design D1) with tests that every `crates/*` and `plugins/*` directory has a scope and `docs/commits.md` lists every scope; message rules (subject, scopes, crate name hint, trailer block, `Type:`, `Breaking:`, git-generated subjects in hook and range mode) as pure functions with unit tests for every scenario of spec `commit-messages`; `cargo test --manifest-path tools/xtask/Cargo.toml` passes
+- [x] 2.2 `cargo xtask check-commit-msg <file>` and `--range <a>..<b>` (non-merge commits, errors name hash and subject); test with a temporary repository; usage line updated
+- [ ] 2.3 `lefthook.yml` `commit-msg` hook; verified by `lefthook run commit-msg` with a good and a bad message file (open: `lefthook run commit-msg`, lefthook is not installed in the sandbox; the hook command `cargo xtask check-commit-msg <file>` passed a good and refused a bad file)
+- [x] 2.4 `cargo xtask check-commit-msg --head` and a `PostToolUse` hook on `Bash` in `.claude/settings.json` (shell, no Python; the board keeps D5's agent hook); verified by test `head_mode_checks_the_last_commit_and_lets_fixups_pass` and by piping a hook payload for `git commit` into the command in a temporary repository
+- [ ] 2.5 `.github/workflows/commits.yaml` (all paths, PR head, base ref range); verified by the check run on this change's pull request (protected path: push approval) (open: check run on the pull request; file written; `ci.yaml` also runs the `commit_scopes` tests)
 
 ## 3. Bot commits
 
-- [ ] 3.1 `renovate.json`: `semanticCommits`, `commitMessagePrefix`, `commitBody`; `renovate-config-validator` passes if available, else stated as unverified in the PR
-- [ ] 3.2 `.github/workflows/update-tools.yaml` commit and PR title `tools: update pinned tools`, body `Type: deps`
+- [x] 3.1 `renovate.json`: `semanticCommits`, `commitMessagePrefix`, `commitBody`; `renovate-config-validator` passes if available, else stated as unverified in the PR (unverified: `renovate-config-validator` is not available in the sandbox; JSON parses; state it in the PR)
+- [x] 3.2 `.github/workflows/update-tools.yaml` commit and PR title `tools: update pinned tools`, body `Type: deps`
 
 ## 4. Release notes
 
-- [ ] 4.1 `cliff.toml` (preprocessors incl. legacy rules, parsers, template with artifact table, breaking section, collapsed dependencies); verified by rendering a temporary repository with old- and new-style commits and by `git cliff --unreleased --tag v2026.12.99` on this repository
-- [ ] 4.2 `Justfile` recipe `release-notes`; runs locally with placeholder digests
-- [ ] 4.3 `.github/workflows/release.yaml`: digest outputs in `images` and `reference-images`, `publish` renders the notes with git-cliff and uses `--notes-file`; `actionlint`-clean if available (protected path: push approval)
+- [x] 4.1 `cliff.toml` (preprocessors incl. legacy rules, parsers, template with artifact table, breaking section, collapsed dependencies); verified by rendering a temporary repository with old- and new-style commits and by `git cliff --unreleased --tag v2026.12.99` on this repository
+- [ ] 4.2 `Justfile` recipe `release-notes`; runs locally with placeholder digests (open: `just` and `.bazel_env` are missing in the sandbox; the recipe's command `git-cliff --unreleased --tag vPREVIEW --strip all` ran with the pinned 2.14.2 binary)
+- [x] 4.3 `.github/workflows/release.yaml`: digest outputs in `images` and `reference-images`, `publish` renders the notes with git-cliff and uses `--notes-file`; `actionlint`-clean if available (protected path: push approval) (unverified: `actionlint` is not available in the sandbox; no YAML parser either, reviewed by reading; the release run is the first real check)
 
 ## 5. Documentation
 
-- [ ] 5.1 `docs/commits.md` and the `AGENTS.md` pointer; `typos` and `editorconfig-checker` pass
-- [ ] 5.2 Skill `complete-change` uses the new format
-- [ ] 5.3 `docs/releasing.md` (notes, `publish` job, preview)
+- [ ] 5.1 `docs/commits.md` and the `AGENTS.md` pointer; `typos` and `editorconfig-checker` pass (open: neither tool is installed in the sandbox; files written; `commit_scopes::commits_doc_lists_every_scope` passes)
+- [x] 5.2 Skill `complete-change` uses the new format
+- [x] 5.3 `docs/releasing.md` (notes, `publish` job, preview)
 - [x] 5.4 ADR-0073 "Scope-prefixed commits with type and breaking trailers" and its index line in `docs/adr/README.md` (status to Accepted when the change is implemented)
-- [ ] 5.5 `openspec validate scope-prefixed-commits --strict` passes
+- [x] 5.5 `openspec validate scope-prefixed-commits --strict` passes
 
 ## Workflow follow-up
 
