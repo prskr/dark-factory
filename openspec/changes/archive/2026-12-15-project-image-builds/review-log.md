@@ -95,3 +95,17 @@ User decision: Fix P1, then finish.
 - Docs pages changed: `docs/content/architecture/_index.md`, `operations/_index.md`, `operations/image-builds.md`, `operations/upgrades.md`, `security/git-proxy.md`, `security/sandbox.md`, `using/setup.md`.
 - Tech debt created: none (S9, S10 fixed on request). TD-117, TD-99 fixed; TD-137 extended.
 - Backlog: no new follow-ups; the design's Git LFS non-goal is proposed at archive.
+
+## Rebase onto main (2026-12-15)
+
+- Migrations renamed to `20261215000001_image_builds` and `20261215000002_project_image_usable`: `main` added `20261214000001_question_addressee`.
+- `main` already split `crates/df-db/src/tasks/tests/` (TD-117); its layout kept, this change's split dropped.
+- `main` fixed TD-137 (excluded tests); the remaining `internet_tests` list is now TD-146 (written as TD-145; `main` took that ID with iter3-routines, renumbered in the second rebase).
+- Adapted to `main`: `sandbox.runtimeImage`/`issuerName` required in the image build config tests; `start_queued_runs` takes `ImageSources` in `main`'s new addressee test.
+- Tests after the rebase: nextest df-core 591, df-db + df-orchestrator + dark-factory 1271, df-web + df-agent-channel + df-k8s + df-gateway + df-e2e 2727, all pass; helm unittest 267; `openspec validate --all --strict` 91 ok. E2E not re-run.
+
+## Second rebase onto main (2026-12-15)
+
+- `main` added iter3-routines: `RoutineId`, the `CalendarClock` icon, `routine_tests` and the routines rows of `docs/architecture.md` kept next to this change's; migration `20261214000002_routines` does not collide.
+- TD-145 taken by `main`: this change's entry is TD-146, `NEXT_ID` 147.
+- Tests after the rebase, in three batches with the test container removed in between (one run of all crates filled its disk): df-db + df-core + df-k8s 1665, df-orchestrator + dark-factory + df-agent-channel 839, df-web 1585, all pass; helm unittest 269, `helm lint` with `deploy/values-dev.yaml`, `openspec validate --all --strict` 91, workspace clippy clean.
