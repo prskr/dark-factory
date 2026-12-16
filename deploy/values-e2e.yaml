@@ -97,10 +97,12 @@ sandboxNamespace:
     limitsCpu: '4'
     limitsMemory: '4Gi'
     # One volume per task, kept until the task ends (a cancelled task keeps it too): a run of the
-    # suite creates about 30 tasks, and E2E_REPEAT runs it again without a reset. local-path does
-    # not reserve the requested size.
-    requestsStorage: '96Gi'
-    persistentVolumeClaims: '96'
+    # suite creates about 100 tasks, and E2E_REPEAT runs it again without a reset. A full quota
+    # shows as a run that never starts ("provider capacity exhausted" in the control plane log).
+    # local-path does not reserve the requested size, so the limit only has to stay ahead of the
+    # suite.
+    requestsStorage: '512Gi'
+    persistentVolumeClaims: '512'
 
 enforcement:
   mode: kubernetes

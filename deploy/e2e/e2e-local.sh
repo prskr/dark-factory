@@ -122,6 +122,8 @@ cleanup() {
     diag -n playwright describe pods || true
     diag -n playwright logs deployment/playwright --tail=200 --previous 2>/dev/null ||
       diag -n playwright logs deployment/playwright --tail=200 || true
+    # A full sandbox quota stops new runs without failing anything else.
+    diag -n dark-factory-sandboxes describe resourcequota || true
     diag get events -A --sort-by=.lastTimestamp 2>/dev/null | tail -40 || true
     save_cluster_logs diag
   fi

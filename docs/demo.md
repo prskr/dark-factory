@@ -106,7 +106,7 @@ No process on the host holds a connection to a pod: a restart of a pod (the reus
 | `clusterTargets.namespaces` | `[forgejo]` | Sandboxes reach Forgejo as a cluster Service. |
 | `networkPolicy.ingressController.allowAll` | `true` | The browser pod reaches the UI. |
 | `sandboxNamespace.resourceQuota.pods`, `sandbox.resources` | 4 pods, requests `100m`/`128Mi`, limits `1`/`1Gi` | Memory budget, see below. |
-| `sandboxNamespace.resourceQuota.persistentVolumeClaims`, `requestsStorage` | 96, `96Gi` | One 1 Gi volume per task, kept while the task is open and after a cancellation. A run of the suite creates about 30 tasks, and `E2E_REPEAT` runs it again without a reset (with 32 the second run's tasks fail provisioning with `capacity`). `local-path` does not reserve the size. |
+| `sandboxNamespace.resourceQuota.persistentVolumeClaims`, `requestsStorage` | 512, `512Gi` | One 1 Gi volume per task, kept while the task is open and after a cancellation. A run of the suite creates about 100 tasks, and `E2E_REPEAT` runs it again without a reset. A full quota fails provisioning with `capacity`: the run never starts and the test times out waiting for the agent. `local-path` does not reserve the size. |
 
 ## Environment variables
 
