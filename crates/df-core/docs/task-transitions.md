@@ -17,6 +17,7 @@ stateDiagram-v2
     running --> waiting: TurnEnded (no message waits)
     waiting --> running: TurnStarted
     running --> in_review: RunEnded (completed)
+    running --> completed: RunEnded (completed, read-only subtask)
     running --> waiting: RunEnded (end_turn, cancelled)
     running --> blocked: RunEnded (blocked)
     running --> limit_reached: RunEnded (limit_reached)
@@ -70,6 +71,11 @@ stateDiagram-v2
 | `Archived` | a human archives a chat | none; rejected while the chat is `queued` or `running` or has a pending request; sets `archived_at`; the effect outside the state machine: the run waiting in `awaiting_input` gets `ReleaseIdle` and is released even if messages wait (they stay queued until the unarchive) |
 | `Unarchived` | a human unarchives a chat | none, or `queued` as for `MessageQueued` when a message waits; clears `archived_at` |
 
+A task of kind `task` with a read-only workspace (a read-only subtask) has no pull request: its
+`RunEnded` with outcome `completed` makes it `completed` instead of `in_review`, enqueues no
+`pr.sync` job and closes its open requests as `MarkedDone` does (without the audit entry). A
+waiting message still makes it `queued`; a cancelled task stays `cancelled`.
+
 A task of kind `chat` rejects `MarkedDone` and `Cancelled` (`Rejected::Chat`); `Archived` and
 `Unarchived` are rejected for kind `task`.
 
@@ -81,6 +87,7 @@ transaction, dependents first, then the parent:
 | Event | `RecordFirst` | `NotifyDependents` | `NotifyParent` |
 | --- | --- | --- | --- |
 | `RunEnded` with outcome `completed` | `first_completed_at` | yes | completed |
+| `RunEnded` with outcome `completed`, read-only subtask that becomes `completed` | `first_completed_at` and `first_done_at` | once | completed (one message for both) |
 | `RunEnded` ending in `failed` | | | failed |
 | `MarkedDone` | `first_done_at` | yes | done |
 | `Cancelled` | | | cancelled |

@@ -51,7 +51,9 @@ impl PrSyncHandler {
         let Some(task) = get_task(&self.pool, job.task_id).await.map_err(retry)? else {
             return Ok(());
         };
-        if task.status == TaskStatus::Cancelled {
+        // A read-only subtask has no pull request of its own, and its base task's belongs to the
+        // base task (`pull-request-lifecycle`).
+        if task.status == TaskStatus::Cancelled || task.read_only_workspace {
             return Ok(());
         }
         let Some(project) = self.project(&task).await.map_err(retry)? else {
@@ -363,5 +365,7 @@ async fn record_pr(
 
 #[cfg(test)]
 mod dispatcher_tests;
+#[cfg(test)]
+mod read_only_tests;
 #[cfg(test)]
 pub(crate) mod tests;

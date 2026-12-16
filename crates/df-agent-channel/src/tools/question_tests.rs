@@ -315,17 +315,18 @@ async fn a_question_a_human_answered_names_the_board_member() {
     let f = Box::pin(family()).await;
     let asked = structured(&ask(&f, json!({})).await);
     let id = asked["id"].as_str().unwrap().parse().unwrap();
-    df_db::requests::decide(
-        &f.env.ctx.pool,
-        &f.env.ctx.approval_types,
-        id,
-        &Principal::human(df_core::UserId::new(), "Ada"),
-        &[],
-        df_db::requests::Decision::Answer(df_core::QuestionAnswer::Choice {
+    df_db::requests::decide(df_db::requests::DecisionInput {
+        pool: &f.env.ctx.pool,
+        types: &f.env.ctx.approval_types,
+        request_id: id,
+        decider: &Principal::human(df_core::UserId::new(), "Ada"),
+        roles: &[],
+        addressee: None,
+        decision: df_db::requests::Decision::Answer(df_core::QuestionAnswer::Choice {
             selected: vec!["no".into()],
             other: None,
         }),
-    )
+    })
     .await
     .unwrap();
 

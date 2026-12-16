@@ -1265,10 +1265,13 @@ pub async fn assert_no_sideways_scroll(page: &Page, when: &str) -> Result<()> {
     Ok(())
 }
 
+/// The status menu button of the task page. CSS, not a role and name: its accessible name is the
+/// current status, which varies.
+pub const STATUS_BUTTON: &str = "#task-details button[aria-haspopup=true]";
+
 /// Cancels the task open on `page`: Status menu, "Cancel task…", then the confirmation.
 async fn cancel_task_on(page: &Page) -> Result<()> {
-    // CSS: the accessible name of the status menu button is the current status, which varies.
-    page.locator("#task-details button[aria-haspopup=true]")
+    page.locator(STATUS_BUTTON)
         .click(None)
         .await
         .context("open the status menu")?;

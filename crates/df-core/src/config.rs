@@ -89,7 +89,7 @@ pub struct InstanceConfig {
     pub agent: AgentConfig,
     #[serde(default)]
     pub harness: HarnessConfig,
-    #[serde(default)]
+    /// Required: `runs.chatKeepAliveSeconds` has no crate default.
     pub runs: RunsConfig,
     #[serde(default)]
     pub volumes: VolumesConfig,
@@ -482,8 +482,9 @@ pub struct SandboxSectionConfig {
 /// Where sandboxes run and how they are provisioned. Handed to the Kubernetes provider as is.
 ///
 /// This is the single place for provisioning defaults: every key missing from the YAML takes
-/// its value from [`Default`], except `runtimeImage` and `issuerName`: they follow the release,
-/// have no default and are required. `storageClass` and `runtimeClassName` default to `None` (empty
+/// its value from [`Default`], except `runtimeImage` and `issuerName` (they follow the release) and
+/// `readOnlyDataSizeLimit` and `gitNetworkTimeoutSeconds` (the chart owns them): they have no
+/// default and are required. `storageClass` and `runtimeClassName` default to `None` (empty
 /// string counts as unset) and then fall back to the cluster's default `StorageClass` and runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -516,6 +517,9 @@ pub struct SandboxProvisioningConfig {
     pub log_level: String,
     /// Whether the runtime confines the harness with Landlock.
     pub landlock: LandlockMode,
+    /// Time limit of a Git command that talks to the remote in a sandbox (clone, fetch, push,
+    /// the checkout of a blobless clone). Required and above zero: the chart owns the value.
+    pub git_network_timeout_seconds: u64,
     /// Secrets in the sandbox namespace, applied to every sandbox Pod.
     pub image_pull_secrets: Vec<String>,
     /// Labels a node must carry to run a sandbox pod.
@@ -532,21 +536,28 @@ pub struct SandboxProvisioningConfig {
 
 impl SandboxProvisioningConfig {
     fn validate(&self) -> Result<(), ConfigError> {
+        for (key, value) in [
+            ("runtimeImage", &self.runtime_image),
+            ("issuerName", &self.issuer_name),
+            ("readOnlyDataSizeLimit", &self.read_only_data_size_limit),
+        ] {
+            if value.trim().is_empty() {
+                return Err(ConfigError::Invalid(format!(
+                    "`sandbox.{key}` is required: the chart renders it"
+                )));
+            }
+        }
+        if self.git_network_timeout_seconds == 0 {
+            return Err(ConfigError::Invalid(
+                "`sandbox.gitNetworkTimeoutSeconds` is required and must be above zero: the chart renders it"
+                    .into(),
+            ));
+        }
         quantity::validate_positive_quantity("sandbox.pvcSize", &self.pvc_size)?;
         quantity::validate_positive_quantity(
             "sandbox.readOnlyDataSizeLimit",
             &self.read_only_data_size_limit,
         )?;
-        for (key, value) in [
-            ("runtimeImage", &self.runtime_image),
-            ("issuerName", &self.issuer_name),
-        ] {
-            if value.trim().is_empty() {
-                return Err(ConfigError::Invalid(format!(
-                    "`sandbox.{key}` is required: it follows the release (the chart renders it)"
-                )));
-            }
-        }
         if let Some(name) = self
             .image_pull_secrets
             .iter()
@@ -615,7 +626,7 @@ impl Default for SandboxProvisioningConfig {
             service_account_name: "dark-factory-sandbox".to_string(),
             storage_class: None,
             pvc_size: "20Gi".to_string(),
-            read_only_data_size_limit: "10Gi".to_string(),
+            read_only_data_size_limit: String::new(),
             runtime_class_name: None,
             issuer_name: String::new(),
             issuer_kind: "ClusterIssuer".to_string(),
@@ -627,6 +638,8 @@ impl Default for SandboxProvisioningConfig {
             cluster_domain: "cluster.local".to_string(),
             log_level: "info".to_string(),
             landlock: LandlockMode::default(),
+            // Invalid: the configuration has to set it (the chart does).
+            git_network_timeout_seconds: 0,
             image_pull_secrets: Vec::new(),
             node_selector: BTreeMap::new(),
             tolerations: Vec::new(),
@@ -818,7 +831,7 @@ pub struct RunsConfig {
     #[serde(default = "default_keep_alive")]
     pub keep_alive_seconds: u64,
     /// The same for runs of chats, which wait for a human. `0` releases right after the turn.
-    #[serde(default = "default_chat_keep_alive")]
+    /// Required: the chart owns the value (`runs.chatKeepAliveSeconds` of `values.yaml`).
     pub chat_keep_alive_seconds: u64,
     /// Runs that may be non-terminal at the same time, across all replicas. Further due tasks
     /// wait in their status until a slot frees.
@@ -841,7 +854,8 @@ impl Default for RunsConfig {
             connect_timeout_seconds: default_connect_timeout(),
             cancel_grace_seconds: default_cancel_grace(),
             keep_alive_seconds: default_keep_alive(),
-            chat_keep_alive_seconds: default_chat_keep_alive(),
+            // Programmatic use and tests only: a configuration file has to set it.
+            chat_keep_alive_seconds: 0,
             max_concurrent: default_max_concurrent(),
             max_concurrent_chats: default_max_concurrent_chats(),
             max_auto_resumes: default_max_auto_resumes(),
@@ -1295,10 +1309,6 @@ fn default_cancel_grace() -> u64 {
 
 fn default_keep_alive() -> u64 {
     10 * 60
-}
-
-fn default_chat_keep_alive() -> u64 {
-    30 * 60
 }
 
 fn default_retain_after_close() -> u64 {

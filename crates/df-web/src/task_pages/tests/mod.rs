@@ -11,6 +11,7 @@ mod layout;
 mod list;
 mod memory;
 mod messages;
+mod read_only;
 mod reset_workspace;
 mod resume;
 mod stop_cancel;

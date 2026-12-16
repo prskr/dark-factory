@@ -135,6 +135,20 @@ pub const TASK_TREE_ITERATION_TWO: &str = "[tt-two]";
 pub const TASK_TREE_COMMIT: &str = "Add the implementation file";
 pub const TASK_TREE_FILE: &str = "tt-implementation.txt";
 
+/// Project of the read-only subtask scenarios (`read-only-subtasks`); tasks are `RO-<n>`.
+pub const READ_ONLY_PROJECT_KEY: &str = "RO";
+/// Not "Read-only": the name must not hold the text of the task page's marker.
+pub const READ_ONLY_PROJECT_NAME: &str = "Inspection";
+
+/// What `read-only.yaml` marks its tasks with, what the subtask's runs complete with, and the
+/// comment it posts on the pull request of its base task.
+pub const READ_ONLY_COORDINATOR: &str = "[ro-coord]";
+pub const READ_ONLY_IMPLEMENTATION: &str = "[ro-impl]";
+pub const READ_ONLY_SUBTASK: &str = "[ro-look]";
+pub const READ_ONLY_FIRST_SUMMARY: &str = "First look done.";
+pub const READ_ONLY_SECOND_SUMMARY: &str = "Second look done.";
+pub const READ_ONLY_COMMENT: &str = "Two findings from the first look.";
+
 /// Project whose fake agent works on existing branches (attached pull requests, rebase with
 /// lease); tasks are `EB-<n>`. The prompt markers tell the two scenarios apart.
 pub const EXISTING_BRANCH_PROJECT_KEY: &str = "EB";
@@ -394,6 +408,7 @@ pub const EXISTING_BRANCH_SCRIPT: &str = "/opt/harness/scripts/existing-branch.y
 pub const CHAT_SCRIPT: &str = "/opt/harness/scripts/chat.yaml";
 pub const DELEGATION_SCRIPT: &str = "/opt/harness/scripts/delegation.yaml";
 pub const RESEARCH_SCRIPT: &str = "/opt/harness/scripts/research.yaml";
+pub const READ_ONLY_SCRIPT: &str = "/opt/harness/scripts/read-only.yaml";
 pub const TASK_TREE_SCRIPT: &str = "/opt/harness/scripts/task-tree.yaml";
 pub const INTERRUPT_SCRIPT: &str = "/opt/harness/scripts/interrupt.yaml";
 pub const LANDLOCK_SCRIPT: &str = "/opt/harness/scripts/landlock.yaml";

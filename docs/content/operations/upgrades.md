@@ -42,6 +42,23 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Read-only subtasks
+
+Agents can create [read-only subtasks](../using/delegation.md#read-only-subtasks).
+
+- The migration replaces the check on `tasks.read_only_workspace`: a task of kind `task` may now have a
+  read-only workspace, with a base task and without a branch. Existing rows already satisfy the
+  new checks. Rolling back means restoring the database backup; read-only subtasks created since the
+  upgrade are lost with it.
+- **Breaking:** `sandbox.readOnlyDataSizeLimit` and `runs.chatKeepAliveSeconds` have no default in
+  the instance configuration any more; the chart's `values.yaml` owns them
+  (`sandboxNamespace.readOnlyDataSizeLimit`, `runs.chatKeepAliveSeconds`) and always renders them.
+  A hand-written instance configuration (the `runs` section and the `sandbox` keys) that leaves them
+  out stops the control plane at startup with an error that names the missing key; add both.
+- New setting `sandbox.gitNetworkTimeoutSeconds` (chart: `sandbox.gitNetworkTimeoutSeconds`, default
+  1800): the time limit of Git commands that use the network in a sandbox. A hand-written instance
+  configuration has to set it too.
+
 ### Image builds and the project image source
 
 Projects can build their project image from the repository ([Image builds](image-builds.md)). Nothing

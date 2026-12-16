@@ -300,12 +300,16 @@ async fn a_subtask_cancelled_during_the_forge_call_is_not_marked_done() {
         "Merged DF-2: https://forge/pulls/5. DF-2 was cancelled meanwhile and stays cancelled."
     );
     assert_eq!(status(&env, "DF-2").await, "cancelled");
-    let merged_at: bool =
-        sqlx::query_scalar("SELECT pr_merged_at IS NOT NULL FROM tasks WHERE key = 'DF-2'")
-            .fetch_one(&env.ctx.pool)
-            .await
-            .unwrap();
-    assert!(!merged_at);
+    // The merge is recorded at once, whatever the status (design D2, "Merge recorded at once").
+    assert!(merge_recorded(&env, "DF-2").await);
+}
+
+async fn merge_recorded(env: &Env, key: &str) -> bool {
+    sqlx::query_scalar("SELECT pr_merged_at IS NOT NULL FROM tasks WHERE key = $1")
+        .bind(key)
+        .fetch_one(&env.ctx.pool)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -333,6 +337,9 @@ async fn a_subtask_completed_during_the_forge_call_is_reported_as_already_done()
         super::merge::merged_text("DF-2", "https://forge/pulls/5", not_done),
         "Merged DF-2: https://forge/pulls/5. DF-2 is already done."
     );
+    // A subtask marked Done meanwhile has its merge recorded when the tool returns: a read-only
+    // subtask based on it needs `pr_merged_at` to skip its branch.
+    assert!(merge_recorded(&env, "DF-2").await);
 }
 
 #[test]
@@ -404,7 +411,7 @@ async fn a_later_merge_webhook_changes_nothing() {
     let before = audits().await;
 
     let mut tx = env.ctx.pool.begin().await.unwrap();
-    let applied = df_db::webhooks::complete_on_merge_tx(&mut tx, subtask, "bot")
+    let applied = df_db::complete_on_merge_tx(&mut tx, subtask, "bot")
         .await
         .unwrap();
     tx.commit().await.unwrap();

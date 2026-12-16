@@ -61,10 +61,12 @@ branch, the key's own `factory/task/<KEY>` while the task works on an existing b
 whole push before the forge is contacted. Git prints the reason, prefixed with `df:`.
 
 The sandbox of a task with a
-[read-only workspace](../architecture/agent-runs.md#read-only-workspaces) (today a
-[chat](../using/chats.md)) may not push at all: every ref update of such a run is rejected with
-`df:read-only`, whatever the ref. The property of the task decides, not its key, and such a run has
-neither a task branch nor a WIP branch. Fetching works as for a task.
+[read-only workspace](../architecture/agent-runs.md#read-only-workspaces) (a
+[chat](../using/chats.md) or a [read-only subtask](../using/delegation.md#read-only-subtasks)) may
+not push at all: every ref update of such a run is rejected with `df:read-only`, whatever the ref.
+The property of the task decides, not its key, and such a run has neither a task branch nor a WIP
+branch. Fetching works as for a task. The guarantee covers the workspace of that task: a read-only
+subtask can create tasks, and those are ordinary tasks that push their own branches.
 
 Under `with-lease` the proxy does not check ancestry: it forwards the update with the old value
 the client sent, and the forge rejects it if the branch moved since (`--force-with-lease`). The

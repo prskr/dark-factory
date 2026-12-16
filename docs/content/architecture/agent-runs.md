@@ -146,7 +146,7 @@ sequenceDiagram
 
 | Outcome | Task status afterwards |
 | --- | --- |
-| `completed` (the agent called `complete_task`) | `in_review`; the pull request is marked ready and gets the completion summary of this run (see [Pull request actions](#pull-request-actions)) |
+| `completed` (the agent called `complete_task`) | `in_review`; the pull request is marked ready and gets the completion summary of this run (see [Pull request actions](#pull-request-actions)). A [read-only subtask](#read-only-subtask-checkout) is `completed` (done) instead: it has no pull request, so no job runs, dependents of both kinds start and its open requests are closed |
 | `end_turn` (idle deadline passed) | `waiting` |
 | `blocked` (a blocking question was not answered in time) | `blocked` |
 | `rate_limited` (the model provider's usage limit) | `rate_limited`, with a resume time; the next run starts automatically and continues |
@@ -175,9 +175,9 @@ run's `Assign`).
 | Tool | Purpose |
 | --- | --- |
 | `update_pull_request`, `comment_on_issue`, `report_progress`, `set_task_title` | Shape the pull request, comment on the linked issue, set the status line and the title |
-| `complete_task` | Ends the run after the turn; the task goes to review. Fails while the task has [open subtasks](../using/delegation.md#completing-with-open-subtasks) |
+| `complete_task` | Ends the run after the turn; the task goes to review (a [read-only subtask](#read-only-subtask-checkout) is done at once). Fails while the task has [open subtasks](../using/delegation.md#completing-with-open-subtasks) |
 | `ask_question`, `answer_question`, `request_approval` | [Requests](../using/requests.md). `ask_question` goes to the agent of the parent task by default (`to`: `parent` or `human`), otherwise to the humans of the task; the parent answers with `answer_question` ([questions to the parent](../using/requests.md#questions-to-the-parent-task)). `ask_question` takes a `kind` (`single_choice`, `multi_choice` or `text`), `options` with ids for the choice kinds, `allow_other`, `min_selected` / `max_selected`, and blocks by default; the answer arrives as a [JSON block](../using/requests.md#what-the-agent-receives) plus the readable answer. `request_approval` raises `network-access` requests only; issues are requested with `create_issue` |
-| `read_pull_request_feedback`, `comment_on_pull_request` | Read and answer reviews |
+| `read_pull_request_feedback`, `comment_on_pull_request` | Read and answer reviews; for a read-only subtask on the pull request of its base task |
 | `list_pull_requests`, `read_ci_status`, `read_ci_log` | [CI reads](../integrations/forges/ci-reads.md): the open pull requests of the run's project, the CI checks of a pull request or ref, and the log of a job. Read-only, task runs only, never outside the project's repository; job logs are untrusted input |
 | `create_task`, `list_personas`, `send_message` | [Delegation](../using/delegation.md): create tasks for other personas, list them, message a child. `create_task` creates tasks only in the run's project, optionally on a [base task](../using/delegation.md#base-task), [linked to an issue](../using/delegation.md#link-an-issue) (`issue`, checked on the forge: it must exist and not be a pull request) and within the [limits](../using/delegation.md#limits); `send_message` acts only on children of the run's task |
 | `list_issues`, `create_issue` | [Issues](../using/chats.md#file-and-list-issues) of the run's project repository, chats only (a call from a task is an error). `list_issues` returns issues, never pull requests, with a cursor and a `truncated` flag; titles and bodies are untrusted input. `create_issue` posts nothing: it raises a [`create-issue` request](../using/requests.md) and the issue is created after a member approves, from the stored text |
@@ -185,6 +185,9 @@ run's `Assign`).
 | `write_artifact`, `list_artifacts`, `read_artifact` | [Artifacts](../using/artifacts.md): write named text and image files on the own task, list and read those of related tasks |
 | `search_history` | Full-text search over the titles, descriptions and transcript messages of the run's project (never other projects; tool output is not indexed). Results are untrusted input |
 | `remember`, `recall`, `forget` | [Agent memory](../using/agent-memory.md): store, read and delete memories of the run's project, tasks and chats alike. Offered only while the project has memory on at the start of the run. The arguments of `remember` and `forget` are masked before the call is stored, and a secret match rejects the write |
+
+A [read-only subtask](#read-only-subtask-checkout) is offered all tools of a task run except
+`update_pull_request` and `merge_subtask_pr`; a call to one of them is a tool error.
 
 ## Agent memory at run start
 
@@ -249,7 +252,8 @@ checkout on the task volume. A read-only workspace has none of these: its sessio
 ## Read-only workspaces
 
 Whether a task's workspace is read-only is a property of the task (`read_only_workspace`), set when
-it is created. Today exactly the [chats](../using/chats.md) have one; the Git proxy, the `Assign`,
+it is created. The [chats](../using/chats.md) and the
+[read-only subtasks](../using/delegation.md#read-only-subtasks) have one; the Git proxy, the `Assign`,
 the data volume and the session state all follow the property, not the key. A run with a read-only
 workspace:
 
@@ -302,6 +306,37 @@ transcript and the transcript shows a `context_compacted` notice. A run never de
 
 Packing and restoring run in the runtime, outside Landlock, on files the agent controls. See
 [Sandbox](../security/sandbox.md#session-state-of-a-read-only-workspace) for the rules.
+
+### Read-only subtask checkout
+
+A read-only subtask is a task of kind `task` with a read-only workspace, a base task, an empty
+branch and no pull request of its own ([Delegation](../using/delegation.md#read-only-subtasks)). It
+differs from a chat as follows:
+
+- **Checkout.** `Assign.workspace.base_branch` is the effective base branch of the task, which for a
+  base task that is not Done is the base task's branch. Every run fetches and checks it out
+  detached. The clone is blobless, not shallow: the commits and trees of all branches are local, so
+  `git diff origin/<diff base>...HEAD`, `git merge-base`, `git log` and `git blame` work, and the
+  blobs they need come from the remote on demand.
+- **Base branch rule.** For a task with a read-only workspace a Done task in the chain of base tasks
+  is skipped only if its pull request was merged: a base task marked Done without a merge keeps
+  its branch, because its work exists only there. The control plane applies the rule in the
+  workspace and in the Git proxy's route alike, so both name the same branch.
+- **`diff_base_branch`.** `Assign.workspace.diff_base_branch` names the branch the checkout is
+  compared against, the effective base branch of the base task (`main`, or the branch of the base
+  task's own base task). It is empty for chats and writable tasks.
+- **Notice.** After the checkout the runtime writes an info notice `workspace.read_only_checkout`:
+  the checked-out branch, the full SHA, the diff base, the merge base (left out when there is none)
+  and the commits ahead.
+- **Instructions.** The persona's system prompt is followed by the read-only subtask instructions:
+  the checkout is read-only and pushes are rejected, the two branches, the base task's state when
+  it is not active, a fetch is needed after a later message in the same run, and results and
+  needed changes are reported, not made.
+- **Run end.** `completed` makes the task Done at once ([How a run ends](#how-a-run-ends)); the pull
+  request job skips it and, as for any task with a read-only workspace, no automatic pull request
+  action touches the base task's pull request.
+- **Slots and keep-alive** follow the kind: a task slot (`runs.maxConcurrent`) and
+  `runs.keepAliveSeconds`.
 
 ## Task volumes
 

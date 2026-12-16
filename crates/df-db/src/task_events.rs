@@ -375,7 +375,7 @@ async fn load_snapshot(
     let row = sqlx::query!(
         r#"SELECT status, resume_at, auto_resumes, pr_number IS NOT NULL AS "has_pr!",
              pr_merged_at IS NOT NULL AS "merged!", parent_id IS NOT NULL AS "has_parent!",
-             kind, archived_at IS NOT NULL AS "archived!"
+             kind, archived_at IS NOT NULL AS "archived!", read_only_workspace
          FROM tasks WHERE id = $1 FOR UPDATE"#,
         task_id.as_uuid()
     )
@@ -439,6 +439,7 @@ async fn load_snapshot(
     Ok(TaskSnapshot {
         kind: row.kind.parse()?,
         archived: row.archived,
+        read_only_workspace: row.read_only_workspace,
         pending_approvals: has_pending_approval(tx, task_id).await?,
         status: row.status.parse()?,
         resume_at: row.resume_at.map(Into::into),

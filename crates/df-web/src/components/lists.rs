@@ -8,9 +8,21 @@ pub const SMALL_HEADING_CLASS: &str = "text-xs font-medium uppercase tracking-wi
 
 /// A titled block of a details panel or page.
 pub fn section(title: &str, body: Markup) -> Markup {
+    section_marked(title, None, body)
+}
+
+/// [`section`] with a `marker` (a chip) right-aligned on the row of the title.
+pub fn section_marked(title: &str, marker: Option<Markup>, body: Markup) -> Markup {
     html! {
         section class="space-y-2.5 border-b border-border px-5 py-4" {
-            h2 class=(SMALL_HEADING_CLASS) { (title) }
+            @if let Some(marker) = marker {
+                div class="flex items-center justify-between gap-2" {
+                    h2 class=(SMALL_HEADING_CLASS) { (title) }
+                    (marker)
+                }
+            } @else {
+                h2 class=(SMALL_HEADING_CLASS) { (title) }
+            }
             (body)
         }
     }

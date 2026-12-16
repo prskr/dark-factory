@@ -554,6 +554,8 @@ mod chat_tests;
 #[cfg(test)]
 mod image_tests;
 #[cfg(test)]
+mod read_only_tests;
+#[cfg(test)]
 mod routine_tests;
 #[cfg(test)]
 mod teardown_tests;

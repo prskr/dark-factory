@@ -12,6 +12,7 @@ pub const ENV_TLS_DIR: &str = "DF_TLS_DIR";
 pub const ENV_DATA_DIR: &str = "DF_DATA_DIR";
 pub const ENV_RUN_DIR: &str = "DF_RUN_DIR";
 pub const ENV_LANDLOCK: &str = "DF_LANDLOCK";
+pub const ENV_GIT_NETWORK_TIMEOUT_SECONDS: &str = "DF_GIT_NETWORK_TIMEOUT_SECONDS";
 pub const ENV_RUNTIME_SOCK: &str = "DF_RUNTIME_SOCK";
 pub const ENV_LOG_FORMAT: &str = "DF_LOG_FORMAT";
 
@@ -81,6 +82,33 @@ pub fn parse_landlock(value: Option<&str>) -> anyhow::Result<LandlockMode> {
         .with_context(|| format!("environment variable {ENV_LANDLOCK}"))
 }
 
+/// Parses the value of `DF_GIT_NETWORK_TIMEOUT_SECONDS`: unset means the default, anything but a
+/// whole number of seconds above zero is an error.
+pub fn parse_git_network_timeout(value: Option<&str>) -> anyhow::Result<std::time::Duration> {
+    let Some(value) = value else {
+        return Ok(crate::git::DEFAULT_GIT_NETWORK_TIMEOUT);
+    };
+    let seconds: u64 = value
+        .parse()
+        .ok()
+        .filter(|seconds| *seconds > 0)
+        .with_context(|| {
+            format!(
+                "environment variable {ENV_GIT_NETWORK_TIMEOUT_SECONDS} must be a whole number of seconds above zero, not {value:?}"
+            )
+        })?;
+    Ok(std::time::Duration::from_secs(seconds))
+}
+
+/// The limit of a Git command that talks to the remote, from `DF_GIT_NETWORK_TIMEOUT_SECONDS`.
+pub fn git_network_timeout_from_env() -> anyhow::Result<std::time::Duration> {
+    parse_git_network_timeout(
+        std::env::var(ENV_GIT_NETWORK_TIMEOUT_SECONDS)
+            .ok()
+            .as_deref(),
+    )
+}
+
 impl RuntimeConfig {
     /// Load runtime configuration from environment variables.
     pub fn from_env() -> anyhow::Result<Self> {
@@ -135,6 +163,7 @@ mod tests {
             (ENV_DATA_DIR, false),
             (ENV_RUN_DIR, false),
             (ENV_LANDLOCK, false),
+            (ENV_GIT_NETWORK_TIMEOUT_SECONDS, false),
         ] {
             assert_eq!(documented(name), Some(required), "{name}");
         }
@@ -181,6 +210,29 @@ mod tests {
             parse_landlock(Some("disabled")).unwrap(),
             LandlockMode::Disabled
         );
+    }
+
+    #[test]
+    fn the_git_network_timeout_defaults_to_30_minutes() {
+        assert_eq!(
+            parse_git_network_timeout(None).unwrap(),
+            std::time::Duration::from_mins(30)
+        );
+        assert_eq!(
+            parse_git_network_timeout(Some("60")).unwrap(),
+            std::time::Duration::from_secs(60)
+        );
+    }
+
+    #[test]
+    fn the_git_network_timeout_rejects_zero_and_non_numbers_naming_the_variable() {
+        for value in ["0", "abc", "", "-5", "1.5"] {
+            let error = format!("{:#}", parse_git_network_timeout(Some(value)).unwrap_err());
+            assert!(
+                error.contains("DF_GIT_NETWORK_TIMEOUT_SECONDS"),
+                "{value:?}: {error}"
+            );
+        }
     }
 
     #[test]

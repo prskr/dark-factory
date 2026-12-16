@@ -132,9 +132,13 @@ database:
     manageAppRole: true
     appPasswordFile: /tmp/dark-factory-dev/app-password
 sandbox:
-  # Required in every configuration, though `migrate` uses neither.
+  # Required in every configuration, though `migrate` uses none of them.
   runtimeImage: ghcr.io/prskr/dark-factory/runtime:dev
   issuerName: dark-factory-ca-issuer
+  readOnlyDataSizeLimit: 10Gi
+  gitNetworkTimeoutSeconds: 1800
+runs:
+  chatKeepAliveSeconds: 1800
 EOF
 
 cargo run -p dark-factory -- --config /tmp/dark-factory-dev/config.yaml migrate

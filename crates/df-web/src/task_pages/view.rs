@@ -25,7 +25,7 @@ use crate::components::{
     ResizeSide, StatusDot, Tone, action_class, attached_badge, change_label_badge, chip,
     column_resize, definition_list, details_panel_with_heading, dialog_close, dialog_with,
     field_error, filter_chip, form_error, icon, icon_menu, persona_avatar, phone_profile_menu,
-    search_menu, section, status_badge, status_dot, tone_badge,
+    search_menu, section, section_marked, status_badge, status_dot, tone_badge,
 };
 use crate::components::{
     Confirm, DIALOG_TEXT_CLASS, DialogFrame, MESSAGE_TEXTAREA_CLASS, ROUND_ACTION_CLASS,
@@ -698,12 +698,15 @@ pub(crate) fn details_region(
             html! { a href={"/projects/" (task.project_key)} class="text-accent-strong underline" { (task.project_name) " " (chip(&task.project_key)) } },
         ),
         ("Persona", persona_value(task)),
-        (
+    ];
+    // A read-only subtask holds no branch.
+    if !branch.is_empty() {
+        properties.push((
             "Branch",
             html! { span class="font-mono text-xs" { (branch) } },
-        ),
-        ("Created by", super::dependencies::creator(task)),
-    ];
+        ));
+    }
+    properties.push(("Created by", super::dependencies::creator(task)));
     if let Some(parent) = parent_link(task) {
         properties.push(("Parent", parent));
     }
@@ -728,7 +731,7 @@ pub(crate) fn details_region(
                 @if let Some((url, label)) = &issue { (strip_link(url, label, Icon::Issue)) }
             }
             div class="ws-details-full" {
-                (section("Now", html! {
+                (section_marked("Now", task.read_only_workspace.then(|| chip("Read-only")), html! {
                     p class="flex items-center gap-2 font-medium" {
                         (status_dot(now_tone))
                         span class="break-words" { (now_text) }

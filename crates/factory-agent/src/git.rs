@@ -30,8 +30,14 @@ pub const PATHSPEC_CHUNK: usize = 2;
 /// The read-only signing shim from the runtime image: `gpg.ssh.program` of every commit.
 pub const SIGN_PROGRAM: &str = "/opt/factory/df-git-sign";
 
-/// Upper bound for a single git invocation (clone, fetch and push talk to a remote peer).
+/// Upper bound for a single local git invocation.
 pub const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Upper bound for a single git invocation that talks to the remote (clone, fetch, push, and a
+/// checkout or diff of a blobless clone that fetches blobs), unless the instance sets
+/// `sandbox.gitNetworkTimeoutSeconds` (`DF_GIT_NETWORK_TIMEOUT_SECONDS`). A large repository can
+/// need longer than the local limit for its first clone.
+pub const DEFAULT_GIT_NETWORK_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(30);
 
 /// Delays before the retries of a clone, fetch or push that failed transiently
 /// (`specs/workspace-lifecycle/spec.md`, "Transient Git failures are retried").
@@ -470,6 +476,10 @@ pub struct Git {
     pub runtime_dir: Option<PathBuf>,
     pub program: PathBuf,
     pub retry_delays: Vec<std::time::Duration>,
+    /// Limit of a local command ([`GIT_TIMEOUT`]).
+    pub local_timeout: std::time::Duration,
+    /// Limit of a command that talks to the remote ([`DEFAULT_GIT_NETWORK_TIMEOUT`]).
+    pub network_timeout: std::time::Duration,
 }
 
 impl Git {
@@ -484,7 +494,21 @@ impl Git {
             runtime_dir: None,
             program: PathBuf::from("git"),
             retry_delays: GIT_RETRY_DELAYS.to_vec(),
+            local_timeout: GIT_TIMEOUT,
+            network_timeout: DEFAULT_GIT_NETWORK_TIMEOUT,
         }
+    }
+
+    /// Sets the limits of local and network commands.
+    #[must_use]
+    pub fn with_timeouts(
+        mut self,
+        local: std::time::Duration,
+        network: std::time::Duration,
+    ) -> Self {
+        self.local_timeout = local;
+        self.network_timeout = network;
+        self
     }
 
     /// Overrides the git executable (used for tests).
@@ -600,13 +624,32 @@ impl Git {
         cwd: &Path,
         args: &[S],
     ) -> anyhow::Result<Output> {
+        self.run_limited(cwd, args, self.local_timeout).await
+    }
+
+    /// Runs a Git command under `limit`; the error of an expired limit names it.
+    async fn run_limited<S: AsRef<OsStr>>(
+        &self,
+        cwd: &Path,
+        args: &[S],
+        limit: std::time::Duration,
+    ) -> anyhow::Result<Output> {
         let shown = shown_args(args);
         let mut cmd = self.build_command_in(cwd);
         cmd.args(args);
-        tokio::time::timeout(GIT_TIMEOUT, cmd.output())
+        tokio::time::timeout(limit, cmd.output())
             .await
-            .map_err(|_elapsed| anyhow::anyhow!("git {shown} timed out after {GIT_TIMEOUT:?}"))?
+            .map_err(|_elapsed| anyhow::anyhow!("git {shown} timed out after {limit:?}"))?
             .with_context(|| format!("failed to execute git {shown}"))
+    }
+
+    /// [`git_output`](Self::git_output) for a command that may fetch from the remote (a checkout of
+    /// a blobless clone): under the network limit.
+    pub async fn network_output(&self, args: &[&str]) -> anyhow::Result<String> {
+        let output = self
+            .run_limited(&self.repo_dir, args, self.network_timeout)
+            .await?;
+        Self::stdout_of(args, &output)
     }
 
     /// Runs a Git command in `self.repo_dir` and fails with its stderr unless it succeeds.
@@ -661,7 +704,7 @@ impl Git {
     ) -> anyhow::Result<Output> {
         let mut delays = self.retry_delays.iter();
         loop {
-            let output = self.run_cmd_in(cwd, args).await?;
+            let output = self.run_limited(cwd, args, self.network_timeout).await?;
             if output.status.success() || !is_transient_git_failure(&combined_output(&output)) {
                 return Ok(output);
             }
@@ -715,6 +758,12 @@ impl Git {
     /// Runs a Git command, verifies success, and returns stdout trimmed as `String`.
     pub async fn git_output(&self, args: &[&str]) -> anyhow::Result<String> {
         let output = self.run_cmd(args).await?;
+        Self::stdout_of(args, &output)
+    }
+
+    /// The trimmed stdout of a successful `output` of `git <args>`, an error with its stderr
+    /// otherwise.
+    fn stdout_of(args: &[&str], output: &Output) -> anyhow::Result<String> {
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);

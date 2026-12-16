@@ -352,8 +352,14 @@ fn provisioning_started(run: &RunSnapshot) -> RunTransition {
 }
 
 fn sandbox_started(run: &RunSnapshot, pod_ip: String) -> RunTransition {
-    if !matches!(run.state, RunState::Pending | RunState::Provisioning) {
+    if run.state.is_terminal() {
         return RunTransition::unchanged(run);
+    }
+    if !matches!(run.state, RunState::Pending | RunState::Provisioning) {
+        // The runtime connected before the provider reported the start: only the address is new.
+        let mut next = RunTransition::unchanged(run);
+        next.set.pod_ip = Some(pod_ip);
+        return next.with(RunEffect::Publish);
     }
     let mut next = RunTransition::to(run, RunState::Connecting);
     next.set.pod_ip = Some(pod_ip);

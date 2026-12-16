@@ -1113,14 +1113,17 @@ async fn blocking_question_is_answered_in_the_live_run_or_ends_the_run_blocked()
     .await;
     let first = df_db::requests::list_pending(&pool).await?.remove(0).0;
     let peter = df_core::Principal::human(df_core::UserId::new(), "Peter");
-    df_db::requests::decide(
-        &pool,
-        &df_db::requests::ApprovalTypes::default(),
-        first.id,
-        &peter,
-        &["board-member".to_string()],
-        df_db::requests::Decision::Answer(df_core::QuestionAnswer::Text("Postgres".into())),
-    )
+    df_db::requests::decide(df_db::requests::DecisionInput {
+        pool: &pool,
+        types: &df_db::requests::ApprovalTypes::default(),
+        request_id: first.id,
+        decider: &peter,
+        roles: &["board-member".to_string()],
+        decision: df_db::requests::Decision::Answer(df_core::QuestionAnswer::Text(
+            "Postgres".into(),
+        )),
+        addressee: None,
+    })
     .await?;
     let msgs = runtime
         .recv_until(|m| matches!(m.body, Some(control_message::Body::Prompts(_))))
@@ -1153,14 +1156,15 @@ async fn blocking_question_is_answered_in_the_live_run_or_ends_the_run_blocked()
     runtime.recv_until(|m| m.ack == seq).await?;
     assert_eq!(task_status(&pool, &h).await, "blocked");
     let second = df_db::requests::list_pending(&pool).await?.remove(0).0;
-    df_db::requests::decide(
-        &pool,
-        &df_db::requests::ApprovalTypes::default(),
-        second.id,
-        &peter,
-        &[],
-        df_db::requests::Decision::Answer(df_core::QuestionAnswer::Text("5432".into())),
-    )
+    df_db::requests::decide(df_db::requests::DecisionInput {
+        pool: &pool,
+        types: &df_db::requests::ApprovalTypes::default(),
+        request_id: second.id,
+        decider: &peter,
+        roles: &[],
+        decision: df_db::requests::Decision::Answer(df_core::QuestionAnswer::Text("5432".into())),
+        addressee: None,
+    })
     .await?;
     assert_eq!(task_status(&pool, &h).await, "queued");
     Ok(())

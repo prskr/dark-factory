@@ -34,21 +34,25 @@ pub struct OpenSubtask {
 
 /// The effective base branch of the task (`task-tree` "Effective base branch"): the branch of its
 /// base task, or, once the base task is Done (`completed`), that task's own base branch, applied
-/// recursively. Without a base task: the base of the PR the task is attached to
-/// (`tasks.base_branch`), else the project's.
+/// recursively. For a task with a read-only workspace, a Done task in the chain is skipped only
+/// if its PR was merged: the work of one marked Done without a merge exists only on its branch.
+/// Without a base task: the base of the PR the task is attached to (`tasks.base_branch`), else the
+/// project's. The lateral query in `egress.rs` is a copy of this rule.
 pub async fn base_branch(
     executor: impl PgExecutor<'_>,
     task_id: TaskId,
 ) -> Result<String, DbError> {
-    // The recursion follows Done base tasks only, so the last row's base task is open or absent.
+    // The recursion follows Done base tasks only (merged ones for a read-only workspace), so the
+    // last row's base task is absent, open or, for a read-only workspace, Done without a merge.
     let branch = sqlx::query_scalar!(
         r#"WITH RECURSIVE chain AS (
-             SELECT id, project_id, base_task_id, base_branch, 0 AS depth
+             SELECT id, project_id, base_task_id, base_branch, read_only_workspace AS read_only,
+                    0 AS depth
              FROM tasks WHERE id = $1
              UNION ALL
-             SELECT b.id, b.project_id, b.base_task_id, b.base_branch, c.depth + 1
+             SELECT b.id, b.project_id, b.base_task_id, b.base_branch, c.read_only, c.depth + 1
              FROM chain c JOIN tasks b ON b.id = c.base_task_id
-             WHERE b.status = 'completed'
+             WHERE b.status = 'completed' AND (NOT c.read_only OR b.pr_merged_at IS NOT NULL)
          )
          SELECT COALESCE(open_base.branch, c.base_branch, p.base_branch) AS "branch!"
          FROM (SELECT * FROM chain ORDER BY depth DESC LIMIT 1) c
@@ -59,6 +63,40 @@ pub async fn base_branch(
     .fetch_optional(executor)
     .await?;
     branch.ok_or_else(|| DbError::NotFound(format!("task `{task_id}` not found")))
+}
+
+/// The base task of a task, as a read-only subtask's instructions state it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseTask {
+    pub key: TaskKey,
+    pub status: TaskStatus,
+    /// The base task's pull request was merged.
+    pub pr_merged: bool,
+    /// The base task's stored branch.
+    pub branch: String,
+}
+
+/// The base task of `task_id`; `None` for a task without one.
+pub async fn base_task(
+    executor: impl PgExecutor<'_>,
+    task_id: TaskId,
+) -> Result<Option<BaseTask>, DbError> {
+    let row = sqlx::query!(
+        r#"SELECT b.key, b.status, b.pr_merged_at IS NOT NULL AS "pr_merged!", b.branch
+         FROM tasks t JOIN tasks b ON b.id = t.base_task_id WHERE t.id = $1"#,
+        task_id.as_uuid()
+    )
+    .fetch_optional(executor)
+    .await?;
+    row.map(|row| {
+        Ok(BaseTask {
+            key: row.key.parse()?,
+            status: row.status.parse()?,
+            pr_merged: row.pr_merged,
+            branch: row.branch,
+        })
+    })
+    .transpose()
 }
 
 /// The direct subtasks of `parent` that hold back its completion (`task-tree` "Open subtasks"),
@@ -227,7 +265,8 @@ pub async fn lock_task_status(
 }
 
 /// The id of the base task `key` of a new task in `project`: a task of the project that is not
-/// Done, failed or cancelled. A chat has no branch to build on, so it is no base task.
+/// Done, failed or cancelled, with a writable workspace. A chat or a read-only subtask has no
+/// branch to build on, so it is no base task.
 pub(super) async fn resolve_base_task(
     tx: &mut Transaction<'_, Postgres>,
     project: df_core::ProjectId,
@@ -237,7 +276,8 @@ pub(super) async fn resolve_base_task(
         return Err(DbError::InvalidBaseTask(key.to_string()));
     }
     let id = sqlx::query_scalar!(
-        "SELECT id FROM tasks WHERE project_id = $1 AND key = $2 AND status <> ALL($3)",
+        "SELECT id FROM tasks
+         WHERE project_id = $1 AND key = $2 AND status <> ALL($3) AND NOT read_only_workspace",
         project.as_uuid(),
         key.to_string(),
         &status_list(TaskStatus::DONE)

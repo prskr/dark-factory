@@ -4,8 +4,8 @@
 
 use df_core::{QuestionAnswer, QuestionKind, QuestionSpec, RawQuestion, RequestId};
 use df_db::requests::{
-    Addressee, Decision, RequestError, RequestRow, RequestState, decide_addressed, get_request,
-    raise_question,
+    Addressee, Decision, DecisionInput, RequestError, RequestRow, RequestState, decide,
+    get_request, raise_question,
 };
 use serde_json::{Value, json};
 
@@ -39,10 +39,6 @@ pub(super) async fn ask_question(
         Ok(raised) => raised,
         Err(e) => return request_failed(e),
     };
-    // The stored row names its addressee.
-    let request = get_request(&ctx.pool, request.id)
-        .await?
-        .ok_or(RequestError::NotFound)?;
     // A readdressed question keeps its parent as `addressee`, but humans answer it.
     let addressee = request
         .addressee
@@ -108,15 +104,15 @@ pub(super) async fn answer_question(
     }
     let answer = answer_of(&request.question(), args);
     let decider = super::agent(rc);
-    let decided = decide_addressed(
-        &ctx.pool,
-        &ctx.approval_types,
+    let decided = decide(DecisionInput {
+        pool: &ctx.pool,
+        types: &ctx.approval_types,
         request_id,
-        &decider,
-        &[],
-        Decision::Answer(answer),
-        rc.task.id,
-    )
+        decider: &decider,
+        roles: &[],
+        decision: Decision::Answer(answer),
+        addressee: Some(rc.task.id),
+    })
     .await;
     match decided {
         Ok(decided) => Ok(Outcome {

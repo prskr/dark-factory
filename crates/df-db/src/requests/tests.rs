@@ -134,14 +134,15 @@ async fn answered_message(spec: QuestionSpec, answer: QuestionAnswer) -> (Reques
     )
     .await
     .unwrap();
-    let decided = decide(
-        &pool,
-        &types(),
-        q.id,
-        &human(),
-        &[],
-        Decision::Answer(answer),
-    )
+    let decided = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: q.id,
+        decider: &human(),
+        roles: &[],
+        decision: Decision::Answer(answer),
+        addressee: None,
+    })
     .await
     .unwrap();
     let message = decision_message(None, &decided);
@@ -393,14 +394,15 @@ async fn answer_is_stored_audited_and_queued_as_a_hidden_message() {
     .await
     .unwrap();
     let peter = human();
-    let decided = decide(
-        &pool,
-        &types(),
-        q.id,
-        &peter,
-        &["board-member".into()],
-        Decision::Answer(choice(&["pg17"], None)),
-    )
+    let decided = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: q.id,
+        decider: &peter,
+        roles: &["board-member".into()],
+        decision: Decision::Answer(choice(&["pg17"], None)),
+        addressee: None,
+    })
     .await
     .unwrap();
     assert_eq!(decided.state, RequestState::Answered);
@@ -418,14 +420,15 @@ async fn answer_is_stored_audited_and_queued_as_a_hidden_message() {
         .unwrap();
     assert_eq!(status, "queued");
     assert_hidden_decision_message(&pool, task.id).await;
-    let again = decide(
-        &pool,
-        &types(),
-        q.id,
-        &human(),
-        &[],
-        Decision::Answer(choice(&["pg16"], None)),
-    )
+    let again = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: q.id,
+        decider: &human(),
+        roles: &[],
+        decision: Decision::Answer(choice(&["pg16"], None)),
+        addressee: None,
+    })
     .await
     .unwrap_err();
     assert!(matches!(again, RequestError::AlreadyDecided));
@@ -445,14 +448,15 @@ async fn an_invalid_answer_is_rejected_and_stores_nothing() {
     .unwrap();
     let messages_before = message_count(&pool, task.id).await;
 
-    let err = decide(
-        &pool,
-        &types(),
-        q.id,
-        &human(),
-        &[],
-        Decision::Answer(choice(&["pg16", "pg17"], None)),
-    )
+    let err = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: q.id,
+        decider: &human(),
+        roles: &[],
+        decision: Decision::Answer(choice(&["pg16", "pg17"], None)),
+        addressee: None,
+    })
     .await
     .unwrap_err();
 
@@ -605,22 +609,24 @@ async fn concurrent_decisions_store_exactly_one() {
     let t = types();
     let (p1, p2) = (human(), human());
     let (a, b) = tokio::join!(
-        decide(
-            &pool,
-            &t,
-            q.id,
-            &p1,
-            &[],
-            Decision::Answer(QuestionAnswer::Text("a".into()))
-        ),
-        decide(
-            &pool,
-            &t,
-            q.id,
-            &p2,
-            &[],
-            Decision::Answer(QuestionAnswer::Text("b".into()))
-        ),
+        decide(DecisionInput {
+            pool: &pool,
+            types: &t,
+            request_id: q.id,
+            decider: &p1,
+            roles: &[],
+            decision: Decision::Answer(QuestionAnswer::Text("a".into())),
+            addressee: None,
+        }),
+        decide(DecisionInput {
+            pool: &pool,
+            types: &t,
+            request_id: q.id,
+            decider: &p2,
+            roles: &[],
+            decision: Decision::Answer(QuestionAnswer::Text("b".into())),
+            addressee: None,
+        }),
     );
     assert_eq!([a.is_ok(), b.is_ok()].iter().filter(|ok| **ok).count(), 1);
 }
@@ -641,28 +647,30 @@ async fn approval_applies_the_action_and_queues_a_hidden_decision() {
     .unwrap() else {
         panic!("not stored")
     };
-    let err = decide(
-        &pool,
-        &types(),
-        r.id,
-        &human(),
-        &[],
-        Decision::Approve(Scope::Instance),
-    )
+    let err = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: r.id,
+        decider: &human(),
+        roles: &[],
+        decision: Decision::Approve(Scope::Instance),
+        addressee: None,
+    })
     .await
     .unwrap_err();
     assert!(matches!(
         err,
         RequestError::ScopeNotOffered(Scope::Instance)
     ));
-    let decided = decide(
-        &pool,
-        &types(),
-        r.id,
-        &human(),
-        &["board-member".into()],
-        Decision::Approve(Scope::Task),
-    )
+    let decided = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: r.id,
+        decider: &human(),
+        roles: &["board-member".into()],
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await
     .unwrap();
     assert_eq!(decided.state, RequestState::Approved);
@@ -688,14 +696,15 @@ async fn failing_action_rolls_the_decision_back() {
     .unwrap() else {
         panic!("not stored")
     };
-    let err = decide(
-        &pool,
-        &types(),
-        r.id,
-        &human(),
-        &[],
-        Decision::Approve(Scope::Task),
-    )
+    let err = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: r.id,
+        decider: &human(),
+        roles: &[],
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await
     .unwrap_err();
     assert!(matches!(err, RequestError::ApplyFailed(_)));
@@ -703,14 +712,15 @@ async fn failing_action_rolls_the_decision_back() {
         get_request(&pool, r.id).await.unwrap().unwrap().state,
         RequestState::Pending
     );
-    let denied = decide(
-        &pool,
-        &types(),
-        r.id,
-        &human(),
-        &[],
-        Decision::Deny(Some("no".into())),
-    )
+    let denied = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: r.id,
+        decider: &human(),
+        roles: &[],
+        decision: Decision::Deny(Some("no".into())),
+        addressee: None,
+    })
     .await
     .unwrap();
     assert_eq!(denied.comment(), Some("no"));
@@ -794,14 +804,15 @@ async fn marking_the_task_done_closes_pending_requests_for_good() {
         (RequestState::Closed, Some("task-completed"))
     );
     assert!(matches!(
-        decide(
-            &pool,
-            &types(),
-            q.id,
-            &human(),
-            &[],
-            Decision::Answer(QuestionAnswer::Text("x".into()))
-        )
+        decide(DecisionInput {
+            pool: &pool,
+            types: &types(),
+            request_id: q.id,
+            decider: &human(),
+            roles: &[],
+            decision: Decision::Answer(QuestionAnswer::Text("x".into())),
+            addressee: None,
+        })
         .await,
         Err(RequestError::AlreadyDecided)
     ));
@@ -936,14 +947,15 @@ async fn question_kinds_migration_rewrites_questions_and_answers() {
     assert_eq!(closed.state, RequestState::Closed);
     assert_eq!(closed.question().kind, QuestionKind::SingleChoice);
 
-    let decided = decide(
-        &pool,
-        &types(),
-        pending,
-        &human(),
-        &[],
-        Decision::Answer(choice(&["a1"], None)),
-    )
+    let decided = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: pending,
+        decider: &human(),
+        roles: &[],
+        decision: Decision::Answer(choice(&["a1"], None)),
+        addressee: None,
+    })
     .await
     .unwrap();
     assert_eq!(decided.answer(), Some(choice(&["a1"], None)));

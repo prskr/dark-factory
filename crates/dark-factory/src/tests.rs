@@ -459,7 +459,7 @@ fn serve_config(pool: &PgPool, dir: &std::path::Path, tls: Option<&str>) -> Inst
     let tls = tls.unwrap_or_default();
     let plugin = forgejo_component();
     let yaml = format!(
-        "plugins:\n  forgejo:\n    path: {}\ndatabase:\n  host: {}\n  port: {}\n  database: {}\n  user: {}\n  passwordFile: {}/db-password\n  schema: public\nsandbox:\n  runtimeImage: r\n  issuerName: i\n{tls}",
+        "plugins:\n  forgejo:\n    path: {}\ndatabase:\n  host: {}\n  port: {}\n  database: {}\n  user: {}\n  passwordFile: {}/db-password\n  schema: public\nruns:\n  chatKeepAliveSeconds: 1800\nsandbox:\n  runtimeImage: r\n  issuerName: i\n  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n{tls}",
         plugin.display(),
         options.get_host(),
         options.get_port(),
@@ -582,7 +582,7 @@ fn ports_config(
     std::fs::write(
         &path,
         format!(
-            "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: {}/db-password\nserver:\n  httpPort: 0\n  healthPort: {server_health}\n  agentPort: 0\n  internalGrpcPort: 0\ngateway:\n  healthPort: {gateway_health}\n  proxyPort: 0\n  internalGrpcPort: 0\n  gitPort: 0\nsandbox:\n  runtimeImage: r\n  issuerName: i\nagent:\n  tls:\n    certFile: /c\n    keyFile: /k\n    clientCaFile: /ca\n",
+            "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: {}/db-password\nserver:\n  httpPort: 0\n  healthPort: {server_health}\n  agentPort: 0\n  internalGrpcPort: 0\ngateway:\n  healthPort: {gateway_health}\n  proxyPort: 0\n  internalGrpcPort: 0\n  gitPort: 0\nruns:\n  chatKeepAliveSeconds: 1800\nsandbox:\n  runtimeImage: r\n  issuerName: i\n  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\nagent:\n  tls:\n    certFile: /c\n    keyFile: /k\n    clientCaFile: /ca\n",
             dir.display(),
         ),
     )?;

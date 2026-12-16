@@ -7,8 +7,8 @@ use super::*;
 use crate::Notification;
 use crate::egress::{EntryKind, HostScope, add_entry, create_deny_rule, http_host_entries};
 use crate::requests::{
-    ApprovalTypes, Decision, Raise, Raised, RequestError, RequestRow, RequestState, Scope, decide,
-    get_request, list_for_task, raise_approval,
+    ApprovalTypes, Decision, DecisionInput, Raise, Raised, RequestError, RequestRow, RequestState,
+    Scope, decide, get_request, list_for_task, raise_approval,
 };
 use crate::tasks::{NewTask, TaskRow, create_task, mark_task_done};
 
@@ -303,14 +303,15 @@ async fn a_request_decided_before_settling_reaches_it_is_skipped() {
     let df7 = task(&pool, project(&pool, "DF").await).await;
     let pypi = request(&pool, &df7, json!({ "host": "pypi.org" })).await;
     let (peter, roles) = (human(), roles());
-    decide(
-        &pool,
-        &types(),
-        pypi.id,
-        &peter,
-        &roles,
-        Decision::Deny(None),
-    )
+    decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: pypi.id,
+        decider: &peter,
+        roles: &roles,
+        decision: Decision::Deny(None),
+        addressee: None,
+    })
     .await
     .unwrap();
     let actor = Actor {
@@ -338,14 +339,15 @@ async fn approved_for_the_task_creates_a_task_entry_and_settles_only_that_task()
     let r8 = request(&pool, &df8, json!({ "host": "pypi.org" })).await;
     let peter = human();
 
-    let decided = decide(
-        &pool,
-        &types(),
-        r7.id,
-        &peter,
-        &roles(),
-        Decision::Approve(Scope::Task),
-    )
+    let decided = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: r7.id,
+        decider: &peter,
+        roles: &roles(),
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await
     .unwrap();
 
@@ -374,14 +376,15 @@ async fn approving_an_entry_that_exists_already_succeeds() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let df7 = task(&pool, project(&pool, "DF").await).await;
     let first = request(&pool, &df7, json!({ "host": "pypi.org" })).await;
-    decide(
-        &pool,
-        &types(),
-        first.id,
-        &human(),
-        &roles(),
-        Decision::Approve(Scope::Task),
-    )
+    decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: first.id,
+        decider: &human(),
+        roles: &roles(),
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await
     .unwrap();
     // Raising checks the allowlist; only a request that raced the entry is still pending.
@@ -397,14 +400,15 @@ async fn approving_an_entry_that_exists_already_succeeds() {
     .await
     .unwrap();
 
-    let decided = decide(
-        &pool,
-        &types(),
-        second,
-        &human(),
-        &roles(),
-        Decision::Approve(Scope::Task),
-    )
+    let decided = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: second,
+        decider: &human(),
+        roles: &roles(),
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await
     .unwrap();
 
@@ -1005,14 +1009,15 @@ async fn deny_always_on_a_decided_request_fails_and_creates_no_second_rule() {
 }
 
 async fn deny(pool: &PgPool, request: &RequestRow) {
-    decide(
+    decide(DecisionInput {
         pool,
-        &types(),
-        request.id,
-        &human(),
-        &roles(),
-        Decision::Deny(None),
-    )
+        types: &types(),
+        request_id: request.id,
+        decider: &human(),
+        roles: &roles(),
+        decision: Decision::Deny(None),
+        addressee: None,
+    })
     .await
     .unwrap();
 }
@@ -1127,14 +1132,15 @@ async fn the_refused_targets_are_the_denied_pairs_of_the_given_tasks() {
     // Pending and approved requests refuse nothing.
     request(&pool, &df7, json!({ "host": "pending.example.com" })).await;
     let approved = request(&pool, &df7, json!({ "host": "approved.example.com" })).await;
-    decide(
-        &pool,
-        &types(),
-        approved.id,
-        &human(),
-        &roles(),
-        Decision::Approve(Scope::Task),
-    )
+    decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: approved.id,
+        decider: &human(),
+        roles: &roles(),
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await
     .unwrap();
 

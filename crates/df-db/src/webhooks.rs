@@ -3,7 +3,6 @@
 
 use df_core::seams::ReviewVerdict;
 use df_core::system_reason::WEBHOOK;
-use df_core::task_transition::{DoneBy, TaskEvent};
 use df_core::webhooks::{Target, WebhookEvent, WebhookWake, render_message};
 use df_core::{Principal, ProjectId, StatusGroup, StatusSet, TaskId, TaskStatus};
 use df_proto::transcript::v1::{
@@ -13,12 +12,8 @@ use df_proto::transcript::v1::{
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::pool::DbError;
-use crate::task_events::apply_task_event;
 use crate::task_views::{status_list, statuses_of};
-use crate::tasks::{lock_runs_then_task, queue_message_tx, text_block};
-
-/// `system` reason of the `task.done` audit entry of a merged pull request.
-pub const MERGED_REASON: &str = "pr.merged";
+use crate::tasks::{queue_message_tx, text_block};
 
 /// A project as webhook routing sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,50 +88,6 @@ pub async fn target_tasks(
         }
     };
     Ok(ids.into_iter().map(TaskId::from_uuid).collect())
-}
-
-/// Completes the task of a merged pull request (design D4) in the caller's transaction: records
-/// the merge and, unless the task is `completed` or `cancelled`, sets `completed`, stops its
-/// active run, closes its pending requests and audits `task.done` as [`MERGED_REASON`] with the
-/// merging login. The pull request is left as it is. Returns `false` for a merge already seen
-/// (a redelivery) or an unknown task.
-pub async fn complete_on_merge_tx(
-    tx: &mut Transaction<'_, Postgres>,
-    task_id: TaskId,
-    login: &str,
-) -> Result<bool, DbError> {
-    complete_on_merge_as_tx(tx, task_id, login, &Principal::system(MERGED_REASON)).await
-}
-
-/// [`complete_on_merge_tx`] for a merge that Dark Factory requested itself
-/// (`merge_subtask_pr`): `actor`, the agent of the parent task, is the actor of the audit entry.
-pub async fn complete_on_merge_as_tx(
-    tx: &mut Transaction<'_, Postgres>,
-    task_id: TaskId,
-    login: &str,
-    actor: &Principal,
-) -> Result<bool, DbError> {
-    lock_runs_then_task(tx, task_id).await?;
-    let merged = sqlx::query_scalar!(
-        r#"SELECT pr_merged_at IS NOT NULL AS "merged!" FROM tasks WHERE id = $1"#,
-        task_id.as_uuid()
-    )
-    .fetch_optional(&mut **tx)
-    .await?;
-    if merged != Some(false) {
-        return Ok(false);
-    }
-    sqlx::query!(
-        "UPDATE tasks SET pr_merged_at = now() WHERE id = $1",
-        task_id.as_uuid()
-    )
-    .execute(&mut **tx)
-    .await?;
-    let done = TaskEvent::MarkedDone(DoneBy::Merge {
-        login: login.to_string(),
-    });
-    apply_task_event(tx, task_id, done, actor).await?;
-    Ok(true)
 }
 
 /// Queues the message for `event` on the task in the caller's transaction, unless the task is

@@ -31,7 +31,7 @@ Out of scope:
 - Mid-run compaction: the harness owns its context inside a run, and ACP has no hook. Backlog DF-141 ("Context compaction plugins").
 - Strategies as WASI plugins: backlog DF-141. The stored summary with a cursor of this change is the state such a plugin needs; DF-141's description gets a comment at archive time that `task_summaries` exists.
 - Reading only new events for the mechanical summary (TD-92): stays open. Only the minion strategy reads incrementally; the mechanical summary is still rebuilt per `Assign`.
-- TD-15 (duplicated run update and publish), TD-22 (`pod_ip` missing when the runtime connects first) and TD-66 (`start_finalizing` takes a flag argument) in `crates/df-db/src/runs.rs`: stay open. This change adds one enqueue to `apply_end` and touches none of the code they describe.
+- TD-15 (duplicated run update and publish) in `crates/df-db/src/runs.rs`: stays open; TD-22 and TD-66 were deleted by `read-only-subtasks`. This change adds one enqueue to `apply_end` and touches none of the code they describe.
 - TD-142 (a teardown aborted at shutdown leaves the sandbox) in `crates/df-agent-channel/src/session.rs`: stays open. This change only reads how `handle_batch` stores late batches; it does not change the session.
 - Token-based budgets: rejected for now. The byte cap is model-independent, and the control plane does not know the harness's tokenizer.
 - A per-persona strategy: rejected. The strategy depends on data and cost per project, not on the persona.

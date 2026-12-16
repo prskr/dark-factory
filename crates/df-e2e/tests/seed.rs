@@ -137,6 +137,7 @@ async fn seed_writes_the_demo_data() -> Result<()> {
         (data::LIFECYCLE_PROJECT_KEY, data::DEMO_SCRIPT),
         (data::OAUTH_PROJECT_KEY, data::DEMO_SCRIPT),
         (data::RESEARCH_PROJECT_KEY, data::RESEARCH_SCRIPT),
+        (data::READ_ONLY_PROJECT_KEY, data::READ_ONLY_SCRIPT),
         (data::TASK_TREE_PROJECT_KEY, data::TASK_TREE_SCRIPT),
         (data::INTERRUPT_PROJECT_KEY, data::INTERRUPT_SCRIPT),
         (data::LANDLOCK_PROJECT_KEY, data::LANDLOCK_SCRIPT),

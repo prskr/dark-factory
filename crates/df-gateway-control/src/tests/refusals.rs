@@ -5,7 +5,7 @@ use anyhow::Result;
 use df_core::{Principal, RunId, UserId};
 use df_db::catalog::Actor;
 use df_db::network_access::{DenialOutcome, raise_from_denial};
-use df_db::requests::{ApprovalTypes, Decision, Raised, decide};
+use df_db::requests::{ApprovalTypes, Decision, DecisionInput, Raised, decide};
 use df_proto::gateway::v1::PolicyUpdate;
 
 use super::*;
@@ -47,14 +47,15 @@ async fn the_snapshot_lists_deny_rules_and_the_denied_pairs_of_each_task() -> Re
     let update = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
     assert!(refused(&update, "DF-1").is_empty());
 
-    decide(
-        &pool,
-        &ApprovalTypes::builtin(),
-        request.id,
-        &principal,
-        &roles,
-        Decision::Deny(None),
-    )
+    decide(DecisionInput {
+        pool: &pool,
+        types: &ApprovalTypes::builtin(),
+        request_id: request.id,
+        decider: &principal,
+        roles: &roles,
+        decision: Decision::Deny(None),
+        addressee: None,
+    })
     .await?;
 
     let update = build_snapshot(&pool, Arc::new(TestSecrets::new("t")), &git_settings()).await?;
@@ -88,14 +89,15 @@ async fn denying_a_request_reaches_the_gateway_within_a_second() -> Result<()> {
     assert!(refused(&first, "DF-1").is_empty());
 
     let (principal, roles) = board_member();
-    decide(
-        &pool,
-        &ApprovalTypes::builtin(),
-        request.id,
-        &principal,
-        &roles,
-        Decision::Deny(None),
-    )
+    decide(DecisionInput {
+        pool: &pool,
+        types: &ApprovalTypes::builtin(),
+        request_id: request.id,
+        decider: &principal,
+        roles: &roles,
+        decision: Decision::Deny(None),
+        addressee: None,
+    })
     .await?;
 
     let update = tokio::time::timeout(Duration::from_secs(1), async {
@@ -157,14 +159,15 @@ async fn a_report_of_a_hold_stores_its_deadline_and_a_report_of_a_refused_pair_r
         anyhow::bail!("no request raised: {raised:?}");
     };
     let (principal, roles) = board_member();
-    decide(
-        &pool,
-        &ApprovalTypes::builtin(),
-        request.id,
-        &principal,
-        &roles,
-        Decision::Deny(None),
-    )
+    decide(DecisionInput {
+        pool: &pool,
+        types: &ApprovalTypes::builtin(),
+        request_id: request.id,
+        decider: &principal,
+        roles: &roles,
+        decision: Decision::Deny(None),
+        addressee: None,
+    })
     .await?;
     report("example.com", Some(1_800_000_060)).await?;
     let pending: i64 = sqlx::query_scalar(
@@ -193,14 +196,15 @@ async fn approving_a_network_access_request_for_the_task_reaches_the_run_snapsho
     let mut notifications = notifier.subscribe();
     let (principal, roles) = board_member();
 
-    decide(
-        &pool,
-        &ApprovalTypes::builtin(),
-        request.id,
-        &principal,
-        &roles,
-        Decision::Approve(Scope::Task),
-    )
+    decide(DecisionInput {
+        pool: &pool,
+        types: &ApprovalTypes::builtin(),
+        request_id: request.id,
+        decider: &principal,
+        roles: &roles,
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await?;
 
     tokio::time::timeout(Duration::from_secs(5), async {

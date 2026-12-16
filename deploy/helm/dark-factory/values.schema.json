@@ -152,11 +152,12 @@
     "sandbox": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["logLevel", "landlock", "serviceAccountName"],
+      "required": ["logLevel", "landlock", "gitNetworkTimeoutSeconds", "serviceAccountName"],
       "properties": {
         "defaultImage": { "type": "string" },
         "logLevel": { "type": "string" },
         "landlock": { "enum": ["enforce", "disabled"] },
+        "gitNetworkTimeoutSeconds": { "type": "integer", "minimum": 1 },
         "runtimeClassName": { "type": "string" },
         "serviceAccountName": { "type": "string", "minLength": 1 },
         "imagePullSecrets": {

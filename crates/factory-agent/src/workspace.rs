@@ -173,7 +173,8 @@ async fn prepare_read_only(
         clone_without_checkout(git, repo_dir, workspace, config_params).await?;
     }
     let base_ref = format!("origin/{}", workspace.base_branch);
-    git.git_output(&["checkout", "--force", "--detach", &base_ref])
+    // A blobless clone fetches the blobs of the checked-out commit: a network command.
+    git.network_output(&["checkout", "--force", "--detach", &base_ref])
         .await?;
     git.git_output(&["reset", "--hard", &base_ref]).await?;
     git.git_output(&["clean", "-fdx"]).await?;
@@ -183,7 +184,62 @@ async fn prepare_read_only(
     result
         .notices
         .extend(hidden_paths::removed_notice(&removed));
+    if !workspace.diff_base_branch.is_empty() {
+        result
+            .notices
+            .push(read_only_checkout_notice(git, workspace, &result.head_sha).await);
+    }
     Ok(result)
+}
+
+/// The notice of a read-only subtask's checkout (`workspace.read_only_checkout`): the checked-out
+/// branch, the commit, and how it relates to the branch it is compared against. What git can't
+/// answer is left out of the message, never an error: the notice only records.
+async fn read_only_checkout_notice(git: &Git, workspace: &Workspace, head_sha: &str) -> Notice {
+    let branch = &workspace.base_branch;
+    let diff_base = &workspace.diff_base_branch;
+    let diff_ref = format!("origin/{diff_base}");
+    let message = if ref_exists(git, &diff_ref).await {
+        let ahead = match git.commits_ahead(&diff_ref, "HEAD").await {
+            Ok(ahead) => Some(ahead),
+            Err(error) => {
+                tracing::warn!(error = %error, diff_base = %diff_base, "could not count the commits ahead of the diff base");
+                None
+            }
+        };
+        let merge_base = git
+            .git_output(&["merge-base", "HEAD", &diff_ref])
+            .await
+            .ok()
+            .filter(|sha| !sha.is_empty());
+        checkout_message(branch, head_sha, diff_base, ahead, merge_base.as_deref())
+    } else {
+        format!(
+            "Checked out `{branch}` at `{head_sha}`; `{diff_base}` is not on the remote, so there is nothing to compare with"
+        )
+    };
+    Notice {
+        level: NoticeLevel::Info as i32,
+        code: "workspace.read_only_checkout".to_owned(),
+        message,
+    }
+}
+
+/// The text of the checkout notice; a count or a merge base that git could not give is left out.
+pub(crate) fn checkout_message(
+    branch: &str,
+    head_sha: &str,
+    diff_base: &str,
+    ahead: Option<u32>,
+    merge_base: Option<&str>,
+) -> String {
+    let relation = match ahead {
+        Some(1) => format!("1 commit ahead of `{diff_base}`"),
+        Some(ahead) => format!("{ahead} commits ahead of `{diff_base}`"),
+        None => format!("compared with `{diff_base}`"),
+    };
+    let merge_base = merge_base.map_or_else(String::new, |sha| format!(" (merge base `{sha}`)"));
+    format!("Checked out `{branch}` at `{head_sha}`, {relation}{merge_base}")
 }
 
 impl PrepareResult {
@@ -244,7 +300,8 @@ async fn clone_workspace(
     } else {
         format!("origin/{}", workspace.base_branch)
     };
-    git.git_output(&["checkout", "-B", &workspace.task_branch, &start_point])
+    // A blobless clone fetches the blobs of the checked-out commit: a network command.
+    git.network_output(&["checkout", "-B", &workspace.task_branch, &start_point])
         .await?;
     follow_base(git, workspace, has_remote_task).await;
 
@@ -420,7 +477,7 @@ async fn sync_existing_workspace(
         } else {
             format!("origin/{}", workspace.base_branch)
         };
-        git.git_output(&["checkout", "-B", &workspace.task_branch, &start_point])
+        git.network_output(&["checkout", "-B", &workspace.task_branch, &start_point])
             .await?;
     }
 

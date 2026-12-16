@@ -91,6 +91,16 @@ bar and a row per iteration with its status. The task list shows `1/2` next to t
 key and opens to the iterations; the feature task's row carries the needs-you dot while an
 iteration waits for you ([Tasks](tasks.md#subtasks-in-the-list)). An iteration's details name the feature task as **Parent** and as **Base task**.
 
+## Add a review step
+
+A coordinator can have the iterations or the whole feature reviewed without letting the reviewer
+change the code: it creates the reviewer as a [read-only subtask](delegation.md#read-only-subtasks)
+(`create_task` with `base_task` set to the branch to review and `read_only: true`). The reviewer
+checks out that branch read-only, posts its findings as comments on the pull request of the base
+task, and is *done* when it completes. The coordinator is woken with the summary and decides who
+makes the changes, for example with `send_message` to the iteration. A new message to the reviewer
+starts a new run on the then current head.
+
 ## Review and merge the feature
 
 When the last iteration is merged and the coordinator completes, the feature task is *in review* and

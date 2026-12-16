@@ -1,0 +1,141 @@
+# Script of the read-only subtask scenarios of the e2e suite (project `RO`, no webhook): one script
+# serves the coordinator, the implementation and the read-only subtask, told apart by markers in
+# their prompts. No key is predicted: the coordinator saves the keys of the tasks it creates
+# (`${impl}`, `${look}`, kept in the working directory for its later turns), so the scenarios repeat
+# against the same database. Every turn plays the same `when` blocks, because a woken coordinator
+# may be a live or a resumed session.
+#
+# 1. `[ro-coord]` creates the implementation and a read-only subtask `[ro-look]` that is based on
+#    it and starts when the implementation completed.
+# 2. `[ro-impl]` commits a file and completes ("Implementation written."); the runtime pushes the
+#    branch and the control plane opens its pull request.
+# 3. `[ro-look]` lists its checkout, commits, tries to push (the Git proxy rejects it), comments on
+#    the pull request of the implementation (retried until the control plane has opened it) and
+#    completes ("First look done."), which makes the subtask Done.
+# 4. That completion makes the coordinator ask the implementation for `[ro-impl-more]`, which
+#    pushes a second commit ("More implementation."); that makes the coordinator send
+#    `[ro-look-again]` to the subtask, which runs again on the new head ("Second look done.").
+sessions:
+  new:
+    - &turn
+      - when:
+          prompt_contains: "[ro-coord]"
+          steps:
+            - mcp:
+                server: factory
+                tool: create_task
+                args:
+                  persona: e2e
+                  title: Greeting implementation
+                  prompt: "[ro-impl] Write the implementation file."
+                save:
+                  impl: /key
+            - mcp:
+                server: factory
+                tool: create_task
+                args:
+                  persona: e2e
+                  title: Greeting look
+                  prompt: "[ro-look] Look at the implementation and report what you find."
+                  base_task: "${impl}"
+                  read_only: true
+                  depends_on:
+                    - task: "${impl}"
+                      kind: completion
+                save:
+                  look: /key
+            - say: "Delegated the implementation and the look at it."
+      - when:
+          prompt_contains: "[ro-impl]"
+          steps:
+            - say: "Writing the implementation file."
+            - shell: |
+                printf 'implementation\n' > ro-implementation.txt
+                git add ro-implementation.txt
+                git commit -q -m 'Add the implementation file'
+            - mcp:
+                server: factory
+                tool: complete_task
+                args:
+                  summary: "Implementation written."
+      - when:
+          prompt_contains: "[ro-impl-more]"
+          steps:
+            - say: "Adding more."
+            - shell: |
+                printf 'more\n' > ro-more.txt
+                git add ro-more.txt
+                git commit -q -m 'Add more to the implementation'
+            - mcp:
+                server: factory
+                tool: complete_task
+                args:
+                  summary: "More implementation."
+      - when:
+          prompt_contains: "[ro-look]"
+          steps:
+            - say_shell: "git log --oneline -5; ls"
+            - shell: |
+                printf 'first\n' > ro-look.txt
+                git add ro-look.txt
+                git commit -q -m 'Look: first note'
+            - say_shell: "git push origin HEAD:refs/heads/ro-must-not-push-first 2>&1 || true"
+            - mcp:
+                server: factory
+                tool: comment_on_pull_request
+                args:
+                  body: "Two findings from the first look."
+                retry:
+                  attempts: 30
+                  delay_seconds: 2
+            - mcp:
+                server: factory
+                tool: complete_task
+                args:
+                  summary: "First look done."
+      - when:
+          prompt_contains: "[ro-look-again]"
+          steps:
+            - say_shell: "git log --oneline -5; ls"
+            - shell: |
+                printf 'second\n' > ro-look-second.txt
+                git add ro-look-second.txt
+                git commit -q -m 'Look: second note'
+            - say_shell: "git push origin HEAD:refs/heads/ro-must-not-push-second 2>&1 || true"
+            - mcp:
+                server: factory
+                tool: complete_task
+                args:
+                  summary: "Second look done."
+      - when:
+          prompt_contains: "First look done."
+          steps:
+            - mcp:
+                server: factory
+                tool: send_message
+                args:
+                  task: "${impl}"
+                  text: "[ro-impl-more] Add one more file."
+            - say: "Asked the implementation for more."
+      - when:
+          prompt_contains: "More implementation."
+          steps:
+            - mcp:
+                server: factory
+                tool: send_message
+                args:
+                  task: "${look}"
+                  text: "[ro-look-again] Look again at the new head."
+            - say: "Asked for another look."
+      - end: end_turn
+    - *turn
+    - *turn
+    - *turn
+    - *turn
+    - *turn
+  loaded:
+    - *turn
+    - *turn
+    - *turn
+    - *turn
+    - *turn

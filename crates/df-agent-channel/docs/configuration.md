@@ -27,8 +27,9 @@ configuration file (`--config`, default `/etc/dark-factory/config.yaml`).
 | `runs.connectTimeoutSeconds` | no | `600` | Time from run creation until the runtime opens its stream; then the run fails with `connect_timeout`. |
 | `runs.cancelGraceSeconds` | no | `300` | Grace after the wall-clock budget. |
 | `runs.keepAliveSeconds` | no | `600` | How long a run of a task waits for a follow-up after a normal turn end (`awaiting_input`) before the control plane sends `Release` and the run ends `end_turn`. `0` releases right after the turn. Idle time counts toward `maxWallClockSeconds`. |
-| `runs.chatKeepAliveSeconds` | no | `1800` (30 minutes) | The same as `runs.keepAliveSeconds` for the runs of chats (task kind `chat`), which wait for a human: how long a chat run stays up after a normal turn end before the control plane sends `Release`. `0` releases right after the turn. `runs.keepAliveSeconds` applies to every other task. Idle time counts toward `maxWallClockSeconds`. Under slot pressure the chat run that has been idle longest is released regardless. |
-| `sandbox.readOnlyDataSizeLimit` | no | `10Gi` | Size limit of the `emptyDir` that is `/data` of a run with a read-only workspace (a chat; no PVC). A Kubernetes quantity above zero: the full quantity grammar is accepted (`10Gi`, `500Mi`, `1.5G`, `10e9`, `20000m`, `+5Gi`); `0`, a negative value, `10GB` or any other text is rejected at startup with an error naming the option. A pod above the limit is evicted and the run ends as a lost sandbox. `sandbox.pvcSize` is checked the same way. The chart value is `sandboxNamespace.readOnlyDataSizeLimit`. |
+| `runs.chatKeepAliveSeconds` | yes | none (the chart renders `1800`, 30 minutes) | The same as `runs.keepAliveSeconds` for the runs of chats (task kind `chat`), which wait for a human: how long a chat run stays up after a normal turn end before the control plane sends `Release`. `0` releases right after the turn. `runs.keepAliveSeconds` applies to every other task. Idle time counts toward `maxWallClockSeconds`. Under slot pressure the chat run that has been idle longest is released regardless. |
+| `sandbox.gitNetworkTimeoutSeconds` | yes | none (the chart renders `1800`) | Time limit in seconds, above zero, of a Git command that talks to the remote in a sandbox (clone, fetch, push, the checkout of a blobless clone). The control plane passes it into the sandbox pod as `DF_GIT_NETWORK_TIMEOUT_SECONDS`. See the [Helm reference](../../operations/sandbox-nodes-and-resources.md#reference). |
+| `sandbox.readOnlyDataSizeLimit` | yes | none (the chart renders `10Gi`) | Size limit of the `emptyDir` that is `/data` of a run with a read-only workspace (a chat or a read-only subtask; no PVC). A Kubernetes quantity above zero: the full quantity grammar is accepted (`10Gi`, `500Mi`, `1.5G`, `10e9`, `20000m`, `+5Gi`); `0`, a negative value, `10GB` or any other text is rejected at startup with an error naming the option. A pod above the limit is evicted and the run ends as a lost sandbox. `sandbox.pvcSize` is checked the same way. The chart value is `sandboxNamespace.readOnlyDataSizeLimit`. |
 | `sandbox.defaultImage` | no | unset | Image of the projects whose image source is "Instance default". Unset or blank: the project form does not offer that source, a project that still uses it shows the notice "No project image", the startup log warns naming it, and its tasks stay queued. The chart value is `sandbox.defaultImage`. |
 | `imageBuild.namespace` | no | unset | Namespace of the build pods. It is never created by the control plane; startup checks that it exists and that the control plane may create, get, list, watch and delete pods, get pod logs, create and delete ConfigMaps and list and watch events there (only while image builds are enabled). The chart value is `buildNamespace.name`. |
 | `imageBuild.registryPrefix` | no | unset | Registry path the images are pushed under: `<registryPrefix>/<project key in lower case>:<context hash>-<build number>`. Lower case, no trailing `/`. |
@@ -168,7 +169,7 @@ The scheduler tears the sandbox down at connect + `maxWallClock` + 2 x `cancelGr
 
 | Run outcome | Run state | Task status |
 |-------------|-----------|-------------|
-| `completed` | `succeeded` | `in_review` |
+| `completed` | `succeeded` | `in_review` (`completed`, done, for a read-only subtask: it has no pull request to wait for) |
 | `end_turn` | `succeeded` | `waiting` |
 | `limit_reached` | `succeeded` | `limit_reached` |
 | `cancelled` | `cancelled` | `waiting` (`cancelled` if a board member cancelled the task) |
@@ -288,11 +289,12 @@ an `awaiting_input` run sets the task `running`, starts no run and is forwarded 
   host>:<git port>/inference`) as base URL, the placeholder key `df-placeholder` and the instance
   CA path in the harness's variables (Claude Code also gets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`), from the first wire API of the harness that the persona's
   model provider offers. No model credential is sent to a sandbox.
-- Read-only workspaces: `tasks.read_only_workspace` (today true exactly for chats, enforced by a
-  check constraint) decides `Workspace.read_only`, the empty task and WIP branches and the data
-  volume. For such a run `AcpHarness.session_state_dirs` lists the directories of the harness
-  profile (`.claude/projects`, `.local/share/opencode`; empty for a writable workspace) and
-  `Continuation.session_state` carries the stored archive with its `harness_session_id`, unless a
+- Read-only workspaces: `tasks.read_only_workspace` (true for every chat and every read-only
+  subtask, enforced by check constraints) decides `Workspace.read_only`, the empty task and WIP
+  branches and the data volume. For such a run `AcpHarness.session_state_dirs` lists the
+  directories of the harness profile (`.claude/projects`, `.local/share/opencode`; empty for a
+  writable workspace) and `Continuation.session_state` carries the stored archive with its
+  `harness_session_id`, unless a
   run of the task earlier than the assigned run and newer than the one that reported the archive has
   a persisted `turn_started` event (it was lost after its first turn, its turns are not in the
   archive). Then, and without a stored state, `harness_session_id` is empty: the fallback to an
@@ -357,11 +359,17 @@ an `awaiting_input` run sets the task `running`, starts no run and is forwarded 
 
 ## Database changes
 
-`20261211000003_read_only_workspace.sql` adds `tasks.read_only_workspace` (true for every chat,
-`CHECK (read_only_workspace = (kind = 'chat'))`), marks the volumes of existing chats as deleted
-(`volume_deleted_at` set, `volume_provisioned_at` cleared) and creates `task_session_states`
-(`task_id` primary key referencing `tasks` with `ON DELETE CASCADE`, `run_id`, `harness_session_id`,
-`data BYTEA`, `size_bytes`, `updated_at`).
+`20261216000001_read_only_subtasks.sql` drops `tasks_read_only_workspace_check` and adds three
+checks: `tasks_chat_is_read_only` (every chat is read-only), `tasks_read_only_has_base_task` (a task
+of kind `task` with a read-only workspace has a base task) and `tasks_read_only_holds_no_branch`
+(a read-only workspace has an empty branch). Existing rows satisfy them; there is no down
+migration.
+
+`20261211000003_read_only_workspace.sql` adds `tasks.read_only_workspace` (true for every chat;
+its check was replaced by `20261216000001_read_only_subtasks.sql`), marks the volumes of existing
+chats as deleted (`volume_deleted_at` set, `volume_provisioned_at` cleared) and creates
+`task_session_states` (`task_id` primary key referencing `tasks` with `ON DELETE CASCADE`, `run_id`,
+`harness_session_id`, `data BYTEA`, `size_bytes`, `updated_at`).
 
 `20261105000004_task_dependencies.sql` adds `tasks.parent_id`, turns `tasks.created_by` into a
 JSONB principal (existing users become `human`, `NULL` becomes `system` with reason `migration`),

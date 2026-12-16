@@ -5,7 +5,7 @@ use df_core::testing::ForgeCall;
 use df_core::{PersonaId, Principal, RateLimit, RequestId, UpstreamError, UserId};
 use df_db::create_issue::{CreatedIssue, created_issue, issue_error};
 use df_db::outbox::Dispatcher;
-use df_db::requests::{ApprovalTypes, Decision, Raise, Raised, Scope, decide};
+use df_db::requests::{ApprovalTypes, Decision, DecisionInput, Raise, Raised, Scope, decide};
 use serde_json::{Value, json};
 
 use super::*;
@@ -66,14 +66,15 @@ impl Fixture {
     }
 
     async fn decide(&self, id: RequestId, decision: Decision) {
-        decide(
-            &self.env.ctx.pool,
-            &ApprovalTypes::builtin(),
-            id,
-            &Principal::human(UserId::new(), "Peter"),
-            &[],
+        decide(DecisionInput {
+            pool: &self.env.ctx.pool,
+            types: &ApprovalTypes::builtin(),
+            request_id: id,
+            decider: &Principal::human(UserId::new(), "Peter"),
+            roles: &[],
             decision,
-        )
+            addressee: None,
+        })
         .await
         .unwrap();
     }

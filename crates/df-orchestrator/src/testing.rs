@@ -258,6 +258,31 @@ impl Fixture {
         task
     }
 
+    /// Creates a read-only subtask of `parent` in the seeded project whose base task is `base`.
+    pub async fn read_only_subtask(&self, parent: &TaskRow, base: &TaskRow) -> TaskRow {
+        let (task, _) = df_db::create_task_on(
+            &self.pool,
+            NewTask {
+                project_id: self.project_id,
+                persona_id: self.persona_id,
+                title: Some("Read-only subtask".into()),
+                description: String::new(),
+                issue_number: None,
+                created_by: df_core::Principal::system("test"),
+                parent_id: Some(parent.id),
+                depends_on: Vec::new(),
+            },
+            df_db::TaskPlacement {
+                base_task: Some(base.key.clone()),
+                read_only: true,
+                ..df_db::TaskPlacement::default()
+            },
+        )
+        .await
+        .expect("create a read-only subtask");
+        task
+    }
+
     /// Creates a task of the seeded project on the existing `branch`, attached to `pr`.
     pub async fn task_on_branch(&self, branch: &str, pr: Option<df_db::AttachedPr>) -> TaskRow {
         let (task, _) = df_db::create_task_on(

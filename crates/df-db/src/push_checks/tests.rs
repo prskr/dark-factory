@@ -10,8 +10,8 @@ use super::*;
 use crate::git_pushes::{RefUpdate, record_push};
 use crate::notify::Notifier;
 use crate::requests::{
-    Addressee, ApprovalTypes, Decision, RequestState, close_pending_for_task, decide,
-    list_for_task, raise_question,
+    Addressee, ApprovalTypes, Decision, DecisionInput, RequestState, close_pending_for_task,
+    decide, list_for_task, raise_question,
 };
 
 const TASK_BRANCH: &str = "refs/heads/factory/task/DF-1";
@@ -390,24 +390,26 @@ async fn approving_creates_task_exceptions_for_exactly_the_listed_findings() {
     let types = ApprovalTypes::builtin();
     let roles = ["board-member".to_string()];
 
-    let wider = decide(
-        &pool,
-        &types,
-        request,
-        &peter(),
-        &roles,
-        Decision::Approve(Scope::Project),
-    )
+    let wider = decide(DecisionInput {
+        pool: &pool,
+        types: &types,
+        request_id: request,
+        decider: &peter(),
+        roles: &roles,
+        decision: Decision::Approve(Scope::Project),
+        addressee: None,
+    })
     .await
     .unwrap_err();
-    let approved = decide(
-        &pool,
-        &types,
-        request,
-        &peter(),
-        &roles,
-        Decision::Approve(Scope::Task),
-    )
+    let approved = decide(DecisionInput {
+        pool: &pool,
+        types: &types,
+        request_id: request,
+        decider: &peter(),
+        roles: &roles,
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await
     .unwrap();
 

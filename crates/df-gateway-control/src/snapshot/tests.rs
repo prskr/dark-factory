@@ -197,6 +197,26 @@ fn a_read_only_workspace_gets_a_read_only_route_whatever_its_key_says() {
     assert_eq!(route.base_branch, "refs/heads/main");
 }
 
+// Design D3 of `read-only-subtasks`: a read-only subtask (kind `task`, key `DF-21`, no branch) is
+// routed read-only on the branch of its base task, with no task and no WIP branch, so every ref
+// update is rejected.
+#[test]
+fn a_read_only_subtask_gets_a_read_only_route_on_its_base_branch_without_task_and_wip_branches() {
+    let mut subtask = run(Uuid::now_v7(), "DF");
+    subtask.task_key = "DF-21".into();
+    subtask.task_branch = String::new();
+    subtask.base_branch = "factory/task/DF-20".into();
+    subtask.read_only = true;
+
+    let update = assemble(1, &[subtask], &[]);
+
+    let route = update.snapshot.unwrap().sandboxes[0].git.clone().unwrap();
+    assert!(route.read_only);
+    assert_eq!(route.base_branch, "refs/heads/factory/task/DF-20");
+    assert_eq!(route.task_branch, "");
+    assert_eq!(route.wip_branch, "");
+}
+
 #[test]
 fn a_run_on_an_existing_branch_routes_that_branch_with_the_rewrite_policy() {
     let mut existing = run(Uuid::now_v7(), "DF");

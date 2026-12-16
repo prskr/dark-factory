@@ -309,6 +309,12 @@ pub enum TaskKind {
 }
 
 impl TaskKind {
+    /// Whether a task of this kind whose workspace is or is not read-only is a read-only subtask:
+    /// a task, not a chat, with a read-only workspace. The one place that rule is written.
+    pub const fn is_read_only_subtask(self, read_only_workspace: bool) -> bool {
+        matches!(self, Self::Task) && read_only_workspace
+    }
+
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Task => "task",

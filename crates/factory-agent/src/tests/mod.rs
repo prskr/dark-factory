@@ -23,6 +23,7 @@ mod connection_limits;
 mod git;
 mod git_retry;
 mod git_sign;
+mod git_timeouts;
 mod harness;
 mod hidden_paths;
 mod mcp;
@@ -41,6 +42,7 @@ mod workspace;
 mod workspace_base;
 mod workspace_finalize;
 mod workspace_read_only;
+mod workspace_read_only_subtask;
 
 /// The persona identity of a test run: the control plane never sends an `Assign` without one.
 #[expect(

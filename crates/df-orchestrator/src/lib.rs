@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use df_core::config::{RunsConfig, SandboxProvisioningConfig, SchedulingConfig, VolumesConfig};
+use df_core::config::{RunsConfig, SchedulingConfig, VolumesConfig};
 use df_core::{DefaultSecretStore, ForgeClient, InstanceConfig, SandboxProvider};
 use df_db::Notifier;
 use df_db::lifecycle_events::EventSinks;
@@ -68,8 +68,9 @@ impl Default for OrchestratorConfig {
             volumes: VolumesConfig::default(),
             events: EventSinks::default(),
             scheduling: SchedulingConfig::default(),
-            read_only_data_size_limit: SandboxProvisioningConfig::default()
-                .read_only_data_size_limit,
+            // The instance configuration has no default for it (the chart owns it): this one is
+            // for tests and programmatic use.
+            read_only_data_size_limit: "10Gi".to_owned(),
             image_sources: df_core::ImageSources::default(),
         }
     }

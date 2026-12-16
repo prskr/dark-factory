@@ -137,6 +137,43 @@ async fn linked_issue_is_stored_and_shown_as_a_chip_when_the_composer_reopens() 
     assert_eq!(issue, Some(7));
 }
 
+// Scenario "Composer" (`task-ui`): a read-only subtask is created by an agent only. This pins
+// that the options menu offers the linked issue and the existing branch and nothing else, and
+// that the task the composer creates has a writable workspace.
+#[tokio::test]
+async fn the_composer_offers_no_read_only_option_and_creates_a_writable_task() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+
+    let html = text(app.get("/tasks/compose", &cookie).await).await;
+    let options = &html[html
+        .find("aria-label=\"Linked issue and branch\"")
+        .expect("options menu")..];
+    let options = &options[..options.find("</form>").unwrap_or(options.len())];
+    assert!(
+        options.contains("Linked issue") && options.contains("Existing branch"),
+        "{options}"
+    );
+    assert!(!html.to_lowercase().contains("read-only"), "{html}");
+    assert!(!html.contains("read_only"), "{html}");
+
+    // A request that names the property anyway creates a writable task.
+    let submitted = format!(
+        "{}&read_only=true",
+        task_form(&seed, "Look at the nightly backup job.")
+    );
+    let response = app.post("/tasks", &submitted, &cookie).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (read_only, branch): (bool, String) =
+        sqlx::query_as("SELECT read_only_workspace, branch FROM tasks WHERE key = 'DF-1'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(!read_only);
+    assert_eq!(branch, "factory/task/DF-1");
+}
+
 #[tokio::test]
 async fn composer_defaults_to_the_filtered_project_and_offers_the_keyboard_shortcuts() {
     let app = TestApp::new().await;

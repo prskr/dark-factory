@@ -11,7 +11,7 @@ use df_core::skill::{
     BASICS_SKILL, DARK_FACTORY_VERSION, MAX_RUN_SKILLS_BYTES, SkillScope, always_builtin_skills,
     builtin_skill, split_frontmatter,
 };
-use df_core::{Principal, RewritePolicy, RunOutcome, TaskId};
+use df_core::{Principal, RewritePolicy, RunOutcome, TaskId, TaskStatus};
 use df_db::mcp_servers::project_mcp_server_ids;
 use df_db::memories::ensure_run_memory_context;
 use df_db::model_providers::ModelProviderRecord;
@@ -118,6 +118,87 @@ pub fn chat_instructions(memory_on: bool) -> String {
     format!("{CHAT_HEAD} {OUTLIVE}{memory_clause}. {CHAT_TAIL}")
 }
 
+/// The base task of a read-only subtask as its instructions state it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BaseState {
+    /// Not Done, failed or cancelled.
+    Active,
+    /// Done through a merged pull request.
+    Merged,
+    /// Marked Done, its pull request not merged.
+    DoneNotMerged,
+    Cancelled,
+    Failed,
+}
+
+/// What the instructions of a read-only subtask name.
+#[derive(Debug, Clone, Copy)]
+struct ReadOnlyCheckout<'a> {
+    /// The branch the workspace checks out (`Workspace.base_branch`).
+    checked_out: &'a str,
+    /// The branch the checkout is compared against (`Workspace.diff_base_branch`).
+    diff_base: &'a str,
+    base_key: &'a df_core::TaskKey,
+    base_state: BaseState,
+}
+
+impl<'a> ReadOnlyCheckout<'a> {
+    /// What `rc` of a read-only subtask checks out; `None` for any other run.
+    fn of(rc: &'a RunContext) -> Option<Self> {
+        let base = rc
+            .base_task
+            .as_ref()
+            .filter(|_| rc.is_read_only_subtask())?;
+        let base_state = match (base.status, base.pr_merged) {
+            (TaskStatus::Completed, true) => BaseState::Merged,
+            (TaskStatus::Completed, false) => BaseState::DoneNotMerged,
+            (TaskStatus::Cancelled, _) => BaseState::Cancelled,
+            (TaskStatus::Failed, _) => BaseState::Failed,
+            _ => BaseState::Active,
+        };
+        Some(Self {
+            checked_out: rc.base_branch(),
+            diff_base: rc.diff_base_branch(),
+            base_key: &base.key,
+            base_state,
+        })
+    }
+}
+
+/// What a read-only subtask is told after the persona's system prompt: facts about its checkout,
+/// not a purpose (`run-orchestration` "Read-only subtask instructions").
+fn read_only_subtask_instructions(checkout: &ReadOnlyCheckout<'_>) -> String {
+    let ReadOnlyCheckout {
+        checked_out,
+        diff_base,
+        base_key,
+        base_state,
+    } = *checkout;
+    let state = match base_state {
+        BaseState::Active => String::new(),
+        BaseState::Merged => format!(
+            "`{base_key}` is done and its pull request was merged: the checkout is the code it was merged into. "
+        ),
+        BaseState::DoneNotMerged => format!(
+            "`{base_key}` is done and its pull request was not merged: the checkout is its branch. "
+        ),
+        BaseState::Cancelled => format!("`{base_key}` is cancelled. "),
+        BaseState::Failed => format!("`{base_key}` failed. "),
+    };
+    format!(
+        "\
+## Read-only subtask
+
+You work on `{base_key}`, the base task of this subtask. Your checkout is a detached, read-only copy of `{checked_out}` at the start of this run: pushes are rejected and anything you change is gone when the run ends. \
+The changes of `{base_key}` are `git diff origin/{diff_base}...HEAD`; the history of both branches is local, file contents are fetched on demand. {state}\
+A later message in the same run does not refresh the checkout: run `git fetch origin` and `git checkout --detach origin/{checked_out}` first. \
+Report your results as comments on the pull request of `{base_key}` (`comment_on_pull_request`), as artifacts (`write_artifact`) and in the summary of `complete_task`. \
+Report the changes the base task needs, don't make them: your parent decides who makes them. \
+Few or no commits ahead of `{diff_base}` are no reason to stop. \
+Report a change of `{base_key}` that your prompt needs and the checkout lacks."
+    )
+}
+
 /// The tools only a run that started with memory on is offered and may call.
 pub const MEMORY_TOOLS: &[&str] = &["remember", "recall", "forget"];
 
@@ -146,21 +227,70 @@ pub const CHAT_TOOLS: &[&str] = &[
 /// (`tool_descriptors_for` and `tools::try_execute`), when per-persona tool permissions land.
 pub const CHAT_ONLY_TOOLS: &[&str] = &["list_issues", "create_issue"];
 
+/// Tools a read-only subtask is not offered: the pull request belongs to its base task, which a
+/// read-only subtask is never the base task of (`factory-tools` "Tools of a read-only subtask").
+pub const READ_ONLY_EXCLUDED_TOOLS: &[&str] = &["update_pull_request", "merge_subtask_pr"];
+
+/// Which tools a run is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolSet {
+    /// [`CHAT_TOOLS`].
+    Chat,
+    /// The tools of a task run except [`READ_ONLY_EXCLUDED_TOOLS`].
+    ReadOnlySubtask,
+    /// All tools but [`CHAT_ONLY_TOOLS`].
+    Task,
+}
+
+impl ToolSet {
+    /// The set of a run of a task of `kind` whose workspace is or is not read-only.
+    pub const fn of(kind: df_core::TaskKind, read_only_workspace: bool) -> Self {
+        if kind.is_read_only_subtask(read_only_workspace) {
+            return Self::ReadOnlySubtask;
+        }
+        match kind {
+            df_core::TaskKind::Chat => Self::Chat,
+            df_core::TaskKind::Task => Self::Task,
+        }
+    }
+
+    /// The set of the run `rc`.
+    pub fn of_run(rc: &RunContext) -> Self {
+        Self::of(rc.kind(), rc.read_only_workspace())
+    }
+
+    /// Whether `tool` is offered, not looking at the memory gate.
+    pub fn offers(self, tool: &str) -> bool {
+        self.refusal(tool).is_none()
+    }
+
+    /// Why `tool` is not available in a run of this set; `None` if it is offered. The tool list of
+    /// `Assign` and the refusal of a call derive from this one rule.
+    pub fn refusal(self, tool: &str) -> Option<String> {
+        match self {
+            Self::Chat if !CHAT_TOOLS.contains(&tool) => {
+                Some(format!("`{tool}` is not available in a chat"))
+            }
+            Self::Task | Self::ReadOnlySubtask if CHAT_ONLY_TOOLS.contains(&tool) => {
+                Some(format!("`{tool}` is only available in a chat"))
+            }
+            Self::ReadOnlySubtask if READ_ONLY_EXCLUDED_TOOLS.contains(&tool) => {
+                Some(format!("`{tool}` is not available in a read-only subtask"))
+            }
+            Self::Chat | Self::Task | Self::ReadOnlySubtask => None,
+        }
+    }
+}
+
 /// The factory tools v2 as sent in `Assign.tools`.
 pub fn tool_descriptors() -> Vec<ToolDescriptor> {
     tool_descriptors_where(|_| true)
 }
 
-/// The tools of a run: all but [`CHAT_ONLY_TOOLS`], or only [`CHAT_TOOLS`] for a chat; the
-/// [`MEMORY_TOOLS`] only if memory was on for the project at the run's first `Assign`.
-fn tool_descriptors_for(kind: df_core::TaskKind, memory_on: bool) -> Vec<ToolDescriptor> {
-    tool_descriptors_where(|name| {
-        (memory_on || !MEMORY_TOOLS.contains(&name))
-            && match kind {
-                df_core::TaskKind::Task => !CHAT_ONLY_TOOLS.contains(&name),
-                df_core::TaskKind::Chat => CHAT_TOOLS.contains(&name),
-            }
-    })
+/// The tools of a run: the tools of its [`ToolSet`]; the [`MEMORY_TOOLS`] only if memory was on
+/// for the project at the run's first `Assign`.
+fn tool_descriptors_for(set: ToolSet, memory_on: bool) -> Vec<ToolDescriptor> {
+    tool_descriptors_where(|name| (memory_on || !MEMORY_TOOLS.contains(&name)) && set.offers(name))
 }
 
 fn tool_descriptors_where(offered: impl Fn(&str) -> bool) -> Vec<ToolDescriptor> {
@@ -256,7 +386,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
                 },
             })),
         }),
-        tools: tool_descriptors_for(rc.kind(), memory.memory_on),
+        tools: tool_descriptors_for(ToolSet::of_run(rc), memory.memory_on),
         budgets: Some(Budgets {
             max_wall_clock: Some(Duration {
                 seconds: i64::try_from(ctx.orch.config.runs.max_wall_clock_seconds)
@@ -298,6 +428,7 @@ fn workspace_of(ctx: &ChannelContext, rc: &RunContext, hidden_paths: Vec<String>
         .into(),
         existing_branch: rc.task.on_existing_branch(),
         signing_public_key: rc.persona.signing_public_key.clone().unwrap_or_default(),
+        diff_base_branch: rc.diff_base_branch().to_owned(),
     }
 }
 
@@ -414,6 +545,7 @@ fn harness_files(
         Some(rc.persona.system_prompt.clone()),
         skills_section(profile, skills),
         rc.is_chat().then(|| chat_instructions(memory_on)),
+        ReadOnlyCheckout::of(rc).map(|checkout| read_only_subtask_instructions(&checkout)),
     ]
     .into_iter()
     .flatten()

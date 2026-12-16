@@ -183,8 +183,8 @@ pub async fn delete_volume(
 }
 
 /// A board member resets the workspace of a task (design D2): deletes its volume under the row
-/// lock and audits `task.reset_workspace`. A task with a non-terminal run is rejected with
-/// [`DbError::Conflict`] and keeps its volume.
+/// lock and audits `task.reset_workspace`. A task with a non-terminal run or a read-only
+/// workspace is rejected with [`DbError::Conflict`] and keeps its volume.
 pub async fn reset_workspace(
     pool: &PgPool,
     provider: &dyn SandboxProvider,
@@ -195,6 +195,17 @@ pub async fn reset_workspace(
 ) -> Result<(), VolumeError> {
     let mut tx = pool.begin().await?;
     let key = lock_task(&mut tx, task_id).await?;
+    let read_only = sqlx::query_scalar!(
+        "SELECT read_only_workspace FROM tasks WHERE id = $1",
+        task_id.as_uuid()
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if read_only {
+        return Err(
+            DbError::Conflict("a read-only workspace has no volume to reset".into()).into(),
+        );
+    }
     if crate::tasks::has_active_run(&mut tx, task_id).await? {
         return Err(DbError::Conflict("the task has an active run".into()).into());
     }
