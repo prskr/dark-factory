@@ -12,7 +12,7 @@
 - **THEN** the control plane receives a `ToolCallRequest` with a new UUIDv7 `call_id` from the runtime, `script_id` `S` and `script_seq` 2
 
 ### Requirement: Runtime refuses turn control for script calls
-The runtime SHALL refuse an `McpCallTool` request that carries a script for a tool in `SCRIPT_REFUSED_TOOLS`, with an error result, before it executes the call itself or forwards it to the control plane. It SHALL refuse a request whose script ID is not a UUID. Every tool the runtime executes itself SHALL be either in `SCRIPT_REFUSED_TOOLS` or in an explicit list of tools allowed in scripts.
+The runtime SHALL refuse an `McpCallTool` request that carries a script for a tool in `SCRIPT_REFUSED_TOOLS`, with an error result, before it executes the call itself or forwards it to the control plane. It SHALL answer a request whose script ID is not a UUID with an error result. Every tool the runtime answers without forwarding SHALL be either in `SCRIPT_REFUSED_TOOLS` or in an explicit list of tools allowed in scripts.
 
 #### Scenario: Refused before dispatch
 - **WHEN** a process in the sandbox sends `McpCallTool` for `complete_task` with a script attached
@@ -20,7 +20,7 @@ The runtime SHALL refuse an `McpCallTool` request that carries a script for a to
 
 #### Scenario: Invalid script ID
 - **WHEN** a process in the sandbox sends `McpCallTool` for `report_progress` with script ID `x`
-- **THEN** the runtime answers with an error and sends no `ToolCallRequest`
+- **THEN** the runtime answers with an error result, keeps the connection open and sends no `ToolCallRequest`
 
 ### Requirement: Gateway endpoint for scripts
 When a run has a gateway MCP endpoint, the runtime SHALL pass it and the instance CA to `factory-agent mcp`. The server SHALL keep one MCP session with the endpoint for script calls, send no credential, and send the header `Df-Script-Id` with each script call.
