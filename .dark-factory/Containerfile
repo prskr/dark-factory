@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Reference Claude Code project image for Dark Factory sandboxes (openspec change harness-images, design D8).
 # Debian Trixie (13) with git, bash, curl, CA certificates and the OpenSSH client, UID 1000 and /workspace.
-# Also ships the OpenSpec CLI and the Rust toolchain of rust-toolchain.toml. Bazel is deliberately left out (sandbox too small for now).
+# Also ships the OpenSpec CLI and the Rust toolchain of rust-toolchain.toml.
 # Also ships jq, helm, helm-unittest (DF-36 retro) and no-shell-edits, the Bash hook that blocks shell file edits.
 # It contains no Node.js and no adapter: the control plane mounts the harness image at /opt/harness/claude-code.
 
@@ -35,10 +35,15 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         git \
         jq \
         libc6-dev \
-        openssh-client
+        protobuf-compiler \
+        libprotobuf-dev
 
 # no-shell-edits: static binary at /no-shell-edits; the index digest pins linux/amd64 and linux/arm64.
 COPY --from=registry.icb4dc0.de/tools/no-shell-edits:0.1.1@sha256:228d78603542be0f0f162393c01eae4a5a9384252ef564ba49ca487dfef58800 /no-shell-edits /usr/local/bin/no-shell-edits
+
+ADD --chmod=755 https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-${TARGETARCH} /usr/local/bin/bazelisk
+
+RUN ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel
 
 # OpenSpec release assets use x64/arm64 naming.
 RUN case "${TARGETARCH}" in \
