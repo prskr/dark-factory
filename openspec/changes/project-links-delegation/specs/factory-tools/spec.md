@@ -33,11 +33,15 @@
 - **THEN** the result has `is_error: true` saying `WEB-7` is a delegated task whose PR is merged in `WEB`, and nothing is merged
 
 ### Requirement: Tools acting beyond the run's task
-`create_task` SHALL create tasks in the run's project or raise `create-task` requests for delegate links of it, `send_message` SHALL act on the children of the run's task, `list_artifacts` and `read_artifact` SHALL act on related tasks, `remember`, `recall` and `forget` SHALL act on the run's memory scopes (`agent-memory`), and `search_history` SHALL read the tasks and transcripts of the run's project.
+`create_task` SHALL create tasks in the run's project or raise `create-task` requests for delegate links of it, `send_message` SHALL act on the children of the run's task, `list_artifacts` and `read_artifact` on related tasks, `remember`, `recall` and `forget` on the run's memory scopes (`agent-memory`), `search_history` on the tasks and transcripts of the run's project, and the pull request tools of a read-only subtask on its base task's pull request.
 
 #### Scenario: History of another task
 - **WHEN** the agent of `DF-40` calls `search_history` and `DF-31` has a matching message
 - **THEN** the result contains the hit from `DF-31`
+
+#### Scenario: PR of the base task
+- **WHEN** the agent of read-only subtask `DF-21` (base task `DF-20` with PR #12) calls `read_pull_request_feedback`
+- **THEN** the result is the feedback of PR #12
 
 #### Scenario: History of a delegated task
 - **WHEN** the agent of `HOME-12` calls `search_history` and only its delegated task `WEB-7` has a matching message
