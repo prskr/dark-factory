@@ -13,7 +13,7 @@ There is no single MCP proxy that could host a script engine. Both paths start i
 
 `factory-agent mcp` and `factory-agent mcp-relay` are MCP stdio servers that the **harness** starts from the `session/new` configuration. They are descendants of the harness and inherit its domain: same UID, same Landlock rules, same environment. So a QuickJS escape (code execution in that process) gets exactly what the agent's shell already has: the workspace, `/tmp`, the runtime socket (which the harness can use directly today, including the `git_sign` request, `RuntimeRequest::GitSign`, that any shell in the sandbox can make) and the gateway endpoint (which needs no credential). It does not get the mTLS key, the outbox under `/data/runtime` or the runtime process. The same holds for a separate subprocess started by `factory-agent mcp`. The one place where `run_script` must not run is the runtime itself (the unconfined parent): an escape there would reach the key. With `sandbox.landlock: disabled` the harness can read the key already; `run_script` adds no exposure there either.
 
-**Check 2, build (measured).** See the "Build measurement" section below.
+**Check 2, build (measured).** `rquickjs` builds with plain `cargo` and in Bazel's static musl build without changes, and adds about 1.1 MiB (5.6 %) to `factory-agent`. Details in "Build measurement" below.
 
 ## Goals / Non-Goals
 
@@ -194,9 +194,18 @@ A `notifications/cancelled` from the harness for the `run_script` request, or th
 
 ## Build measurement
 
-Check 2 measured `rquickjs` in `factory-agent` with plain `cargo` and Bazel's static musl build; the numbers and the setup the measurement needed are filled in from the measurement (task 1.1 keeps them current):
+Check 2 measured `rquickjs` 0.15.0 (feature `futures`) in `factory-agent` on `main` 17eb7cf0, x86_64. A probe in `main` evaluated a script with `Runtime::new` and `Context::full`, so the engine and all built-ins were linked, not stripped as unused code. The probe was not committed; task 1.1 repeats the measurement with the real module.
 
-BUILD_MEASUREMENT_PLACEHOLDER
+| Build | Without `rquickjs` | With `rquickjs` | Increase |
+|---|---|---|---|
+| Bazel, `-c opt`, static musl (`//crates/factory-agent`) | 21,091,840 B | 22,263,592 B | +1,171,752 B (+1.1 MiB, +5.6 %) |
+| `cargo build --release -p factory-agent` (glibc) | 21,521,760 B | 22,567,360 B | +1,045,600 B (+1.0 MiB, +4.9 %) |
+
+- **Bazel musl:** `rquickjs-sys` compiled with the hermetic C toolchain without changes to `MODULE.bazel` or a crate annotation. Only the crate_universe lock was regenerated (`--lockfile_mode=update`). The binary stays static: `readelf` shows no `INTERP` segment and no `NEEDED` entry. It ran a probe script (`JSON.stringify({a:[1,2].map(x=>x*2), p:(async()=>1)() instanceof Promise})` gave `{"a":[2,4],"p":true}`). Full build 10 min 43 s from a warm cache.
+- **Plain `cargo`:** compiles with the system `cc` (GCC 14.2), no warnings, no extra tool. `rquickjs-sys` ships pre-generated bindings, so no `bindgen` or `libclang` is needed.
+- **Sandbox setup the measurement needed, not caused by `rquickjs`:** the sandbox image has no Bazel and no `protoc` (`.dark-factory/Containerfile`). The measurement used the Bazel 9.3.3 binary and the `protoc` from an existing Bazel cache (`PROTOC=…`), and a `.bazelrc.user` that points the hermetic C toolchain cache to a writable path.
+
+Result: `rquickjs` builds in both setups and adds about 1 MiB (5 %) to `factory-agent`. No reason to fall back to wasmtime + QuickJS.
 
 ## Risks / Trade-offs
 
