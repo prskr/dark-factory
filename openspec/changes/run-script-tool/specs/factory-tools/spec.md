@@ -12,11 +12,15 @@ Task and chat runs SHALL receive `run_script` in `Assign.tools`, with a descript
 - **THEN** the result is a tool error saying that `run_script` runs in the sandbox
 
 ### Requirement: Turn control refused for script calls
-The control plane SHALL refuse a `ToolCallRequest` with a `script_id` for `complete_task`, `ask_question`, `request_approval` or `run_script` with a tool error, execute nothing and claim no `call_id`. Every tool whose result can end the run or make it wait for input SHALL be in this list.
+The control plane SHALL refuse a `ToolCallRequest` with a `script_id` for `complete_task`, `ask_question`, `request_approval` or `run_script` with a tool error, execute nothing and claim no `call_id`. Every tool whose result can end the run or make it wait for input SHALL be in this list. A `ToolCallRequest` whose `script_id` is not empty and not a UUID SHALL be refused the same way, without writing the value to the audit log.
 
 #### Scenario: Script call to complete_task
 - **WHEN** the control plane receives `complete_task` with `script_id` set
 - **THEN** the result is a tool error, the task is not completed and no completion summary is stored
+
+#### Scenario: Invalid script ID
+- **WHEN** the control plane receives `comment_on_issue` with `script_id` `x`
+- **THEN** the result is a tool error, no comment is posted and no audit entry contains `x`
 
 #### Scenario: Harness call unchanged
 - **WHEN** the control plane receives `complete_task` without `script_id`

@@ -19,7 +19,7 @@ The engine needs: ECMAScript with `async`/`await` and `Promise.all`, host functi
 ## Consequences
 
 - One more C library (QuickJS, compiled by the `cc` crate) in the `factory-agent` binary; the size increase and the build check are in the design of `run-script-tool`.
-- Limits are enforced by QuickJS itself (`JS_SetMemoryLimit`, `JS_SetMaxStackSize`, interrupt handler), not by a separate process or a Wasm fuel counter. A bug in QuickJS that escapes them can crash or stall `factory-agent mcp`; the harness then loses the factory tools until it restarts the server, the run itself and its credentials are unaffected.
+- Limits are enforced by QuickJS and the host, not by a separate process or a Wasm fuel counter: a counting allocator for memory (QuickJS's own out-of-memory error can be caught by the script, so the host ends the script when the allocator reports the limit), `JS_SetMaxStackSize` for the stack, and the interrupt handler plus a `tokio` timeout for time (the handler does not run while the script awaits a tool call). A bug in QuickJS that escapes them can crash or stall `factory-agent mcp`; the harness then loses the factory tools until it restarts the server, the run itself and its credentials are unaffected.
 - No JIT: QuickJS is an interpreter. Scripts that orchestrate tool calls spend their time waiting for the calls.
 
 ## Alternatives considered

@@ -1,15 +1,15 @@
 ## MODIFIED Requirements
 
 ### Requirement: Server name
-A server name SHALL be 1 to 20 characters of lowercase letters, digits and hyphens, start with a letter, end with a letter or digit, contain no two hyphens in a row, and be unique in the instance. The names `factory` and `search` SHALL be refused, because scripts reach factory tools as `tools.factory` and the tool search as `tools.search`. The name SHALL NOT change after creation, because it is part of every tool name agents see.
+A server name SHALL be 1 to 20 characters of lowercase letters, digits and hyphens, start with a letter, end with a letter or digit, contain no two hyphens in a row, and be unique in the instance. The name `factory` SHALL be refused, because scripts reach factory tools as `tools.factory`. The name SHALL NOT change after creation, because it is part of every tool name agents see.
 
 #### Scenario: Invalid name
 - **WHEN** an admin creates a server named `my--tools` or `tools-`
 - **THEN** the form rejects it with "Use lowercase letters, digits and single hyphens: start with a letter, end with a letter or digit, at most 20 characters." under the name
 
 #### Scenario: Reserved name
-- **WHEN** an admin creates a server named `factory` or `search`
-- **THEN** the form rejects it with "This name is reserved for scripts (tools.factory, tools.search). Choose another name." under the name
+- **WHEN** an admin creates a server named `factory`
+- **THEN** the form rejects it with "This name is reserved for the factory tools in scripts (tools.factory). Choose another name." under the name
 
 #### Scenario: Rename
 - **WHEN** an admin edits server `context7`
