@@ -142,6 +142,10 @@ _Avoid_: Image rebuild, Docker build
 The files under `.dark-factory/` in a project's repository that an image build uses, including its Containerfile.
 _Avoid_: Docker context, Dockerfile directory
 
+**Build retention**:
+Deleting the log and the image of a replaced image build some time after it finished. A project's latest successful build, its latest finished build and every image a run still uses are kept; the build itself stays in the project's build list.
+_Avoid_: Build cleanup, image pruning, garbage collection
+
 **Sidecar**:
 A service container an admin defines for a project, which runs next to the agent in every task run's sandbox and keeps no state from one run to the next, for example a browser or a database.
 _Avoid_: Service container, helper container, side service
