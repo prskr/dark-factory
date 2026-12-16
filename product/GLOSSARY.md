@@ -158,7 +158,7 @@ _Avoid_: Shared volume, exchange directory
 
 **Run**:
 One sandbox session in which an agent works on a task, from start until it finishes, is stopped or runs out of budget. A task can have many runs.
-_Avoid_: Session, job, execution
+_Avoid_: Session, execution
 
 **Turn**:
 One exchange within a run: the agent receives one or more messages as a single input and works until it waits for the next input.
@@ -167,6 +167,10 @@ _Avoid_: Round, step, prompt
 **Message**:
 Input for a task's agent, written by a human or a system principal. Messages waiting for the same turn reach the agent together.
 _Avoid_: Prompt, comment, chat message
+
+**Job**:
+A long command an agent starts in its run's sandbox that keeps running after the agent's turn ends. The agent gets a message when it ends; it ends with its run at the latest.
+_Avoid_: Background task, background process (a minion job and a forge's CI job are other things)
 
 **Interrupt**:
 Ending the current turn early on a human's request. The run stays alive and the next message continues it.
