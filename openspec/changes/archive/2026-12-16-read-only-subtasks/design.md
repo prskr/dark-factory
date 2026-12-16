@@ -27,8 +27,8 @@ State on `main`, after the archived change `read-only-workspace-emptydir`:
 
 **Non-Goals:**
 - Persona default for read-only tasks: DF-29 ("Full permission model"), as per-persona permissions.
-- Read-only option in the new-task composer: backlog (proposed at archive).
-- Read-only tasks without a base task: backlog (proposed at archive).
+- Read-only option in the new-task composer: DF-222.
+- Read-only tasks without a base task: DF-223.
 - Read-only inherited by children: rejected; a chat's children aren't read-only either, and a read-only subtask may need someone to change code.
 - A fresh checkout for a message within the keep-alive window: rejected (D8).
 - Automatic summary comment on the base task's PR: rejected (D6).
@@ -194,8 +194,8 @@ Rollback: as for every release, restore the database backup taken before the upg
 
 Decided by Peter Kurfer on 2026-12-11:
 
-1. **New-task composer**: no read-only option in this change (D1); backlog (proposed at archive).
-2. **Read-only without a base task**: not for now (D1); backlog (proposed at archive).
+1. **New-task composer**: no read-only option in this change (D1); DF-222.
+2. **Read-only without a base task**: not for now (D1); DF-223.
 3. **Status after completion**: Done (D5).
 4. **Fresh checkout within a kept-alive run**: accepted as is (D8).
 5. **Marker and wording**: generic "Read-only", no built-in purpose. The change was renamed from `read-only-review-subtasks` to `read-only-subtasks`; the `Assign` field is `diff_base_branch`, the notice `workspace.read_only_checkout` (D2, D7, D9).

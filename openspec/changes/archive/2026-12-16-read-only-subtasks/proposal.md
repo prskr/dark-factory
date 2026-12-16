@@ -26,8 +26,8 @@ This change builds on the archived change `read-only-workspace-emptydir`. It add
 
 Out of scope:
 - **Persona default** ("this persona's tasks are always read-only"): DF-29 ("Full permission model"), as part of per-persona permissions.
-- **Read-only option in the new-task composer** (decided 2026-12-11: not in this change): backlog (proposed at archive).
-- **Read-only tasks without a base task** (decided 2026-12-11: not for now; a chat covers analysis on the project's base branch): backlog (proposed at archive).
+- **Read-only option in the new-task composer** (decided 2026-12-11: not in this change): DF-222.
+- **Read-only tasks without a base task** (decided 2026-12-11: not for now; a chat covers analysis on the project's base branch): DF-223.
 - **Fresh checkout for a message within the keep-alive window** (decided 2026-12-11: accepted as is): rejected.
 - **Automatic PR comment with the completion summary on the base task's PR**: rejected; the agent posts its own comments, the summary goes to the parent.
 - **Fetching only the checked-out branch and its base**: rejected for now (design D4); revisit with the large-repository measurement of `read-only-workspace-emptydir`.
