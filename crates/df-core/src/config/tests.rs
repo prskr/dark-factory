@@ -1,5 +1,7 @@
 use super::*;
-use crate::testing::MINIMAL_CONFIG_YAML;
+use crate::testing::{
+    MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML, MINIMAL_CONFIG_YAML, SANDBOX_CHART_VALUES_YAML,
+};
 use df_sandbox_contract::LandlockMode;
 use secrecy::ExposeSecret;
 use std::io::Write;
@@ -27,11 +29,15 @@ gateway:
   proxyPort: 3128
   internalGrpcPort: 9444
   healthPort: 8080
+runs:
+  chatKeepAliveSeconds: 1800
 sandbox:
   namespace: dark-factory-sandboxes
   instanceNamespace: dark-factory
   runtimeImage: ghcr.io/example/runtime:1
   issuerName: dark-factory-ca-issuer
+  readOnlyDataSizeLimit: 10Gi
+  gitNetworkTimeoutSeconds: 1800
 ";
 
 #[test]
@@ -621,13 +627,13 @@ fn run_orchestration_sections_have_defaults_and_can_be_overridden() {
     );
 
     let custom = format!(
-        r#"{MINIMAL_CONFIG_YAML}
-agent:
+        r#"{MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML}{SANDBOX_CHART_VALUES_YAML}agent:
   tls:
     certFile: /tls/tls.crt
     keyFile: /tls/tls.key
     clientCaFile: /tls/ca.crt
 runs:
+  chatKeepAliveSeconds: 1800
   maxWallClockSeconds: 60
   keepAliveSeconds: 30
   maxConcurrent: 1
@@ -672,21 +678,23 @@ fn volume_retention_defaults_to_seven_and_thirty_days_and_can_be_overridden() {
 fn the_chat_concurrency_limit_defaults_to_two_and_zero_is_rejected() {
     let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert_eq!(cfg.runs.max_concurrent_chats, 2);
-    let cfg = InstanceConfig::from_yaml_str(&format!(
-        "{MINIMAL_CONFIG_YAML}runs:\n  maxConcurrentChats: 5\n"
-    ))
-    .unwrap();
+    let cfg = InstanceConfig::from_yaml_str(&with_runs("  maxConcurrentChats: 5\n")).unwrap();
     assert_eq!(cfg.runs.max_concurrent_chats, 5);
-    let err = InstanceConfig::from_yaml_str(&format!(
-        "{MINIMAL_CONFIG_YAML}runs:\n  maxConcurrentChats: 0\n"
-    ))
-    .unwrap_err();
+    let err = InstanceConfig::from_yaml_str(&with_runs("  maxConcurrentChats: 0\n")).unwrap_err();
     assert!(err.to_string().contains("runs.maxConcurrentChats"), "{err}");
+}
+
+/// The minimal configuration with a `runs` section of `body` (more keys of the section) and the
+/// chat keep-alive the chart renders.
+fn with_runs(body: &str) -> String {
+    format!(
+        "{MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML}{SANDBOX_CHART_VALUES_YAML}runs:\n  chatKeepAliveSeconds: 1800\n{body}"
+    )
 }
 
 #[test]
 fn a_concurrency_limit_of_zero_is_rejected() {
-    let yaml = format!("{MINIMAL_CONFIG_YAML}runs:\n  maxConcurrent: 0\n");
+    let yaml = with_runs("  maxConcurrent: 0\n");
     let err = InstanceConfig::from_yaml_str(&yaml).unwrap_err();
     assert!(err.to_string().contains("runs.maxConcurrent"), "{err}");
 }
@@ -906,13 +914,19 @@ fn sandbox_error(body: &str) -> String {
 
 #[test]
 fn a_config_without_the_runtime_image_or_the_issuer_name_fails_naming_the_key() {
-    let database = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\n";
+    let database = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nruns:\n  chatKeepAliveSeconds: 1800\n";
     for (section, missing) in [
         ("", "sandbox.runtimeImage"),
-        ("sandbox:\n  issuerName: i\n", "sandbox.runtimeImage"),
-        ("sandbox:\n  runtimeImage: r\n", "sandbox.issuerName"),
         (
-            "sandbox:\n  runtimeImage: ''\n  issuerName: i\n",
+            "sandbox:\n  issuerName: i\n  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n",
+            "sandbox.runtimeImage",
+        ),
+        (
+            "sandbox:\n  runtimeImage: r\n  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n",
+            "sandbox.issuerName",
+        ),
+        (
+            "sandbox:\n  runtimeImage: ''\n  issuerName: i\n  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n",
             "sandbox.runtimeImage",
         ),
     ] {
@@ -1085,19 +1099,59 @@ fn valid_tolerations_are_accepted() {
     assert!(InstanceConfig::from_yaml_str(&yaml).is_ok());
 }
 
+// The chart owns the read-only data size limit and the chat keep-alive: the crate has no default
+// for either, so a config without them is rejected.
 #[test]
-fn the_data_size_options_default_to_20gi_and_10gi_and_chats_keep_alive_to_30_minutes() {
+fn a_config_without_a_chart_owned_sandbox_key_is_rejected_naming_it() {
+    for key in ["readOnlyDataSizeLimit", "gitNetworkTimeoutSeconds"] {
+        let keys = SANDBOX_CHART_VALUES_YAML
+            .split_inclusive('\n')
+            .filter(|line| !line.contains(key))
+            .collect::<String>();
+        let yaml = format!(
+            "{MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML}{keys}runs:\n  chatKeepAliveSeconds: 1800\n"
+        );
+        let err = InstanceConfig::from_yaml_str(&yaml).unwrap_err();
+        assert!(err.to_string().contains(&format!("sandbox.{key}")), "{err}");
+    }
+}
+
+#[test]
+fn a_git_network_timeout_of_zero_is_rejected_naming_the_option() {
+    let yaml = MINIMAL_CONFIG_YAML.replace(
+        "gitNetworkTimeoutSeconds: 1800",
+        "gitNetworkTimeoutSeconds: 0",
+    );
+    let err = InstanceConfig::from_yaml_str(&yaml).unwrap_err();
+    assert!(
+        err.to_string().contains("sandbox.gitNetworkTimeoutSeconds"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_config_without_the_chat_keep_alive_is_rejected_naming_the_option() {
+    let without_runs =
+        format!("{MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML}{SANDBOX_CHART_VALUES_YAML}");
+    let empty_runs = format!("{without_runs}runs:\n  maxConcurrent: 3\n");
+    for (yaml, named) in [
+        (without_runs, "`runs`"),
+        (empty_runs, "`chatKeepAliveSeconds`"),
+    ] {
+        let err = InstanceConfig::from_yaml_str(&yaml).unwrap_err();
+        assert!(err.to_string().contains(named), "{err}");
+    }
+}
+
+#[test]
+fn the_data_size_options_and_the_chat_keep_alive_are_read_from_yaml() {
     let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
     assert_eq!(cfg.sandbox.provisioning.pvc_size, "20Gi");
     assert_eq!(cfg.sandbox.provisioning.read_only_data_size_limit, "10Gi");
     assert_eq!(cfg.runs.chat_keep_alive_seconds, 1800);
     assert_eq!(cfg.runs.keep_alive_seconds, 600);
-}
-
-#[test]
-fn the_data_size_options_and_the_chat_keep_alive_are_read_from_yaml() {
     let yaml = format!(
-        "{MINIMAL_CONFIG_YAML}  readOnlyDataSizeLimit: 500Mi\n  pvcSize: 1.5G\nruns:\n  chatKeepAliveSeconds: 0\n"
+        "{MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML}  gitNetworkTimeoutSeconds: 1800\n  readOnlyDataSizeLimit: 500Mi\n  pvcSize: 1.5G\nruns:\n  chatKeepAliveSeconds: 0\n"
     );
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!(cfg.runs.chat_keep_alive_seconds, 0);
@@ -1114,7 +1168,16 @@ fn an_invalid_data_size_is_rejected_at_startup_naming_the_option() {
         ("pvcSize", "-1Gi"),
         ("pvcSize", "\"\""),
     ] {
-        let err = sandbox_error(&format!("  {option}: {value}\n"));
+        // The minimal configuration sets the limit itself: take it out where the case sets it.
+        let base = MINIMAL_CONFIG_YAML.replace("  readOnlyDataSizeLimit: 10Gi\n", "");
+        let limit = if option == "readOnlyDataSizeLimit" {
+            ""
+        } else {
+            "  readOnlyDataSizeLimit: 10Gi\n"
+        };
+        let err = InstanceConfig::from_yaml_str(&format!("{base}{limit}  {option}: {value}\n"))
+            .unwrap_err()
+            .to_string();
         assert!(err.contains(&format!("`sandbox.{option}`")), "{err}");
     }
 }

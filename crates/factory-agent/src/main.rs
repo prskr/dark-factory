@@ -139,6 +139,13 @@ async fn run_agent(log_format: LogFormat) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let git_network_timeout = match config::git_network_timeout_from_env() {
+        Ok(timeout) => timeout,
+        Err(e) => {
+            tracing::error!(error = format!("{e:#}"), "invalid configuration");
+            return ExitCode::FAILURE;
+        }
+    };
     let layout = config.layout.clone();
     // Before anything is created or opened below the data directory: aliases that an unrestricted
     // run left on the task volume must not redirect or reach the outbox.
@@ -184,7 +191,8 @@ async fn run_agent(log_format: LogFormat) -> ExitCode {
         timeouts: runner::Timeouts::default(),
         git: git::Git::new(&dirs.repo)
             .with_ssl_ca_info(&instance_ca)
-            .with_runtime_dir(&dirs.runtime),
+            .with_runtime_dir(&dirs.runtime)
+            .with_timeouts(git::GIT_TIMEOUT, git_network_timeout),
         runtime_sock_path: dirs.runtime.join("runtime.sock"),
         repo_dir: dirs.repo,
         home_dir: dirs.home,

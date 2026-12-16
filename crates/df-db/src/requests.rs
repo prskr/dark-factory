@@ -471,7 +471,7 @@ pub(crate) async fn raise_question_in(
         .to_lowercase();
     let fingerprint = hex::encode(Sha256::digest(normalized.as_bytes()));
     let addressee_task_id = addressee::resolve_addressee(tx, from.task_id, to).await?;
-    let (request, new) = raise_in(
+    let (mut request, new) = raise_in(
         tx,
         NewRequest {
             from,
@@ -487,6 +487,8 @@ pub(crate) async fn raise_question_in(
     if let (true, Some(parent)) = (new, request.addressee_task_id) {
         addressee::deliver_question(tx, &request, parent).await?;
     }
+    // Name the addressee, as the loading functions do.
+    label_tasks(&mut **tx, std::slice::from_mut(&mut request)).await?;
     Ok((request, new))
 }
 
@@ -542,52 +544,34 @@ pub async fn raise_approval(
     })
 }
 
-/// Decides a pending request (design D3). `decider` is the human, `roles` their roles for the
-/// audit entry; the caller checked `approval:decide`.
-pub async fn decide(
-    pool: &PgPool,
-    types: &ApprovalTypes,
-    request_id: RequestId,
-    decider: &Principal,
-    roles: &[String],
-    decision: Decision,
-) -> Result<RequestRow, RequestError> {
-    decide_for(pool, types, request_id, decider, roles, decision, None).await
+/// What [`decide`] needs to decide a pending request.
+pub struct DecisionInput<'a> {
+    pub pool: &'a PgPool,
+    pub types: &'a ApprovalTypes,
+    pub request_id: RequestId,
+    /// The human, or for a question to the parent the agent of the parent task.
+    pub decider: &'a Principal,
+    /// The decider's roles, for the audit entry.
+    pub roles: &'a [String],
+    pub decision: Decision,
+    /// The agent of this task decides: the question must still be addressed to it. Checked under
+    /// the row lock of the request, so a readdress that commits first makes the decision
+    /// [`RequestError::NotAddressed`], and one that waits finds the question answered. `None` for
+    /// a board member.
+    pub addressee: Option<TaskId>,
 }
 
-/// [`decide`] for the agent of `addressee`: the question must still be addressed to that task.
-/// Checked under the row lock of the request, so a readdress that commits first makes this
-/// [`RequestError::NotAddressed`], and one that waits finds the question answered.
-pub async fn decide_addressed(
-    pool: &PgPool,
-    types: &ApprovalTypes,
-    request_id: RequestId,
-    decider: &Principal,
-    roles: &[String],
-    decision: Decision,
-    addressee: TaskId,
-) -> Result<RequestRow, RequestError> {
-    decide_for(
+/// Decides a pending request (design D3); the caller checked `approval:decide`.
+pub async fn decide(input: DecisionInput<'_>) -> Result<RequestRow, RequestError> {
+    let DecisionInput {
         pool,
         types,
         request_id,
         decider,
         roles,
         decision,
-        Some(addressee),
-    )
-    .await
-}
-
-async fn decide_for(
-    pool: &PgPool,
-    types: &ApprovalTypes,
-    request_id: RequestId,
-    decider: &Principal,
-    roles: &[String],
-    decision: Decision,
-    addressee: Option<TaskId>,
-) -> Result<RequestRow, RequestError> {
+        addressee,
+    } = input;
     let mut tx = pool.begin().await?;
     if matches!(decision, Decision::Approve(_)) {
         let type_name: Option<String> = sqlx::query_scalar!(

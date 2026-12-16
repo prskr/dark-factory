@@ -4,7 +4,7 @@
 use super::addressee::{ask, keep_the_old_api, parent_and_subtask};
 use super::{agent, choice, human, types};
 use crate::requests::{
-    Addressee, Decision, RequestError, RequestState, decide, decide_addressed, get_request,
+    Addressee, Decision, DecisionInput, RequestError, RequestState, decide, get_request,
 };
 use crate::task_events::apply_task_event;
 use crate::tasks::TaskRow;
@@ -17,15 +17,15 @@ async fn answer_as(
     asked: &crate::requests::RequestRow,
     answering: &TaskRow,
 ) -> Result<crate::requests::RequestRow, RequestError> {
-    decide_addressed(
+    decide(DecisionInput {
         pool,
-        &types(),
-        asked.id,
-        &agent(answering),
-        &[],
-        Decision::Answer(choice(&["yes"], None)),
-        answering.id,
-    )
+        types: &types(),
+        request_id: asked.id,
+        decider: &agent(answering),
+        roles: &[],
+        decision: Decision::Answer(choice(&["yes"], None)),
+        addressee: Some(answering.id),
+    })
     .await
 }
 
@@ -130,14 +130,15 @@ async fn a_human_answers_a_question_addressed_to_the_parent() {
         .await
         .unwrap();
 
-    let decided = decide(
-        &pool,
-        &types(),
-        question.id,
-        &human(),
-        &[],
-        Decision::Answer(choice(&["no"], None)),
-    )
+    let decided = decide(DecisionInput {
+        pool: &pool,
+        types: &types(),
+        request_id: question.id,
+        decider: &human(),
+        roles: &[],
+        decision: Decision::Answer(choice(&["no"], None)),
+        addressee: None,
+    })
     .await
     .unwrap();
 

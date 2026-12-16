@@ -202,6 +202,9 @@ message Workspace {
   // (SignRequest), so a stale key after a rotation does no harm. Empty: the persona has no key
   // yet (a run is only provisioned once it has one).
   string signing_public_key = 12;
+  // A read-only subtask: the branch the checked-out branch (`base_branch`) is compared against,
+  // the base task's own base branch. Empty for chats and writable workspaces.
+  string diff_base_branch = 13;
 }
 
 enum RewritePolicy {

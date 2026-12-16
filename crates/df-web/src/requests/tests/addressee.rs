@@ -3,7 +3,7 @@
 
 use axum::http::StatusCode;
 use df_core::{Principal, QuestionAnswer, QuestionSpec, RequestId};
-use df_db::requests::{Addressee, Decision, decide_addressed, raise_question};
+use df_db::requests::{Addressee, Decision, DecisionInput, decide, raise_question};
 use df_db::{TaskRow, mark_task_done};
 
 use super::{Fixture, fixture};
@@ -155,18 +155,18 @@ async fn a_question_the_parents_agent_answered_names_it_as_the_decider() {
     let subtask = f.subtask().await;
     let id = f.ask_as(&subtask, Addressee::Parent).await;
     let parent_agent = Principal::agent(df_core::PersonaId::new(), "Linus", None, f.task);
-    decide_addressed(
-        &f.app.pool,
-        &crate::testkit::TestApp::approval_types(),
-        id,
-        &parent_agent,
-        &[],
-        Decision::Answer(QuestionAnswer::Choice {
+    decide(DecisionInput {
+        pool: &f.app.pool,
+        types: &crate::testkit::TestApp::approval_types(),
+        request_id: id,
+        decider: &parent_agent,
+        roles: &[],
+        decision: Decision::Answer(QuestionAnswer::Choice {
             selected: vec!["yes".into()],
             other: None,
         }),
-        f.task,
-    )
+        addressee: Some(f.task),
+    })
     .await
     .unwrap();
 

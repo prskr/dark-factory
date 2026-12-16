@@ -15,7 +15,7 @@ Every task of an agent gets four more [factory tools](../architecture/agent-runs
 | Tool | What it does |
 | --- | --- |
 | `list_personas` | Returns the handle, the display name and the [description](setup.md#personas) of every persona, ordered by handle. |
-| `create_task` | Creates a task in the project of the caller with `persona` (the **handle**, for example `reviewer`; a display name is an error that says so), `title`, `prompt`, optional `depends_on`, optional `base_task` ([below](#base-task)), optional `issue` ([below](#link-an-issue)) and optional `branch` (an [existing branch](existing-branches.md) that matches the project's [agent branches](existing-branches.md#agent-branches); not together with `base_task`). The caller becomes the **parent**. Returns the key and the status of the new task. Fails when a [limit](#limits) is reached. |
+| `create_task` | Creates a task in the project of the caller with `persona` (the **handle**, for example `reviewer`; a display name is an error that says so), `title`, `prompt`, optional `depends_on`, optional `base_task` ([below](#base-task)), optional `read_only` ([below](#read-only-subtasks); needs `base_task`), optional `issue` ([below](#link-an-issue)) and optional `branch` (an [existing branch](existing-branches.md) that matches the project's [agent branches](existing-branches.md#agent-branches); not together with `base_task`). The caller becomes the **parent**. Returns the key and the status of the new task. Fails when a [limit](#limits) is reached. |
 | `send_message` | Queues a message on a child of the caller, with the same effect as your message in the task view. The caller cannot message any other task. |
 | `merge_subtask_pr` | Merges the pull request of a subtask into the caller's own task branch ([below](#merge-subtask-pull-requests)). Only if the project's `subtask_merge` setting is *Parent agent*. |
 
@@ -62,8 +62,8 @@ a waiting task discards its assignment.
 task's branch starts from the base task's branch and its pull request targets that branch, so a
 reviewer sees the implementation it reviews (`base_task` = the implementation) and the iterations of
 a feature build on each other (`base_task` = the caller's own key). It is set at creation and never
-changes. A key that is unknown, in another project, over, or of a chat (a chat has no branch) is an
-error; nothing is created.
+changes. A key that is unknown, in another project, over, of a chat (a chat has no branch) or of a
+[read-only subtask](#read-only-subtasks) is an error; nothing is created.
 
 - **The base branch** of a task is the branch of its base task. Once the base task is done (merged),
   the base task's own base branch applies instead, recursively, so the task follows the default
@@ -77,6 +77,63 @@ error; nothing is created.
   run moves it (locally and, if it exists there, on the remote) to the tip of the base branch. A
   task with commits of its own, and a task on an existing branch, is left as it is.
 - **Artifacts**: an agent may read the artifacts of its base task ([Artifacts](artifacts.md)).
+
+## Read-only subtasks
+
+`create_task` with `base_task` and `read_only: true` creates a **read-only subtask**: an agent that
+works on the branch of its base task without being able to change it. Use it for a review, research,
+an analysis or a test run; what it does comes from its prompt, the platform has no built-in
+purpose. Without `base_task` the call is an error. A board member cannot create one in the UI; ask
+a chat or a task agent to delegate it.
+
+```text
+create_task(persona: "reviewer", title: "Review the greeting", prompt: "…",
+            base_task: "DG-2", read_only: true,
+            depends_on: [{task: "DG-2", kind: "completion"}])
+```
+
+Add the base task to `depends_on` with kind `completion` when the subtask needs the base task's
+result: otherwise it may start before the base task has pushed.
+
+What the agent has and can do:
+
+- **A read-only checkout** of the base task's branch, detached and fetched at the start of every
+  run. The history of both branches is local, so `git diff <base>...HEAD`, `git log`, `git blame`
+  and `git merge-base` work; file contents come from the remote on demand. The transcript of every
+  run shows a notice `workspace.read_only_checkout` with the branch, the commit, the branch it is
+  compared against and the commits ahead.
+- **No branch, no pull request.** The task has an empty branch, so the branch name stays free. The
+  Git proxy rejects every push with `df:read-only` ([Git proxy](../security/git-proxy.md)) and the
+  control plane opens, updates and comments on no pull request for it.
+- **The pull request of the base task** for `comment_on_pull_request` and
+  `read_pull_request_feedback`. They fail with `base task DG-2 has no pull request yet` until it
+  exists. Comments of the bot account don't wake the base task: the parent relays with
+  `send_message`.
+- **All tools of a task except** `update_pull_request` and `merge_subtask_pr`. `complete_task`,
+  artifacts, `ask_question`, `request_approval`, `create_task` and `send_message` work as for any
+  task.
+- **Reports, no changes.** Results go to comments on the base task's pull request, to artifacts
+  and to the summary of `complete_task`. Changes the base task needs are reported there, not made;
+  the parent decides who makes them. Commits stay in the checkout and are lost when the run ends.
+
+When the agent calls `complete_task` the subtask is **Done** at once, not in review: there is no
+pull request to wait for. Dependents of both kinds start, open questions and approvals are closed,
+and the parent gets one message for it (`completed`, with the summary, without a pull request
+link). A message to a Done subtask queues it again: the next run is a new run with a fresh checkout
+of the then current head of the base task's branch, and its completion tells the parent again. A
+message within the keep-alive window (`runs.keepAliveSeconds`) goes to the run that is still open,
+which keeps its checkout: the instructions tell the agent to run `git fetch origin` and
+`git checkout --detach origin/<branch>` first.
+
+When the base task is Done, the subtask follows its [base branch](#base-task) as a writable task
+does, except that a base task marked Done without a merge keeps its branch (its work exists only
+there). A base task that was never pushed or whose branch is gone leaves an empty checkout; the
+notice shows `0 commits ahead` and the instructions name the base task's state.
+
+Its children are ordinary writable tasks: the read-only property is not inherited. A pull request
+a writable child opens into the branch of the base task is merged by a human; the subtask, as the
+child's parent, is woken when the child ends. A read-only subtask runs in a task slot
+(`runs.maxConcurrent`), not a chat slot.
 
 ## Limits
 
@@ -147,6 +204,7 @@ it like any untrusted text. The message is authored by the system with the reaso
 `task.child_ended`.
 
 A child that completes and later has its pull request merged wakes the parent twice, once for each.
+A [read-only subtask](#read-only-subtasks) is done when it completes: one message for both.
 A child that is already done wakes the parent no second time when a run of it completes. A run that
 ends `completed` on a cancelled child counts as nothing: no completion, no released dependents, no
 message.

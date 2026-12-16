@@ -153,3 +153,5 @@ data:
       internalGrpcPort: {{ .Values.gateway.ports.internalGrpc }}
       healthPort: {{ .Values.gateway.ports.health }}
     {{- include "dark-factory.sandboxConfig" . | nindent 4 }}
+    runs:
+      chatKeepAliveSeconds: {{ .Values.runs.chatKeepAliveSeconds }}

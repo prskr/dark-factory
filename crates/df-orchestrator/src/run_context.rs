@@ -6,6 +6,7 @@ use df_db::TaskRow;
 use df_db::catalog;
 use df_db::get_task;
 use df_db::runs::RunRow;
+use df_db::tasks::BaseTask;
 use sqlx::PgPool;
 
 use crate::error::OrchestratorError;
@@ -65,6 +66,12 @@ pub struct RunContext {
     pub persona: PersonaInfo,
     /// The task's effective base branch when the context was loaded (`df_db::base_branch`).
     pub base_branch: String,
+    /// The base task of a read-only subtask when the context was loaded; `None` for every other
+    /// task.
+    pub base_task: Option<BaseTask>,
+    /// The effective base branch of that base task, the branch a read-only subtask compares
+    /// `base_branch` against; empty for every other task.
+    diff_base_branch: String,
 }
 
 impl RunContext {
@@ -77,6 +84,12 @@ impl RunContext {
     /// the project's.
     pub fn base_branch(&self) -> &str {
         &self.base_branch
+    }
+
+    /// The branch a read-only subtask compares its checkout against (`Workspace.diff_base_branch`):
+    /// the effective base branch of its base task. Empty for a chat and a writable task.
+    pub fn diff_base_branch(&self) -> &str {
+        &self.diff_base_branch
     }
 
     /// The WIP snapshot branch; `None` for a chat, which has none.
@@ -93,6 +106,11 @@ impl RunContext {
     /// WIP branch, and the harness session travels as a session state.
     pub fn read_only_workspace(&self) -> bool {
         self.task.read_only_workspace
+    }
+
+    /// Whether the run is a read-only subtask's: a task with a read-only workspace.
+    pub fn is_read_only_subtask(&self) -> bool {
+        self.task.is_read_only_subtask()
     }
 
     /// What the run's task is.
@@ -143,6 +161,15 @@ pub async fn load_run_context(pool: &PgPool, run: RunRow) -> Result<RunContext, 
     };
 
     let base_branch = df_db::base_branch(pool, task.id).await?;
+    // A chat has no base task; a writable task's base task is no concern of its instructions.
+    let (base_task, diff_base_branch) =
+        match task.base_task_id.filter(|_| task.is_read_only_subtask()) {
+            Some(base) => (
+                df_db::tasks::base_task(pool, task.id).await?,
+                df_db::base_branch(pool, base).await?,
+            ),
+            None => (None, String::new()),
+        };
 
     Ok(RunContext {
         run,
@@ -150,6 +177,8 @@ pub async fn load_run_context(pool: &PgPool, run: RunRow) -> Result<RunContext, 
         project,
         persona,
         base_branch,
+        base_task,
+        diff_base_branch,
     })
 }
 
@@ -198,6 +227,75 @@ mod tests {
         rc.task.read_only_workspace = true;
         assert!(rc.read_only_workspace());
         assert!(!rc.is_chat());
+    }
+
+    /// The context of a new run of `task`, the `number`th.
+    async fn context_of(env: &crate::testing::Env, task: &TaskRow, number: i64) -> RunContext {
+        let run_id = env.insert_run(task.id, number, "succeeded").await;
+        let run = df_db::runs::get_run(&env.ctx.pool, run_id)
+            .await
+            .unwrap()
+            .unwrap();
+        load_run_context(&env.ctx.pool, run).await.unwrap()
+    }
+
+    // Scenarios "Assign for DF-21", "Base task merged" and "Base task marked Done without a
+    // merge" of `run-orchestration`: the branch to compare against is the base task's own base.
+    #[tokio::test]
+    async fn a_read_only_subtask_diffs_against_the_effective_base_branch_of_its_base_task() {
+        use crate::testing::Env;
+
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let env = Env::new(pool.clone()).await;
+        let implementation = env.task_based_on(&env.task).await;
+        let subtask = env.read_only_subtask(&env.task, &implementation).await;
+
+        let rc = context_of(&env, &subtask, 1).await;
+        assert_eq!(rc.base_branch(), "factory/task/DF-2");
+        assert_eq!(rc.diff_base_branch(), "factory/task/DF-1");
+        let base = rc.base_task.clone().expect("the base task");
+        assert_eq!(
+            (base.key.to_string(), base.status),
+            ("DF-2".into(), df_core::TaskStatus::Queued)
+        );
+
+        // Done through a merge: both branches are the one the base task was merged into.
+        sqlx::query("UPDATE tasks SET status = 'completed', pr_merged_at = now() WHERE id = $1")
+            .bind(implementation.id.as_uuid())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let rc = context_of(&env, &subtask, 2).await;
+        assert_eq!(rc.base_branch(), "factory/task/DF-1");
+        assert_eq!(rc.diff_base_branch(), "factory/task/DF-1");
+        assert!(rc.base_task.as_ref().is_some_and(|b| b.pr_merged));
+
+        // Done without a merge: the work stays on the base task's branch.
+        sqlx::query("UPDATE tasks SET pr_merged_at = NULL WHERE id = $1")
+            .bind(implementation.id.as_uuid())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let rc = context_of(&env, &subtask, 3).await;
+        assert_eq!(rc.base_branch(), "factory/task/DF-2");
+        assert_eq!(rc.diff_base_branch(), "factory/task/DF-1");
+        assert!(rc.base_task.as_ref().is_some_and(|b| !b.pr_merged));
+    }
+
+    #[tokio::test]
+    async fn a_chat_and_a_writable_task_have_no_diff_base_branch() {
+        use crate::testing::Env;
+
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let env = Env::new(pool.clone()).await;
+        let chat = env.chat().await;
+        let writable = env.task_based_on(&env.task).await;
+
+        for task in [&chat, &writable] {
+            let rc = context_of(&env, task, 1).await;
+            assert_eq!(rc.diff_base_branch(), "", "{}", task.key);
+            assert!(rc.base_task.is_none(), "{}", task.key);
+        }
     }
 
     #[test]

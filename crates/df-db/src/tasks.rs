@@ -23,9 +23,8 @@ pub use crate::task_events::{
     queue_message_tx, text_block,
 };
 use crate::task_events::{apply_task_event, execute_effects, open_branch_holder};
-pub(crate) use crate::task_events::{
-    branch_violation, insert_message, lock_runs_then_task, request_stop_tx,
-};
+pub(crate) use crate::task_events::{branch_violation, insert_message};
+use crate::task_events::{lock_runs_then_task, request_stop_tx};
 
 /// Parameters for creating a new task.
 #[derive(Debug, Clone)]
@@ -55,6 +54,9 @@ pub struct TaskPlacement {
     /// The task of the project whose branch the new task starts from (`task-tree`). It must not
     /// be Done, failed or cancelled; [`DbError::InvalidBaseTask`] otherwise.
     pub base_task: Option<TaskKey>,
+    /// A read-only subtask: a read-only workspace, no branch. It needs `base_task`
+    /// ([`DbError::InvalidData`] otherwise), which must have a writable workspace.
+    pub read_only: bool,
     /// The delegation limits of the creating agent, checked in the creation's transaction with
     /// the parent as the creating task; [`DbError::DelegationLimit`] when exceeded.
     pub limits: Option<df_core::config::TasksConfig>,
@@ -105,8 +107,8 @@ pub struct TaskRow {
     pub base_branch: Option<String>,
     /// The PR was opened outside the factory; the factory never changes it.
     pub pr_attached: bool,
-    /// Whether the workspace is read-only: no volume, no push, no WIP branch. Today exactly the
-    /// chats.
+    /// Whether the workspace is read-only: no volume, no push, no WIP branch. Every chat and every
+    /// read-only subtask.
     pub read_only_workspace: bool,
     /// When a chat was archived; always `None` for a task.
     pub archived_at: Option<Timestamp>,
@@ -122,6 +124,11 @@ impl TaskRow {
         } else {
             TaskKind::Task
         }
+    }
+
+    /// Whether this is a read-only subtask: a task with a read-only workspace.
+    pub fn is_read_only_subtask(&self) -> bool {
+        self.kind().is_read_only_subtask(self.read_only_workspace)
     }
 
     /// Whether the task started on an existing branch rather than its own `factory/task/<KEY>`.
@@ -230,6 +237,11 @@ pub async fn create_task_on_tx(
             open_branch_holder(tx, input.project_id, branch.as_str(), None).await?
     {
         return Err(DbError::BranchHeld { task: Some(holder) });
+    }
+    if placement.read_only && placement.base_task.is_none() {
+        return Err(DbError::InvalidData(
+            "a read-only subtask needs a base task".into(),
+        ));
     }
     let base_task_id = match &placement.base_task {
         Some(key) => Some(tree::resolve_base_task(tx, input.project_id, key).await?),
@@ -393,11 +405,16 @@ pub(crate) async fn insert_task(
 ) -> Result<TaskRow, DbError> {
     let allocated_number = i64::try_from(task_key.number())
         .map_err(|_overflow| DbError::InvalidData("task number out of range".into()))?;
-    // A chat has no branch: the empty string, which the open-branch index skips.
-    let branch = placement.branch.as_ref().map_or_else(
-        || task_key.task_branch().unwrap_or_default(),
-        |branch| branch.as_str().to_owned(),
-    );
+    // A chat and a read-only subtask have no branch: the empty string, which the open-branch index
+    // skips.
+    let branch = if placement.read_only {
+        String::new()
+    } else {
+        placement.branch.as_ref().map_or_else(
+            || task_key.task_branch().unwrap_or_default(),
+            |branch| branch.as_str().to_owned(),
+        )
+    };
     let attached = placement.attached_pr.as_ref();
     // A title the creating agent chose is an agent title, which a generated or edited one replaces.
     let given_source = if matches!(input.created_by, Principal::Agent { .. }) {
@@ -414,8 +431,10 @@ pub(crate) async fn insert_task(
     };
     let task_id = TaskId::new();
     let key_str = task_key.to_string();
-    // The workspace of a chat is read-only (the schema checks that the two agree).
+    // The workspace of a chat and of a read-only subtask is read-only (the schema checks that a
+    // chat's is).
     let task_key_is_chat = task_key.is_chat();
+    let read_only = task_key_is_chat || placement.read_only;
     let created_by = serde_json::to_value(&input.created_by)?;
 
     let row = sqlx::query!(
@@ -452,7 +471,7 @@ pub(crate) async fn insert_task(
         attached.map(|pr| pr.url.as_str()),
         attached.is_some(),
         if task_key_is_chat { "chat" } else { "task" },
-        task_key_is_chat
+        read_only
     )
     .fetch_one(&mut **tx)
     .await
@@ -482,7 +501,7 @@ pub(crate) async fn insert_task(
         branch,
         base_branch: attached.map(|pr| pr.base.clone()),
         pr_attached: attached.is_some(),
-        read_only_workspace: task_key_is_chat,
+        read_only_workspace: read_only,
         archived_at: None,
         created_at: row.created_at.into(),
         updated_at: row.updated_at.into(),
@@ -1001,6 +1020,53 @@ pub async fn mark_task_done(
     Ok(())
 }
 
+/// `system` reason of the `task.done` audit entry of a merged pull request.
+pub const MERGED_REASON: &str = "pr.merged";
+
+/// Completes the task of a merged pull request (`iter3-webhooks` design D4) in the caller's
+/// transaction: records the merge and, unless the task is `completed` or `cancelled`, sets
+/// `completed`, stops its active run, closes its pending requests and audits `task.done` as
+/// [`MERGED_REASON`] with the merging login. The pull request is left as it is. Returns `false`
+/// for a merge already seen (a redelivery) or an unknown task.
+pub async fn complete_on_merge_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    task_id: TaskId,
+    login: &str,
+) -> Result<bool, DbError> {
+    complete_on_merge_as_tx(tx, task_id, login, &Principal::system(MERGED_REASON)).await
+}
+
+/// [`complete_on_merge_tx`] for a merge that Dark Factory requested itself
+/// (`merge_subtask_pr`): `actor`, the agent of the parent task, is the actor of the audit entry.
+pub async fn complete_on_merge_as_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    task_id: TaskId,
+    login: &str,
+    actor: &Principal,
+) -> Result<bool, DbError> {
+    lock_runs_then_task(tx, task_id).await?;
+    let merged = sqlx::query_scalar!(
+        r#"SELECT pr_merged_at IS NOT NULL AS "merged!" FROM tasks WHERE id = $1"#,
+        task_id.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    if merged != Some(false) {
+        return Ok(false);
+    }
+    sqlx::query!(
+        "UPDATE tasks SET pr_merged_at = now() WHERE id = $1",
+        task_id.as_uuid()
+    )
+    .execute(&mut **tx)
+    .await?;
+    let done = TaskEvent::MarkedDone(DoneBy::Merge {
+        login: login.to_string(),
+    });
+    apply_task_event(tx, task_id, done, actor).await?;
+    Ok(true)
+}
+
 /// A board member stops the active run of a task (design D1). The run gets the stop marker; a
 /// connected run (`preparing`, `running`, `awaiting_input`) also becomes `finalizing`, which makes
 /// the replica holding its stream send `Cancel`. A run that is not connected yet is torn down by
@@ -1177,8 +1243,8 @@ async fn set_title_in(
 
 mod tree;
 pub use tree::{
-    DelegationLimit, OpenSubtask, SubtaskToMerge, base_branch, lock_task_status, open_subtasks,
-    subtask_to_merge,
+    BaseTask, DelegationLimit, OpenSubtask, SubtaskToMerge, base_branch, base_task,
+    lock_task_status, open_subtasks, subtask_to_merge,
 };
 
 #[cfg(test)]

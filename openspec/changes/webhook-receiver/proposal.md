@@ -37,7 +37,7 @@ Cloud forges can only deliver webhooks to a public URL. Today that URL is `POST 
 - **Dependencies:** an ES384 JWT implementation and an ACME client (design D10, decided at implementation, each checked with `cargo deny`). No SQLite.
 - **Docs:** published docs (design D12) and crate references.
 - **Domain model:** adds the glossary terms **Webhook receiver** and **Spool**; adds ADR-0074 "Edge webhook receiver".
-- **Tech debt:** TD-115 (`crates/dark-factory/src/forge.rs`, `crates/df-web/src/webhooks.rs`) stays: the fix covers only receiver-routed forges, the direct endpoint still answers `500` and loses the event. Task 3.6 updates the entry. TD-107 (`crates/df-db/src/webhooks.rs`) stays: the change adds a table in a new `df-db` module and does not touch `complete_on_merge_tx`.
+- **Tech debt:** TD-115 (`crates/dark-factory/src/forge.rs`, `crates/df-web/src/webhooks.rs`) stays: the fix covers only receiver-routed forges, the direct endpoint still answers `500` and loses the event. Task 3.6 updates the entry. TD-107 (`complete_on_merge_tx` outside `tasks.rs`) was deleted by `read-only-subtasks`, which moved the function; this change touches neither.
 
 ## Out of Scope
 

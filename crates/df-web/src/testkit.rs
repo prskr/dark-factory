@@ -1058,6 +1058,36 @@ pub(crate) async fn new_subtask(
     task_below(pool, seed, title, Some(parent)).await
 }
 
+/// A read-only subtask of the seeded project based on `base`: kind `task`, no branch.
+pub(crate) async fn new_read_only_subtask(
+    pool: &PgPool,
+    seed: &Seed,
+    title: &str,
+    base: &df_db::TaskRow,
+) -> df_db::TaskRow {
+    df_db::create_task_on(
+        pool,
+        df_db::NewTask {
+            project_id: df_core::ProjectId::from_uuid(seed.project),
+            persona_id: df_core::PersonaId::from_uuid(seed.persona),
+            title: Some(title.into()),
+            description: String::new(),
+            issue_number: None,
+            created_by: df_core::Principal::system("test"),
+            parent_id: Some(base.id),
+            depends_on: Vec::new(),
+        },
+        df_db::TaskPlacement {
+            base_task: Some(base.key.clone()),
+            read_only: true,
+            ..df_db::TaskPlacement::default()
+        },
+    )
+    .await
+    .unwrap()
+    .0
+}
+
 async fn task_below(
     pool: &PgPool,
     seed: &Seed,

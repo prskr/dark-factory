@@ -247,9 +247,10 @@ async fn chat_schema_rejects_a_task_with_a_chat_key_and_a_chat_without_one() {
         let pool = pool.clone();
         async move {
             sqlx::query(
+                // A read-only workspace holds no branch (`tasks_read_only_holds_no_branch`).
                 "INSERT INTO tasks (id, project_id, number, key, title, persona_id, kind, created_by,
-                    title_source, read_only_workspace)
-                 VALUES (gen_random_uuid(), $1, 7, $2, 't', $3, $4, '{}'::jsonb, 'user', $5)",
+                    title_source, read_only_workspace, branch)
+                 VALUES (gen_random_uuid(), $1, 7, $2, 't', $3, $4, '{}'::jsonb, 'user', $5, '')",
             )
             .bind(project_id.as_uuid())
             .bind(key)

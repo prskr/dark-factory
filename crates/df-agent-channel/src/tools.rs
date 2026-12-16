@@ -23,7 +23,7 @@ use jsonschema::Validator;
 use serde_json::Value;
 
 use crate::ChannelContext;
-use crate::assign::{CHAT_ONLY_TOOLS, CHAT_TOOLS, MEMORY_TOOLS, tool_input_schemas};
+use crate::assign::{MEMORY_TOOLS, ToolSet, tool_input_schemas};
 use crate::error::ChannelError;
 use df_orchestrator::OrchestratorError;
 use df_orchestrator::run_context::RunContext;
@@ -306,16 +306,10 @@ fn mask_arguments(tool: &str, arguments: &Value) -> Value {
     }
 }
 
-/// Why `tool` is not available in the kind of run `rc` is (a chat is offered [`CHAT_TOOLS`], a
-/// task all but [`CHAT_ONLY_TOOLS`]), before any argument is looked at.
+/// Why `tool` is not available in the kind of run `rc` is: the [`ToolSet`] of the run decides
+/// (`Assign.tools` offers the same), before any argument is looked at.
 fn refused_for_run_kind(rc: &RunContext, tool: &str) -> Option<String> {
-    if rc.is_chat() && !CHAT_TOOLS.contains(&tool) {
-        Some(format!("`{tool}` is not available in a chat"))
-    } else if !rc.is_chat() && CHAT_ONLY_TOOLS.contains(&tool) {
-        Some(format!("`{tool}` is only available in a chat"))
-    } else {
-        None
-    }
+    ToolSet::of_run(rc).refusal(tool)
 }
 
 /// Whether the run was offered the memory tools: memory was on for its project at its first
@@ -751,6 +745,9 @@ mod chat_tests;
 
 #[cfg(test)]
 mod question_tests;
+
+#[cfg(test)]
+mod read_only_tests;
 
 #[cfg(test)]
 mod tests;

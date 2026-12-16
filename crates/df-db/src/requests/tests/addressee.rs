@@ -206,6 +206,22 @@ async fn a_question_to_a_running_parent_is_addressed_to_it() {
     assert!(!request.addressed_to_humans());
 }
 
+// The row `raise_question` returns names its addressee, as the loading functions do.
+#[tokio::test]
+async fn the_raised_row_of_a_question_to_the_parent_names_the_addressee() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (parent, subtask) = parent_and_subtask(&pool).await;
+    set_status_for_test(&pool, parent.id, TaskStatus::Running).await;
+
+    let (request, _) = ask(&pool, &subtask, keep_the_old_api(), Addressee::Parent)
+        .await
+        .unwrap();
+
+    let addressee = request.addressee.expect("the addressee is named");
+    assert_eq!(addressee.id, parent.id);
+    assert_eq!(addressee.key, parent.key.to_string());
+}
+
 #[tokio::test]
 async fn a_question_to_a_parent_in_review_is_addressed_to_it() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;

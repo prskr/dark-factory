@@ -386,6 +386,20 @@ async fn send_timing(
     send_body(outbound_tx, agent_message::Body::RuntimeTiming(timing)).await;
 }
 
+/// Runs `operation`, reports how long it took (`RuntimeTiming`, `ok` when it returned `Ok`) and
+/// returns its result. For an operation whose result is no `Result`, or that spans several
+/// functions, [`send_timing`] stays the explicit call.
+pub(crate) async fn timed<T, E>(
+    outbound_tx: &mpsc::Sender<AgentMessage>,
+    operation: RuntimeOperation,
+    work: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    let started = Instant::now();
+    let result = work.await;
+    send_timing(outbound_tx, operation, started, result.is_ok()).await;
+    result
+}
+
 /// The text of a chunk cut to [`LOG_FIELD_MAX_BYTES`] and whether it was cut; empty for
 /// non-text content.
 fn chunk_text(block: Option<&df_proto::transcript::v1::ContentBlock>) -> (&str, bool) {
@@ -698,20 +712,16 @@ async fn prepare_phase(
     ctx: &RunContext,
     collected: &mut Collected,
 ) -> Result<PrepareResult, String> {
-    let started = Instant::now();
-    let result = crate::workspace::prepare_workspace(
-        &ctx.git,
-        &ctx.repo_dir,
-        &ctx.workspace,
-        &ctx.hooks_path,
-        ctx.git.ssl_ca_info.as_deref(),
-    )
-    .await;
-    send_timing(
+    let result = timed(
         &ctx.outbound_tx,
         RuntimeOperation::WorkspacePrepare,
-        started,
-        result.is_ok(),
+        crate::workspace::prepare_workspace(
+            &ctx.git,
+            &ctx.repo_dir,
+            &ctx.workspace,
+            &ctx.hooks_path,
+            ctx.git.ssl_ca_info.as_deref(),
+        ),
     )
     .await;
     let res = result.map_err(|e| format!("Workspace preparation failed: {e}"))?;
@@ -1091,18 +1101,14 @@ async fn finalize_run(
         wip_size_cap_bytes: 10 * 1024 * 1024,
         diverged,
     };
-    let started = Instant::now();
-    let result = finalize_workspace(
-        &ctx.git,
-        &finalize_params,
-        &mut loop_outcome.last_pushed_sha,
-    )
-    .await;
-    send_timing(
+    let result = timed(
         &ctx.outbound_tx,
         RuntimeOperation::Finalize,
-        started,
-        result.is_ok(),
+        finalize_workspace(
+            &ctx.git,
+            &finalize_params,
+            &mut loop_outcome.last_pushed_sha,
+        ),
     )
     .await;
     let finalize_res = match result {

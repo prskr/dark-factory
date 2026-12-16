@@ -5,7 +5,7 @@ use df_core::TaskVolumeSpec;
 use df_core::testing::SandboxCall;
 
 use super::set_status;
-use crate::testkit::{TestApp, insert_run, new_task, seed, text};
+use crate::testkit::{TestApp, insert_run, new_read_only_subtask, new_task, seed, text};
 
 async fn count(app: &TestApp, sql: &'static str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(&app.pool).await.unwrap()
@@ -67,6 +67,26 @@ async fn resetting_is_refused_while_a_run_is_preparing_and_keeps_the_volume() {
     set_status(&app, "running").await;
 
     let response = app.post("/tasks/DF-1/reset-workspace", "", &cookie).await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(text(response).await.contains("id=\"task-details\""));
+    assert!(app.provider.calls().is_empty());
+    assert_eq!(reset_audits(&app).await, 0);
+    assert!(!volume_deleted(&app).await);
+}
+
+// Scenario "Reset request for a read-only subtask" (`task-management`).
+#[tokio::test]
+async fn resetting_a_read_only_subtask_is_a_conflict_without_audit_or_deletion() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let base = new_task(&app.pool, &seed, "t").await;
+    let task = new_read_only_subtask(&app.pool, &seed, "look", &base).await;
+    insert_run(&app.pool, task.id, 1, "succeeded").await;
+    set_status(&app, "waiting").await;
+
+    let response = app.post("/tasks/DF-2/reset-workspace", "", &cookie).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert!(text(response).await.contains("id=\"task-details\""));
@@ -231,22 +251,12 @@ async fn a_task_with_a_read_only_workspace_offers_no_reset_workspace() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
     let seed = seed(&app.pool).await;
-    let task = new_task(&app.pool, &seed, "t").await;
+    let base = new_task(&app.pool, &seed, "t").await;
+    let task = new_read_only_subtask(&app.pool, &seed, "look", &base).await;
     insert_run(&app.pool, task.id, 1, "succeeded").await;
     set_status(&app, "waiting").await;
-    // Only chats have a read-only workspace today, and task pages don't serve chats: lift the
-    // check that ties the property to the kind, as the change for read-only subtasks does.
-    sqlx::query("ALTER TABLE tasks DROP CONSTRAINT tasks_read_only_workspace_check")
-        .execute(&app.pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE tasks SET read_only_workspace = true WHERE id = $1")
-        .bind(task.id.as_uuid())
-        .execute(&app.pool)
-        .await
-        .unwrap();
 
-    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+    let html = text(app.get("/tasks/DF-2", &cookie).await).await;
     let dl = status_entry(&html);
 
     assert!(

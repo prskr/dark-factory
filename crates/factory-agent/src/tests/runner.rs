@@ -6,8 +6,43 @@
 )]
 
 use super::{RunScenario, id_prompt, prompts_body};
-use crate::runner::retry_time;
+use crate::runner::{retry_time, timed};
+use df_proto::agent::v1::{RuntimeOperation, RuntimeTiming, agent_message};
 use jiff::{SignedDuration, Timestamp};
+
+// One helper times an operation and reports the result, whichever way it ended.
+#[tokio::test]
+async fn timed_reports_the_operation_with_the_outcome_of_its_future() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+
+    let done: Result<u32, String> =
+        timed(&tx, RuntimeOperation::WorkspacePrepare, async { Ok(7) }).await;
+    let failed: Result<u32, String> = timed(&tx, RuntimeOperation::Finalize, async {
+        Err("boom".to_owned())
+    })
+    .await;
+
+    assert_eq!((done, failed), (Ok(7), Err("boom".to_owned())));
+    let mut timings = Vec::new();
+    while let Ok(message) = rx.try_recv() {
+        if let Some(agent_message::Body::RuntimeTiming(RuntimeTiming {
+            operation,
+            ok,
+            duration_ms,
+        })) = message.body
+        {
+            assert!(duration_ms >= 1, "at least one millisecond");
+            timings.push((operation, ok));
+        }
+    }
+    assert_eq!(
+        timings,
+        [
+            (RuntimeOperation::WorkspacePrepare as i32, true),
+            (RuntimeOperation::Finalize as i32, false)
+        ]
+    );
+}
 
 #[test]
 fn a_retry_delay_beyond_a_signed_duration_falls_back_to_one_hour() {

@@ -56,6 +56,15 @@ pub(super) async fn create_task(
             Err(_invalid) => return Ok(Outcome::error(invalid_base_task(&base))),
         }
     }
+    placement.read_only = args
+        .get("read_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if placement.read_only && placement.base_task.is_none() {
+        return Ok(Outcome::error(
+            "`read_only` needs `base_task`: a read-only subtask works on the branch of its base task",
+        ));
+    }
     let issue_number = match linked_issue(ctx, rc, args).await {
         Ok(number) => number,
         Err(problem) => return Ok(Outcome::error(problem)),
@@ -124,7 +133,7 @@ async fn linked_issue(
 
 fn invalid_base_task(key: &str) -> String {
     format!(
-        "invalid base_task `{key}`: it is not a task of this project, or it is done, failed or cancelled"
+        "invalid base_task `{key}`: it is not a task of this project, it is done, failed or cancelled, or it has a read-only workspace"
     )
 }
 
@@ -292,6 +301,8 @@ fn parse_dependencies(args: &Value) -> Result<Vec<NewDependency>, String> {
 mod issue_tests;
 #[cfg(test)]
 mod merge_tests;
+#[cfg(test)]
+mod read_only_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

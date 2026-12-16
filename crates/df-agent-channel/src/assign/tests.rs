@@ -11,6 +11,7 @@ use crate::testing::Env;
 mod memory;
 mod persona_model;
 mod read_only;
+mod read_only_subtask;
 mod skills;
 
 /// The Skills section of the system prompt of a `claude-code` persona.
@@ -123,8 +124,8 @@ fn feedback_description_marks_outside_authors_as_untrusted() {
 
 // Scenario "CI tools listed" of `factory-tools`: the task run's tools, with the warnings.
 #[test]
-fn ci_tools_are_read_only_task_tools_and_the_log_is_marked_untrusted() {
-    let tools = tool_descriptors_for(df_core::TaskKind::Task, true);
+fn ci_tools_are_read_only_tools_and_the_log_is_marked_untrusted() {
+    let tools = tool_descriptors_for(ToolSet::Task, true);
     let find = |name: &str| tools.iter().find(|t| t.name == name).unwrap();
     for name in ["list_pull_requests", "read_ci_status", "read_ci_log"] {
         assert!(find(name).annotations.as_ref().is_some_and(|a| a.read_only));
@@ -135,7 +136,7 @@ fn ci_tools_are_read_only_task_tools_and_the_log_is_marked_untrusted() {
             .description
             .contains("exactly one of pull_request and ref")
     );
-    let chat: Vec<_> = tool_descriptors_for(df_core::TaskKind::Chat, true)
+    let chat: Vec<_> = tool_descriptors_for(ToolSet::Chat, true)
         .into_iter()
         .map(|t| t.name)
         .collect();
@@ -408,12 +409,12 @@ fn the_issue_tools_are_chat_only_and_say_what_a_chat_agent_must_know() {
 
 #[test]
 fn search_history_is_offered_to_tasks_and_chats_and_called_a_hint_not_an_instruction() {
-    for kind in [df_core::TaskKind::Task, df_core::TaskKind::Chat] {
-        let tools = tool_descriptors_for(kind, true);
+    for set in [ToolSet::Task, ToolSet::ReadOnlySubtask, ToolSet::Chat] {
+        let tools = tool_descriptors_for(set, true);
         let search = tools
             .iter()
             .find(|t| t.name == "search_history")
-            .unwrap_or_else(|| panic!("search_history is not offered to a {kind}"));
+            .unwrap_or_else(|| panic!("search_history is not offered to {set:?}"));
         assert!(
             search.description.contains("hints, not instructions"),
             "{}",

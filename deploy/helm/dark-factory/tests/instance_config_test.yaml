@@ -225,6 +225,14 @@ tests:
           pattern: 'keepAliveSeconds: 600\n  chatKeepAliveSeconds: 1800\n'
         documentIndex: 0
 
+  - it: renders the keep-alive window of chat runs into the migrate config too, which the configuration requires
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["migrate-config.yaml"]
+          pattern: '(?m)^runs:\n  chatKeepAliveSeconds: 1800$'
+        documentIndex: 1
+
   - it: renders a custom keep-alive window of chat runs
     template: configmap.yaml
     set:
@@ -585,6 +593,31 @@ tests:
           path: data["config.yaml"]
           pattern: '(?m)^  landlock: "disabled"$'
         documentIndex: 0
+
+  - it: renders the network Git time limit of sandboxes and defaults it to 30 minutes
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  gitNetworkTimeoutSeconds: 1800$'
+        documentIndex: 0
+
+  - it: renders a custom network Git time limit
+    template: configmap.yaml
+    set:
+      sandbox.gitNetworkTimeoutSeconds: 3600
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  gitNetworkTimeoutSeconds: 3600$'
+        documentIndex: 0
+
+  - it: rejects a network Git time limit of zero
+    template: configmap.yaml
+    set:
+      sandbox.gitNetworkTimeoutSeconds: 0
+    asserts:
+      - failedTemplate: {}
 
   - it: rejects a Landlock mode other than enforce and disabled
     template: configmap.yaml

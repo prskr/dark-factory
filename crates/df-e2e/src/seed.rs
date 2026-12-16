@@ -164,7 +164,7 @@ pub(crate) fn project_input(
 
 /// The projects of the suite that run a script on `factory/demo` with the default settings: key,
 /// name and script.
-const PLAIN_PROJECTS: [(&str, &str, &str); 19] = [
+const PLAIN_PROJECTS: [(&str, &str, &str); 20] = [
     (data::PROJECT_KEY, data::PROJECT_NAME, data::DEMO_SCRIPT),
     (
         data::RATE_LIMIT_PROJECT_KEY,
@@ -220,6 +220,11 @@ const PLAIN_PROJECTS: [(&str, &str, &str); 19] = [
         data::RESEARCH_PROJECT_KEY,
         data::RESEARCH_PROJECT_NAME,
         data::RESEARCH_SCRIPT,
+    ),
+    (
+        data::READ_ONLY_PROJECT_KEY,
+        data::READ_ONLY_PROJECT_NAME,
+        data::READ_ONLY_SCRIPT,
     ),
     (
         data::INTERRUPT_PROJECT_KEY,

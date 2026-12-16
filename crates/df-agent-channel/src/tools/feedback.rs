@@ -1,4 +1,5 @@
-//! `read_pull_request_feedback` and `comment_on_pull_request` on the task's own pull request.
+//! `read_pull_request_feedback` and `comment_on_pull_request` on the task's own pull request, or
+//! on the one of the base task for a read-only subtask.
 
 use df_core::{Feedback, ReviewThread};
 use jiff::{SignedDuration, Timestamp};
@@ -37,8 +38,9 @@ pub(super) async fn read_feedback(
             "since must be an RFC 3339 timestamp such as 2026-11-03T08:00:00Z",
         ));
     }
-    let Some(number) = pull_request_number(ctx, rc).await? else {
-        return Ok(Outcome::error(NO_PULL_REQUEST));
+    let number = match pull_request_number(ctx, rc).await? {
+        Ok(number) => number,
+        Err(problem) => return Ok(Outcome::error(problem)),
     };
     let feedback = match ctx
         .forge
@@ -61,8 +63,9 @@ pub(super) async fn comment(
     rc: &RunContext,
     args: &Value,
 ) -> Result<Outcome, ChannelError> {
-    let Some(number) = pull_request_number(ctx, rc).await? else {
-        return Ok(Outcome::error(NO_PULL_REQUEST));
+    let number = match pull_request_number(ctx, rc).await? {
+        Ok(number) => number,
+        Err(problem) => return Ok(Outcome::error(problem)),
     };
     let body = text_arg(args, "body").unwrap_or_default();
     // Top-level PR comments are issue comments on the PR number on every supported forge.
@@ -87,15 +90,36 @@ pub(super) async fn comment(
     })
 }
 
-/// The task's recorded pull request, read fresh because it may be opened during the run.
+/// The number of the pull request the run's tools act on, or what the agent is told when there is
+/// none yet: the task's recorded pull request, and for a read-only subtask the one of its base
+/// task. Read fresh because it may be opened during the run.
 async fn pull_request_number(
     ctx: &ChannelContext,
     rc: &RunContext,
-) -> Result<Option<u64>, ChannelError> {
-    let task = df_db::get_task(&ctx.pool, rc.task.id)
+) -> Result<Result<u64, String>, ChannelError> {
+    let task = fresh_task(ctx, rc.task.id).await?;
+    if !task.read_only_workspace {
+        return Ok(number_of(&task).ok_or_else(|| NO_PULL_REQUEST.to_owned()));
+    }
+    // A read-only subtask has no pull request of its own (the schema gives it a base task).
+    let base_id = task.base_task_id.ok_or_else(|| {
+        OrchestratorError::InvalidData("read-only subtask without base task".into())
+    })?;
+    let base = fresh_task(ctx, base_id).await?;
+    Ok(number_of(&base).ok_or_else(|| format!("base task `{}` has no pull request yet", base.key)))
+}
+
+async fn fresh_task(
+    ctx: &ChannelContext,
+    task: df_core::TaskId,
+) -> Result<df_db::TaskRow, ChannelError> {
+    Ok(df_db::get_task(&ctx.pool, task)
         .await?
-        .ok_or_else(|| OrchestratorError::InvalidData("task of the run is missing".into()))?;
-    Ok(task.pr_number.and_then(|n| u64::try_from(n).ok()))
+        .ok_or_else(|| OrchestratorError::InvalidData(format!("task `{task}` is missing")))?)
+}
+
+fn number_of(task: &df_db::TaskRow) -> Option<u64> {
+    task.pr_number.and_then(|n| u64::try_from(n).ok())
 }
 
 /// Which list of the result an item belongs to; the value indexes per-kind counts.
@@ -233,5 +257,7 @@ fn thread_activity(thread: &ReviewThread) -> Option<Timestamp> {
     )
 }
 
+#[cfg(test)]
+mod read_only_tests;
 #[cfg(test)]
 mod tests;

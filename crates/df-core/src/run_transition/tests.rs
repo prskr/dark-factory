@@ -64,10 +64,20 @@ fn a_started_sandbox_connects_a_pending_or_provisioning_run() {
         assert!(next.set.stamp_sandbox_started);
         assert_eq!(next.effects, [Publish]);
     }
+    // Another non-terminal state (the runtime connected first): only the address is stored.
     for state in RunState::ALL
         .iter()
-        .filter(|s| !matches!(s, Pending | Provisioning))
+        .filter(|s| !matches!(s, Pending | Provisioning) && !s.is_terminal())
     {
+        let event = RunEvent::SandboxStarted {
+            pod_ip: "10.0.0.7".into(),
+        };
+        let next = apply(&snapshot(*state), event);
+        assert_eq!(next.state, *state, "{state}");
+        assert_eq!(next.set.pod_ip.as_deref(), Some("10.0.0.7"), "{state}");
+        assert!(!next.set.stamp_sandbox_started, "{state}");
+    }
+    for state in RunState::ALL.iter().filter(|s| s.is_terminal()) {
         let event = RunEvent::SandboxStarted {
             pod_ip: "10.0.0.7".into(),
         };

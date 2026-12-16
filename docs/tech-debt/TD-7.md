@@ -15,7 +15,7 @@ These behaviors were verified by reading the code only:
 - A failed WIP restore on a fresh clone fails prepare (`prepare_workspace`). Without this, finalize would delete the remote WIP branch.
 - The agent's `core.hooksPath` is `/opt/factory/hooks-empty` (`main.rs`, `HARNESS_HOOKS_PATH`).
 - The runtime socket keeps accepting after an accept error (`RuntimeSocketServer::spawn`).
-- Timeouts on git commands, on waiting for `Assign`, and on factory tool calls.
+- Timeouts on waiting for `Assign`, and on factory tool calls. (The limits of git commands are tested in `git_timeouts.rs`.)
 - A diverged workspace starts with no pushed SHA (`run_session`).
 - After a driver error, `last_pushed_sha` and the push reports of completed turns are kept (`run_session`).
 - Directory creation errors at startup exit with a failure (`main.rs`).

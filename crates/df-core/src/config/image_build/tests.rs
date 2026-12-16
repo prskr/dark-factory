@@ -13,9 +13,13 @@ database:
     appRole: dark_factory_app
     manageAppRole: true
     appPasswordFile: /run/secrets/app-password
+runs:
+  chatKeepAliveSeconds: 1800
 sandbox:
   runtimeImage: ghcr.io/example/runtime:1
   issuerName: dark-factory-ca-issuer
+  readOnlyDataSizeLimit: 10Gi
+  gitNetworkTimeoutSeconds: 1800
 ";
 
 const COMPLETE: &str = r"

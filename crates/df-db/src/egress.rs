@@ -247,11 +247,13 @@ pub async fn active_runs(pool: &PgPool) -> Result<Vec<ActiveRun>, DbError> {
            -- The effective base branch, as `tasks::base_branch` resolves it.
            CROSS JOIN LATERAL (
                WITH RECURSIVE chain AS (
-                   SELECT id, base_task_id, base_branch, 0 AS depth FROM tasks WHERE id = t.id
+                   SELECT id, base_task_id, base_branch, read_only_workspace AS read_only,
+                          0 AS depth
+                   FROM tasks WHERE id = t.id
                    UNION ALL
-                   SELECT b.id, b.base_task_id, b.base_branch, c.depth + 1
+                   SELECT b.id, b.base_task_id, b.base_branch, c.read_only, c.depth + 1
                    FROM chain c JOIN tasks b ON b.id = c.base_task_id
-                   WHERE b.status = 'completed'
+                   WHERE b.status = 'completed' AND (NOT c.read_only OR b.pr_merged_at IS NOT NULL)
                )
                SELECT COALESCE(open_base.branch, last.base_branch, p.base_branch) AS branch
                FROM (SELECT * FROM chain ORDER BY depth DESC LIMIT 1) last

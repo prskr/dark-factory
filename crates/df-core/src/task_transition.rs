@@ -38,6 +38,9 @@ pub struct TaskSnapshot {
     /// The task has an approval request that is still pending. A pending question does not count:
     /// archiving a chat closes its questions.
     pub pending_approvals: bool,
+    /// The task has a read-only workspace. A task of kind `task` with one is a read-only subtask:
+    /// no pull request of its own, Done when its agent completes.
+    pub read_only_workspace: bool,
 }
 
 impl TaskSnapshot {
@@ -56,7 +59,13 @@ impl TaskSnapshot {
             kind: TaskKind::Task,
             archived: false,
             pending_approvals: false,
+            read_only_workspace: false,
         }
+    }
+
+    /// A read-only subtask: a task of kind `task` with a read-only workspace.
+    const fn is_read_only_subtask(&self) -> bool {
+        self.kind.is_read_only_subtask(self.read_only_workspace)
     }
 }
 
@@ -529,8 +538,16 @@ fn run_ended(task: &TaskSnapshot, end: &RunEnded) -> Transition {
     let mut next = plan_resume(end, overridden, task.auto_resumes);
     next.touch = true;
     let completed = end.outcome == RunOutcome::Completed;
-    // A cancelled task keeps its PR as it is.
-    if task.status != TaskStatus::Cancelled && (end.task_branch_pushed || completed) {
+    // A read-only subtask has no pull request that could wait for review: its completion is Done.
+    let done_at_once = task.is_read_only_subtask() && next.status == TaskStatus::InReview;
+    if done_at_once {
+        next.status = TaskStatus::Completed;
+    }
+    // A cancelled task keeps its PR as it is; a read-only subtask has none.
+    if task.status != TaskStatus::Cancelled
+        && !task.is_read_only_subtask()
+        && (end.task_branch_pushed || completed)
+    {
         next = next.with(Effect::EnqueuePrSync {
             run_id: Some(end.run_id),
             open: end.task_branch_pushed,
@@ -539,9 +556,17 @@ fn run_ended(task: &TaskSnapshot, end: &RunEnded) -> Transition {
     }
     // A cancelled task did not complete; a task already done told its parent when it got done.
     if completed && task.status != TaskStatus::Cancelled {
-        next = next
-            .with(Effect::RecordFirst(First::Completion))
-            .with(Effect::NotifyDependents);
+        next = next.with(Effect::RecordFirst(First::Completion));
+        if done_at_once {
+            // Completion and Done are one event: both firsts, the requests closed as marking
+            // done does, no audit (nobody marked it).
+            next = next
+                .with(Effect::RecordFirst(First::Done))
+                .with(Effect::CloseRequests {
+                    reason: "task-completed",
+                });
+        }
+        next = next.with(Effect::NotifyDependents);
         if task.status != TaskStatus::Completed {
             next = next.with(Effect::NotifyParent(ChildEnd::Completed));
         }
@@ -749,6 +774,8 @@ pub fn child_ended_text(child: &ChildEnded) -> String {
 
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod read_only_tests;
 #[cfg(test)]
 mod readdress_tests;
 #[cfg(test)]

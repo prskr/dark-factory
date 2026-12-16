@@ -17,6 +17,7 @@ startup (`config.rs`).
 | `DF_RUN_DIR` | no | `/run/factory` | Ephemeral runtime directory. Holds `runtime.sock`, the `wip.index` scratch file and `ca/ca.crt` (copy of the instance CA, the only file of the directory the harness reads under Landlock). Also exported to the harness. |
 | `DF_RUNTIME_SOCK` | no | `/run/factory/runtime.sock` | Path of the runtime Unix socket. Read by the `mcp` subcommand (also available as `--socket`), which the harness starts as a child process. `run` creates the socket at `$DF_RUN_DIR/runtime.sock` and exports that path to its children. |
 | `DF_LANDLOCK` | no | `enforce` | Filesystem isolation of the harness: `enforce` starts every harness through `factory-agent sandbox` in a Landlock domain and fails the run (notice `sandbox.landlock_unavailable`) on a kernel below Landlock ABI 6; `disabled` starts the harness unrestricted and logs a warning at every run start. Any other value makes `run` exit with an error naming the variable. The control plane sets it from `sandbox.landlock`. Like every `DF_*` variable except `DF_RUNTIME_SOCK`, `DF_RUN_DIR` and `DF_LOG_FORMAT`, it is removed from the harness environment in both modes. See [Sandbox filesystem isolation](../../security/sandbox.md). |
+| `DF_GIT_NETWORK_TIMEOUT_SECONDS` | no | `1800` | Time limit of a Git command that talks to the remote: clone, fetch, push, and a checkout of a blobless clone that fetches blobs. A command over the limit is killed and its error names the limit. Local Git commands keep a fixed limit of 5 minutes. A value that is not a whole number of seconds above zero makes `run` exit with an error naming the variable. The control plane sets it from `sandbox.gitNetworkTimeoutSeconds`. |
 | `DF_LOG_FORMAT` | no | `text` | Log format of `run`: `text` (human-readable) or `json` (one JSON object per line). Also available as `--log-format`. Any other value makes the process exit before it starts. The control plane sets it to its own format. |
 | `RUST_LOG` | no | `info` | Log level in `EnvFilter` syntax, for example `info` or `info,factory_agent=debug`. Unset, empty or invalid values log at `info`; an invalid value also logs a warning naming `RUST_LOG`. The control plane sets it from `sandbox.logLevel`. DEBUG adds agent message and thought chunks. |
 
@@ -228,6 +229,17 @@ of the run's persona identity (`design/agent-run.md` §12).
   snapshot; the `RunReport` carries empty branch and WIP SHAs. The Git proxy rejects every push of
   the run with `df:read-only` regardless, so a harness that pushes by itself fails. Results of a
   chat that should last belong into artifacts or tasks created with `create_task`.
+- **Read-only subtask runs.** A read-only subtask has a read-only workspace like a chat. Its
+  `Workspace.base_branch` is the branch of its base task (or the branch the base task was merged
+  into), so prepare checks out `origin/<base_branch>` detached as above; the clone is blobless and
+  not shallow, so the history of all branches is local and the missing blobs come from the remote
+  on demand. `Workspace.diff_base_branch` (field 13) names the branch the checkout is compared
+  against; it is empty for chats and writable workspaces. When it is not empty, prepare writes one
+  notice `workspace.read_only_checkout` (level `INFO`) after the checkout: ``Checked out `<branch>`
+  at `<sha>`, <n> commits ahead of `<diff base>` (merge base `<sha>`)``. The SHAs are full; the merge
+  base is left out when there is none, and without `origin/<diff base>` the message says that the
+  branch is not on the remote. When git cannot count the commits ahead, the count is left out
+  (`` Checked out `<branch>` at `<sha>`, compared with `<diff base>` ``) and a warning is logged.
 - **Session state.** With a non-empty `Assign.harness.acp.session_state_dirs` (a run with a
   read-only workspace, which has no volume) the runtime keeps the harness session across runs:
   - *Validation.* Each directory is relative to `HOME`: no leading `/`, no empty, `.` or `..`

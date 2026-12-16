@@ -17,7 +17,7 @@ use axum::{Extension, Form, Router};
 use df_core::{RequestId, TaskId};
 use df_db::Notification;
 use df_db::network_access::deny_always as deny_host_always;
-use df_db::requests::{Decision, RequestError, RequestRow, Scope, TaskRef};
+use df_db::requests::{Decision, DecisionInput, RequestError, RequestRow, Scope, TaskRef};
 use futures::StreamExt;
 use maud::{Markup, html};
 use serde::Deserialize;
@@ -148,14 +148,15 @@ async fn answer(
     };
     let submitted = Submitted::from_form(&pairs);
     let answer = submitted.answer(row.question().kind);
-    let result = df_db::requests::decide(
-        &state.pool,
-        &state.approval_types,
+    let result = df_db::requests::decide(DecisionInput {
+        pool: &state.pool,
+        types: &state.approval_types,
         request_id,
-        &user.principal(),
-        &user.roles,
-        Decision::Answer(answer),
-    )
+        decider: &user.principal(),
+        roles: &user.roles,
+        decision: Decision::Answer(answer),
+        addressee: None,
+    })
     .await;
     let rejection = match &result {
         Err(RequestError::InvalidAnswer(error)) => Some(Rejection {
@@ -222,14 +223,15 @@ async fn decide(
     };
     let result = match decision {
         Ok(decision) => {
-            df_db::requests::decide(
-                &state.pool,
-                &state.approval_types,
+            df_db::requests::decide(DecisionInput {
+                pool: &state.pool,
+                types: &state.approval_types,
                 request_id,
-                &user.principal(),
-                &user.roles,
+                decider: &user.principal(),
+                roles: &user.roles,
                 decision,
-            )
+                addressee: None,
+            })
             .await
         }
         Err(e) => Err(e),

@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::requests::{
-    ApprovalTypes, Decision, Raise, Raised, RequestState, decide, get_request, raise_approval,
+    ApprovalTypes, Decision, DecisionInput, Raise, Raised, RequestState, decide, get_request,
+    raise_approval,
 };
 use crate::tasks::{NewTask, create_task};
 
@@ -140,14 +141,15 @@ async fn raise(pool: &PgPool, task: &TaskRow, payload: Value) -> (RequestRow, bo
 }
 
 async fn decide_as_human(pool: &PgPool, request: &RequestRow, decision: Decision) -> RequestRow {
-    decide(
+    decide(DecisionInput {
         pool,
-        &ApprovalTypes::builtin(),
-        request.id,
-        &Principal::human(UserId::new(), "Peter"),
-        &["board-member".to_string()],
+        types: &ApprovalTypes::builtin(),
+        request_id: request.id,
+        decider: &Principal::human(UserId::new(), "Peter"),
+        roles: &["board-member".to_string()],
         decision,
-    )
+        addressee: None,
+    })
     .await
     .unwrap()
 }
@@ -223,14 +225,15 @@ async fn a_scope_other_than_this_request_is_not_offered() {
     let task = task(&pool).await;
     let (request, _) = raise(&pool, &task, issue("A", "a", &[])).await;
 
-    let err = decide(
-        &pool,
-        &ApprovalTypes::builtin(),
-        request.id,
-        &Principal::human(UserId::new(), "Peter"),
-        &[],
-        Decision::Approve(Scope::Project),
-    )
+    let err = decide(DecisionInput {
+        pool: &pool,
+        types: &ApprovalTypes::builtin(),
+        request_id: request.id,
+        decider: &Principal::human(UserId::new(), "Peter"),
+        roles: &[],
+        decision: Decision::Approve(Scope::Project),
+        addressee: None,
+    })
     .await
     .unwrap_err();
 

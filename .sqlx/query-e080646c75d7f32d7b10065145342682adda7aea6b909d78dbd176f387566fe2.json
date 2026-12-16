@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM tasks WHERE project_id = $1 AND key = $2 AND status <> ALL($3)",
+  "query": "SELECT id FROM tasks\n         WHERE project_id = $1 AND key = $2 AND status <> ALL($3) AND NOT read_only_workspace",
   "describe": {
     "columns": [
       {
@@ -26,5 +26,5 @@
       false
     ]
   },
-  "hash": "4c9dd9edfe54a6f06420b5b376c57c0635435b15890b5d46ba7a38d24febfe1e"
+  "hash": "e080646c75d7f32d7b10065145342682adda7aea6b909d78dbd176f387566fe2"
 }

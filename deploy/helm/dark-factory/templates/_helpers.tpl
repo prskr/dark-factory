@@ -264,6 +264,7 @@ sandbox:
   {{- end }}
   logLevel: {{ .Values.sandbox.logLevel | quote }}
   landlock: {{ .Values.sandbox.landlock | quote }}
+  gitNetworkTimeoutSeconds: {{ .Values.sandbox.gitNetworkTimeoutSeconds }}
   namespace: {{ .Values.sandboxNamespace.name | quote }}
   instanceNamespace: {{ .Release.Namespace | quote }}
   serviceAccountName: {{ .Values.sandbox.serviceAccountName | quote }}

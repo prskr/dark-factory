@@ -15,6 +15,8 @@ mod dependency;
 mod interrupt;
 mod message_edits;
 mod pr_sync;
+mod read_only;
+mod read_only_migrations;
 mod status_changes;
 mod stop;
 mod stop_ordering;

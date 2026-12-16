@@ -2,9 +2,9 @@
 //! branch (`task-tree` "Merging subtask PRs", "Merge outcome"; design D7).
 
 use df_core::{IntegrationError, SubtaskMerge, TaskKey, TaskStatus};
+use df_db::complete_on_merge_as_tx;
 use df_db::git_pushes::last_accepted_head;
 use df_db::tasks::{PR_SYNC_KIND, PrSyncJob};
-use df_db::webhooks::complete_on_merge_as_tx;
 use df_db::{lock_task_status, subtask_to_merge};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -126,9 +126,10 @@ async fn check(
 /// here.
 ///
 /// The run rows and the subtask row are locked (in this order) and its status read again: the
-/// checks ran before the forge call. If the subtask got `completed` or `cancelled` meanwhile it is
-/// left as it is (a completed one is done already, a cancelled one stays cancelled) and the result
-/// is its status.
+/// checks ran before the forge call. If the subtask got `completed` or `cancelled` meanwhile its
+/// status is left as it is (a completed one is done already, a cancelled one stays cancelled) and
+/// the result is that status. The merge itself is recorded (`pr_merged_at`) in every case: the
+/// base branch of a read-only subtask depends on it.
 pub(super) async fn record_merge(
     ctx: &ChannelContext,
     rc: &RunContext,
@@ -138,9 +139,7 @@ pub(super) async fn record_merge(
     let actor = agent(rc);
     let status = lock_task_status(&mut tx, merged.task).await?;
     let not_done = status.filter(|s| TaskStatus::CLOSED.contains(s));
-    if not_done.is_none() {
-        complete_on_merge_as_tx(&mut tx, merged.task, &rc.persona.display_name, &actor).await?;
-    }
+    complete_on_merge_as_tx(&mut tx, merged.task, &rc.persona.display_name, &actor).await?;
     let job = PrSyncJob {
         task_id: rc.task.id,
         run_id: Some(rc.run.id),

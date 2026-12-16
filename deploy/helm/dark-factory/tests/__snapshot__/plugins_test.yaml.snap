@@ -33,6 +33,7 @@ renders the instance config the same way twice:
       sandbox:
         logLevel: "info"
         landlock: "enforce"
+        gitNetworkTimeoutSeconds: 1800
         namespace: "dark-factory-sandboxes"
         instanceNamespace: "NAMESPACE"
         serviceAccountName: "dark-factory-sandbox"

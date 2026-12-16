@@ -6,9 +6,8 @@ use std::sync::Arc;
 
 use df_core::webhooks::{ParsedEvent, WebhookEvent, WebhookWake, repository_matches};
 use df_core::{AuthorRole, ForgeClient, TaskId};
-use df_db::webhooks::{
-    WebhookProject, complete_on_merge_tx, queue_event_tx, target_tasks, webhook_projects,
-};
+use df_db::complete_on_merge_tx;
+use df_db::webhooks::{WebhookProject, queue_event_tx, target_tasks, webhook_projects};
 use sqlx::PgPool;
 
 use crate::error::OrchestratorError;

@@ -221,6 +221,52 @@ async fn a_prompt_batch_while_idle_starts_one_turn_with_all_its_prompt_ids() {
     assert_eq!(run.finish().await.outcome, RunOutcome::EndTurn);
 }
 
+/// The phases the runtime reported, in order.
+fn phases_seen(seen: &[AgentMessage]) -> Vec<RunPhase> {
+    seen.iter()
+        .filter_map(|message| match &message.body {
+            Some(agent_message::Body::PhaseChanged(change)) => Some(change.phase()),
+            _ => None,
+        })
+        .collect()
+}
+
+// The control plane keeps a run `preparing` until the runtime says `Running`, so the first
+// turn reports it too, before the turn starts, not only the turns that follow an idle wait.
+#[tokio::test]
+async fn the_first_turn_reports_running_before_it_starts() {
+    let Some(mut run) = start(TWO_TURNS, None) else {
+        return;
+    };
+    run.phase(RunPhase::AwaitingInput).await;
+
+    assert_eq!(
+        phases_seen(&run.seen),
+        [RunPhase::Running, RunPhase::AwaitingInput]
+    );
+    let turn_started = run
+        .seen
+        .iter()
+        .position(|message| {
+            matches!(
+                &message.body,
+                Some(agent_message::Body::TranscriptEvent(event))
+                    if matches!(event.kind, Some(EventKind::TurnStarted(_)))
+            )
+        })
+        .expect("the first turn started");
+    let running = run
+        .seen
+        .iter()
+        .position(|message| {
+            matches!(&message.body, Some(agent_message::Body::PhaseChanged(c)) if c.phase() == RunPhase::Running)
+        })
+        .expect("Running was reported");
+    assert!(running < turn_started, "Running comes first");
+    run.send(control_message::Body::Release(Release {})).await;
+    run.finish().await;
+}
+
 #[tokio::test]
 async fn follow_up_while_idle_starts_the_next_turn_in_the_same_session() {
     let Some(mut run) = start(TWO_TURNS, None) else {

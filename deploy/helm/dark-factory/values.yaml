@@ -121,6 +121,12 @@ sandbox:
   # otherwise. `disabled` runs the harness unrestricted. Rendered as sandbox.landlock in the
   # instance config.
   landlock: enforce
+  # Time limit in seconds of a Git command that talks to the remote in a sandbox: clone, fetch,
+  # push and the checkout of a blobless clone. A first clone of a large repository can need more
+  # than the fixed 5 minutes of local commands. Above zero. Rendered as
+  # sandbox.gitNetworkTimeoutSeconds in the instance config, passed to the sandbox as
+  # DF_GIT_NETWORK_TIMEOUT_SECONDS.
+  gitNetworkTimeoutSeconds: 1800
   # Empty: the cluster's default runtime. Set to e.g. "kata" for microVM isolation.
   runtimeClassName: ''
   # Zero-privilege ServiceAccount of sandbox pods; the chart creates it in the sandbox namespace

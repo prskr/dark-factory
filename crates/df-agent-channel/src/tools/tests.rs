@@ -15,6 +15,24 @@ pub(super) async fn setup(pool: PgPool) -> (Env, RunContext) {
     (env, rc)
 }
 
+/// A `running` run of read-only subtask `DF-3` with parent `DF-1` (the seeded task) and base task
+/// `DF-2`, which is returned.
+pub(super) async fn read_only_setup(pool: PgPool) -> (Env, RunContext, df_db::TaskRow) {
+    let env = Env::new(pool.clone()).await;
+    let base = env.task_based_on(&env.task).await;
+    let subtask = env.read_only_subtask(&env.task, &base).await;
+    let run = env.insert_run(subtask.id, 1, "running").await;
+    sqlx::query("UPDATE tasks SET status = 'running' WHERE id = $1")
+        .bind(subtask.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rc = load_run_context(&pool, get_run(&pool, run).await.unwrap().unwrap())
+        .await
+        .unwrap();
+    (env, rc, base)
+}
+
 pub(super) fn call(tool: &str, args: Value) -> ToolCallRequest {
     ToolCallRequest {
         call_id: uuid::Uuid::now_v7().to_string(),

@@ -21,6 +21,7 @@ fn test_config() -> ProvisioningConfig {
             service_account_name: "dark-factory-sandbox".to_string(),
             storage_class: Some("factory-workspace".to_string()),
             pvc_size: "20Gi".to_string(),
+            git_network_timeout_seconds: 1800,
             runtime_class_name: Some("kata".to_string()),
             issuer_name: "dark-factory-ca-issuer".to_string(),
             issuer_kind: "ClusterIssuer".to_string(),
@@ -440,6 +441,16 @@ fn sandbox_landlock_mode_comes_from_the_sandbox_config() {
     assert_eq!(
         sandbox_env(&config, "DF_LANDLOCK").as_deref(),
         Some("disabled")
+    );
+}
+
+#[test]
+fn sandbox_git_network_timeout_comes_from_the_sandbox_config() {
+    let mut config = test_config();
+    config.sandbox.git_network_timeout_seconds = 900;
+    assert_eq!(
+        sandbox_env(&config, "DF_GIT_NETWORK_TIMEOUT_SECONDS").as_deref(),
+        Some("900")
     );
 }
 

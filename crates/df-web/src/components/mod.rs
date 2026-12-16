@@ -50,6 +50,7 @@ pub use host_icon::{HostIconSize, host_icon};
 pub use icons::{Icon, forge_icon, icon, logo};
 pub use lists::{
     EmptyPanel, EmptySize, SMALL_HEADING_CLASS, definition_list, empty_panel, empty_state, section,
+    section_marked,
 };
 pub use overlay::{
     DialogStyle, INITIAL_DETAILS_TAB, ResizeSide, column_resize, details_panel,

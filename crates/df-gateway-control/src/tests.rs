@@ -1353,7 +1353,7 @@ async fn insert_exception_request(pool: &PgPool, task: Uuid) -> Result<Uuid> {
 async fn an_exception_approved_on_one_replica_reaches_a_gateway_on_another_within_a_second()
 -> Result<()> {
     use df_core::{Principal, TaskId, UserId};
-    use df_db::requests::{ApprovalTypes, Decision, Scope, decide, list_for_task};
+    use df_db::requests::{ApprovalTypes, Decision, DecisionInput, Scope, decide, list_for_task};
     use df_proto::gateway::v1::gateway_git_client::GatewayGitClient;
 
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
@@ -1400,14 +1400,15 @@ async fn an_exception_approved_on_one_replica_reaches_a_gateway_on_another_withi
         anyhow::bail!("expected one request: {requests:?}");
     };
 
-    decide(
-        &pool,
-        &ApprovalTypes::builtin(),
-        request.id,
-        &Principal::human(UserId::new(), "Peter"),
-        &["board-member".to_string()],
-        Decision::Approve(Scope::Task),
-    )
+    decide(DecisionInput {
+        pool: &pool,
+        types: &ApprovalTypes::builtin(),
+        request_id: request.id,
+        decider: &Principal::human(UserId::new(), "Peter"),
+        roles: &["board-member".to_string()],
+        decision: Decision::Approve(Scope::Task),
+        addressee: None,
+    })
     .await?;
 
     tokio::time::timeout(Duration::from_secs(1), policy.wait_for(excepted)).await??;

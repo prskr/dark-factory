@@ -57,6 +57,8 @@ counts hold tasks only; [chats](chats.md) have their own pages under **Chats**.
   closed, and the first three lines of the text when opened.
   A task that builds on another task's branch shows it as **Base task** below the parent, as a link
   (`DF-20 · Implement`).
+  A [read-only subtask](delegation.md#read-only-subtasks) shows a neutral **Read-only** chip on the
+  row of the "Now" label and no **Branch** row: it holds no branch.
 - **Subtasks**: a task with subtasks gets a Subtasks tab next to Overview. It shows how many of the
   direct subtasks are done (in review or done, cancelled ones left out), as "2 of 3 done" with a
   percentage and a progress bar, and one row per subtask with a status ring, the title, its key
@@ -164,7 +166,7 @@ text.
 | `in_review` | The agent called `complete_task`; the pull request is ready for review |
 | `rate_limited` | The model provider's usage limit was hit; the task resumes automatically at the shown time |
 | `limit_reached` | A budget of the run, or the harness's token or turn limit, was reached; a message continues it |
-| `completed` | Marked done by a human, or its pull request was merged |
+| `completed` | Marked done by a human, or its pull request was merged; a [read-only subtask](delegation.md#read-only-subtasks) is `completed` as soon as its agent called `complete_task` (it has no pull request to wait for), and a message queues it again |
 | `cancelled` | Cancelled by a human |
 | `failed` | The run failed and automatic retries are exhausted |
 
@@ -277,7 +279,7 @@ From the status menu in the details:
 | **Stop run** (also the button in the run row under *Runs*) | Ends the current run; the agent finalizes (pushes, snapshots) and the task waits for your next message. |
 | **Mark done** | The task becomes `completed` and its pull request is marked ready for review (a background job, retried if the forge is down). Open subtasks do not stop you, unlike the agent's `complete_task`. |
 | **Cancel task** | Stops the run, discards queued messages and closes pending requests. The pull request stays as it is. A new message reopens the task. Its subtasks, and theirs, that are not done, failed or cancelled are cancelled the same way, each with its own audit entry; no wake-up message is queued inside the subtree, and the task's parent is woken as for any cancel. |
-| **Reset workspace** | Deletes the task's volume (not possible while a run is active). Committed work and the WIP snapshot stay in Git; the next run clones again. |
+| **Reset workspace** | Deletes the task's volume (not possible while a run is active). Committed work and the WIP snapshot stay in Git; the next run clones again. Not offered for a chat or a read-only subtask, which have no volume; a request for one is refused. |
 
 All of them, and Interrupt (`run.interrupt`), are audited with your name and need the same permission.
 

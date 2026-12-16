@@ -205,6 +205,7 @@ fn every_checked_in_script_loads_under_the_strict_parse() {
             include_str!("../../scripts/rate-limit-short.yaml"),
         ),
         ("rate-limit", include_str!("../../scripts/rate-limit.yaml")),
+        ("read-only", include_str!("../../scripts/read-only.yaml")),
         ("research", include_str!("../../scripts/research.yaml")),
         ("task-tree", include_str!("../../scripts/task-tree.yaml")),
         ("webhook", include_str!("../../scripts/webhook.yaml")),

@@ -7,8 +7,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::*;
+use crate::task_events::apply_task_event;
 use crate::tasks::tests::{child_ended_messages, completed_run_ended};
-use crate::tasks::{NewTask, create_task, get_task, list_undelivered_messages};
+use crate::tasks::{
+    NewTask, complete_on_merge_tx, create_task, get_task, list_undelivered_messages,
+};
 
 async fn seed_project(pool: &PgPool) -> (ProjectId, PersonaId) {
     let project_id = ProjectId::new();

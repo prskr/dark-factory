@@ -228,9 +228,10 @@ async fn follow_up_body(world: Arc<World>) -> Result<()> {
     })
     .await?;
     let number = pull["number"].as_u64().context("number")?;
-    // The review thread `read_pull_request_feedback` of run 2 returns first.
+    // The review thread `read_pull_request_feedback` of run 2 returns first, from a member of
+    // the repository: the tool labels its author `member`, not `bot`.
     let review = world
-        .forgejo
+        .reviewer
         .submit_line_comment(number, "greeting.txt", 1, "Please add a test.")
         .await?;
 
@@ -291,6 +292,15 @@ async fn follow_up_body(world: Arc<World>) -> Result<()> {
             .as_str()
             .is_some_and(|m| m.contains("Add greeting test"))),
         "{commits:?}"
+    );
+    // The feedback run 2 read names the reviewer with the role `member` (`factory-tools`, "Review
+    // feedback"; roles of the forge permission lookup).
+    assert!(
+        db::transcript_events_containing_both(&world.pool, &key, data::FORGE_REVIEWER, "member")
+            .await?
+            > 0,
+        "the feedback of run 2 labels {} as a member",
+        data::FORGE_REVIEWER
     );
     // `comment_on_pull_request` of run 2 replied in the thread it read.
     let thread = world.forgejo.review_comments(number, review).await?;

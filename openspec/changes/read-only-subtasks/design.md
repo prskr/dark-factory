@@ -35,7 +35,7 @@ State on `main`, after the archived change `read-only-workspace-emptydir`:
 - Fetching only two branches: rejected for now (D4).
 - A file-system write block: rejected, as in `read-only-workspace-emptydir`.
 - A rollback migration: rejected; migrations only go forward (Migration Plan).
-- Tech debt in the touched files (TD-49, TD-68, TD-84, TD-116, TD-117): out of scope; reasons in the proposal.
+- Tech debt in the touched files TD-49, TD-68, TD-84, TD-116, TD-117 and the other entries the proposal lists as out of scope; reasons in the proposal. The entries fixed along the way are in D11.
 
 ## Decisions
 
@@ -66,7 +66,7 @@ message Workspace {
   // ...
   // A read-only subtask: the branch the checked-out branch (`base_branch`) is compared
   // against, the base task's own base branch. Empty for chats and writable workspaces.
-  string diff_base_branch = <n1>; // final number assigned at implementation
+  string diff_base_branch = 13;
 }
 ```
 
@@ -128,9 +128,9 @@ Offered to a read-only subtask: the tools of a task run (all but `CHAT_ONLY_TOOL
 
 Kept, with notes: `complete_task` (Done, D5), `comment_on_pull_request` and `read_pull_request_feedback` (base task's PR, D6), `read_ci_status`, `read_ci_log`, `list_pull_requests`, `comment_on_issue` (fails without a linked issue, as for any agent-created task), `ask_question`, `request_approval`, `create_task`, `send_message`, the artifact tools, `set_task_title`, `report_progress`, `list_personas`, the memory tools when on, `search_history`.
 
-Implementation: a `ToolSet` choice in `assign.rs` from kind and property: `Chat` → `CHAT_TOOLS`; `ReadOnlyTask` → the task set minus `READ_ONLY_EXCLUDED_TOOLS`; `Task` → the task set. `tools.rs` uses the same choice for the "not available" error ("`update_pull_request` is not available in a read-only subtask").
+Implementation: a `ToolSet` choice in `assign.rs` from kind and property: `Chat` → `CHAT_TOOLS`; `ReadOnlySubtask` → the task set minus `READ_ONLY_EXCLUDED_TOOLS`; `Task` → the task set. `tools.rs` uses the same choice for the "not available" error ("`update_pull_request` is not available in a read-only subtask").
 
-Read-only instructions (`READ_ONLY_TASK_INSTRUCTIONS`, appended after the persona's system prompt, as for chats), filled with the branch names and the base task's key and status. They state facts and don't assume a purpose (no "review"):
+Read-only instructions (`read_only_subtask_instructions`, appended after the persona's system prompt, as for chats), filled with the branch names and the base task's key and status. They state facts and don't assume a purpose (no "review"):
 - the checkout is a detached, read-only copy of `<checked-out branch>` at the start of the run; pushes are rejected;
 - the base task's changes are `git diff origin/<diff_base_branch>...HEAD`;
 - a later message in the same run doesn't refresh the checkout: run `git fetch origin` and `git checkout --detach origin/<checked-out branch>` first;
@@ -149,7 +149,7 @@ A message in the keep-alive window continues the same run and checkout. Accepted
 ### D9 — Reset workspace and task page
 
 - `POST /tasks/{key}/reset-workspace` returns 409 for a task with a read-only workspace, without an audit entry (design D8 of `read-only-workspace-emptydir` leaves this to the follow-up). The action is already hidden there.
-- The Overview tab shows a "Read-only subtask" marker next to the base task link (decided 2026-12-11: generic, no purpose such as "review" in the text).
+- The Overview shows a "Read-only" chip in its Now section, right-aligned on the "Now" label row, and no Branch row (decided 2026-12-11: generic, no purpose such as "review" in the text; placement and label decided 2026-12-16 with the design board).
 
 ### D10 — Changed requirements
 
@@ -159,6 +159,21 @@ The new behavior contradicts five existing requirements; each gets an exception 
 - `factory-tools` "Tools acting beyond the run's task": the PR tools of a read-only subtask act on its base task's PR;
 - `factory-tools` "Pull request feedback needs an opened pull request": the base task's PR, with its own error text;
 - `task-tree` "Effective base branch": the merged-only skip of D2.
+
+### D11 — Tech debt fixed along the way (decided 2026-12-16)
+
+The user accepted a larger diff to reduce tech debt in and near the code this change touches. Each fix follows `docs/tech-debt/README.md`: a test that fails without the fix where behavior changes, and the entry file deleted in the same task. Pure moves and splits keep the existing tests as their check.
+
+- **TD-1, git time limits.** `factory-agent` gives network git commands (clone, fetch, push, and a checkout or diff that fetches blobs of a blobless clone) their own limit, and local commands keep the fixed 5 minutes (`GIT_TIMEOUT`). The network limit is the Helm value `sandbox.gitNetworkTimeoutSeconds` (default 1800), rendered as `sandbox.gitNetworkTimeoutSeconds` in the instance config (`df-core` sandbox config, required there, no crate default: TD-34) and passed into the sandbox pod by `df-k8s` as `DF_GIT_NETWORK_TIMEOUT_SECONDS`, the same path as `sandbox.landlock`. The runtime reads the variable at startup; a missing variable means the default, an invalid or zero value fails startup with a message naming the variable. The timeout error names the limit that expired.
+- **TD-34, chart-owned defaults.** `sandbox.readOnlyDataSizeLimit`, `runs.chatKeepAliveSeconds` and the new `sandbox.gitNetworkTimeoutSeconds` have their default only in `values.yaml`; `df-core` requires them, as it does `sandbox.runtimeImage`. Breaking for a hand-written instance config that leaves them out; the chart always renders them. Pre-MVP, so accepted.
+- **TD-87, `Running` on the first turn.** The runner sends `RunPhase::Running` when the first prompt starts, not only when it wakes from the idle wait.
+- **TD-55, timing helper.** One `timed(tx, op, fut)` in the runner (workspace prepare and finalize) sends the timing and returns the result; harness start (measured from the process spawn through `setup_session`, two functions) and turn (`await_prompt` returns a tuple) keep `send_timing`; the explicit calls stay only where the result needs extra handling (push).
+- **TD-22, `pod_ip`.** `mark_started` stores `pod_ip` with `COALESCE` for any non-terminal run and changes the state only from `pending`/`provisioning`.
+- **TD-66, `start_finalizing`.** Split into `finalize_if_idle` and `finalize_unless_ending` around a shared lock-and-publish part.
+- **TD-107, merge completion.** `complete_on_merge_tx` and `complete_on_merge_as_tx` move from `df-db/src/webhooks.rs` into the tasks module (`tasks.rs`, or `tasks/merge.rs` if `tasks.rs` would pass the file-length limit); `lock_runs_then_task`, `StopScope`, `request_stop_tx` and `text_block` become private again. Done first in task 2.5, before `record_merge` changes.
+- **TD-143, decision inputs.** `decide`, `decide_addressed` and `decide_for` take one `DecisionInput` struct instead of six parameters.
+- **TD-144, labelled question row.** `raise_question` labels its row (`addressee`, `decider_task`) before returning it; `ask_question` drops its reload.
+- **TD-93, e2e review comment.** The follow-up e2e test submits its line comment with `World::reviewer`, and the agent's tool result shows role `member`.
 
 ## Risks / Trade-offs
 
@@ -183,7 +198,7 @@ Decided by Peter Kurfer on 2026-12-11:
 2. **Read-only without a base task**: not for now (D1); backlog (proposed at archive).
 3. **Status after completion**: Done (D5).
 4. **Fresh checkout within a kept-alive run**: accepted as is (D8).
-5. **Marker and wording**: generic "Read-only subtask", no built-in purpose. The change was renamed from `read-only-review-subtasks` to `read-only-subtasks`; the `Assign` field is `diff_base_branch`, the notice `workspace.read_only_checkout` (D2, D7, D9).
+5. **Marker and wording**: generic "Read-only", no built-in purpose. The change was renamed from `read-only-review-subtasks` to `read-only-subtasks`; the `Assign` field is `diff_base_branch`, the notice `workspace.read_only_checkout` (D2, D7, D9).
 
 Review DF-68 (Grace Hopper, 2026-12-13), applied: contradicting requirements are MODIFIED (D10); no fix-task suggestion, children stay allowed and their merge path is stated (D7); one base-branch rule for `Assign` and the Git route (D2); column `branch` and the constraint name (D1); the task tool set without chat-only tools and with memory gating (D7); run-end Done closes requests and has no PR effects (D5); no rollback migration; empty checkout shown, not failed (D2); goal scoped to the own workspace; glossary updated in this change.
 

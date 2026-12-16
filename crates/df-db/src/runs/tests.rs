@@ -11,6 +11,7 @@ use crate::{NewTask, TaskRow, create_task};
 
 mod chat_start;
 mod image_gate;
+mod read_only_subtask;
 
 /// `runs.maxAutoResumes` of the tests.
 const MAX_AUTO_RESUMES: u32 = 3;
@@ -139,6 +140,49 @@ async fn task_resume_state(pool: &PgPool, task_id: TaskId) -> TaskResumeState {
         .fetch_one(pool)
         .await
         .unwrap()
+}
+
+// `Hello` processed before the provider's `Started` event: the run is `preparing` and has
+// no `pod_ip` yet. The address is stored, the state stays.
+#[tokio::test]
+async fn a_started_event_after_the_hello_stores_the_pod_ip_and_keeps_the_state() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    let run = RunId::new();
+    sqlx::query("INSERT INTO runs (id, task_id, number, state) VALUES ($1, $2, 1, 'preparing')")
+        .bind(run.as_uuid())
+        .bind(env.task.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    mark_started(&pool, &EventSinks::default(), run, "10.1.2.3")
+        .await
+        .unwrap();
+
+    let row = get_run(&pool, run).await.unwrap().unwrap();
+    assert_eq!(row.pod_ip.as_deref(), Some("10.1.2.3"));
+    assert_eq!(row.state, RunState::Preparing);
+}
+
+#[tokio::test]
+async fn a_started_event_of_an_ended_run_changes_nothing() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    let run = RunId::new();
+    sqlx::query("INSERT INTO runs (id, task_id, number, state) VALUES ($1, $2, 1, 'succeeded')")
+        .bind(run.as_uuid())
+        .bind(env.task.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    mark_started(&pool, &EventSinks::default(), run, "10.1.2.3")
+        .await
+        .unwrap();
+
+    let row = get_run(&pool, run).await.unwrap().unwrap();
+    assert_eq!(row.pod_ip, None);
 }
 
 #[tokio::test]

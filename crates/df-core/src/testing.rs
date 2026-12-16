@@ -27,9 +27,19 @@ use crate::seams::{
     PullRequestUpdate, RepoFile, RepoListing, RepoRef, Revision,
 };
 
-/// The smallest valid instance configuration: the database and the two sandbox keys that have no
-/// default. Tests append the section they exercise.
-pub const MINIMAL_CONFIG_YAML: &str = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nsandbox:\n  runtimeImage: r\n  issuerName: i\n";
+/// The smallest valid instance configuration: the database and the values the chart owns and the
+/// crate has no default for (`runs.chatKeepAliveSeconds` and the sandbox keys `runtimeImage`,
+/// `issuerName`, `readOnlyDataSizeLimit` and `gitNetworkTimeoutSeconds`). Tests append keys to the `sandbox` section.
+pub const MINIMAL_CONFIG_YAML: &str = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nruns:\n  chatKeepAliveSeconds: 1800\nsandbox:\n  runtimeImage: r\n  issuerName: i\n  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n";
+
+/// The `sandbox` keys of [`MINIMAL_CONFIG_YAML`] that the chart owns, to append to
+/// [`MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML`].
+pub const SANDBOX_CHART_VALUES_YAML: &str =
+    "  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n";
+
+/// [`MINIMAL_CONFIG_YAML`] without `runs` and without the chart's `sandbox` keys, for tests that
+/// set or leave out those values themselves.
+pub const MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML: &str = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nsandbox:\n  runtimeImage: r\n  issuerName: i\n";
 
 // ---------------------------------------------------------------------------
 // FakeForgeClient
