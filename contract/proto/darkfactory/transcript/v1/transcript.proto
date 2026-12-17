@@ -192,6 +192,10 @@ message Diff {
   // Absent for newly created files.
   optional string old_text = 2;
   string new_text = 3;
+  // True if the runtime shortened the texts to the size limits: the shared lines at the start
+  // and the end of a changed file, the end of a new file, or both texts (both empty) when the
+  // change does not fit.
+  bool truncated = 4;
 }
 
 message Location {

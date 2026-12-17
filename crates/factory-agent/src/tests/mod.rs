@@ -20,6 +20,7 @@ mod command_filter;
 mod confinement;
 mod connection;
 mod connection_limits;
+mod diff_limits;
 mod git;
 mod git_retry;
 mod git_sign;

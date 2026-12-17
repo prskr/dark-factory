@@ -70,6 +70,27 @@ async fn tool_call_content_blobs_are_externalized_too() -> Result<(), DbError> {
 }
 
 #[test]
+fn a_nul_in_any_string_of_a_payload_becomes_the_replacement_character() -> Result<(), DbError> {
+    let event = Event {
+        turn_id: "t\0".into(),
+        kind: Some(event::Kind::AgentMessageChunk(AgentMessageChunk {
+            message_id: "m".into(),
+            content: Some(ContentBlock::text("a\0b")),
+        })),
+        ..Default::default()
+    };
+
+    let payload = payload_of(&event)?.to_string();
+
+    assert!(!payload.contains("\\u0000"), "{payload}");
+    assert!(
+        payload.contains("a\u{FFFD}b") && payload.contains("t\u{FFFD}"),
+        "{payload}"
+    );
+    Ok(())
+}
+
+#[test]
 fn only_the_control_plane_may_write_forge_and_factory_activity() {
     let event = |kind| Event {
         kind: Some(kind),

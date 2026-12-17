@@ -10,6 +10,7 @@ use df_e2e::browser::{self, Session};
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::UI_TIMEOUT;
 use df_e2e::{data, db};
+use df_proto::transcript::v1::Diff;
 use playwright_rs::expect;
 use playwright_rs::protocol::{AriaRole, GetByRoleOptions};
 
@@ -22,6 +23,12 @@ enum Step {
     ArtifactsTab { key: String },
     /// Open the saved system prompt of the persona in the preview of its Markdown field.
     PersonaPreview { display_name: String },
+    /// Open the task, open its edit tool call `title` and wait for the diff block.
+    EditCall {
+        key: String,
+        title: String,
+        path: String,
+    },
 }
 
 fn open(path: impl Into<String>, ready: impl Into<String>) -> Step {
@@ -38,6 +45,7 @@ impl Step {
             Self::Open { path, .. } => path.clone(),
             Self::ArtifactsTab { key } => format!("/tasks/{key} (Artifacts tab)"),
             Self::PersonaPreview { .. } => "the system prompt preview".to_owned(),
+            Self::EditCall { key, .. } => format!("/tasks/{key} (opened edit call)"),
         }
     }
 
@@ -69,6 +77,21 @@ impl Step {
                     .to_be_visible()
                     .await
                     .context("the preview renders the table")
+            }
+            Self::EditCall { key, title, path } => {
+                session
+                    .open_path(&world.env, &format!("/tasks/{key}"), title)
+                    .await?;
+                page.locator("#transcript")
+                    .get_by_text(title, true)
+                    .click(None)
+                    .await
+                    .context("open the edit call")?;
+                expect(browser::diff_block(page, path))
+                    .with_timeout(UI_TIMEOUT)
+                    .to_be_visible()
+                    .await
+                    .context("an opened edit call shows its diff block")
             }
         }
     }
@@ -215,6 +238,40 @@ async fn the_settings_pages_meet_the_minimum_contrast() -> Result<()> {
                 ],
             )
             .await
+        },
+    )
+    .await
+}
+
+/// task-ui, "Syntax highlighting in diffs", scenario "Readable in both themes": an opened edit
+/// call with a diff of an added and a removed line on their tints. The path has an extension the
+/// highlighter does not know: the syntax colours of the default code themes fail the minimum
+/// contrast on their own background already (a `.rs` diff: comment #969896 on white 2.9:1), as in
+/// a fenced block; that is a known limitation (`docs/tech-debt/TD-148.md`). The pair `floor` /
+/// `round` carries the emphasised words ("Changed words within a line"), so their stronger tint
+/// is checked too.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn an_opened_diff_meets_the_minimum_contrast() -> Result<()> {
+    fixture::run(
+        "an_opened_diff_meets_the_minimum_contrast",
+        |world| async move {
+            let key = world.start_held_task("Check the contrast of a diff").await?;
+            let diff = Diff {
+                path: "src/money.unknownext".to_owned(),
+                old_text: Some(
+                    "/* Rounds to cents.\n   Half up. */\nfn round(amount: f64) -> f64 {\n    let cents = amount * 100.0;\n    cents.floor() / 100.0\n}\n"
+                        .to_owned(),
+                ),
+                new_text: "/* Rounds to cents.\n   Half away from zero. */\nfn round(amount: f64) -> f64 {\n    let cents = amount * 100.0;\n    cents.round() / 100.0\n}\n"
+                    .to_owned(),
+                truncated: false,
+            };
+            let path = diff.path.clone();
+            let title = format!("Edit {path}");
+            db::append_edit_tool_call(&world.pool, &key, 1, "edit-1", &title, vec![diff]).await?;
+
+            check_both_themes(&world, &[Step::EditCall { key, title, path }]).await
         },
     )
     .await

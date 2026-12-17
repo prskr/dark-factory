@@ -5,10 +5,11 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use df_e2e::browser::{DESKTOP, PHONE};
+use df_e2e::browser::{DESKTOP, PHONE, assert_no_sideways_scroll, diff_block, diff_block_selector};
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT};
 use df_e2e::{data, db};
+use df_proto::transcript::v1::Diff;
 use playwright_rs::expect;
 use playwright_rs::protocol::{AriaRole, GetByRoleOptions, Locator};
 
@@ -159,6 +160,168 @@ async fn group_body(world: Arc<World>) -> Result<()> {
         .await
         .context("the nested row stays open")?;
     Ok(())
+}
+
+/// The file of the diff the tests below show.
+const DIFF_PATH: &str = "src/cart/total.ts";
+
+/// `script` over the lines of the diff block (`pre code > span`, one per row), joined with `|`.
+fn rows_script(per_row: &str) -> String {
+    let block = diff_block_selector(DIFF_PATH);
+    format!(
+        "[...document.querySelectorAll('{block} pre code > span')].map(row => {per_row}).join('|')"
+    )
+}
+
+/// Appends an edit call with `diff` to the held task `key`, opens its row and waits for the block.
+async fn show_diff(world: &World, key: &str, diff: Diff) -> Result<()> {
+    let path = diff.path.clone();
+    let title = format!("Edit {path}");
+    db::append_edit_tool_call(&world.pool, key, 1, "edit-1", &title, vec![diff]).await?;
+    let session = &world.session;
+    let row = session
+        .page
+        .locator("#transcript")
+        .get_by_text(&title, true);
+    expect(row.clone())
+        .with_timeout(UI_TIMEOUT)
+        .to_be_visible()
+        .await
+        .context("the edit call arrives")?;
+    row.click(None).await.context("open the edit call")?;
+    expect(diff_block(&session.page, &path))
+        .with_timeout(UI_TIMEOUT)
+        .to_be_visible()
+        .await
+        .context("an opened edit call shows its diff block")
+}
+
+/// task-ui, "Line diff of a file change", scenario "One line changed": the block shows the path,
+/// the counts and the changed line with 3 unchanged lines around it, and the added and the removed
+/// line have a tint of their own that unchanged lines lack.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn an_opened_edit_tool_call_shows_its_change_as_a_line_diff() -> Result<()> {
+    fixture::run(
+        "an_opened_edit_tool_call_shows_its_change_as_a_line_diff",
+        |world| async move {
+            world.session.page.set_viewport_size(DESKTOP).await?;
+            let key = world.start_held_task("Show a line diff").await?;
+            let diff = Diff {
+                path: DIFF_PATH.to_owned(),
+                old_text: Some("a\nb\nc\nd\ne\nf\ng\nh\ni".to_owned()),
+                new_text: "a\nb\nc\nd\nE\nf\ng\nh\ni".to_owned(),
+                truncated: false,
+            };
+            show_diff(&world, &key, diff).await?;
+            let session = &world.session;
+
+            let block = diff_block(&session.page, DIFF_PATH);
+            for count in ["+1", "\u{2212}1"] {
+                expect(block.clone())
+                    .with_timeout(UI_TIMEOUT)
+                    .to_contain_text(count)
+                    .await
+                    .context("the counts of the header")?;
+            }
+            let rows = session
+                .evaluate("read the diff rows", &rows_script("row.textContent"))
+                .await?;
+            assert_eq!(
+                rows.trim_matches('"'),
+                "  b|  c|  d|- e|+ E|  f|  g|  h",
+                "unchanged lines b to d and f to h around the change, no a and no i"
+            );
+            let tints = session
+                .evaluate(
+                    "read the diff tints",
+                    &rows_script("getComputedStyle(row).backgroundColor"),
+                )
+                .await?;
+            let tints: Vec<&str> = tints.trim_matches('"').split('|').collect();
+            let (context, removed, added) = (tints[0], tints[3], tints[4]);
+            assert_ne!(removed, context, "the removed line has a tint");
+            assert_ne!(added, context, "the added line has a tint");
+            assert_ne!(added, removed, "the tints differ");
+            assert_no_sideways_scroll(&session.page, "with a line diff at the desktop width").await
+        },
+    )
+    .await
+}
+
+/// task-ui, "Changed words within a line", scenario "One word changed": the changed word of the
+/// removed and of the added line has a background of its own, different from its line's.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_changed_word_is_emphasized_within_its_line() -> Result<()> {
+    fixture::run(
+        "a_changed_word_is_emphasized_within_its_line",
+        |world| async move {
+            world.session.page.set_viewport_size(DESKTOP).await?;
+            let key = world.start_held_task("Show a changed word").await?;
+            let diff = Diff {
+                path: DIFF_PATH.to_owned(),
+                old_text: Some("let total = 0;\n".to_owned()),
+                new_text: "let total = 1;\n".to_owned(),
+                truncated: false,
+            };
+            show_diff(&world, &key, diff).await?;
+
+            let block = diff_block_selector(DIFF_PATH);
+            let backgrounds = world
+                .session
+                .evaluate(
+                    "read the backgrounds of the changed words",
+                    &format!(
+                        "['del', 'add'].map(kind => {{ const word = document.querySelector('{block} .diff-' + kind + '-word'); \
+                         return word.textContent + ':' + getComputedStyle(word).backgroundColor + ':' + getComputedStyle(word.closest('.diff-' + kind)).backgroundColor; }}).join('|')"
+                    ),
+                )
+                .await?;
+            for (pair, text) in backgrounds.trim_matches('"').split('|').zip(["0", "1"]) {
+                let parts: Vec<&str> = pair.split(':').collect();
+                assert_eq!(parts[0], text, "the changed word");
+                assert_ne!(parts[1], parts[2], "the word is on a tint of its own: {pair}");
+            }
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, "Diff lines do not widen the page", scenario "Long line on a phone".
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_long_diff_line_scrolls_inside_its_block_on_a_phone() -> Result<()> {
+    fixture::run(
+        "a_long_diff_line_scrolls_inside_its_block_on_a_phone",
+        |world| async move {
+            world.session.page.set_viewport_size(PHONE).await?;
+            let key = world.start_held_task("Show a long diff line").await?;
+            let diff = Diff {
+                path: DIFF_PATH.to_owned(),
+                old_text: Some("a\nb".to_owned()),
+                new_text: format!("a\n{}", "x".repeat(400)),
+                truncated: false,
+            };
+            show_diff(&world, &key, diff).await?;
+
+            let scrolls = world
+                .session
+                .evaluate(
+                    "measure the diff block",
+                    &format!(
+                        "(() => {{ const p = document.querySelector('{} pre'); return String(p.scrollWidth > p.clientWidth); }})()",
+                        diff_block_selector(DIFF_PATH)
+                    ),
+                )
+                .await?;
+            assert_eq!(scrolls, "true", "the diff block scrolls sideways");
+            assert_no_sideways_scroll(&world.session.page, "with a long diff line at 390 px")
+                .await
+        },
+    )
+    .await
 }
 
 /// The input of the opened row of `transcript`: every row has its input in the page and only an

@@ -156,6 +156,16 @@ async fn an_agent_message_is_found_by_its_words() {
 }
 
 #[tokio::test]
+async fn a_nul_in_an_agent_message_is_indexed_as_the_replacement_character() {
+    let env = Env::new().await;
+
+    env.append(vec![(1, chunk("m1", "nul\0byte message"))])
+        .await;
+
+    assert_eq!(env.message_texts().await, ["nul\u{FFFD}byte message"]);
+}
+
+#[tokio::test]
 async fn a_phrase_split_across_chunks_is_found_with_the_whole_message_as_text() {
     let env = Env::new().await;
     env.append(vec![

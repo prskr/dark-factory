@@ -20,6 +20,7 @@ use crate::components::{Icon, PersonaLabel, transcript as c};
 use crate::htmx::Region;
 use crate::markdown;
 
+mod diff;
 mod tool;
 pub(crate) mod webhook;
 
@@ -137,6 +138,8 @@ pub enum ToolContent {
         path: String,
         old: Option<String>,
         new: String,
+        /// The runtime shortened the texts to its size limits.
+        truncated: bool,
     },
 }
 
@@ -599,6 +602,7 @@ fn tool_content(c: &ToolCallContent) -> Option<ToolContent> {
             path: d.path.clone(),
             old: d.old_text.clone(),
             new: d.new_text.clone(),
+            truncated: d.truncated,
         }),
     }
 }
@@ -962,15 +966,6 @@ fn delegation_title(tool: &ToolItem) -> Option<String> {
             key.parse::<df_core::TaskKey>().ok()
         })?;
     Some(format!("Created {key} · {title} · {persona}"))
-}
-
-fn diff_text(old: Option<&str>, new: &str) -> String {
-    let removed = old
-        .into_iter()
-        .flat_map(str::lines)
-        .map(|l| format!("-{l}\n"));
-    let added = new.lines().map(|l| format!("+{l}\n"));
-    removed.chain(added).collect()
 }
 
 #[cfg(test)]

@@ -56,6 +56,10 @@
   --status-completed-fg: #166534;
   --status-failed-bg: #fee2e2;
   --status-failed-fg: #991b1b;
+  --diff-add: color-mix(in srgb, #166534 15%, transparent);
+  --diff-del: color-mix(in srgb, #991b1b 15%, transparent);
+  --diff-word-add: color-mix(in srgb, #166534 30%, transparent);
+  --diff-word-del: color-mix(in srgb, #991b1b 30%, transparent);
   --status-limited-bg: #ffedd5;
   --status-limited-fg: #9a3412;
   --status-review-bg: #ede9fe;
@@ -113,6 +117,10 @@
     --status-completed-fg: #86efac;
     --status-failed-bg: #450a0a;
     --status-failed-fg: #fca5a5;
+    --diff-add: color-mix(in srgb, #86efac 15%, transparent);
+    --diff-del: color-mix(in srgb, #fca5a5 15%, transparent);
+    --diff-word-add: color-mix(in srgb, #196c2e 40%, transparent);
+    --diff-word-del: color-mix(in srgb, #b62324 60%, transparent);
     --status-limited-bg: #431407;
     --status-limited-fg: #fdba74;
     --status-review-bg: #4c1d95;
@@ -519,6 +527,29 @@
   }
   [data-group-items] > :is([data-tool], [data-system]) + :is([data-tool], [data-system]) {
     border-top-width: 1px;
+  }
+}
+
+/* Added and removed lines of a diff block (`components::transcript::diff_block`): a translucent
+   wash over the code theme's background, so one rule serves both themes and every code theme. The
+   four `--diff-*` tokens hold every colour of the block (the line washes are the status colours
+   at 15 %) so that a palette can replace them together. */
+@layer components {
+  .diff-add {
+    background-color: var(--diff-add);
+  }
+  .diff-del {
+    background-color: var(--diff-del);
+  }
+  /* The changed words of a paired line, over the line's tint. The dark theme has its own deeper
+     green and red: the light status colours (#86efac, #fca5a5) would have to stay at 5 % to keep
+     the theme's text at the minimum contrast, too faint to see; a deep saturated colour at 40 % /
+     60 % is a visible step and keeps 4.6:1 (plain text #c0c5ce). */
+  .diff-add-word {
+    background-color: var(--diff-word-add);
+  }
+  .diff-del-word {
+    background-color: var(--diff-word-del);
   }
 }
 

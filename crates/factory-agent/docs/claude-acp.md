@@ -80,6 +80,18 @@ The runtime reads the file itself and sends its bytes as `ToolCallRequest.attach
 - Before sending, the runtime checks that the content is UTF-8 text without NUL bytes or a PNG, JPEG, WebP or GIF image, and fails the call locally otherwise. The control plane checks again and stays authoritative.
 - `tool_calls.arguments` on the control plane keeps `attachment_sha256` instead of the bytes.
 
+## Tool Call Kinds and Diffs
+
+- Every ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`) is stored as the transcript tool kind of the same name; a kind string that ACP v1 does not define arrives as `other` and is stored as `OTHER`; only a kind the runtime's mapping does not cover is stored as unspecified.
+- `diff` content of a tool call and of a tool call update is stored as a transcript `Diff` (path, old text, new text), in the order the harness sent it. A diff without old text creates a file. Other content kinds (`terminal`) stay empty text blocks.
+- Size limits, applied before the event leaves the sandbox:
+  - Each text of a diff holds at most 64 KiB (`MAX_RAW_IO_BYTES`).
+  - A changed file above the limit loses the leading and trailing lines both texts share, except 3 lines next to the change. A diff that still does not fit keeps its path, an empty old text and an empty new text.
+  - A new file above the limit keeps its first 64 KiB, cut at a line end.
+  - The diffs of one event hold at most 1 MiB of text together, counted in send order; every later diff keeps its path and no text.
+  - A shortened diff has `Diff.truncated`, and its tool call or update has `truncated`.
+- The control plane stores every NUL character of an event's text (diff texts, messages, tool output) as U+FFFD, because PostgreSQL cannot store NUL.
+
 ## 8. Manual Verification with Real Claude ACP Adapter
 
 An integration test `test_manual_claude_acp_run` in `crates/factory-agent/src/tests/runner_runtime.rs` is provided to manually verify `factory-agent` against the real `@agentclientprotocol/claude-agent-acp` adapter and Anthropic Claude APIs using a subscription token.

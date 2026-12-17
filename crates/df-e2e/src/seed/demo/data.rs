@@ -118,6 +118,14 @@ pub(super) enum ToolKind {
     Search,
 }
 
+/// The change of one file in an edit tool call; no `old` text means a new file.
+#[derive(Clone, Copy)]
+pub(super) struct DemoDiff {
+    pub path: &'static str,
+    pub old: Option<&'static str>,
+    pub new: &'static str,
+}
+
 /// One step of a run's transcript after the assignment.
 #[derive(Clone, Copy)]
 pub(super) enum Step {
@@ -129,6 +137,8 @@ pub(super) enum Step {
         kind: ToolKind,
         input: &'static str,
         output: &'static str,
+        /// The file changes of an edit.
+        diffs: &'static [DemoDiff],
     },
     /// A follow-up message of a board member, delivered with this run.
     Message {

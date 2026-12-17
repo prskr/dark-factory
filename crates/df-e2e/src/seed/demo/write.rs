@@ -461,6 +461,7 @@ async fn write_steps(
                 kind,
                 input,
                 output,
+                diffs,
             } => (
                 "tool_call",
                 event::Kind::ToolCall(pb::ToolCall {
@@ -468,6 +469,17 @@ async fn write_steps(
                     title: (*title).to_owned(),
                     kind: tool_kind(*kind).into(),
                     status: ToolCallStatus::Completed.into(),
+                    content: diffs
+                        .iter()
+                        .map(|diff| pb::ToolCallContent {
+                            kind: Some(pb::tool_call_content::Kind::Diff(pb::Diff {
+                                path: diff.path.to_owned(),
+                                old_text: diff.old.map(str::to_owned),
+                                new_text: diff.new.to_owned(),
+                                truncated: false,
+                            })),
+                        })
+                        .collect(),
                     raw_input_json: (*input).to_owned(),
                     raw_output_json: serde_json::to_string(output)?,
                     origin: pb::ToolOrigin::Harness.into(),

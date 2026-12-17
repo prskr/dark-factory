@@ -1,5 +1,6 @@
 ---
 source: crates/df-web/src/transcript/tests.rs
+assertion_line: 135
 expression: render_all(&fold(&every_kind()))
 ---
 <div id="transcript" role="log" aria-live="polite" class="flex min-w-0 flex-col gap-3">
@@ -105,79 +106,34 @@ expression: render_all(&fold(&every_kind()))
 <div class="mb-3 space-y-3 rounded-lg bg-sunk p-3 text-sm">
 <div class="font-mono text-xs text-faint">src/lib.rs:3</div>
 <div>
-<div class="mb-1 flex items-baseline gap-2 text-2xs font-semibold uppercase tracking-wide text-faint">Input</div>
-<div class="md-body md-tool">
-<pre class="hl-code">
-<code>
-<span class="hl-source hl-json">
-<span class="hl-meta hl-structure hl-dictionary hl-json">
-<span class="hl-punctuation hl-section hl-dictionary hl-begin hl-json">{</span>
-  <span class="hl-meta hl-structure hl-dictionary hl-key hl-json">
-<span class="hl-string hl-quoted hl-double hl-json">
-<span class="hl-punctuation hl-definition hl-string hl-begin hl-json">&quot;</span>cmd<span class="hl-punctuation hl-definition hl-string hl-end hl-json">&quot;</span>
-</span>
-</span>
-<span class="hl-meta hl-structure hl-dictionary hl-value hl-json">
-<span class="hl-punctuation hl-separator hl-dictionary hl-key-value hl-json">:</span> <span class="hl-string hl-quoted hl-double hl-json">
-<span class="hl-punctuation hl-definition hl-string hl-begin hl-json">&quot;</span>cargo test<span class="hl-punctuation hl-definition hl-string hl-end hl-json">&quot;</span>
-</span>
-</span>
-<span class="hl-punctuation hl-section hl-dictionary hl-end hl-json">}</span>
-</span>
-</span>
-</code>
-</pre>
-</div>
-</div>
-<div>
 <div class="mb-1 flex items-baseline gap-2 text-2xs font-semibold uppercase tracking-wide text-faint">Output</div>
 <div class="md-body md-tool">
 <p>ok &lt;script&gt;x&lt;/script&gt;</p>
 </div>
 </div>
-<div>
-<div class="mb-1 flex items-baseline gap-2 text-2xs font-semibold uppercase tracking-wide text-faint">Diff<span class="font-mono text-xs font-normal normal-case tracking-normal">a.rs</span>
+<div role="group" aria-label="Changes to a.rs" class="overflow-hidden rounded-md border border-border bg-panel">
+<div class="flex items-center gap-2 px-3 py-2">
+<span class="min-w-0 break-all font-mono text-xs text-text">a.rs</span>
+<span class="flex-1">
+</span>
+<span class="flex shrink-0 gap-1" role="img" aria-label="1 line added, 2 removed">
+<span class="rounded bg-status-completed-bg px-1.5 py-px font-mono text-2xs font-semibold text-status-completed-fg">+1</span>
+<span class="rounded bg-status-failed-bg px-1.5 py-px font-mono text-2xs font-semibold text-status-failed-fg">−2</span>
+</span>
 </div>
-<div class="md-body md-tool">
-<pre class="hl-code">
-<code>
-<span class="hl-source hl-diff">
-<span class="hl-markup hl-deleted hl-diff">
-<span class="hl-punctuation hl-definition hl-deleted hl-diff">-</span>old
+<pre class="hl-code overflow-x-auto border-t border-border py-1.5 font-mono text-xs">
+<code class="block w-max min-w-full">
+<span class="block whitespace-pre px-3 leading-5 diff-del">
+<span class="font-bold">-</span> <span class="hl-source hl-rust">old</span>
 </span>
-<span class="hl-markup hl-deleted hl-diff">
-<span class="hl-punctuation hl-definition hl-deleted hl-diff">-</span>line
+<span class="block whitespace-pre px-3 leading-5 diff-del">
+<span class="font-bold">-</span> <span class="hl-source hl-rust">line</span>
 </span>
-<span class="hl-markup hl-inserted hl-diff">
-<span class="hl-punctuation hl-definition hl-inserted hl-diff">+</span>new
-</span>
+<span class="block whitespace-pre px-3 leading-5 diff-add">
+<span class="font-bold">+</span> <span class="hl-source hl-rust">new</span>
 </span>
 </code>
 </pre>
-</div>
-</div>
-<div>
-<div class="mb-1 flex items-baseline gap-2 text-2xs font-semibold uppercase tracking-wide text-faint">Result</div>
-<div class="md-body md-tool">
-<pre class="hl-code">
-<code>
-<span class="hl-source hl-json">
-<span class="hl-meta hl-structure hl-dictionary hl-json">
-<span class="hl-punctuation hl-section hl-dictionary hl-begin hl-json">{</span>
-  <span class="hl-meta hl-structure hl-dictionary hl-key hl-json">
-<span class="hl-string hl-quoted hl-double hl-json">
-<span class="hl-punctuation hl-definition hl-string hl-begin hl-json">&quot;</span>exit<span class="hl-punctuation hl-definition hl-string hl-end hl-json">&quot;</span>
-</span>
-</span>
-<span class="hl-meta hl-structure hl-dictionary hl-value hl-json">
-<span class="hl-punctuation hl-separator hl-dictionary hl-key-value hl-json">:</span> <span class="hl-constant hl-numeric hl-json">0</span>
-</span>
-<span class="hl-punctuation hl-section hl-dictionary hl-end hl-json">}</span>
-</span>
-</span>
-</code>
-</pre>
-</div>
 </div>
 <div class="text-xs text-status-waiting-fg">Truncated</div>
 </div>

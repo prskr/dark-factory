@@ -105,11 +105,33 @@ yours in view; everything the agent does in between is collapsed into rows.
 - **Tool call details**: an opened tool call shows labelled sections. **Input** is the call's JSON,
   indented and highlighted; when it has a `command`, the command comes first as a highlighted shell
   line. **Output** is rendered as Markdown (highlighted code, tables, lists) once the call is
-  completed or failed, and stays plain text while it runs. **Diff** shows edits highlighted as a
-  diff with the file path, and **Result** the raw result as indented JSON. Input that is not valid
-  JSON is shown as plain text. The safety rules of
+  completed or failed, and stays plain text while it runs. **Result** is the raw result as
+  indented JSON. Input that is not valid JSON is shown as plain text. The safety rules of
   [agent messages](#agent-messages-markdown-code-and-diagrams) apply: nothing in a tool call runs
   in the page.
+- **File changes**: an edit that carries a diff shows one block per file instead of its **Input**
+  and **Result**; text output, if any, stays. The header has the file path, a **New file** badge
+  when the file was created, and the counts of added (`+3`) and removed (`−2`) lines. Below it is
+  a unified line diff: changed lines with up to 3 unchanged lines around them, added lines marked
+  `+` on a green tint and removed lines marked `-` on a red tint. Unchanged lines between two
+  changes collapse into one row, "⋯ 11 unchanged lines"; a bare "⋯" separates the changes of two
+  diffs of the same file, whose distance is unknown. Consecutive diffs of one file share a block
+  and their counts add up. The code is highlighted by the file extension in the
+  [code theme](../reference/agent-channel/configuration.md), with each line colored in the context
+  of its whole text; an unknown extension, or a text whose highlighting would be extremely large
+  (deeply nested comments or brackets), shows plain lines.
+  Inside a change, the words that differ are on a stronger tint of the line's color: the n-th
+  removed line of a change is paired with its n-th added line, and the words (a run of letters,
+  digits and `_`, a run of whitespace, or one other character) that differ between the two are
+  emphasized, keeping their syntax colors. A pair that shares less than half of its text
+  (indentation not counted) and a line without a partner show the line tint only. A long line
+  scrolls inside the block, the page does not. Lines carry no line numbers. The runtime
+  keeps at most 64 KiB per side of a diff and 1 MiB per event: a block with the note
+  **Shortened: parts of the file are not shown** holds only the changed lines and their
+  surroundings (or the first 64 KiB of a new file), and a block that says **This change is too
+  large to show** has the path only. A block that merges several diffs of one file says **Part of
+  this change is too large to show** instead when one of them kept no text. An edit without a diff
+  shows its input and output like any other tool call.
 - **Forge events**: when a [forge webhook](../integrations/forges/webhooks.md) wakes the task, the
   row appears when the message is delivered to the agent, with the webhook icon and a link to the
   pull request or CI check, for example "alice requested changes on PR #41" or "CI check test

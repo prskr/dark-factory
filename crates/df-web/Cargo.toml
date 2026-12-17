@@ -20,6 +20,7 @@ df-proto.workspace = true
 df-sandbox-contract.workspace = true
 futures.workspace = true
 hex.workspace = true
+imara-diff.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 maud.workspace = true
