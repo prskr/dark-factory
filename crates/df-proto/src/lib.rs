@@ -415,6 +415,7 @@ mod tests {
                     path: "src/lib.rs".into(),
                     old_text: Some("old".into()),
                     new_text: "new".into(),
+                    truncated: true,
                 })),
             }],
             locations: vec![Location {

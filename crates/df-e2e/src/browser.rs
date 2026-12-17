@@ -1218,6 +1218,23 @@ pub fn button(page: &Page, name: &str) -> Locator {
     )
 }
 
+/// The diff block of file `path` in the transcript: a group named "Changes to <path>".
+pub fn diff_block(page: &Page, path: &str) -> Locator {
+    page.locator("#transcript").get_by_role(
+        AriaRole::Group,
+        Some(
+            GetByRoleOptions::default()
+                .name(format!("Changes to {path}"))
+                .exact(true),
+        ),
+    )
+}
+
+/// The CSS selector of [`diff_block`], for scripts that read the block in the page.
+pub fn diff_block_selector(path: &str) -> String {
+    format!("#transcript [role=\"group\"][aria-label=\"Changes to {path}\"]")
+}
+
 /// The radio button or checkbox (`role`) of the option labelled `label` inside `scope`.
 pub fn option_in(scope: &Locator, role: AriaRole, label: &str) -> Locator {
     scope.get_by_role(role, Some(GetByRoleOptions::default().name(label)))

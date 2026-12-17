@@ -9,6 +9,10 @@ use agent_client_protocol::v1::schema::{
     ToolCallLocation as AcpToolCallLocation, ToolCallStatus as AcpToolCallStatus,
     ToolCallUpdate as AcpToolCallUpdate, ToolKind as AcpToolKind,
 };
+pub mod diff_limits;
+
+use diff_limits::{EventDiffBudget, limit_diff};
+
 use df_proto::transcript::v1::{
     AgentMessageChunk, AgentThoughtChunk, ContentBlock, Event, Location, LocationList, Plan,
     PlanEntry, PlanEntryPriority, PlanEntryStatus, StopReason, ToolCall, ToolCallContent,
@@ -68,9 +72,13 @@ fn map_kind(kind: AcpToolKind) -> ToolKind {
     match kind {
         AcpToolKind::Read => ToolKind::Read,
         AcpToolKind::Edit => ToolKind::Edit,
+        AcpToolKind::Delete => ToolKind::Delete,
+        AcpToolKind::Move => ToolKind::Move,
         AcpToolKind::Execute => ToolKind::Execute,
         AcpToolKind::Search => ToolKind::Search,
         AcpToolKind::Think => ToolKind::Think,
+        AcpToolKind::Fetch => ToolKind::Fetch,
+        AcpToolKind::SwitchMode => ToolKind::SwitchMode,
         AcpToolKind::Other => ToolKind::Other,
         _ => ToolKind::Unspecified,
     }
@@ -196,8 +204,9 @@ impl TranscriptTranslator {
 
         let mut content = Vec::new();
         let mut content_trunc = false;
+        let mut diff_budget = EventDiffBudget::default();
         for c in &call.content {
-            let (proto_c, trunc) = convert_acp_tool_content_to_proto(c);
+            let (proto_c, trunc) = convert_acp_tool_content_to_proto(c, &mut diff_budget);
             content.push(proto_c);
             content_trunc |= trunc;
         }
@@ -261,8 +270,9 @@ impl TranscriptTranslator {
         let mut content_trunc = false;
         let content_list = f.content.as_ref().map(|items| {
             let mut list = Vec::new();
+            let mut diff_budget = EventDiffBudget::default();
             for item in items {
-                let (proto_c, trunc) = convert_acp_tool_content_to_proto(item);
+                let (proto_c, trunc) = convert_acp_tool_content_to_proto(item, &mut diff_budget);
                 list.push(proto_c);
                 content_trunc |= trunc;
             }
@@ -376,8 +386,23 @@ fn convert_acp_content_block_to_proto(block: &AcpContentBlock) -> ContentBlock {
     }
 }
 
-fn convert_acp_tool_content_to_proto(tc: &AcpToolCallContent) -> (ToolCallContent, bool) {
+fn convert_acp_tool_content_to_proto(
+    tc: &AcpToolCallContent,
+    diff_budget: &mut EventDiffBudget,
+) -> (ToolCallContent, bool) {
     match tc {
+        AcpToolCallContent::Diff(diff) => {
+            let diff = diff_budget.admit(limit_diff(diff));
+            let truncated = diff.truncated;
+            (
+                ToolCallContent {
+                    kind: Some(df_proto::transcript::v1::tool_call_content::Kind::Diff(
+                        diff,
+                    )),
+                },
+                truncated,
+            )
+        }
         AcpToolCallContent::Content(c) => match &c.content {
             AcpContentBlock::Text(t) => {
                 let (text, trunc) = truncate_raw_io(&t.text);

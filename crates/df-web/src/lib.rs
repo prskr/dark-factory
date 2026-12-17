@@ -25,6 +25,7 @@ mod build_assets;
 pub mod components;
 mod config_pages;
 pub mod egress;
+mod emphasis;
 mod htmx;
 mod image_builds;
 pub mod layout;

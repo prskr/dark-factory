@@ -263,13 +263,137 @@ pub struct ToolRow<'a> {
     pub truncated: bool,
 }
 
-/// One section of the details of a tool call, under a small uppercase `label` (and the `caption`,
-/// for example the path of a diff). `parts` are ready-made blocks: highlighted code, rendered
-/// Markdown or plain text.
-pub struct ToolBlock {
-    pub label: &'static str,
-    pub caption: Option<String>,
-    pub parts: Vec<Markup>,
+/// One section of the details of a tool call.
+pub enum ToolBlock {
+    /// Under a small uppercase `label`; `parts` are ready-made blocks: highlighted code, rendered
+    /// Markdown or plain text.
+    Text {
+        label: &'static str,
+        parts: Vec<Markup>,
+    },
+    /// The change of one file.
+    Diff(DiffBlock),
+}
+
+/// The change of one file as a unified line diff (design D5 of `transcript-edit-diff`).
+pub struct DiffBlock {
+    pub path: String,
+    pub new_file: bool,
+    pub added: usize,
+    pub removed: usize,
+    pub rows: Vec<DiffRow>,
+    pub note: Option<DiffNote>,
+}
+
+pub enum DiffRow {
+    Line(DiffLine),
+    /// Unchanged lines that are not shown; the count is unknown between two stored diffs.
+    Gap(Option<usize>),
+}
+
+pub struct DiffLine {
+    pub kind: LineKind,
+    /// The line as stored, without its line end.
+    pub text: String,
+    /// The line as a closed HTML fragment, highlighted or escaped.
+    pub html: Markup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineKind {
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffNote {
+    /// The runtime kept only part of the file.
+    Shortened,
+    /// The runtime kept no text.
+    TooLarge,
+    /// The block merges diffs, and the runtime kept no text of one of them.
+    PartTooLarge,
+}
+
+impl DiffNote {
+    const fn text(self) -> &'static str {
+        match self {
+            Self::Shortened => "Shortened: parts of the file are not shown",
+            Self::TooLarge => "This change is too large to show",
+            Self::PartTooLarge => "Part of this change is too large to show",
+        }
+    }
+}
+
+impl DiffBlock {
+    /// Counts are shown unless the runtime kept no text.
+    const fn shows_counts(&self) -> bool {
+        !matches!(self.note, Some(DiffNote::TooLarge))
+    }
+}
+
+/// The block of one file change: a header with the path and the counts, the lines, a note.
+pub fn diff_block(diff: &DiffBlock) -> Markup {
+    let counts = format!(
+        "{} {} added, {} removed",
+        diff.added,
+        if diff.added == 1 { "line" } else { "lines" },
+        diff.removed
+    );
+    html! {
+        div role="group" aria-label={"Changes to " (diff.path)} class="overflow-hidden rounded-md border border-border bg-panel" {
+            div class="flex items-center gap-2 px-3 py-2" {
+                span class="min-w-0 break-all font-mono text-xs text-text" { (diff.path) }
+                @if diff.new_file {
+                    span class="shrink-0 rounded bg-status-completed-bg px-1.5 py-px text-2xs font-semibold text-status-completed-fg" { "New file" }
+                }
+                span class="flex-1" {}
+                @if diff.shows_counts() {
+                    span class="flex shrink-0 gap-1" role="img" aria-label=(counts) {
+                        span class="rounded bg-status-completed-bg px-1.5 py-px font-mono text-2xs font-semibold text-status-completed-fg" { "+" (diff.added) }
+                        span class="rounded bg-status-failed-bg px-1.5 py-px font-mono text-2xs font-semibold text-status-failed-fg" { "\u{2212}" (diff.removed) }
+                    }
+                }
+            }
+            @if !diff.rows.is_empty() {
+                // The code theme gives the colours; the body scrolls, the page does not.
+                pre class="hl-code overflow-x-auto border-t border-border py-1.5 font-mono text-xs" {
+                    code class="block w-max min-w-full" {
+                        @for row in &diff.rows { (diff_row(row)) }
+                    }
+                }
+            }
+            @if let Some(note) = diff.note {
+                div class="border-t border-border bg-panel px-3 py-1.5 text-xs text-faint" { (note.text()) }
+            }
+        }
+    }
+}
+
+fn diff_row(row: &DiffRow) -> Markup {
+    match row {
+        DiffRow::Gap(count) => html! {
+            span class="block bg-sunk px-3 py-0.5 text-2xs text-faint" {
+                "\u{22EF}"
+                @if let Some(count) = count {
+                    " " (count) @if *count == 1 { " unchanged line" } @else { " unchanged lines" }
+                }
+            }
+        },
+        DiffRow::Line(line) => {
+            let (tint, marker) = match line.kind {
+                LineKind::Added => ("diff-add", "+"),
+                LineKind::Removed => ("diff-del", "-"),
+                LineKind::Context => ("", " "),
+            };
+            html! {
+                span class={"block whitespace-pre px-3 leading-5 " (tint)} {
+                    span class="font-bold" { (marker) } " " (line.html)
+                }
+            }
+        }
+    }
 }
 
 /// A tool call: one line, expandable to its input and output.
@@ -300,19 +424,17 @@ pub fn tool_row(row: &ToolRow<'_>) -> Markup {
 }
 
 fn tool_block(block: &ToolBlock) -> Markup {
-    html! {
-        div {
-            div class="mb-1 flex items-baseline gap-2 text-2xs font-semibold uppercase tracking-wide text-faint" {
-                (block.label)
-                @if let Some(caption) = &block.caption {
-                    span class="font-mono text-xs font-normal normal-case tracking-normal" { (caption) }
+    match block {
+        ToolBlock::Diff(diff) => diff_block(diff),
+        ToolBlock::Text { label, parts } => html! {
+            div {
+                div class="mb-1 flex items-baseline gap-2 text-2xs font-semibold uppercase tracking-wide text-faint" { (label) }
+                // `md-body` styles the code blocks and the Markdown output; `md-tool` the inline code.
+                div class="md-body md-tool" {
+                    @for part in parts { (part) }
                 }
             }
-            // `md-body` styles the code blocks and the Markdown output; `md-tool` the inline code.
-            div class="md-body md-tool" {
-                @for part in &block.parts { (part) }
-            }
-        }
+        },
     }
 }
 
@@ -715,9 +837,8 @@ mod tests {
 
     #[test]
     fn tool_row_summary_is_a_touch_target_and_shows_blocks() {
-        let blocks = vec![ToolBlock {
+        let blocks = vec![ToolBlock::Text {
             label: "Input",
-            caption: None,
             parts: vec![html! { "{}" }],
         }];
         let html = tool_row(&ToolRow {
@@ -990,9 +1111,8 @@ mod tests {
 
     #[test]
     fn tool_details_label_their_blocks_in_small_uppercase() {
-        let blocks = vec![ToolBlock {
-            label: "Diff",
-            caption: Some("src/lib.rs".into()),
+        let blocks = vec![ToolBlock::Text {
+            label: "Output",
             parts: vec![html! { "d" }],
         }];
         let html = tool_row(&ToolRow {
@@ -1006,11 +1126,84 @@ mod tests {
         })
         .into_string();
 
-        let label = tag_around(&html, "Diff");
+        let label = tag_around(&html, "Output");
         assert!(label.contains("uppercase"), "{label}");
+        assert!(html.contains("bg-sunk"), "{html}");
+    }
+
+    fn line(kind: LineKind, text: &str) -> DiffRow {
+        DiffRow::Line(DiffLine {
+            kind,
+            text: text.to_owned(),
+            html: html! { (text) },
+        })
+    }
+
+    fn block(rows: Vec<DiffRow>) -> DiffBlock {
+        DiffBlock {
+            path: "src/cart/total.ts".to_owned(),
+            new_file: false,
+            added: 1,
+            removed: 1,
+            rows,
+            note: None,
+        }
+    }
+
+    #[test]
+    fn a_diff_block_shows_path_counts_markers_and_tints() {
+        let html = diff_block(&block(vec![
+            line(LineKind::Context, "keep"),
+            line(LineKind::Removed, "old"),
+            line(LineKind::Added, "new"),
+            DiffRow::Gap(Some(11)),
+        ]))
+        .into_string();
+
         assert!(
-            html.contains("src/lib.rs") && html.contains("bg-sunk"),
+            html.contains(r#"role="group" aria-label="Changes to src/cart/total.ts""#),
             "{html}"
         );
+        assert!(
+            html.contains(r#"aria-label="1 line added, 1 removed""#)
+                && html.contains("+1")
+                && html.contains("\u{2212}1"),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<span class="font-bold">+</span> new"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<span class="font-bold">-</span> old"#),
+            "{html}"
+        );
+        assert_eq!(html.matches("diff-add").count(), 1, "{html}");
+        assert_eq!(html.matches("diff-del").count(), 1, "{html}");
+        assert!(html.contains("\u{22EF} 11 unchanged lines"), "{html}");
+        assert!(
+            !html.contains("New file") && !html.contains("Shortened"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_new_file_has_a_badge_and_a_gap_without_count_is_a_bare_ellipsis() {
+        let mut diff = block(vec![DiffRow::Gap(None)]);
+        diff.new_file = true;
+        let html = diff_block(&diff).into_string();
+
+        assert!(html.contains("New file"), "{html}");
+        assert!(html.contains(">\u{22EF}</span>"), "{html}");
+    }
+
+    #[test]
+    fn a_diff_without_text_has_no_counts_and_no_body() {
+        let mut diff = block(Vec::new());
+        diff.note = Some(DiffNote::TooLarge);
+        let html = diff_block(&diff).into_string();
+
+        assert!(html.contains("This change is too large to show"), "{html}");
+        assert!(!html.contains("added,") && !html.contains("<pre"), "{html}");
     }
 }

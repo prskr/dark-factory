@@ -55,9 +55,35 @@ pub async fn prepare(
             .as_ref()
             .and_then(from_proto)
             .unwrap_or_else(Timestamp::now),
-        payload: serde_json::to_value(&event)?,
+        payload: payload_of(&event)?,
         prompt_id,
     })
+}
+
+/// The JSON `event` is stored as. PostgreSQL rejects `\u0000` in JSONB and NUL in TEXT, and agent
+/// text can contain it: a batch that fails to store is replayed forever. So every NUL in a string
+/// of the value becomes U+FFFD, here, where both the stored payload and the message index read it.
+pub(super) fn payload_of(event: &Event) -> Result<Value, DbError> {
+    let mut value = serde_json::to_value(event)?;
+    replace_nul(&mut value);
+    Ok(value)
+}
+
+fn replace_nul(value: &mut Value) {
+    match value {
+        Value::String(text) if text.contains('\0') => *text = text.replace('\0', "\u{FFFD}"),
+        Value::Array(items) => items.iter_mut().for_each(replace_nul),
+        Value::Object(map) => {
+            if map.keys().any(|key| key.contains('\0')) {
+                *map = std::mem::take(map)
+                    .into_iter()
+                    .map(|(key, value)| (key.replace('\0', "\u{FFFD}"), value))
+                    .collect();
+            }
+            map.values_mut().for_each(replace_nul);
+        }
+        _ => {}
+    }
 }
 
 /// Whether the runtime may send `event`. Forge and factory activity are written by the control

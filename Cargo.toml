@@ -109,6 +109,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+imara-diff = { version = "0.2", default-features = false }
 ipnet = "2"
 insta = { version = "1.49", features = ["yaml"] }
 jiff = { version = "1.0", default-features = false, features = ["std", "serde"] }

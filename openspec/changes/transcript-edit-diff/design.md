@@ -33,8 +33,7 @@ No harness sends `delete` or `move`; they are mapped anyway, because ACP defines
 - Session replay built on the recorded edits: rejected, its value is unclear.
 - Line numbers in the diff: rejected for now, the stored texts have no reliable position (see D4).
 - ACP v2 diffs and the `diffPatch` git patch form of the Claude adapter: rejected for this change, the standard v1 diff carries what the view needs; ACP v2 support as a whole is backlog task DF-220.
-- `terminal` tool call content: backlog (proposed at archive).
-- Word-level highlighting of the changed characters inside a line: rejected for now; the line diff with syntax highlighting is the goal of this change.
+- `terminal` tool call content: backlog task DF-220 (ACP v2 agent-owned terminals).
 
 ## Decisions
 
@@ -76,8 +75,8 @@ message Diff {
   string new_text = 3;
   // True if the runtime shortened the texts to the size limits: the shared lines at the start
   // and the end of a changed file, the end of a new file, or both texts (both empty) when the
-  // change does not fit. The final number is assigned when the change is implemented.
-  bool truncated = <n1>;
+  // change does not fit.
+  bool truncated = 4;
 }
 ```
 
@@ -89,8 +88,10 @@ The 1 MiB per event stays far below `df_sandbox_contract::MAX_MESSAGE_BYTES` (16
 
 ### D4: View model and rendering in `df-web`
 
-- `ToolContent::Diff` gets `truncated: bool`. A new module `df-web/src/transcript/diff.rs` turns the consecutive `Diff` items of one path into a `FileDiff { path, new_file, added, removed, hunks, note }`, where a hunk is a list of lines (`Context`, `Added`, `Removed`) and the hunks are separated by a gap with the count of unchanged lines. The diff is computed per stored `Diff`; hunks of consecutive diffs of the same path follow each other with a gap row without a count (their distance is unknown).
+- `ToolContent::Diff` gets `truncated: bool`. A new module `df-web/src/transcript/diff.rs` turns the consecutive `Diff` items of one path into a `FileDiff { path, new_file, added, removed, hunks, note }`, where a hunk is a list of lines (`Context`, `Added`, `Removed`) and the hunks are separated by a gap with the count of unchanged lines. The diff is computed per stored `Diff`; hunks of consecutive diffs of the same path follow each other with a gap row without a count (their distance is unknown). A block has at most one note: "Shortened: parts of the file are not shown" when a diff has text and is marked truncated; "This change is too large to show" when no diff of the block kept text; "Part of this change is too large to show" when the block has lines and a merged diff kept no text (it replaces "Shortened", which it already implies).
 - `tool.rs` emits one block per `FileDiff`; `components/transcript.rs` gets a `diff_block` component next to `tool_block`. `diff_text` goes.
+- A tool call with at least one `Diff` leaves out its Input and Result blocks; text output stays. The diff shows the change better than the raw input (a Claude `Edit` input repeats `old_string`/`new_string`, a `Write` input the whole file), and the row shows the status.
+- `Removed` and `Added` lines carry the byte ranges of their changed words (D7).
 - No line numbers: a Claude `Edit` diff holds snippets, its hunk updates hold hunk lines without the old start; a number counted from the snippet would be wrong. The location row above the blocks (`path:line`) names the position when the harness knows it.
 - A gap between hunks of one diff reads "N unchanged lines" (the count is known from the texts).
 
@@ -113,7 +114,7 @@ Within the sunk panel of an opened tool call. The header uses the app tokens; th
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-- Line tints: two classes in `df-web/styles/input.css`, `diff-add` and `diff-del`, a translucent wash of the `status-completed-fg` and `status-failed-fg` tokens (`color-mix(in srgb, var(--status-completed-fg) 15%, transparent)`) over the theme background, so the same rule works in light and dark and with any code theme. The marker column is bold and in the theme's text colour.
+- Line tints: two classes in `df-web/styles/input.css`, `diff-add` and `diff-del`, a translucent wash over the theme background from the tokens `--diff-add` / `--diff-del` (the `status-completed-fg` / `status-failed-fg` colours of each theme at 15 %, `color-mix` in the token). Together with `--diff-word-add` / `--diff-word-del` (D7) they hold every colour of the block, so a palette can replace them together (a colour-vision palette, e.g. blue and orange, is backlog task DF-224); the count pills stay on the status colours. So the same rule works in light and dark and with any code theme. The marker column is bold and in the theme's text colour.
 - The badge "New file" uses the existing status pill style with the completed colours; a file whose new text is empty shows no badge (ACP cannot tell a deleted file from an emptied one).
 - Lines: `font-mono text-xs`, `whitespace-pre`; the body is `overflow-x-auto` so a long line scrolls inside the block (the transcript column never widens). The marker (`+`, `-`, space) is text in the line, so screen readers and copied text keep it; the colour is never the only signal.
 - The counts carry an accessible label ("12 lines added, 3 removed").
@@ -130,11 +131,23 @@ The lines are highlighted by the file extension of the diff's path with the high
 - A diff whose shared lines the runtime dropped (D3) starts in the middle of the file; its first lines can be highlighted as if outside a comment. Accepted: the note "Shortened" is shown.
 - Cost: syntect over at most 2 × 64 KiB per diff per render, the same bound as a fenced block of an agent message.
 
-### D7: Tests
+### D7: Word emphasis
+
+Two-level highlighting as in GitLab: the line tint (D5) marks a changed line, a stronger tint the words that changed in it.
+
+- Pairing in `diff.rs`, within a hunk: in a run of removed lines directly followed by added lines, the n-th removed line pairs with the n-th added line; the rest of the longer side has no partner. Simple and what GitHub and GitLab do; no similarity matching of lines.
+- Words: a run of letters, digits and `_`, a run of whitespace, or one other character. The two token lists of a pair are diffed with `imara-diff` (`Algorithm::Histogram` on an `InternedInput` filled with the tokens, no post-processing); the removed and inserted tokens become byte ranges on the removed and the added line.
+- Threshold: if the unchanged tokens cover less than half of either line's bytes, leading whitespace not counted, the pair gets no ranges. Emphasising most of a line is noise.
+- Rendering: `markdown::highlight_lines` takes an `Option<&Emphasis>` (`df-web/src/emphasis.rs`: the span class and the byte ranges of each line, empty for most; it also cuts a line into segments). It splits a line at the range boundaries and parses it in segments with the same parse state; at each boundary it closes the open scope spans, opens or closes `<span class="diff-add-word">` (`diff-del-word`) and reopens the scope spans from the stack, the trick already used at line ends (`open_spans`). The emphasis span never crosses a scope span, so each line stays a closed fragment. A range outside the line or off a character boundary gives `None`, and that side falls back to plain lines (it cannot happen with ranges from `tokens()`). For an unknown extension, `diff.rs` escapes the segments itself.
+- Tints: `diff-add-word` and `diff-del-word` in `df-web/styles/input.css`, on own tokens `--diff-word-add` / `--diff-word-del` (translucent over the line tint). Light: `#166534` / `#991b1b` at 30 %. Dark: deep `#196c2e` at 40 % and `#b62324` at 60 %. The status colours of the dark theme (`#86efac`, `#fca5a5`) at 35 % failed the axe check (task 7.4) with plain text (2.4:1 and 2.9:1 against 4.5:1) and would have to stay at 5 % to pass, too faint to see; the deep colours stay visible and give 4.63:1 (green) and 4.74:1 (red) with the dark theme's plain text `#c0c5ce`.
+- Accessibility: the emphasis is colour only and adds to the `+`/`-` markers, which still carry the meaning; the text, screen readers and copied text are unchanged.
+- Cost: one token diff per pair, bounded by the 64 KiB per side (D3).
+
+### D8: Tests
 
 - `factory-agent`: unit tests of the conversion (diff kept, new file, each size case, event budget, update path) and of `map_kind` for every ACP kind.
-- `df-web`: unit tests of `transcript/diff.rs` (hunks, gaps, counts, merge of same-path diffs, truncated notes), of `markdown::highlight_lines` (closed fragments, a multi-line comment, unknown extension) and render tests of the tool details (blocks, badge, notes, highlighting, escaping, fallback without a diff).
-- e2e (`df-e2e/tests/transcript.rs`): a new helper `db::append_edit_tool_call` writes a completed edit tool call with given diffs into the test's own task, as `append_tool_call` does. One test opens it and checks the diff rows and that an added and a removed line have a tint and an unchanged line has none (computed background); one checks a long line at phone width (the block scrolls, the page does not). A new test in `df-e2e/tests/contrast.rs` checks the contrast of an opened diff.
+- `df-web`: unit tests of `transcript/diff.rs` (hunks, gaps, counts, merge of same-path diffs, truncated notes, pairing, word ranges, threshold), of `markdown::highlight_lines` (closed fragments, a multi-line comment, unknown extension, emphasis ranges inside scope spans) and render tests of the tool details (blocks, badge, notes, highlighting, word emphasis, escaping, fallback without a diff, no Input or Result with a diff).
+- e2e (`df-e2e/tests/transcript.rs`): a new helper `db::append_edit_tool_call` writes a completed edit tool call with given diffs into the test's own task, as `append_tool_call` does. One test opens it and checks the diff rows and that an added and a removed line have a tint and an unchanged line has none (computed background); one checks a long line at phone width (the block scrolls, the page does not). A third test checks that an emphasised word has a background of its own, different from its line's. A new test in `df-e2e/tests/contrast.rs` checks the contrast of an opened diff, emphasised words included.
 - Demo seed: the existing calls "Edit src/cart/total.ts" (changed file) and "Edit src/components/AddressForm.tsx" (new file) get diffs; `df-e2e/tests/demo_seed.rs` checks that the seeded tool calls carry them.
 
 ## Risks / Trade-offs

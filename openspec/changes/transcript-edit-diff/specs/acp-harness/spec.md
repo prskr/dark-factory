@@ -31,8 +31,12 @@ Each text of a stored diff SHALL hold at most 64 KiB. Above it the runtime SHALL
 - **THEN** the diffs in send order are kept with their texts while they fit into 1 MiB together, and every later diff keeps its path, no text and is marked truncated
 
 ### Requirement: All tool kinds mapped
-The runtime SHALL map each ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`) to the transcript tool kind of the same name; only a kind the runtime does not know SHALL be stored as unspecified.
+The runtime SHALL map each ACP tool kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`) to the transcript tool kind of the same name; a kind string that ACP v1 does not define arrives as `other` and SHALL be stored as `OTHER`; only a kind the runtime's mapping does not cover SHALL be stored as unspecified.
 
 #### Scenario: Fetch tool
 - **WHEN** the harness sends a tool call with kind `fetch`
 - **THEN** the stored tool call has kind `FETCH`
+
+#### Scenario: Kind ACP does not define
+- **WHEN** the harness sends a tool call with the kind string `foo`
+- **THEN** the stored tool call has kind `OTHER`

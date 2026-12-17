@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::{Arc, LazyLock};
 
 use axum::Router;
@@ -20,12 +20,20 @@ use comrak::adapters::{
 use maud::{Markup, PreEscaped, html};
 use sha2::{Digest, Sha256};
 use syntect::highlighting::ThemeSet;
-use syntect::html::{ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style};
-use syntect::parsing::SyntaxSet;
+use syntect::html::{
+    ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style, line_tokens_to_classed_spans,
+};
+use syntect::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxSet};
 use syntect::util::LinesWithEndings;
+
+use crate::emphasis::Emphasis;
 
 /// Fenced blocks above this size are shown as plain text; highlighting costs CPU per page view.
 const MAX_HIGHLIGHT_BYTES: usize = 64 * 1024;
+/// The HTML of `highlight_lines` per text above which it gives up: each line reopens every open
+/// scope, so a nested comment or 1000 `[` makes 300 MB from 64 KiB; a realistic 60 KB JSON makes
+/// about 6.5 MB.
+const MAX_LINES_HTML_BYTES: usize = 8 * 1024 * 1024;
 /// Class prefix of the highlight spans and of the theme stylesheet.
 const CLASS_PREFIX: &str = "hl-";
 /// Info string of fences that the browser draws as diagrams.
@@ -127,6 +135,20 @@ pub fn highlight_by_extension(extension: &str, text: &str) -> Markup {
             @if let Some(highlighted) = highlighted { (PreEscaped(highlighted)) } @else { (text) }
         } }
     }
+}
+
+/// The lines of `text` highlighted by the file extension, each as a closed HTML fragment without
+/// its line end: spans open at a line end are closed there and opened again at the start of the
+/// next line, so a line keeps the colour of a comment or string that began above it and can be
+/// shown out of order. The ranges of `emphasis` go into `<span class="{class}">`; the scope spans
+/// are closed and reopened around them. `None` for an unknown extension, a text above 64 KiB or
+/// a range that is not on character boundaries of its line.
+pub(crate) fn highlight_lines(
+    extension: &str,
+    text: &str,
+    emphasis: Option<&Emphasis>,
+) -> Option<Vec<Markup>> {
+    HIGHLIGHTER.highlight_lines(extension, text, emphasis)
 }
 
 /// Plain text as a code block in the theme's colors, escaped as it is.
@@ -283,6 +305,96 @@ impl Highlighter {
                 .ok()?;
         }
         Some(generator.finalize())
+    }
+}
+
+/// The opening tags of the spans a line inherits from the lines above: one per scope on `stack`,
+/// with the classes `line_tokens_to_classed_spans` gives that scope.
+fn open_spans(stack: &ScopeStack) -> String {
+    stack
+        .as_slice()
+        .iter()
+        .fold(String::new(), |mut html, scope| {
+            let classes = scope
+                .build_string()
+                .split('.')
+                .map(|atom| format!("{CLASS_PREFIX}{atom}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            write!(html, r#"<span class="{classes}">"#).expect("writing to a String cannot fail");
+            html
+        })
+}
+
+impl Highlighter {
+    fn highlight_lines(
+        &self,
+        extension: &str,
+        text: &str,
+        emphasis: Option<&Emphasis>,
+    ) -> Option<Vec<Markup>> {
+        if extension.is_empty() || text.len() > MAX_HIGHLIGHT_BYTES {
+            return None;
+        }
+        let style = ClassStyle::SpacedPrefixed {
+            prefix: CLASS_PREFIX,
+        };
+        let mut parser = ParseState::new(self.syntaxes.find_syntax_by_extension(extension)?);
+        // One open span per scope on the stack.
+        let mut stack = ScopeStack::new();
+        let mut lines = Vec::new();
+        let mut produced = 0;
+        for (index, line) in LinesWithEndings::from(text).enumerate() {
+            let ops = parser.parse_line(line, &self.syntaxes).ok()?;
+            let mut html = String::new();
+            let mut rest = ops.as_slice();
+            let segments = emphasis.map_or_else(
+                || vec![(0..line.len(), false)],
+                |emphasis| emphasis.segments(index, line.len()),
+            );
+            for (segment, emphasised) in segments {
+                // A range outside the line or inside a character is a caller's mistake.
+                let segment_text = line.get(segment.clone())?;
+                // The ops of the segment, shifted to its start: those before its end and the
+                // pops at its end, so a scope that ends with the segment closes in it. Each
+                // segment is a closed fragment that reopens the scopes of the stack, like a line.
+                let last = segment.end == line.len();
+                let count = rest
+                    .iter()
+                    .take_while(|(i, _)| *i < segment.end || last)
+                    .count();
+                let (own, tail) = rest.split_at(count);
+                let pops = tail
+                    .iter()
+                    .take_while(|(i, op)| *i == segment.end && matches!(op, ScopeStackOp::Pop(_)))
+                    .count();
+                let (pops, tail) = tail.split_at(pops);
+                rest = tail;
+                let segment_ops: Vec<_> = own
+                    .iter()
+                    .chain(pops)
+                    .map(|(i, op)| Some((i.checked_sub(segment.start)?, op.clone())))
+                    .collect::<Option<_>>()?;
+                let open = open_spans(&stack);
+                let (spans, _) =
+                    line_tokens_to_classed_spans(segment_text, &segment_ops, style, &mut stack)
+                        .ok()?;
+                let fragment = format!("{open}{spans}{}", "</span>".repeat(stack.len()));
+                if let (true, Some(Emphasis { class, .. })) = (emphasised, emphasis) {
+                    write!(html, r#"<span class="{class}">{fragment}</span>"#)
+                        .expect("writing to a String cannot fail");
+                } else {
+                    html.push_str(&fragment);
+                }
+            }
+            html.retain(|c| c != '\n' && c != '\r');
+            produced += html.len();
+            if produced > MAX_LINES_HTML_BYTES {
+                return None;
+            }
+            lines.push(PreEscaped(html));
+        }
+        Some(lines)
     }
 }
 

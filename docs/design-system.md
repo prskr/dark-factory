@@ -48,6 +48,10 @@ Defined once in `styles/input.css`: CSS variables in `:root` (light), redefined 
 | `status-failed-bg` / `-fg` | `#fee2e2` / `#991b1b` | `#450a0a` / `#fca5a5` | badge: failed |
 | `status-limited-bg` / `-fg` | `#ffedd5` / `#9a3412` | `#431407` / `#fdba74` | badge: rate limited, limit reached |
 | `status-review-bg` / `-fg` | `#ede9fe` / `#5b21b6` | `#4c1d95` / `#ddd6fe` | badge: in review |
+| `diff-add` | `#166534` at 15 % | `#86efac` at 15 % | added line of a diff (the status colour as a wash) |
+| `diff-del` | `#991b1b` at 15 % | `#fca5a5` at 15 % | removed line of a diff |
+| `diff-word-add` | `#166534` at 30 % | `#196c2e` at 40 % | changed words of an added diff line, over its tint (the dark theme's status colours are too light for its text) |
+| `diff-word-del` | `#991b1b` at 30 % | `#b62324` at 60 % | changed words of a removed diff line, over its tint |
 | `avatar-1-bg` / `-fg` | `#dcfce7` / `#166534` | `#14532d` / `#bbf7d0` | persona avatar, color 1 of 8 |
 | `avatar-2-bg` / `-fg` | `#dbeafe` / `#1e40af` | `#1e3a8a` / `#bfdbfe` | persona avatar, color 2 |
 | `avatar-3-bg` / `-fg` | `#ede9fe` / `#5b21b6` | `#4c1d95` / `#ddd6fe` | persona avatar, color 3 |
@@ -372,6 +376,10 @@ Every row is a token of the sets `light` and `dark`. The values of a pair can di
 | `color.status.limited.fg` | `status-limited-fg` | |
 | `color.status.review.bg` | `status-review-bg` | |
 | `color.status.review.fg` | `status-review-fg` | |
+| (none) | `diff-add` | code only: line tint in diffs, the status colour at 15 % |
+| (none) | `diff-del` | code only: line tint in diffs, the status colour at 15 % |
+| (none) | `diff-word-add` | code only: word emphasis in diffs, not drawn on the boards |
+| (none) | `diff-word-del` | code only: word emphasis in diffs, not drawn on the boards |
 | `color.avatar.1.bg` | `avatar-1-bg` | |
 | `color.avatar.1.fg` | `avatar-1-fg` | |
 | `color.avatar.2.bg` | `avatar-2-bg` | |

@@ -1,5 +1,10 @@
+use maud::Markup;
+
+use crate::emphasis::Emphasis;
+
 use super::{
-    ImageArtifacts, highlight_by_extension, render, render_with_hard_breaks, render_with_images,
+    ImageArtifacts, highlight_by_extension, highlight_lines, render, render_with_hard_breaks,
+    render_with_images,
 };
 
 fn html(source: &str) -> String {
@@ -309,6 +314,126 @@ fn text_is_highlighted_by_extension_or_escaped() {
     );
     let markdown = highlight_by_extension("md", "# Title\n`code`").into_string();
     assert!(markdown.contains("hl-"), "{markdown}");
+}
+
+fn balanced(fragment: &str) -> bool {
+    fragment.matches("<span").count() == fragment.matches("</span>").count()
+}
+
+#[test]
+fn highlighted_lines_are_closed_fragments() {
+    let text = "/* one\n   two\n   three */\nlet x = \"a<b\";\n";
+    let lines = highlight_lines("rs", text, None).expect("rs is known");
+    assert_eq!(lines.len(), 4);
+    let html: Vec<String> = lines.into_iter().map(Markup::into_string).collect();
+    for line in &html {
+        assert!(balanced(line), "{line}");
+        assert!(!line.contains('\n'), "{line}");
+    }
+    assert!(html[3].contains("a&lt;b"), "{}", html[3]);
+}
+
+#[test]
+fn the_middle_line_of_a_block_comment_has_the_comment_class() {
+    let lines = highlight_lines("rs", "/* one\n   two\n   three */\n", None).expect("rs is known");
+    let middle = lines[1].0.as_str();
+    assert!(
+        middle.contains(r#"class="hl-comment hl-block hl-rust""#) && middle.contains("two"),
+        "{middle}"
+    );
+}
+
+#[test]
+fn a_rust_keyword_has_the_keyword_class() {
+    let lines = highlight_lines("rs", "let total = 0;\n", None).expect("rs is known");
+    assert!(lines[0].0.contains("hl-keyword"), "{}", lines[0].0);
+}
+
+#[test]
+fn an_unknown_extension_or_a_large_text_gives_no_lines() {
+    assert!(highlight_lines("unknownext", "a\n", None).is_none());
+    assert!(highlight_lines("rs", &"let x = 1;\n".repeat(7_000), None).is_none());
+}
+
+/// Rust block comments nest: every blank line reopens all 100 comment scopes.
+fn nested_comments() -> String {
+    "/*\n".repeat(100) + &"\n".repeat(60_000)
+}
+
+#[test]
+fn a_text_whose_lines_reopen_many_scopes_gives_no_lines() {
+    let text = nested_comments();
+    assert!(text.len() <= 64 * 1024);
+
+    assert!(highlight_lines("rs", &text, None).is_none());
+}
+
+fn words(from: usize, to: usize) -> Emphasis {
+    Emphasis {
+        class: "w",
+        lines: vec![std::iter::once(from..to).collect()],
+    }
+}
+
+#[test]
+fn a_range_outside_the_line_or_inside_a_character_gives_no_lines() {
+    assert!(highlight_lines("rs", "let x = 1;\n", Some(&words(4, 40))).is_none());
+    assert!(highlight_lines("rs", "let ä = 1;\n", Some(&words(4, 5))).is_none());
+}
+
+fn emphasised(text: &str, from: usize, to: usize) -> String {
+    let lines = highlight_lines("rs", text, Some(&words(from, to))).expect("rs is known");
+    let html = lines[0].0.clone();
+    assert!(balanced(&html), "{html}");
+    html
+}
+
+#[test]
+fn an_emphasised_keyword_keeps_its_class() {
+    let html = emphasised("let x = 1;\n", 0, 3);
+
+    assert!(
+        html.starts_with(
+            r#"<span class="w"><span class="hl-source hl-rust"><span class="hl-storage hl-type hl-rust">let</span></span></span>"#
+        ),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_range_inside_a_string_keeps_the_string_open_around_it() {
+    let html = emphasised("let s = \"abc\";\n", 10, 11);
+
+    // The string scope is closed before the emphasis, reopened inside it and around the rest.
+    assert!(
+        html.contains(r#"<span class="w"><span class="hl-source hl-rust"><span class="hl-string hl-quoted hl-double hl-rust">b</span></span></span>"#),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_range_across_a_scope_boundary_stays_balanced_and_keeps_the_text() {
+    let html = emphasised("let s = \"abc\";\n", 8, 12);
+
+    assert_eq!(html.matches(r#"<span class="w">"#).count(), 1, "{html}");
+    let text: String = html
+        .split('<')
+        .map(|part| part.split_once('>').map_or("", |(_, text)| text))
+        .collect();
+    assert_eq!(text, "let s = &quot;abc&quot;;", "{html}");
+}
+
+#[test]
+fn a_changed_word_with_markup_characters_is_escaped_inside_the_range() {
+    let lines = highlight_lines("rs", "a < b;\n", Some(&words(2, 3))).expect("rs is known");
+
+    let html = &lines[0].0;
+    assert!(balanced(html), "{html}");
+    assert!(
+        html.contains(r#"<span class="w">"#) && html.contains("&lt;"),
+        "{html}"
+    );
+    assert!(!html.contains("< b"), "{html}");
 }
 
 fn typed(source: &str) -> String {

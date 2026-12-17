@@ -251,3 +251,122 @@ fn test_only_the_mcp_factory_prefix_marks_factory_origin() {
         _ => panic!("Expected ToolCall event"),
     }
 }
+
+#[test]
+fn every_acp_tool_kind_maps_to_the_transcript_kind_of_the_same_name() {
+    use crate::transcript::TranscriptTranslator;
+    use agent_client_protocol::v1::schema::{
+        ToolCall as AcpToolCall, ToolCallId, ToolKind as AcpToolKind,
+    };
+    use df_proto::transcript::v1::{ToolKind, event::Kind as EventKind};
+
+    let cases = [
+        (AcpToolKind::Read, ToolKind::Read),
+        (AcpToolKind::Edit, ToolKind::Edit),
+        (AcpToolKind::Delete, ToolKind::Delete),
+        (AcpToolKind::Move, ToolKind::Move),
+        (AcpToolKind::Search, ToolKind::Search),
+        (AcpToolKind::Execute, ToolKind::Execute),
+        (AcpToolKind::Think, ToolKind::Think),
+        (AcpToolKind::Fetch, ToolKind::Fetch),
+        (AcpToolKind::SwitchMode, ToolKind::SwitchMode),
+        (AcpToolKind::Other, ToolKind::Other),
+    ];
+    for (acp, expected) in cases {
+        let mut call = AcpToolCall::new(ToolCallId::new("c"), "t");
+        call.kind = acp;
+        let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t")
+            .translate_tool_call(&call)
+            .kind
+        else {
+            panic!("tool call expected");
+        };
+        assert_eq!(tc.kind, expected as i32, "{acp:?}");
+    }
+}
+
+/// ACP v1 cannot hand the runtime an unknown kind: its `ToolKind` deserializes any other string
+/// to `Other` (`#[serde(other)]`), so the `Unspecified` arm of `map_kind` guards only a variant
+/// added to the non-exhaustive enum later.
+#[test]
+fn a_tool_kind_unknown_to_acp_is_stored_as_other() {
+    use crate::transcript::TranscriptTranslator;
+    use agent_client_protocol::v1::schema::ToolCall as AcpToolCall;
+    use df_proto::transcript::v1::{ToolKind, event::Kind as EventKind};
+
+    let call: AcpToolCall =
+        serde_json::from_str(r#"{"toolCallId":"c","title":"t","kind":"foo"}"#).unwrap();
+    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t")
+        .translate_tool_call(&call)
+        .kind
+    else {
+        panic!("tool call expected");
+    };
+
+    assert_eq!(tc.kind, ToolKind::Other as i32);
+}
+
+#[test]
+fn an_edit_tool_call_keeps_its_diff() {
+    use crate::transcript::TranscriptTranslator;
+    use agent_client_protocol::v1::schema::{
+        Diff as AcpDiff, ToolCall as AcpToolCall, ToolCallContent as AcpToolCallContent, ToolCallId,
+    };
+    use df_proto::transcript::v1::{
+        event::Kind as EventKind, tool_call_content::Kind as ContentKind,
+    };
+
+    let mut call = AcpToolCall::new(ToolCallId::new("c"), "Edit src/lib.rs");
+    call.content = vec![AcpToolCallContent::Diff(
+        AcpDiff::new("src/lib.rs", "a\nc").old_text("a\nb".to_owned()),
+    )];
+    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t")
+        .translate_tool_call(&call)
+        .kind
+    else {
+        panic!("tool call expected");
+    };
+
+    assert!(!tc.truncated);
+    let Some(ContentKind::Diff(d)) = tc.content[0].kind.clone() else {
+        panic!("diff expected");
+    };
+    assert_eq!(d.path, "src/lib.rs");
+    assert_eq!(d.old_text.as_deref(), Some("a\nb"));
+    assert_eq!(d.new_text, "a\nc");
+    assert!(!d.truncated);
+}
+
+#[test]
+fn a_tool_call_update_keeps_a_new_file_diff_without_old_text() {
+    use crate::transcript::TranscriptTranslator;
+    use agent_client_protocol::v1::schema::{
+        Diff as AcpDiff, ToolCallContent as AcpToolCallContent, ToolCallId,
+        ToolCallUpdate as AcpToolCallUpdate, ToolCallUpdateFields,
+    };
+    use df_proto::transcript::v1::{
+        event::Kind as EventKind, tool_call_content::Kind as ContentKind,
+    };
+
+    let update = AcpToolCallUpdate::new(
+        ToolCallId::new("c"),
+        ToolCallUpdateFields::new().content(vec![AcpToolCallContent::Diff(AcpDiff::new(
+            "docs/new.md",
+            "# New\n",
+        ))]),
+    );
+    let Some(EventKind::ToolCallUpdate(u)) = TranscriptTranslator::new("t")
+        .translate_tool_call_update(&update)
+        .kind
+    else {
+        panic!("update expected");
+    };
+
+    assert_eq!(u.truncated, None);
+    let Some(ContentKind::Diff(d)) = u.content.expect("content").items[0].kind.clone() else {
+        panic!("diff expected");
+    };
+    assert_eq!(d.path, "docs/new.md");
+    assert_eq!(d.old_text, None);
+    assert_eq!(d.new_text, "# New\n");
+}

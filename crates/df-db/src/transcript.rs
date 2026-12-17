@@ -186,7 +186,7 @@ impl<'l> TranscriptWriter<'l> {
                 ));
             }
         };
-        let payload = serde_json::to_value(event)?;
+        let payload = runtime::payload_of(event)?;
         let id = sqlx::query_scalar!(
             r#"
             INSERT INTO transcript_events

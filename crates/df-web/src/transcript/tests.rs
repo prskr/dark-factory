@@ -1296,13 +1296,34 @@ fn an_input_that_is_not_json_is_plain_escaped_text() {
 }
 
 #[test]
-fn a_diff_is_highlighted_as_a_diff_and_the_raw_result_as_json() {
+fn a_call_with_a_diff_shows_its_diffs_and_output_but_no_input_or_result() {
+    // Call c1 has input, text output, a diff and a raw result.
     let folder = fold(&every_kind()[..7]);
     let html = render_all(&folder);
 
-    let diff = &html[html.find(">Diff<").or_else(|| html.find("Diff")).unwrap()..];
-    assert!(diff.contains("hl-diff") && diff.contains("a.rs"), "{diff}");
-    let result = &html[html.find("Result").unwrap()..];
+    let diff = &html[html.find("a.rs").unwrap()..];
+    assert!(
+        diff.contains("diff-del") && diff.contains("diff-add"),
+        "{diff}"
+    );
+    assert!(diff.contains("\u{2212}2") && diff.contains("+1"), "{diff}");
+    assert!(html.contains(">Output<"), "{html}");
+    assert!(!html.contains(">Input<"), "{html}");
+    assert!(!html.contains(">Result<"), "{html}");
+}
+
+#[test]
+fn the_raw_result_of_a_call_without_a_diff_is_pretty_json() {
+    let call = stored(
+        1,
+        "t1",
+        json!({"toolCall": {"toolCallId": "c1", "title": "Run", "kind": "TOOL_KIND_EXECUTE",
+            "status": COMPLETED, "rawInputJson": "{}", "rawOutputJson": "{\"exit\":0}"}}),
+    );
+    let html = render_all(&fold(&[call]));
+
+    assert!(html.contains(">Input<"), "{html}");
+    let result = &html[html.find(">Result<").unwrap()..];
     assert!(result.contains("hl-json"), "{result}");
 }
 

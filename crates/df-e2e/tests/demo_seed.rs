@@ -300,6 +300,37 @@ async fn demo_profile_writes_the_artifacts_of_the_report_task() -> Result<()> {
 }
 
 #[tokio::test]
+async fn demo_edit_tool_calls_carry_a_diff_of_a_changed_and_of_a_new_file() -> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&MIGRATOR).await;
+
+    demo::run(&pool).await?;
+
+    let diff_where = |title: &str, condition: &str| {
+        format!(
+            "SELECT count(*) FROM transcript_events
+              WHERE kind = 'tool_call' AND payload #>> '{{toolCall,title}}' = '{title}'
+                AND payload #>> '{{toolCall,content,0,diff,path}}' = '{}' AND {condition}",
+            title.trim_start_matches("Edit ")
+        )
+    };
+    let changed = diff_where(
+        "Edit src/cart/total.ts",
+        "payload #> '{toolCall,content,0,diff,oldText}' IS NOT NULL
+         AND payload #>> '{toolCall,content,0,diff,newText}' <> ''",
+    );
+    let created = diff_where(
+        "Edit src/components/AddressForm.tsx",
+        "payload #> '{toolCall,content,0,diff,oldText}' IS NULL
+         AND payload #>> '{toolCall,content,0,diff,newText}' <> ''",
+    );
+    for sql in [changed, created] {
+        let sql = sqlx::AssertSqlSafe(sql);
+        assert_eq!(sqlx::query_scalar::<_, i64>(sql).fetch_one(&pool).await?, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn demo_profile_writes_three_memories_for_the_storefront_once() -> Result<()> {
     let pool = df_test_postgres::migrated_pool(&MIGRATOR).await;
 

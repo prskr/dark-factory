@@ -4,8 +4,60 @@
 use df_core::{RunOutcome, TaskStatus};
 
 use super::data::{
-    Artifact, Content, Creator, DAY, DemoRun, DemoTask, HOUR, MINUTE, Pr, Question, SONNET, Step,
-    ToolKind, Usage,
+    Artifact, Content, Creator, DAY, DemoDiff, DemoRun, DemoTask, HOUR, MINUTE, Pr, Question,
+    SONNET, Step, ToolKind, Usage,
+};
+
+/// The per-line rounding of the cart total (task "Fix rounding of discounted cart totals").
+const CART_TOTAL_DIFF: DemoDiff = DemoDiff {
+    path: "src/cart/total.ts",
+    old: Some(
+        "import type { Cart } from './types';
+
+export function cartTotal(cart: Cart): number {
+  const items = cart.items;
+  const sum = items.reduce((acc, item) => acc + item.price * item.qty, 0);
+  const discounted = sum * (1 - cart.discount);
+  return Math.round(discounted * 100) / 100;
+}
+",
+    ),
+    new: "import type { Cart } from './types';
+
+function roundCents(amount: number): number {
+  return Math.round(amount * 100) / 100;
+}
+
+export function cartTotal(cart: Cart): number {
+  const items = cart.items;
+  const sum = items.reduce(
+    (acc, item) => acc + roundCents(item.price * item.qty * (1 - cart.discount)),
+    0,
+  );
+  return roundCents(sum);
+}
+",
+};
+
+/// The shared address form (task "Extract `AddressForm` into a shared component").
+const ADDRESS_FORM_DIFF: DemoDiff = DemoDiff {
+    path: "src/components/AddressForm.tsx",
+    old: None,
+    new: "import { useState } from 'react';
+import { validatePostalCode } from './postalCode';
+
+export function AddressForm({ country, onSubmit }: AddressFormProps) {
+  const [postalCode, setPostalCode] = useState('');
+  const valid = validatePostalCode(country, postalCode);
+
+  return (
+    <form onSubmit={() => valid && onSubmit({ country, postalCode })}>
+      <input value={postalCode} onChange={(e) => setPostalCode(e.target.value)} />
+      <button disabled={!valid}>Continue</button>
+    </form>
+  );
+}
+",
 };
 
 /// The demo image: p95 latency of the product search per release.
@@ -86,6 +138,23 @@ fn tool(title: &'static str, kind: ToolKind, input: &'static str, output: &'stat
         kind,
         input,
         output,
+        diffs: &[],
+    }
+}
+
+/// An edit tool call that carries the change of one file.
+fn edit(
+    title: &'static str,
+    input: &'static str,
+    output: &'static str,
+    diff: &'static DemoDiff,
+) -> Step {
+    Step::Tool {
+        title,
+        kind: ToolKind::Edit,
+        input,
+        output,
+        diffs: std::slice::from_ref(diff),
     }
 }
 
@@ -132,7 +201,7 @@ fn storefront() -> Vec<DemoTask> {
                     .summary("Extracted the address form into a shared component and used it in the checkout and on the account page. The unit tests pass.")
                     .steps(vec![
                         tool("Search for AddressForm", ToolKind::Search, r#"{"pattern":"AddressForm","path":"src"}"#, "src/checkout/AddressForm.tsx\nsrc/account/AddressForm.tsx (copy)"),
-                        tool("Edit src/components/AddressForm.tsx", ToolKind::Edit, r#"{"path":"src/components/AddressForm.tsx"}"#, "created, 118 lines"),
+                        edit("Edit src/components/AddressForm.tsx", r#"{"path":"src/components/AddressForm.tsx"}"#, "created, 14 lines", &ADDRESS_FORM_DIFF),
                         tool("npm test -- --run src/checkout/AddressForm", ToolKind::Execute, r#"{"command":"npm test -- --run src/checkout/AddressForm"}"#, "9 passed (9)"),
                         Step::Agent("The two copies had drifted: the account page accepted a postal code of any length. The shared component validates DE, AT and CH like the checkout did, so the account page is stricter now. I mention that in the pull request."),
                     ])
@@ -166,8 +235,8 @@ fn storefront() -> Vec<DemoTask> {
                 DemoRun::new(4 * DAY, 22, RunOutcome::Completed)
                     .summary("The cart rounds per line item now, like the order service.")
                     .steps(vec![
-                        tool("Read src/cart/total.ts", ToolKind::Read, r#"{"path":"src/cart/total.ts"}"#, "export function cartTotal(items) { ... }"),
-                        tool("Edit src/cart/total.ts", ToolKind::Edit, r#"{"path":"src/cart/total.ts"}"#, "1 file changed"),
+                        tool("Read src/cart/total.ts", ToolKind::Read, r#"{"path":"src/cart/total.ts"}"#, "export function cartTotal(cart: Cart): number { ... }"),
+                        edit("Edit src/cart/total.ts", r#"{"path":"src/cart/total.ts"}"#, "1 file changed", &CART_TOTAL_DIFF),
                         Step::Agent("Reproduced the cent with the voucher from the issue: 3 x 9.99 EUR with 33 % off is 20.08 EUR per line item and 20.08 EUR in the cart only when each line is rounded first."),
                     ])
                     .usage(vec![sonnet(11, 88_950, 7_410, 604_220, 30_500)]),

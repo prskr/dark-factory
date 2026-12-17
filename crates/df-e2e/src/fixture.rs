@@ -114,6 +114,19 @@ impl World {
         })
     }
 
+    /// Creates a task in the network project whose first turn is on its held fetch and writes
+    /// nothing more, so the events a test appends are the end of its transcript. Returns the key.
+    pub async fn start_held_task(&self, title: &str) -> Result<String> {
+        let key = self
+            .session
+            .create_task(&self.env, data::NETWORK_PROJECT_KEY, title, None)
+            .await?;
+        self.session
+            .expect_text(data::NETWORK_NEED, crate::wait::RUN_TIMEOUT)
+            .await?;
+        Ok(key)
+    }
+
     /// Waits until task `key` has ended `runs` runs and is in review; fails at once, naming the
     /// status, when it ended in another final status.
     pub async fn wait_for_runs(&self, key: &str, runs: i64) -> Result<()> {

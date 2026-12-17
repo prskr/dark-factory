@@ -411,6 +411,25 @@ async fn runtime_events_are_stored_once_per_run_and_seq_and_ids_increase_across_
 }
 
 #[tokio::test]
+async fn a_nul_in_the_text_of_a_runtime_event_is_stored_as_the_replacement_character() {
+    let f = Fixture::new().await;
+
+    let ids = f
+        .append_runtime(f.run, &[f.prepared(1, chunk("a\0b")).await])
+        .await;
+
+    assert!(ids[0].is_some());
+    let payload: Value = sqlx::query_scalar("SELECT payload FROM transcript_events")
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        payload["agentMessageChunk"]["content"]["text"]["text"],
+        "a\u{FFFD}b"
+    );
+}
+
+#[tokio::test]
 async fn a_stored_user_message_marks_its_queued_prompt_delivered() {
     let f = Fixture::new().await;
 
