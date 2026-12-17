@@ -24,7 +24,7 @@ The demo profile SHALL write tasks across the demo projects in each of the state
 - **THEN** no demo task changed its state and no run was started for a demo task
 
 ### Requirement: Demo task contents
-For every demo task that has run, the demo profile SHALL write runs with outcomes, transcript events (user messages, agent messages, tool calls) and token usage per model. At least two tasks SHALL have artifacts, together a Markdown report, an image and a log. Transcript text SHALL read like real work, and timestamps SHALL lie in the recent past relative to the time of seeding.
+For every demo task that has run, the demo profile SHALL write runs with outcomes, transcript events (user messages, agent messages, tool calls) and token usage per model. At least two tasks SHALL have artifacts, together a Markdown report, an image and a log. Transcript text SHALL read like real work, and timestamps SHALL lie in the recent past relative to the time of seeding. At least two edit tool calls SHALL carry diffs, one of a changed file and one of a new file.
 
 #### Scenario: Seeding a fresh database
 - **WHEN** a developer runs `just seed-demo` against an empty, migrated `serve-local` database
@@ -33,6 +33,10 @@ For every demo task that has run, the demo profile SHALL write runs with outcome
 #### Scenario: Artifacts
 - **WHEN** the artifacts tab of the task with the report is opened
 - **THEN** it lists a Markdown report, an image and a log, and each opens with its content
+
+#### Scenario: Edit with a diff
+- **WHEN** a board member opens the tool call "Edit src/cart/total.ts" of the cart rounding task
+- **THEN** it shows a line diff of `src/cart/total.ts` with added and removed lines
 
 ### Requirement: Demo profile is idempotent
 Running the demo profile again SHALL NOT create duplicate projects, personas, tasks, runs or artifacts and SHALL NOT write audit entries for records that didn't change.
