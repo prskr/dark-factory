@@ -46,7 +46,11 @@ The runtime writes the marker `/data/runtime/workspace-init.done` after every `w
 | Normal later run | present | present | skipped |
 | Read-only subtask (switch on) | `emptyDir` | missing | runs every run |
 
-The marker records nothing about the hook list (author): a hook added later doesn't run on existing workspaces; "Reset workspace" applies it. A list hash would re-run *all* init hooks after any edit, which surprises more than it helps. Revisit with real use.
+The marker lives in the outbox directory on the task volume (`Layout::outbox_dir()`, `/data/runtime`, `crates/factory-agent/src/config.rs`), not in `RunContext.runtime_dir` (`/run/factory`, tmpfs), which a new pod starts empty.
+
+The marker is written only when at least one `workspace-init` hook ran (review m4): a project that adds its first init hook later gets it on existing workspaces. Beyond that, the marker records nothing about the hook list (author): a further hook added later doesn't run on workspaces that already have the marker; "Reset workspace" applies it. A list hash would re-run *all* init hooks after any edit, which surprises more than it helps. Revisit with real use.
+
+A cancel during `workspace-init` leaves no marker (D7).
 *Alternative:* run only in the run that cloned (`.git` missing). Rejected by Peter: a pod lost during init left a half-set-up workspace.
 
 ### D4. Where hooks run (Peter)
@@ -62,13 +66,16 @@ The runtime simply runs what `Assign` carries, so it needs no notion of task kin
 
 ### D5. Sandbox and environment of a hook (author, per Kaneo DF-33)
 - Started like the harness: `<runtime> sandbox -- /bin/sh -c <command>`, the same Landlock domain rules, cwd `/data/repo`, stdin `/dev/null`, its own process group.
-- Environment: the harness's (runtime start environment, proxy variables, `HOME`, `AcpHarness.env`) plus `DF_TASK_KEY`, `DF_RUN_ID`, `DF_HOOK_PHASE`, `DF_BASE_BRANCH`. Not `DF_RUNTIME_SOCK`: hooks don't call factory tools. The `sandbox` subcommand gets these four names added to the variables it keeps.
-- When the shell exits, or at the timeout, the runtime kills the hook's process group (`SIGTERM`, 5 s, `SIGKILL`). The runtime is outside the domain, so Landlock's signal scoping doesn't stop it. It waits for the shell's exit, not for the end of the output pipe, so a leftover background process holding the pipe can't block the run.
-- No new privilege: the harness's Landlock domain, the pod's egress policy, no secret in the environment that the harness doesn't already have.
+- Environment: exactly the harness's (runtime start environment, proxy variables, `HOME`, `AcpHarness.env`, `DF_RUNTIME_SOCK`, `DF_RUN_DIR`) plus `DF_TASK_KEY`, `DF_RUN_ID`, `DF_HOOK_PHASE`, `DF_BASE_BRANCH`. The `sandbox` subcommand gets these four names added to the variables it keeps.
+- The runtime socket stays reachable (review M2): it has a fixed path that Landlock's filesystem rules don't cover for `connect()`, the harness's factory tools rely on that, and commits made by hooks need it for signing (`df-git-sign` falls back to the default path). A hook can call factory tools before the harness exists; that is no more than the agent can do. Refusing tool calls while no harness runs would add state for no security gain.
+- Building the environment is split from writing the harness files (review M4): `prepare_harness_environment` (`crates/factory-agent/src/harness.rs`) today also delivers the skills and writes `AcpHarness.files` into `HOME`. Hooks get the environment only; the files are written after the `run-start` hooks, right before the harness is spawned. Otherwise a `run-start` hook calling a script the agent changed could rewrite the harness settings the control plane sent.
+- When the shell exits, or at the timeout or a cancel, the runtime kills every process it didn't start itself, not only the hook's process group (review M3): `setsid` or a double fork leaves the group, and each hook has its own Landlock domain, so the later harness couldn't signal such a process. The runtime is PID 1 of the agent container (no shared process namespace, `crates/df-k8s/src/render.rs`), so every orphan is reparented to it. No other process runs while a hook phase runs (before the harness starts, after it stopped), so the runtime sends `SIGTERM`, then after 5 s `SIGKILL`, to every PID in `/proc` other than its own (`rustix::process::kill_process`). That the runtime is PID 1 under Kata as well is (unverified); task 4.1 checks it first, and the fallback is `PR_SET_CHILD_SUBREAPER` (`rustix::process::set_child_subreaper`, unverified).
+- The runtime waits for the shell's exit, not for the end of the output pipe, so a leftover background process holding the pipe can't block the run. The runtime is outside the domain, so Landlock's signal scoping doesn't stop its kills.
+- No new privilege: the harness's Landlock domain, socket and environment, the pod's egress policy. On instances with `sandbox.landlock: disabled` hooks run unrestricted, as the harness does.
 
 ### D6. Timeouts and limits (author)
 - Per lifecycle hook: default 5 min, 1 s to 60 min.
-- `run-end` hooks together: `projects.run_end_hooks_limit_seconds`, default 60, 10 to 120. The budget stop cancels at budget + `runs.cancelGraceSeconds` (300 s) and the scheduler kills the pod at budget + 2 × grace; 120 s leaves time for stop, push and WIP snapshot. A hook still running at the cap is killed and recorded as timed out; later `run-end` hooks are skipped and recorded as skipped.
+- `run-end` hooks together: `projects.run_end_hooks_limit_seconds`, default 60, 10 to 120 (the project setting Peter accepted with decision 6; review n5 suggested a fixed value). The budget stop cancels at budget + `runs.cancelGraceSeconds` (default 300 s) and the scheduler kills the pod at budget + 2 × grace. The control plane sends min(project cap, grace / 2) as `run_end_hooks_limit` (review m1), so a smaller configured grace still leaves time for stop, push and WIP snapshot. A hook still running at the cap is killed and recorded as timed out; later `run-end` hooks are skipped and recorded as skipped.
 - Per commit hook command: default 60 s, 1 s to 10 min.
 - At most 20 lifecycle hooks per phase and 10 commands per commit hook type; command at most 16 KiB; hook name 1–64 characters `[a-z0-9-]`, unique per project.
 - Hook time counts against the run's wall-clock budget like any other run time.
@@ -77,12 +84,14 @@ The runtime simply runs what `Assign` carries, so it needs no notion of task kin
 - `fail` at `workspace-init` or `run-start`: the remaining hooks of the phase are skipped, the harness is not started, the run ends `FAILED` with detail `lifecycle hook <name> (<phase>) failed: exit <code>` (or `timed out after <d>`). The runtime still finalizes: push of commits from earlier runs, WIP snapshot, `RunReport`. `run-end` hooks don't run (the harness never started). The task becomes `failed` as for other runtime failures; `FAILED` is not resumed automatically (`run-orchestration`, "Automatic resume after infrastructure failures"). A human fixes the hook or the script and sends a message.
 - `warn`: the failure is recorded and the run goes on.
 - `run-end` is always `warn`; the form shows no policy for it and the database stores `warn`.
+- Cancel during a `workspace-init` or `run-start` hook (review M1; author): today the runtime checks for `Cancel` only before prepare and inside `drive_session` (`runner.rs`). The hook runner watches the same cancel signal; on a cancel it kills the running hook (D5), records it `cancelled` and the rest `skipped`, writes no marker, doesn't start the harness and finalizes with outcome `CANCELLED`. Without this, a budget cancel during a long hook would go unanswered until the hard stop kills the pod without finalize.
+- The early-failure path of today (`Collected::fail` → `end_run_early`, `workspace: None`, no finalize) is not used for hook failures: they go through `finalize_run` with an outcome built for "harness not started" (review m3).
 *Alternative:* start the harness anyway and let the agent fix the script. Rejected by Peter: `fail` would lose its meaning as a gate.
 
 ### D8. Recording and agent view (Peter)
-- New transcript event `HookRun`, sent by the runtime after each hook: phase, name, outcome (`passed`, `failed`, `timed_out`, `skipped`), exit code, duration, output (stdout and stderr interleaved in arrival order), `output_truncated`. Output keeps the first and the last 32 KiB with a marker between.
+- New transcript event `HookRun`, sent by the runtime after each hook: phase, name, outcome (`passed`, `failed`, `timed_out`, `cancelled`, `skipped`), exit code (only for `passed` and `failed`), duration, output (stdout and stderr interleaved in arrival order), `output_truncated`. Output keeps the first and the last 32 KiB with a marker between.
 - The control plane's item builder turns each `HookRun` event into one transcript item of kind `hook_run`, `complete` at insert (no draft, no later update), with `output` masked by the built-in rules (`mask_text`); the runtime can't mask (no `df-core`). The item has no search text.
-- The web UI shows the `hook_run` item as an activity row (phase, name, outcome, duration; output folded). The continuation summary and history search leave it out.
+- The web UI shows the `hook_run` item as an activity row (phase, name, outcome, duration; output folded). The continuation summary and history search leave it out. `transcript-items` words these as "from all transcript items" (`run-orchestration` "Continuation across runs") and as a list of indexed kinds (`history-search`); once it is archived, this change adds MODIFIED deltas for both (task 3.3, review m5).
 - Failed `warn` hooks of `workspace-init` and `run-start` are added to the first prompt of the run as one hidden content block: per hook name, phase, exit code or timeout, the last 4 KiB of output. Not masked (the agent can read the same environment and files).
 *Alternatives:* a system prompt section listing all hooks; nothing for the agent. Peter chose the hidden block.
 
@@ -90,18 +99,18 @@ The runtime simply runs what `Assign` carries, so it needs no notion of task kin
 - At run start the runtime writes `/run/factory/git-hooks/` (tmpfs, regenerated every run) with `hooks.json` (the commands) and one script per configured type: `#!/bin/sh` + `exec /opt/factory/factory-agent git-hook <type> "$@"`. The runtime then renders `core.hooksPath=/run/factory/git-hooks` into the agent's `.git/config`; without commit hooks it stays `/opt/factory/hooks-empty`.
 - `factory-agent git-hook <type> <args>` reads `hooks.json`, runs each command of that type as `/bin/sh -c '<command>' git-hook <args>` (so `$1` is Git's argument, e.g. the message file), in order, with its timeout and process-group kill. The first failure stops and exits non-zero; Git then shows the command's output to the agent. It runs inside the harness's domain because Git runs there.
 - Landlock: read and execute on `/run/factory/git-hooks` (the rest of `/run/factory` stays hidden, like the CA copy that is readable only).
-- Same pattern as `git-sign`: the logic is Rust in the runtime image, not shell, so timeouts don't depend on `timeout(1)` in the project image (distroless images don't have it).
+- Same pattern as `git-sign`: the logic (ordering, timeouts, process kills, output) is Rust in the runtime image and tested there, not generated shell. The scripts need `/bin/sh`, which lifecycle hooks need anyway.
 *Alternatives:* lift `core.hooksPath` so `.git/hooks` works (the agent installs Git hooks itself in a `workspace-init` hook); keep Git hooks out of scope. Peter chose building the §7.1 commit hooks.
 
 ### D10. Permissions and audit (Peter)
-Every board member edits hooks; agents can't. One audit entry `project.hooks.update` per save with old and new lists, switch and cap. Hooks are code that runs in every run, but they run with the harness's rights only (ADR-0082).
+Every board member edits hooks; agents can't. One audit entry `project.hooks.update` per save with old and new lists, switch and cap; secrets in commands are masked with `mask_text` in the audit values, and the tab says that commands must not contain secrets (review m6; commands reach the sandbox in plain text). Hooks are code that runs in every run, but they run with the harness's rights only (ADR-0082).
 *Alternative:* `admin` only like Sidecars. Rejected by Peter.
 
 ### D11. Turn-based hooks (Peter)
 Out of this change. Native harness hooks (harness settings, repository `.claude/settings.json`) stay. Built-in loop hooks: backlog (proposed at archive). The docs show how to move this repository's commit-message check to a project `commit-msg` hook.
 
 ### D12. Hooks in `Assign`, taken when `Assign` is built (author)
-`Assign.workspace.lifecycle_hooks` and `git_hooks` carry the hooks that apply (D4), in order; `run_end_hooks_limit` the cap. A change of the hooks during a run applies from the next run. A reconnect re-sends `Assign`, which the runtime drops (no hook runs twice).
+`Assign.workspace.lifecycle_hooks` and `git_hooks` carry the hooks that apply (D4), in order; `run_end_hooks_limit` the effective cap (D6). A change of the hooks during a run applies from the next run. A reconnect re-sends `Assign`, which the runtime drops (no hook runs twice).
 
 ```proto
 message Workspace {
@@ -155,11 +164,15 @@ message Item {
 
 message HookRun {
   string name = 1;
-  string phase = 2;           // "workspace-init" | "run-start" | "run-end"
+  // "workspace-init" | "run-start" | "run-end": a string, because the transcript package
+  // doesn't import agent.v1 (LifecycleHookPhase).
+  string phase = 2;
   HookOutcome outcome = 3;
-  int32 exit_code = 4;        // only for passed and failed
+  optional int32 exit_code = 4;  // set only for passed and failed
   google.protobuf.Duration duration = 5;
   string output = 6;
+  // The hook's output was cut to its first and last 32 KiB. Not the same as Item.truncated,
+  // which marks text cut at the item limit of transcript-items.
   bool output_truncated = 7;
 }
 
@@ -168,9 +181,12 @@ enum HookOutcome {
   HOOK_OUTCOME_PASSED = 1;
   HOOK_OUTCOME_FAILED = 2;
   HOOK_OUTCOME_TIMED_OUT = 3;
-  HOOK_OUTCOME_SKIPPED = 4;
+  HOOK_OUTCOME_CANCELLED = 4;
+  HOOK_OUTCOME_SKIPPED = 5;
 }
 ```
+
+`<n4>` is the next free number of the `Item.kind` oneof (11 with `transcript-items` as proposed; `Item.truncated = 20` is outside the oneof).
 
 ### D13. Data model (author)
 - `project_lifecycle_hooks (id, project_id → projects ON DELETE CASCADE, phase, position, name, command, timeout_seconds, on_failure)`, unique `(project_id, name)` and `(project_id, phase, position)`.
@@ -188,13 +204,14 @@ sequenceDiagram
     R->>R: write /run/factory/git-hooks
     R->>R: prepare workspace (clone or sync, core.hooksPath rendered)
     opt no marker
-        R->>H: workspace-init hooks, in order
-        R->>R: write marker if no fail hook failed
+        R->>H: workspace-init hooks, in order (kill leftovers after each)
+        R->>R: write marker if at least one ran and no fail hook failed
     end
-    R->>H: run-start hooks, in order
-    alt a fail hook failed
-        R->>R: finalize (push, WIP), RunReport FAILED
+    R->>H: run-start hooks, in order (kill leftovers after each)
+    alt a fail hook failed, or cancel during a hook
+        R->>R: finalize (push, WIP), RunReport FAILED or CANCELLED
     else
+        R->>R: deliver skills, write harness files
         R->>A: start harness, first prompt (+ hidden block for failed warn hooks)
         A-->>R: turns, pushes
         R->>A: stop

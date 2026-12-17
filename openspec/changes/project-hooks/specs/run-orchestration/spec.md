@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Hooks in Assign
-`Assign.workspace` SHALL carry the project's lifecycle hooks (`lifecycle_hooks = <n1>`, in order, with phase, name, command, timeout and failure policy), the commit hook commands (`git_hooks`, in order) and the `run-end` time cap (`run_end_hooks_limit = <n2>`), as configured when `Assign` is built. Runs that get no hooks (`lifecycle-hooks`, "Runs that get hooks") SHALL get both lists empty.
+`Assign.workspace` SHALL carry the project's lifecycle hooks (`lifecycle_hooks = <n1>`, in order, with phase, name, command, timeout and failure policy), the commit hook commands (`git_hooks`, in order) and the `run-end` time cap (`run_end_hooks_limit = <n2>`: the project's cap, at most half of `runs.cancelGraceSeconds`), as configured when `Assign` is built. Runs that get no hooks (`lifecycle-hooks`, "Runs that get hooks") SHALL get both lists empty.
 
 #### Scenario: Task run
 - **WHEN** run 1 of `DF-1` connects and project `DF` has the `run-start` hook `deps` and the `commit-msg` command `cargo xtask check-commit-msg "$1"`

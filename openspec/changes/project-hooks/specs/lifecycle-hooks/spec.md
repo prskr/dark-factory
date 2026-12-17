@@ -35,7 +35,7 @@ The project's lifecycle hooks SHALL apply to every run of a task with a writable
 - **THEN** its `workspace-init` and `run-start` hooks run and nothing they change is pushed
 
 ### Requirement: workspace-init until it succeeded once
-After prepare, the runtime SHALL run the `workspace-init` hooks when the workspace has no init marker, and SHALL write the marker when none of them failed with policy `fail`. A fresh clone SHALL remove an existing marker first. The marker SHALL be out of the harness's and the hooks' reach.
+After prepare, the runtime SHALL run the `workspace-init` hooks when the workspace has no init marker, and SHALL write the marker when at least one ran and none failed with policy `fail`. A fresh clone SHALL remove an existing marker first. The marker SHALL be on the task volume, out of the harness's and the hooks' reach.
 
 #### Scenario: First run
 - **WHEN** run 1 of `DF-1` clones the workspace and its `workspace-init` hook passes
@@ -57,6 +57,10 @@ After prepare, the runtime SHALL run the `workspace-init` hooks when the workspa
 - **WHEN** the agent tries to delete or create the marker
 - **THEN** the attempt fails with `Permission denied`
 
+#### Scenario: First init hook added later
+- **WHEN** runs 1 and 2 of `DF-1` ran without `workspace-init` hooks, then a board member adds one, and run 3 starts
+- **THEN** run 3 runs the new hook
+
 ### Requirement: run-start on every run
 The runtime SHALL run the `run-start` hooks on every run after `workspace-init` and before the harness starts. A reconnect of the runtime within a run SHALL NOT run any hook again.
 
@@ -68,8 +72,26 @@ The runtime SHALL run the `run-start` hooks on every run after `workspace-init` 
 - **WHEN** the control plane restarts during run 2 and the runtime reconnects
 - **THEN** no hook runs again and the run continues
 
+### Requirement: Harness files written after the setup hooks
+The runtime SHALL write the harness files and skills of `Assign` after the `run-start` hooks and right before the harness starts, so a hook can't change what the harness starts with.
+
+#### Scenario: Hook changes harness settings
+- **WHEN** a `run-start` hook overwrites the harness's settings file below `/data/home`
+- **THEN** the harness starts with the settings from `Assign`
+
+### Requirement: Cancel during setup hooks
+When the run is cancelled while a `workspace-init` or `run-start` hook runs, the runtime SHALL kill the hook and its processes and record it `cancelled`, record the remaining hooks of both phases `skipped`, SHALL NOT write the init marker or start the harness, and SHALL finalize with outcome `CANCELLED`.
+
+#### Scenario: Cancel during run-start
+- **WHEN** the run of `DF-1` is cancelled for its budget while its `run-start` hook `deps` runs `sleep 600`
+- **THEN** `deps` is killed and recorded `cancelled`, the harness doesn't start, the WIP snapshot is written and the run ends `CANCELLED`
+
+#### Scenario: Cancel during workspace-init
+- **WHEN** the run is cancelled while a `workspace-init` hook runs
+- **THEN** no marker is written and the next run runs `workspace-init` again
+
 ### Requirement: run-end after the harness stopped
-When finalize runs after the harness started (normal end, cancel, budget stop), the runtime SHALL run the `run-end` hooks after the harness stopped and before the push and the WIP snapshot, within the project's `run-end` time cap (10 to 120 s, default 60 s) for all of them together. A hook running at the cap SHALL be killed and recorded as timed out; later ones SHALL be recorded as skipped.
+When finalize runs after the harness started (normal end, cancel, budget stop), the runtime SHALL run the `run-end` hooks after the harness stopped and before the push and the WIP snapshot, within one time cap for all of them together: the project's `run-end` cap (10 to 120 s, default 60 s), but at most half the instance's cancel grace. A hook running at the cap SHALL be killed and recorded as timed out; later ones SHALL be recorded as skipped.
 
 #### Scenario: Cleanup in the snapshot
 - **WHEN** a `run-end` hook deletes the untracked file `tmp/out.log` and the run ends
@@ -83,12 +105,16 @@ When finalize runs after the harness started (normal end, cancel, budget stop), 
 - **WHEN** the cap is 60 s, the first `run-end` hook runs for 70 s and a second follows
 - **THEN** the first is killed at 60 s and recorded `timed_out`, the second is recorded `skipped`, and the push and WIP snapshot follow
 
+#### Scenario: Short cancel grace
+- **WHEN** the project's cap is 120 s and `runs.cancelGraceSeconds` is 60
+- **THEN** the run's `run-end` cap is 30 s
+
 #### Scenario: Harness never started
 - **WHEN** a `run-start` hook with policy `fail` failed
 - **THEN** no `run-end` hook runs
 
 ### Requirement: Hook sandbox
-Each hook SHALL run as `/bin/sh -c <command>` in the workspace root, as the harness user, under the harness's filesystem rules and environment plus `DF_TASK_KEY`, `DF_RUN_ID`, `DF_HOOK_PHASE` and `DF_BASE_BRANCH`, with empty stdin and without the runtime socket. Processes a hook leaves behind SHALL be killed when it ends.
+Each hook SHALL run as `/bin/sh -c <command>` in the workspace root, as the harness user, with exactly the harness's filesystem rules, runtime socket and environment plus `DF_TASK_KEY`, `DF_RUN_ID`, `DF_HOOK_PHASE` and `DF_BASE_BRANCH`, and empty stdin. When a hook ends, every process it started SHALL be killed, also processes that left its process group.
 
 #### Scenario: Runtime files out of reach
 - **WHEN** a hook runs `cat /run/factory/tls/tls.key` or writes below `/data/runtime`
@@ -96,7 +122,7 @@ Each hook SHALL run as `/bin/sh -c <command>` in the workspace root, as the harn
 
 #### Scenario: Environment
 - **WHEN** a `run-start` hook of run `r-7` of `DF-1` runs `env`
-- **THEN** the output contains `DF_TASK_KEY=DF-1`, `DF_RUN_ID=r-7`, `DF_HOOK_PHASE=run-start`, `HTTPS_PROXY` and `HOME=/data/home`, and no `DF_RUNTIME_SOCK`
+- **THEN** the output contains `DF_TASK_KEY=DF-1`, `DF_RUN_ID=r-7`, `DF_HOOK_PHASE=run-start`, `HTTPS_PROXY` and `HOME=/data/home`, and no `DF_CONTROL_PLANE_ADDR` or `DF_TLS_DIR`
 
 #### Scenario: Egress through the gateway
 - **WHEN** a hook fetches from a host outside the project's egress allowlist
@@ -105,6 +131,10 @@ Each hook SHALL run as `/bin/sh -c <command>` in the workspace root, as the harn
 #### Scenario: Background process
 - **WHEN** a hook runs `sleep 600 &` and exits
 - **THEN** the hook counts as ended and the `sleep` process is killed
+
+#### Scenario: Detached process
+- **WHEN** a hook runs `setsid sleep 600 &` and exits
+- **THEN** the `sleep` process is killed before the next hook or the harness starts
 
 ### Requirement: Hooks run in order
 The hooks of a phase SHALL run one after another in the configured order. A hook that fails or times out with policy `fail` SHALL skip the remaining hooks of its phase; with `warn` the next hook SHALL run.
@@ -131,12 +161,12 @@ When a hook with policy `fail` fails or times out at `workspace-init` or `run-st
 - **WHEN** the `run-start` hook `migrate` (`fail`) exits with 3
 - **THEN** the run ends `FAILED` with detail `lifecycle hook migrate (run-start) failed: exit 3`, the task is `failed` and no new run starts by itself
 
-#### Scenario: Unpushed commits from an earlier run
-- **WHEN** a `fail` hook fails and the workspace has a commit the killed previous run did not push
-- **THEN** finalize pushes it
+#### Scenario: Snapshot after a failed setup
+- **WHEN** the `run-start` hook `gen` (`warn`) writes the untracked file `gen/out.txt` and the next hook `migrate` (`fail`) fails
+- **THEN** the WIP snapshot of the run contains `gen/out.txt` and a `RunReport` with outcome `FAILED` is sent
 
 ### Requirement: Hook run recorded in the transcript
-The runtime SHALL send one `HookRun` transcript event per hook with name, phase, outcome (`passed`, `failed`, `timed_out`, `skipped`), exit code, duration and output (stdout and stderr), keeping the first and last 32 KiB of a longer output and marking it truncated. The control plane SHALL store it as one complete transcript item of kind `hook_run`, with secrets in the output masked.
+The runtime SHALL send one `HookRun` transcript event per hook with name, phase, outcome (`passed`, `failed`, `timed_out`, `cancelled`, `skipped`), exit code, duration and output (stdout and stderr), keeping the first and last 32 KiB of a longer output and marking it truncated. The control plane SHALL store it as one complete transcript item of kind `hook_run`, with secrets in the output masked.
 
 #### Scenario: Passing hook
 - **WHEN** the `run-start` hook `deps` prints `fetched 120 crates` and exits 0

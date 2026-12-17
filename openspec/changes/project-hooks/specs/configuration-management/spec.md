@@ -20,11 +20,15 @@ The project settings page SHALL have a tab "Hooks" (`tab=hooks`) for every board
 - **THEN** the form shows the policy `warn` without a choice
 
 ### Requirement: Hook changes audited
-Saving the Hooks tab SHALL write one audit entry `project.hooks.update` with the old and new lifecycle hooks, commit hooks, switch and cap. Agents SHALL have no tool that changes hooks.
+Saving the Hooks tab SHALL write one audit entry `project.hooks.update` with the old and new lifecycle hooks, commit hooks, switch and cap, with secrets in commands masked. The tab SHALL say that commands must not contain secrets. Agents SHALL have no tool that changes hooks.
 
 #### Scenario: Audit entry
 - **WHEN** a board member adds the `run-start` hook `deps` to `DF`
 - **THEN** an audit entry `project.hooks.update` names the board member and lists `deps` in the new value only
+
+#### Scenario: Token pasted into a command
+- **WHEN** a board member saves a command containing a GitHub token
+- **THEN** the audit entry shows the token masked
 
 #### Scenario: Change during a run
 - **WHEN** a board member changes the hooks of `DF` while run 2 of `DF-1` is running
