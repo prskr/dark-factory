@@ -134,6 +134,10 @@ _Avoid_: Closed chat, completed chat
 A chat that was deleted, from the archive modal or automatically after its retention period. Its transcript, messages and artifacts are no longer served; it keeps its topic, persona, key, runs and usage as a tombstone, and its page shows the deleted view without actions.
 _Avoid_: Removed chat, erased chat
 
+**Slash command**:
+A command of the harness (a built-in such as `/review`, or a skill) that a human calls by starting a chat message with `/<name>`. The harness reports the available ones; the control plane keeps the last list per persona and project and the chat input offers it as autocomplete.
+_Avoid_: Chat command, skill call
+
 ### Projects
 
 **Protected path**:
