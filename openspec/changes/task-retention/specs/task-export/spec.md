@@ -32,11 +32,15 @@ The archive SHALL contain a top-level directory `<KEY>/` with `manifest.json`, `
 - **THEN** `manifest.json` names format version 1, `DF-1`, its title, PR #42 and both runs with their outcomes
 
 ### Requirement: Transcript as JSONL
-`transcript.jsonl` SHALL hold one line per stored transcript event in id order, with the event's id, run number, sequence or source key, time, kind, schema version and the stored canonical JSON payload unchanged. It SHALL end at the highest event id stored when the export started; events committed while the export runs MAY be missing.
+`transcript.jsonl` SHALL hold one line per transcript item in id order, with the item's id, run number, turn id, revision, kind, state, time, schema version and the stored canonical JSON payload unchanged. It SHALL hold every item whose id is at most the highest item id stored when the export started, each in its state when it is read; that state MAY be later than at the start. Items added while the export runs MAY be missing.
 
-#### Scenario: Events of a running task
-- **WHEN** a board member exports `DF-3` while its run stores new events
-- **THEN** the file holds the events up to the highest id stored when the export started, in id order, and none with a higher id
+#### Scenario: Items of a running task
+- **WHEN** a board member exports `DF-3` while its run streams a message and finishes a tool call that existed when the export started
+- **THEN** the file holds every item that existed when the export started, in id order, including the message and the tool call in the state read, and no item added later
+
+#### Scenario: Closed task exported complete
+- **WHEN** a board member exports `DF-1`, whose last run ended
+- **THEN** the file holds every transcript item of `DF-1`
 
 ### Requirement: Export survives a deletion
 An export that started before its task was deleted SHALL complete with the full content. If content it needs is missing, the export SHALL abort so that the download is visibly broken, never a valid but incomplete archive.
@@ -54,7 +58,7 @@ An export that started before its task was deleted SHALL complete with the full 
 - **THEN** the content of `DF-1` is not purged before the download ends and the archive is complete
 
 #### Scenario: Blob missing from the store
-- **WHEN** a transcript event of `DF-1` refers to an image whose blob is not stored
+- **WHEN** a transcript item of `DF-1` refers to an image whose blob is not stored
 - **THEN** the export ends with an error instead of writing an archive without that image
 
 #### Scenario: Description cleared by a deletion
@@ -62,7 +66,7 @@ An export that started before its task was deleted SHALL complete with the full 
 - **THEN** `manifest.json` holds the description `DF-1` had when the export started
 
 ### Requirement: Readable conversation
-`conversation.md` SHALL list the visible user messages and the agent messages of the task in order, grouped by run, each with author and time. Hidden user content (for example wake-up messages), tool calls and other events SHALL NOT be rendered there; they are in `transcript.jsonl`.
+`conversation.md` SHALL list the user message items (visible text) and agent message items of the task in order, grouped by run, each with author and time; interrupted items SHALL be marked "(interrupted)". Hidden user content (for example wake-up messages), thoughts, tool calls and other items SHALL NOT be rendered there; they are in `transcript.jsonl`.
 
 #### Scenario: Read without tools
 - **WHEN** a board member opens `DF-1/conversation.md` from the archive
@@ -70,14 +74,18 @@ An export that started before its task was deleted SHALL complete with the full 
 
 #### Scenario: Wake-up message
 - **WHEN** `DF-1` was woken by a forge event with a hidden wake-up message
-- **THEN** `conversation.md` does not show the hidden text and `transcript.jsonl` holds its event
+- **THEN** `conversation.md` does not show the hidden text and `transcript.jsonl` holds its item
+
+#### Scenario: Interrupted reply and thought
+- **WHEN** run 1 of `DF-1` ended with an interrupted agent message after a thought
+- **THEN** `conversation.md` shows the message text marked "(interrupted)" and not the thought
 
 ### Requirement: Streamed export
 The export SHALL be streamed to the client while it is built, with memory use independent of the transcript size.
 
 #### Scenario: Large transcript
-- **WHEN** a board member exports a task with 200,000 transcript events
-- **THEN** the download starts before the whole transcript is read and the control plane holds at most one page of events and one artifact or blob in memory per export
+- **WHEN** a board member exports a task with 200,000 transcript items
+- **THEN** the download starts before the whole transcript is read and the control plane holds at most one page of items and one artifact or blob in memory per export
 
 ### Requirement: Export warning
 The UI SHALL say before the download that the export contains everything the transcript and artifacts contain, including secrets that were pasted or printed, and that no import is promised.

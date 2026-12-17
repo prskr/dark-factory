@@ -62,7 +62,7 @@ A tool line SHALL contain the call's final title, kind and status and a short fo
 - **THEN** the summary contains 37 tool lines and no line `Tool: 37 calls completed`
 
 ### Requirement: Continuation summary recent window
-For the tool calls of the last 2 turns of the earlier runs (the recent window), the summary SHALL also contain the call's output, cut to its first 512 and last 1,536 bytes, with diffs shown as path and changed line counts. The outputs of the recent window together SHALL NOT exceed 24 KiB; the outputs of its oldest calls SHALL be left out first.
+For the tool calls of the last 2 turns of the earlier runs (the recent window), the summary SHALL also contain the call's output, cut to its first 512 and last 1,536 bytes, with diffs shown as path and changed line counts, or as path and "shortened" when the runtime shortened the diff. The outputs of the recent window together SHALL NOT exceed 24 KiB; the outputs of its oldest calls SHALL be left out first.
 
 #### Scenario: Output in the recent window
 - **WHEN** the last turn of run 1 ran a command whose output is 10 KiB and ends with `error[E0425]`
@@ -71,6 +71,10 @@ For the tool calls of the last 2 turns of the earlier runs (the recent window), 
 #### Scenario: Diff in the recent window
 - **WHEN** the last turn of run 1 edited a file with a diff that adds 12 lines and removes 3
 - **THEN** the summary shows the path with `+12 -3 lines` and not the diff text
+
+#### Scenario: Shortened diff in the recent window
+- **WHEN** the last turn of run 1 edited a file whose diff the runtime marked truncated
+- **THEN** the summary shows the path with `(shortened)` and no line counts
 
 #### Scenario: Window over its limit
 - **WHEN** the recent window has 20 calls with 2 KiB of output each
@@ -107,7 +111,7 @@ The control plane SHALL build the continuation summary with the strategy `minion
 - **THEN** `Assign` is sent without waiting for the provider
 
 ### Requirement: Minion summary job at run end
-The transaction that ends a run SHALL enqueue a `minion.continuation_summary` outbox job for the task when the effective strategy is `minion` and the task has no such job that is waiting and not yet claimed. The job SHALL run in an outbox dispatcher that handles no other kind. It SHALL end without a minion call when the task's ended runs have no events after the stored summary, the project's strategy is `mechanical` or the minion is off.
+The transaction that ends a run SHALL enqueue a `minion.continuation_summary` outbox job for the task when the effective strategy is `minion` and the task has no such job that is waiting and not yet claimed. The job SHALL run in an outbox dispatcher that handles no other kind. It SHALL end without a minion call when the task's ended runs have no transcript items after the stored summary, the project's strategy is `mechanical` or the minion is off.
 
 #### Scenario: Every end path enqueues
 - **WHEN** run 1 of a task with strategy `minion` ends because its sandbox was lost
@@ -127,57 +131,53 @@ The transaction that ends a run SHALL enqueue a `minion.continuation_summary` ou
 
 #### Scenario: Run end while a job runs
 - **WHEN** the job of run 1 is claimed and runs while run 2 ends
-- **THEN** a second job is enqueued, and it covers the events of run 2
+- **THEN** a second job is enqueued, and it covers the items of run 2
 
 #### Scenario: Summary jobs do not delay titles
 - **WHEN** 2 summary jobs wait for slow model responses
 - **THEN** a pending `minion.task_title` job still runs without waiting for them
 
 ### Requirement: Stored minion summary
-The control plane SHALL keep at most one stored summary per task with the id up to which it covers the transcript. A job SHALL send the previous summary and the oldest whole turns after that id that fit the input, stopping before the first event of a run that has not ended; on success it SHALL store the text with the id below the lowest event not sent, and enqueue a follow-up job when events remain. A lower id SHALL NOT replace a higher one; a failed job SHALL change nothing.
+The control plane SHALL keep at most one stored summary per task with the transcript item id up to which it covers the transcript. A job SHALL send the previous summary and the oldest whole turns after that id that fit the input, only items of ended runs; on success it SHALL store the text with the id below the lowest item not sent, and enqueue a follow-up job when items remain. A lower id SHALL NOT replace a higher one; a failed job SHALL change nothing.
 
 #### Scenario: Summary updated at run end
 - **WHEN** run 1 of a task with strategy `minion` ends and the job succeeds
-- **THEN** a stored summary exists for the task that covers the highest event id of run 1
+- **THEN** a stored summary exists for the task that covers the highest item id of run 1
 
 #### Scenario: Next run end catches up
 - **WHEN** the stored summary covers run 1, the job after run 2 was given up, and run 3 ends
-- **THEN** the job after run 3 sends the events of runs 2 and 3 and the stored summary then covers run 3
+- **THEN** the job after run 3 sends the items of runs 2 and 3 and the stored summary then covers run 3
 
 #### Scenario: Backlog larger than the input
-- **WHEN** the events after the stored summary fold to 600 KiB of entries and the job runs
-- **THEN** it sends the oldest whole turns that fit, stores the id below the lowest event it did not send, and enqueues a follow-up job; after the follow-up jobs the stored summary covers all events and no event was skipped
+- **WHEN** the items after the stored summary fold to 600 KiB of entries and the job runs
+- **THEN** it sends the oldest whole turns that fit, stores the id below the lowest item it did not send, and enqueues a follow-up job; after the follow-up jobs the stored summary covers all items and no item was skipped
 
-#### Scenario: Interleaved turns at the input limit
-- **WHEN** turn A has events 100 and 300, turn B has events 200 and 400, and only turn A fits the input
-- **THEN** the job sends turn A and stores the cover id 199, and the next job sends events 200 to 400
-
-#### Scenario: Late update of a covered call
-- **WHEN** the stored summary covers event 100, the `tool_call` event of a call, and a late batch of the ended run stores its `failed` update as event 101
-- **THEN** the next job sends that call's line with status `failed`
+#### Scenario: Whole turns at the input limit
+- **WHEN** turn A has items 100 to 140, turn B has items 141 to 190, and only turn A fits the input
+- **THEN** the job sends turn A and stores the cover id 140, and the next job sends items 141 to 190
 
 #### Scenario: Tool status after the cut
-- **WHEN** a backlog is split into two jobs and a tool call of turn 7 ends `failed` in a later event of the same turn
+- **WHEN** a backlog is split into two jobs and a tool call of turn 7 ended `failed`
 - **THEN** no job cuts inside turn 7, and the summary sent with turn 7 shows the call as `failed`
 
-#### Scenario: Late event of an ended run
-- **WHEN** run 2 is active with events 500 to 520 and a late batch of the ended run 1 is stored as events 521 and 522, then a summary job runs
-- **THEN** the stored summary covers at most event 499, and events 500 to 520 are sent by a later job once run 2 has ended
+#### Scenario: Active run not covered
+- **WHEN** run 1 ended with items up to 499, run 2 is active with items 500 to 520, and a summary job runs
+- **THEN** the stored summary covers at most item 499, and items 500 to 520 are sent by a later job once run 2 has ended
 
 #### Scenario: Older job finishes last
-- **WHEN** an attempt covering up to event 900 finishes after an attempt covering up to event 1,200 stored its result
-- **THEN** the stored summary still covers event 1,200
+- **WHEN** an attempt covering up to item 900 finishes after an attempt covering up to item 1,200 stored its result
+- **THEN** the stored summary still covers item 1,200
 
 ### Requirement: Assign with a stored minion summary
-With the strategy `minion` and a stored summary, `Assign` SHALL send the task header, the stored summary (at most 32 KiB: a longer one keeps its first 8 KiB and last 24 KiB with a cut marker) and the mechanical entries from the earlier of the first event after the covered id and the start of the recent window, within the size cap. Without a stored summary it SHALL send the mechanical summary.
+With the strategy `minion` and a stored summary, `Assign` SHALL send the task header, the stored summary (at most 32 KiB: a longer one keeps its first 8 KiB and last 24 KiB with a cut marker) and the mechanical entries from the earlier of the first item after the covered id and the start of the recent window, within the size cap. Without a stored summary it SHALL send the mechanical summary.
 
 #### Scenario: Stored summary used
-- **WHEN** a stored summary covers all events of runs 1 and 2 and run 3 starts
+- **WHEN** a stored summary covers all items of runs 1 and 2 and run 3 starts
 - **THEN** `Assign.continuation.summary` contains the stored text under "Summary of earlier runs" and the mechanical entries of the last 2 turns under "Recent activity"
 
-#### Scenario: Events after the stored summary
+#### Scenario: Items after the stored summary
 - **WHEN** the stored summary covers run 1, the job after run 2 was given up and run 3 starts
-- **THEN** the summary contains the stored text and the mechanical entries of all events of run 2
+- **THEN** the summary contains the stored text and the mechanical entries of all items of run 2
 
 #### Scenario: Long stored summary keeps the next step
 - **WHEN** the stored summary is 40 KiB long and ends with the section "Next step" and run 3 starts
