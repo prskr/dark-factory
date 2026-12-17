@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Demo task contents
-For every demo task that has run, the demo profile SHALL write runs with outcomes, transcript events (user messages, agent messages, tool calls) and token usage per model. At least two tasks SHALL have artifacts, together a Markdown report, an image and a log. Transcript text SHALL read like real work, and timestamps SHALL lie in the recent past relative to the time of seeding. Edit tool calls SHALL carry diffs, at least one of a changed file and one of a new file.
+For every demo task that has run, the demo profile SHALL write runs with outcomes, transcript events (user messages, agent messages, tool calls) and token usage per model. At least two tasks SHALL have artifacts, together a Markdown report, an image and a log. Transcript text SHALL read like real work, and timestamps SHALL lie in the recent past relative to the time of seeding. At least two edit tool calls SHALL carry diffs, one of a changed file and one of a new file.
 
 #### Scenario: Seeding a fresh database
 - **WHEN** a developer runs `just seed-demo` against an empty, migrated `serve-local` database

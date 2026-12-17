@@ -84,17 +84,17 @@ User decision: implementer edits the spec deltas, design-boards and docs in a fi
 
 | ID | Axis | Class | Where | Finding | Decision | Status |
 |----|------|-------|-------|---------|----------|--------|
-| S1 | Standards | P1 | `docs/content/using/tasks.md:125` | line of ~175 chars, docs wrap at ~100 | fix-now | open |
-| S2+S3 | Standards | P1 | `markdown.rs:387`, `diff.rs:110` | slicing by caller ranges can panic in a pub fn returning Option | fix-now | open |
-| S4+P4 | Standards+Spec | P1 | `components/transcript.rs:299` | `DiffLine.words` read only by tests | fix-now | open |
-| P1+S9 | Spec+Standards | P1 | `df-e2e/tests/contrast.rs:250` | comment claims emphasised comment lines (below threshold); points at task 5.5 instead of TD-148 | fix-now | open |
-| P2 | Spec | P1 | `diff/tests.rs:625`, `render_tests.rs:543` | "Line rewritten" and "Unknown extension" tested with other inputs than the scenarios | fix-now | open |
-| S10 | Standards | P1 | `docs/tech-debt/TD-148.md` | entry names only the 15 % line tints | fix-now | open |
-| P3 | Spec | P1 | `tasks.md:47` | 7.4 still says "lower the 35 %" | fix-now | open |
-| S6 | Standards | P1 | `diff.rs:182` | aliases `Ranges`/`Words` inconsistent, `Words` holds ranges | fix-now | open |
-| S5 | Standards | P3→fix | `markdown.rs:141`, `diff.rs:75,86` | `class` + `words` data clump | fix-now (user) | open |
-| S7 | Standards | P3→fix | `diff.rs:259` | `Option<bool>` for the character class | fix-now (user) | open |
-| S8 | Standards | P3→fix | `markdown.rs:151` | generic `segments` in the Markdown module | fix-now (user) | open |
+| S1 | Standards | P1 | `docs/content/using/tasks.md:125` | line of ~175 chars, docs wrap at ~100 | fix-now | fixed (round 5) |
+| S2+S3 | Standards | P1 | `markdown.rs:387`, `diff.rs:110` | slicing by caller ranges can panic in a pub fn returning Option | fix-now | fixed (round 5) |
+| S4+P4 | Standards+Spec | P1 | `components/transcript.rs:299` | `DiffLine.words` read only by tests | fix-now | fixed (round 5) |
+| P1+S9 | Spec+Standards | P1 | `df-e2e/tests/contrast.rs:250` | comment claims emphasised comment lines (below threshold); points at task 5.5 instead of TD-148 | fix-now | fixed (round 5) |
+| P2 | Spec | P1 | `diff/tests.rs:625`, `render_tests.rs:543` | "Line rewritten" and "Unknown extension" tested with other inputs than the scenarios | fix-now | fixed (round 5) |
+| S10 | Standards | P1 | `docs/tech-debt/TD-148.md` | entry names only the 15 % line tints | fix-now | fixed (round 5) |
+| P3 | Spec | P1 | `tasks.md:47` | 7.4 still says "lower the 35 %" | fix-now | fixed (round 5) |
+| S6 | Standards | P1 | `diff.rs:182` | aliases `Ranges`/`Words` inconsistent, `Words` holds ranges | fix-now | fixed (round 5) |
+| S5 | Standards | P3→fix | `markdown.rs:141`, `diff.rs:75,86` | `class` + `words` data clump | fix-now (user) | fixed (round 5) |
+| S7 | Standards | P3→fix | `diff.rs:259` | `Option<bool>` for the character class | fix-now (user) | fixed (round 5) |
+| S8 | Standards | P3→fix | `markdown.rs:151` | generic `segments` in the Markdown module | fix-now (user) | fixed (round 5) |
 
 User decision: fix blocking + P1, plus S5, S7, S8.
 
@@ -106,11 +106,11 @@ User decision: fix blocking + P1, plus S5, S7, S8.
 
 | ID | Axis | Class | Where | Finding | Decision | Status |
 |----|------|-------|-------|---------|----------|--------|
-| S11 | Standards | P1 | `transcript/diff.rs:381` | stale comment names removed `words` | fix-now | open |
-| S12 | Standards | P1 | `markdown.rs:~352` | `text` shadows the parameter | fix-now | open |
-| S13 | Standards | P1 | `docs/content/using/tasks.md` | ragged wrap in "File changes" | fix-now | open |
-| P5 | Spec | P1 | design.md D7 | invalid range → whole side plain lines, not stated | fix-now | open |
-| P6 | Spec | P1 | design.md D7 | `Emphasis` / `emphasis.rs` not named | fix-now | open |
+| S11 | Standards | P1 | `transcript/diff.rs:381` | stale comment names removed `words` | fix-now | fixed (round 6) |
+| S12 | Standards | P1 | `markdown.rs:~352` | `text` shadows the parameter | fix-now | fixed (round 6) |
+| S13 | Standards | P1 | `docs/content/using/tasks.md` | ragged wrap in "File changes" | fix-now | fixed (round 6) |
+| P5 | Spec | P1 | design.md D7 | invalid range → whole side plain lines, not stated | fix-now | fixed (round 6) |
+| P6 | Spec | P1 | design.md D7 | `Emphasis` / `emphasis.rs` not named | fix-now | fixed (round 6) |
 
 User decision: fix blocking + P1.
 
@@ -126,3 +126,22 @@ User decision: fix blocking + P1.
 - Backlog: DF-224 "Colour-vision palette for diffs" (idea), key in proposal.md and design.md.
 - Docs pages changed: `docs/content/using/tasks.md`, `docs/design-system.md`, `docs/tech-debt/TD-148.md`.
 - Container tests: full e2e suite on 37a4ef0f, 141 passed, 0 failed (`just e2e-local`).
+
+## CodeRabbit review on PR #593 (2026-12-17)
+
+Verified by two read-only agents and spot-checked by the orchestrator.
+
+| ID | Class | Where | Finding | Decision | Status |
+|----|-------|-------|---------|----------|--------|
+| CR-C | Blocking | `df-web/src/markdown.rs` `highlight_lines` | every line reopens the open scopes: 65 KB `.rs` with 100 nested `/*` gives 315 MB HTML (measured), agent-controlled | fix-now: output budget, fall back to plain rows | fixed (round 7: `MAX_LINES_HTML_BYTES` 8 MiB per text) |
+| CR-A | Blocking | `df-db/src/transcript/runtime.rs:56` | NUL in any event text is rejected by JSONB; the batch is never acknowledged and the run's event stream replays it forever (older than this change; diffs add a likelier source) | fix-now: replace NUL once where the event is stored | fixed (round 7: `payload_of`, U+FFFD, covers the message index) |
+| CR-E | P1 | `df-web/src/components/transcript.rs:392` | marker `text-text` near-white on white with a light code theme as `web.codeTheme.dark` | fix-now | fixed (round 7: marker takes the code theme colour) |
+| CR-G | P1 | `openspec/specs/demo-data/spec.md:27` | requirement reads as every edit call carries a diff; intent was two | fix-now: reword | fixed (round 7) |
+| CR-B | P2→accepted | `df-proto/build.rs` | pre-change code rejects events with `truncated` (row hidden) on rollback | accepted: pre-MVP, no installations | accepted |
+| CR-D | P3 | `markdown.rs:385` | lone `\r` inside a line dropped in highlighted rows | cosmetic | cosmetic |
+| CR-F | rejected | `df-e2e/tests/*` | new clicks/viewport calls without client-side timeout | rejected: suite-wide pattern (142 calls); Playwright's 30 s action timeout covers normal failures, a hang needs a wedged driver and is ended by the 60 min CI job; no issue (user: only if actually problematic) | rejected |
+| CR-H | known | task-ui "Readable in both themes" | syntax colours below AA | TD-148 | tech-debt (TD-148) |
+
+User decision: fix CR-C, CR-A, CR-E, CR-G; GitHub issue for CR-F only if actually problematic (judged not).
+
+Round 7: fixups folded into both commits. Checks: fmt, clippy, machete; nextest df-web + df-db (container-backed) 2562 ok; validate, docs-build, tech-debt check; e2e `diff changed_word` ok. New tests: `a_text_whose_lines_reopen_many_scopes_gives_no_lines`, `a_text_whose_lines_reopen_many_scopes_is_shown_as_plain_rows`, `a_nul_in_any_string_of_a_payload_becomes_the_replacement_character`, `a_nul_in_the_text_of_a_runtime_event_is_stored_as_the_replacement_character`, `a_nul_in_an_agent_message_is_indexed_as_the_replacement_character`. Not covered by its own test: the control-plane insert path (shares `payload_of`). Residual: the HTML budget is per text, so one event with 16 diff texts could still produce up to 16 × 8 MiB per side in the worst case.
