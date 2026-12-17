@@ -82,6 +82,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0076](0076-control-plane-deletes-replaced-project-images.md) | The control plane deletes replaced project images with the push Secret | Proposed (change `image-build-retention`) |
 | [ADR-0078](0078-jobs-owned-by-the-runtime-end-in-a-message.md) | Jobs are owned by the runtime and end in a message | Proposed (change `run-job-tool`) |
 | [ADR-0079](0079-the-transcript-stores-items-chunks-are-only-live.md) | The transcript stores items; chunks are only live | Accepted |
+| [ADR-0081](0081-session-options-of-a-run-go-through-acp.md) | Session options of a run go through ACP | Proposed (change `acp-session-options`) |
 | [ADR-0083](0083-harness-images-bring-their-own-c-runtime.md) | Harness images bring their own C runtime | Proposed (change `mistral-vibe-harness`) |
 | [ADR-0084](0084-agpl-for-the-application-apache-for-contracts-and-plugin-sdk.md) | AGPL-3.0 for the application, Apache-2.0 for the contracts and the plugin SDK | Accepted |
 | [ADR-0085](0085-context-usage-comes-from-the-harness-usage-stays-gateway-only.md) | Context usage comes from the harness, usage stays gateway-only | Proposed (change `acp-context-usage-bar`) |

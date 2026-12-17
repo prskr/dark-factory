@@ -180,6 +180,10 @@ _Avoid_: Background task, background process (a minion job and a forge's CI job 
 Ending the current turn early on a human's request. The run stays alive and the next message continues it.
 _Avoid_: Stop, cancel, abort
 
+**Session option**:
+A setting a harness reports for one run's session, such as its reasoning effort or its mode. Dark Factory sets the values a run starts with and reports a value the harness changes itself; what each value means is the harness's.
+_Avoid_: Config option, setting, parameter
+
 **Stop**:
 Ending a run early on a human's request. The agent's work so far is kept and the task waits for the next message.
 _Avoid_: Cancel, interrupt, kill
@@ -241,8 +245,12 @@ _Avoid_: Conversation, discussion
 ### Personas
 
 **Persona**:
-A role an agent takes on in every project: its instructions, harness, model and persona identity. Every task, chat and routine has exactly one.
+A role an agent takes on in every project: its instructions, harness, model, reasoning effort and persona identity. Every task, chat and routine has exactly one.
 _Avoid_: Agent profile, bot, role
+
+**Reasoning effort**:
+How hard a persona's model thinks before it answers, for the models and harnesses that support it. It is empty when the harness decides, and the harness may offer other values than another one does.
+_Avoid_: Thinking budget, effort level, thinking effort
 
 **Persona identity**:
 Who a persona appears as: its handle, display name, commit email and avatar. Every commit an agent makes carries its persona's identity, and no two personas share a commit email.
