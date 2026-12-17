@@ -102,6 +102,10 @@ _Avoid_: Chat title, subject
 A chat a human set aside: read-only and without runs until a human unarchives it. Its subtasks go on.
 _Avoid_: Closed chat, completed chat, deleted chat
 
+**Slash command**:
+A command of the harness (a built-in such as `/review`, or a skill) that a human calls by starting a chat message with `/<name>`. The harness reports the available ones; the control plane keeps the last list per persona and project and the chat input offers it as autocomplete.
+_Avoid_: Chat command, skill call
+
 ### Projects
 
 **Protected path**:

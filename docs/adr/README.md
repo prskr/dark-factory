@@ -82,3 +82,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0076](0076-control-plane-deletes-replaced-project-images.md) | The control plane deletes replaced project images with the push Secret | Proposed (change `image-build-retention`) |
 | [ADR-0078](0078-jobs-owned-by-the-runtime-end-in-a-message.md) | Jobs are owned by the runtime and end in a message | Proposed (change `run-job-tool`) |
 | [ADR-0079](0079-the-transcript-stores-items-chunks-are-only-live.md) | The transcript stores items; chunks are only live | Proposed (change `transcript-items`) |
+| [ADR-0080](0080-slash-commands-are-stored-per-persona-and-project.md) | Slash commands are stored per persona and project | Proposed (change `chat-slash-commands`) |
