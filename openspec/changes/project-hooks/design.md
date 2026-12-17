@@ -9,7 +9,7 @@ See proposal.md, "Why". Current state that the design builds on:
 - **Harness spawn**: `<runtime> sandbox -- <cmd>` applies the Landlock domain and removes every `DF_*` variable except `DF_RUNTIME_SOCK`, `DF_RUN_DIR`, `DF_LOG_FORMAT` (`crates/factory-agent/src/sandbox.rs`). The environment is cleared and rebuilt from the runtime's start environment, the proxy variables, `HOME` and `AcpHarness.env`. All processes run as the pod user (1000); there is no second UID (ADR-0054).
 - **Reconnect**: the runtime drops a duplicate `Assign` after a reconnect and never repeats prepare or harness start within one process. A new pod is a new run.
 - **Commit hooks**: `Workspace.git_hooks` (`GitHookCommand`, `GitHookType`) exists in `agent.proto` and is always sent empty (`crates/df-agent-channel/src/assign.rs`). The agent's `.git/config` sets `core.hooksPath=/opt/factory/hooks-empty`; the runtime's own Git calls pass the same with `-c`.
-- **Transcript**: the runtime emits `TurnStarted`, `UserMessage`, chunks, tool calls, `Plan`, `TurnEnded`, `Notice`. `ForgeActivity` and `FactoryActivity` are control-plane only. `ContentBlock.hidden` exists for prompt blocks the UI hides.
+- **Transcript**: this change assumes `transcript-items` is implemented first (board decision, 2026-12-17): the control plane stores transcript items in `transcript_items` (`Item` payload, kinds in a `CHECK`), built from the runtime's transcript events. The runtime emits `TurnStarted`, `UserMessage`, chunks, tool calls, `Plan`, `TurnEnded`, `Notice`. `ForgeActivity` and `FactoryActivity` are control-plane only. `ContentBlock.hidden` exists for prompt blocks the UI hides.
 - **Secret masking** (`df-core/src/secrets.rs`, `mask_text`) is control-plane code; `factory-agent` may not depend on `df-core` (`docs/architecture.md`, rule 5).
 - **Sidecars** (change `sidecar-services`): native sidecars whose start probes gate the agent container, task runs only, no state between runs.
 
@@ -81,8 +81,8 @@ The runtime simply runs what `Assign` carries, so it needs no notion of task kin
 
 ### D8. Recording and agent view (Peter)
 - New transcript event `HookRun`, sent by the runtime after each hook: phase, name, outcome (`passed`, `failed`, `timed_out`, `skipped`), exit code, duration, output (stdout and stderr interleaved in arrival order), `output_truncated`. Output keeps the first and the last 32 KiB with a marker between.
-- The control plane masks secrets in `output` with the built-in rules (`mask_text`) before it stores the event; the runtime can't (no `df-core`).
-- The web UI shows `HookRun` as an activity row (phase, name, outcome, duration; output folded). The continuation summary and history search leave it out.
+- The control plane's item builder turns each `HookRun` event into one transcript item of kind `hook_run`, `complete` at insert (no draft, no later update), with `output` masked by the built-in rules (`mask_text`); the runtime can't mask (no `df-core`). The item has no search text.
+- The web UI shows the `hook_run` item as an activity row (phase, name, outcome, duration; output folded). The continuation summary and history search leave it out.
 - Failed `warn` hooks of `workspace-init` and `run-start` are added to the first prompt of the run as one hidden content block: per hook name, phase, exit code or timeout, the last 4 KiB of output. Not masked (the agent can read the same environment and files).
 *Alternatives:* a system prompt section listing all hooks; nothing for the agent. Peter chose the hidden block.
 
@@ -141,6 +141,15 @@ message Event {
     // … existing kinds …
     // Final field number is assigned when the change is implemented.
     HookRun hook_run = <n3>;
+  }
+}
+
+// Item from transcript-items: the stored form carries the same message.
+message Item {
+  oneof kind {
+    // … kinds of transcript-items …
+    // Final field number is assigned when the change is implemented.
+    HookRun hook_run = <n4>;
   }
 }
 
@@ -204,11 +213,11 @@ The commit hook directory is written before prepare, so the first rendering of `
 - [Output can contain secrets of the project image or tools] → masked at the control plane before storing; the hidden block to the agent is not masked, the agent can read the same data.
 - [Agent bypasses commit hooks with `--no-verify` or `git -c core.hooksPath=`] → feedback, not enforcement; CI and push checks enforce (§7.1).
 - [Board members without `admin` can add code that runs in every run] → no privilege beyond the agent's; audited (ADR-0082).
-- [`transcript-items` lands first] → `HookRun` becomes an item kind written once (never a draft); task in this change.
+- [`transcript-items` is delayed] → this change depends on it (item table and builder); implement it after `transcript-items`, not before.
 
 ## Migration Plan
 
-Additive: two tables, two columns with defaults, new proto fields. Without configured hooks a run behaves as before (empty hooks directory, no `HookRun`). Rollback: drop the tables and columns; older runtimes ignore the unknown fields.
+Additive: two tables, two columns with defaults, `hook_run` added to the `kind` check of `transcript_items`, new proto fields. Without configured hooks a run behaves as before (empty hooks directory, no `HookRun`). Rollback: drop the tables and columns; older runtimes ignore the unknown fields.
 
 ## Open Questions
 

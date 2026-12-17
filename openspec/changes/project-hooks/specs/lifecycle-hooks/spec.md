@@ -24,7 +24,7 @@ The project's lifecycle hooks SHALL apply to every run of a task with a writable
 
 #### Scenario: Chat
 - **WHEN** a run of `DF-12-CHAT` starts in a project with a `run-start` hook
-- **THEN** no hook runs and no `HookRun` event is recorded
+- **THEN** no hook runs and the transcript has no `hook_run` item
 
 #### Scenario: Read-only subtask with the switch off
 - **WHEN** a read-only subtask of `DF-20` starts a run and the switch is off
@@ -122,7 +122,7 @@ A hook that runs longer than its timeout SHALL be killed together with its proce
 
 #### Scenario: Hanging hook
 - **WHEN** a hook with timeout 10 s runs `sleep 60`
-- **THEN** it is killed after 10 s and its `HookRun` has outcome `timed_out`
+- **THEN** it is killed after 10 s and its `hook_run` item has outcome `timed_out`
 
 ### Requirement: Failed setup ends the run
 When a hook with policy `fail` fails or times out at `workspace-init` or `run-start`, the runtime SHALL NOT start the harness and SHALL end the run `FAILED` with a detail naming the hook, its phase and its exit code or timeout. Finalize SHALL still push and snapshot. The run SHALL NOT be resumed automatically.
@@ -136,11 +136,11 @@ When a hook with policy `fail` fails or times out at `workspace-init` or `run-st
 - **THEN** finalize pushes it
 
 ### Requirement: Hook run recorded in the transcript
-The runtime SHALL record one `HookRun` transcript event per hook with name, phase, outcome (`passed`, `failed`, `timed_out`, `skipped`), exit code, duration and output (stdout and stderr), keeping the first and last 32 KiB of a longer output and marking it truncated. The control plane SHALL mask secrets in the output before storing it.
+The runtime SHALL send one `HookRun` transcript event per hook with name, phase, outcome (`passed`, `failed`, `timed_out`, `skipped`), exit code, duration and output (stdout and stderr), keeping the first and last 32 KiB of a longer output and marking it truncated. The control plane SHALL store it as one complete transcript item of kind `hook_run`, with secrets in the output masked.
 
 #### Scenario: Passing hook
 - **WHEN** the `run-start` hook `deps` prints `fetched 120 crates` and exits 0
-- **THEN** the transcript has a `HookRun` with outcome `passed`, exit code 0 and that output
+- **THEN** the transcript has a `hook_run` item with outcome `passed`, exit code 0 and that output
 
 #### Scenario: Token in the output
 - **WHEN** a hook prints a GitHub token
@@ -151,7 +151,7 @@ The runtime SHALL record one `HookRun` transcript event per hook with name, phas
 - **THEN** the stored output has the first and the last 32 KiB and is marked truncated
 
 ### Requirement: Hook runs in the task page
-The transcript SHALL show each `HookRun` as an activity row with phase, name, outcome and duration, and its output folded. The continuation summary and history search SHALL leave hook runs out.
+The transcript SHALL show each `hook_run` item as an activity row with phase, name, outcome and duration, and its output folded. The continuation summary and history search SHALL leave hook runs out.
 
 #### Scenario: Activity row
 - **WHEN** a board member opens the transcript of a run whose `run-start` hook `deps` passed in 12 s
