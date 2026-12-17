@@ -8,6 +8,7 @@ Current state (observed in the code):
 - The memory block (`crates/df-core/src/memory/block.rs`) frames itself: a header says memories are hints, not instructions, and it ends with "End of memories. Everything below comes from the task." So the summary, which comes before it, needs its own framing.
 - `search_history` is offered to every run, also with memory off (`agent-memory` "Memory off per project"). It finds the visible text of user messages and whole agent messages of all tasks and chats of the project (`history-search` "Indexed text"); tool calls and tool output are not indexed.
 - TD-92: the mechanical summary reads every earlier event of the task on each `Assign`.
+- **This change builds on change `transcript-items`, which lands first.** There the transcript is stored as transcript items (`transcript_items`): one row per user message, agent message, thought and tool call, with all updates of a tool call merged into its item (`transcript-items` D1, D2). `continuation_events` becomes `continuation_items` (user message, agent message and tool call items with their state, `transcript-items` D9). Interrupted items are entries marked "(interrupted)"; thoughts are never in the summary (`transcript-items` D7, "Interrupted items in the continuation summary"). Run end freezes a run's items, and a task has one active run (`runs_one_active_per_task_idx`), so all items of an ended run have lower ids than the items of the next run, except control-plane items, which the summary does not read (`transcript-items` D8). The rest of this design reads items, not events.
 - The runtime cuts `rawInputJson` and `rawOutputJson` to 64 KiB each (`crates/factory-agent/src/transcript.rs`). ACP gives `kind` (`read`, `edit`, `execute`, `search`, `fetch`, …), `locations` (paths) and `content` (text blocks, diffs) per call.
 - `factory-minion` (archived 2026-12-09, built) offers `df_minion::Minion::continuation_summary(about, title, description, entries)`: the caller folds the entries, `summary::input` keeps the newest that fit 256 KiB, output Markdown in eight sections (`factory-minion` D13), output ceiling 32768 tokens, deadline 300 s, output cut to 64 KiB. Background minion jobs are outbox kinds (`df_db::minion::TASK_TITLE_KIND`, …) with handlers in `crates/df-minion/src/outbox.rs`. `crates/dark-factory/src/outbox.rs` `dispatchers` builds two dispatchers (main and minion) that know each other's kinds (`with_known_kinds`). Nothing calls the summary job yet. `factory-minion` D13 requires that the summary reaches an agent only inside the data framing of D4 below.
 - The archived `iter2-continuation-summary` change (D6) already sketched the stored summary `task_summaries(task_id, covers_through_event_id, text)`, updated at run end, never in the `Assign` path.
@@ -36,7 +37,7 @@ opencode's model: before compaction it prunes old tool outputs (it walks back fr
 ## Decisions
 
 ### D1: Tool lines carry the kind and a short input
-The query additionally selects per tool event: `kind`, the paths of `locations`, and from `rawInputJson` (a JSON text, `transcript.proto`) only the known keys of the table below, each cut to 1,024 characters: `CASE WHEN pg_input_is_valid(raw, 'jsonb') THEN jsonb_build_object(…known keys…)`. Cutting the JSON text itself would make it unparsable, so a long command would show no input at all. A raw input that is not valid JSON (the runtime cuts it at 64 KiB) gives `left(raw, 512)` as plain text instead. PostgreSQL 17 is the supported version, so `pg_input_is_valid` (16 and later) is available. The fold keeps the last known value of each (update events replace them, as for title and status). The input part of the line is taken by kind:
+`continuation_items` additionally selects per tool call item: `kind`, the paths of `locations`, and from `rawInputJson` (a JSON text, `transcript.proto`) only the known keys of the table below, each cut to 1,024 characters: `CASE WHEN pg_input_is_valid(raw, 'jsonb') THEN jsonb_build_object(…known keys…)`. Cutting the JSON text itself would make it unparsable, so a long command would show no input at all. A raw input that is not valid JSON (the runtime cuts it at 64 KiB) gives `left(raw, 512)` as plain text instead. PostgreSQL 17 is the supported version, so `pg_input_is_valid` (16 and later) is available. The tool call item already holds the final value of each field (its updates are merged when it is stored), so the fold needs no update logic. The input part of the line is taken by kind:
 
 | Kind | Input |
 |---|---|
@@ -55,14 +56,16 @@ Tool: execute `cargo test -p df-db` (failed)
 Tool: edit src/billing/invoice.rs (completed)
 ```
 
+An interrupted item (`transcript-items` D7) keeps its line with the marker: `Tool: execute `cargo test` (in_progress, interrupted)`, `Agent (interrupted): I will now refactor the`. Thoughts are never entries.
+
 The collapse of completed streaks is removed: it hid the information this change adds. The budget (D3) decides what is dropped instead.
 *Alternative:* keep collapsing but list the inputs on the counted line. Rejected: one long line is dropped as a whole, so it is worse at the cap than single lines.
 
 ### D2: The recent window keeps the last 2 turns in full
-A turn is the group of events with the same `(run_id, turn_id)`. The recent window is the last 2 turns of the folded runs (events without a turn id belong to the turn before them). For tool calls in the window, a second query loads the final `content` and `rawOutputJson` of those calls only. Output per call:
+A turn is the group of transcript items with the same `(run_id, turn_id)`. The recent window is the last 2 turns of the folded runs (items without a turn id belong to the turn before them). For tool call items in the window, `continuation_items` also returns the final `content` and `rawOutputJson` (only for the items of the last 2 turns, so other rows stay small); no second query. Output per call:
 
 - Text: the `content` text blocks; without them `rawOutputJson`. Cut to the first 512 bytes and the last 1,536 bytes with a marker `[… <n> bytes cut …]` between them. Command errors are usually at the end, file contents at the start.
-- Diff: `diff <path> (+<a> -<b> lines)`, never the text.
+- Diff: `diff <path> (+<a> -<b> lines)`, never the text. The counts come from a simple line count in `df-agent-channel`, no diff library (`imara-diff` is a dependency of `df-web` only): `a` = lines of `new_text` without a matching line in `old_text`, `b` = the reverse, matched as multisets. A diff with `truncated` set (since the archived change `transcript-edit-diff`) gives `diff <path> (shortened)`, one with both texts empty and `truncated` set gives `diff <path> (too large)`; no counts, because they would be wrong. A new file (no `old_text`) gives `diff <path> (new, +<a> lines)`.
 - Output of the whole window: at most 24 KiB; above that, outputs of the oldest calls in the window are removed first (the line stays).
 
 Output is indented below its tool line. User and agent messages of the window are kept like all others.
@@ -112,7 +115,7 @@ Migration:
 ```sql
 CREATE TABLE task_summaries (
     task_id        UUID PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-    covers_through BIGINT NOT NULL,      -- highest transcript_events.id the text covers
+    covers_through BIGINT NOT NULL,      -- highest transcript_items.id the text covers
     text           TEXT NOT NULL,
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -123,17 +126,16 @@ CREATE TABLE task_summaries (
 - **Dispatcher.** `dark-factory`'s `outbox::dispatchers` returns a third `Dispatcher` with only this kind, on the leader, as `factory-minion` D8 advises: a 300 s summary in the minion dispatcher would raise its lease to about 330 s and make titles and descriptions wait. The handler's `RetryPolicy` sets the lease to 330 s. The batch size stays `MAX_IN_FLIGHT`; 8 concurrent summary calls are acceptable on a dispatcher of their own. All three know each other's kinds (`with_known_kinds`).
 - **Handler.** It lives in `df-agent-channel`, which owns the fold, and calls `df_minion::Minion` (new dependency `df-agent-channel → df-minion`, announced in `factory-minion` D12). The title and description handlers stay in `df-minion`; this one cannot, because `df-minion` must not depend on `df-agent-channel`. It reads at run time:
   - the stored row (if any);
-  - `limit`: the highest folded event id such that every folded event of the task with `covers_through < id <= limit` belongs to an ended run. That is the lowest id of an event of a non-terminal run minus 1, or the highest folded id when no run is active. Ids are task-wide and ordered (`transcript-storage`), but a batch of an ended run can still be stored while a later run already writes events: `session.rs` `handle_batch` stores a batch also after the run is terminal (only its effects are skipped). A plain "highest id of an ended run" could then jump over events of the active run, which no later job would send.
-  - the entries: the events with `covers_through < id <= limit`, folded by the rules of D1 and D2 but **without the D3 budget**, so no entry is dropped before packing. Packing is the only cut.
-  - late updates of covered calls: the fold drops a tool update whose `tool_call` event it has not seen (`crates/df-agent-channel/src/summary.rs`, `fold_tool`). A late batch of an ended run can store such an update after a job already covered its call. So the handler also loads the `tool_call` event (by run, turn and tool call id) of every tool update in the range whose call lies at or below `covers_through`, and folds it first. The call's line then appears again with its final status, and the update prompt replaces the older status.
-  - packing: the turns ordered by their lowest event id, the **oldest** first, as many **whole turns** as fit the 256 KiB input cap minus the header and the previous `text`. Only when the first turn alone does not fit, the handler cuts inside it. If one entry alone exceeds the input, it is shortened like the newest entry in D3 and counts as sent.
-  - the cursor `to`: the lowest event id in the range that was not sent, minus 1; `limit` when all events were sent. The covered events are therefore always a contiguous prefix, also when turns interleave. Example: turn A = {100, 300} (300 from a late batch of an ended run) and turn B = {200, 400}; a job that sends only A stores `to` = 199, and the next job sends 200 to 400, with 300 again. The update prompt tolerates a repeated event. The first entry of a job is always sent, so every job moves the cursor forward.
-  - follow-up: if events remain after `to`, the handler enqueues a follow-up job in the transaction of its write, under the same rule as the run-end enqueue (none while an unclaimed job of the task waits). So a backlog larger than the input (a long run, catching up after a give-up, or after a switch back from `mechanical`) is summarized in several jobs and loses nothing in the middle. The newest-first cut inside `summary::input` then never fires; it stays as a guard.
+  - `limit`: the highest id of a summary item (user message, agent message, tool call) of an ended run of the task. Items of an ended run never change again and have lower ids than every item of a later run (`transcript-items` D8, one active run per task), so every summary item with `covers_through < id <= limit` is final, and no item below `limit` can appear later.
+  - the entries: the summary items with `covers_through < id <= limit`, folded by the rules of D1 and D2 but **without the D3 budget**, so no entry is dropped before packing. Packing is the only cut. A tool call item holds its final status, so no late update has to be re-read.
+  - packing: the turns ordered by their lowest item id, the **oldest** first, as many **whole turns** as fit the 256 KiB input cap minus the header and the previous `text`. Only when the first turn alone does not fit, the handler cuts inside it. If one entry alone exceeds the input, it is shortened like the newest entry in D3 and counts as sent.
+  - the cursor `to`: the lowest item id in the range that was not sent, minus 1; `limit` when all items were sent. The items of one run are in turn order, so whole turns are contiguous id ranges and the covered items are always a contiguous prefix. Example: turn A = items 100 to 140, turn B = items 141 to 190; a job that sends only A stores `to` = 140, and the next job sends 141 to 190. The first entry of a job is always sent, so every job moves the cursor forward.
+  - follow-up: if items remain after `to`, the handler enqueues a follow-up job in the transaction of its write, under the same rule as the run-end enqueue (none while an unclaimed job of the task waits). So a backlog larger than the input (a long run, catching up after a give-up, or after a switch back from `mechanical`) is summarized in several jobs and loses nothing in the middle. The newest-first cut inside `summary::input` then never fires; it stays as a guard.
 
-  `Minion::continuation_summary` gets an optional previous summary, and `crates/df-minion/prompts/` a variant of the prompt for it: "update this summary with the new events, keep what is still valid, same sections, at most 24 KiB". The handler stores the result as given (the sanitizer cuts at 64 KiB); D7 decides what reaches the agent.
-- **Nothing to do (`Ok`, no call).** Task deleted, the project switched to `mechanical`, no new events (`limit <= covers_through`), or the minion turned off (outcome `skipped`, as in `factory-minion` D8).
+  `Minion::continuation_summary` gets an optional previous summary, and `crates/df-minion/prompts/` a variant of the prompt for it: "update this summary with the new entries, keep what is still valid, same sections, at most 24 KiB". The handler stores the result as given (the sanitizer cuts at 64 KiB); D7 decides what reaches the agent.
+- **Nothing to do (`Ok`, no call).** Task deleted, the project switched to `mechanical`, no new items (`limit <= covers_through`), or the minion turned off (outcome `skipped`, as in `factory-minion` D8).
 - **Write.** Upsert with `WHERE task_summaries.covers_through < EXCLUDED.covers_through`, so an older attempt never overwrites a newer one. At-least-once delivery is therefore safe.
-- **Retries.** The retry and give-up statuses of `factory-minion` D8, base 30 s, cap 10 min, `give_up_after` 1 h. A given-up job leaves the row as it is. The next run end enqueues a new job that covers the missing events too, so no catch-up path is needed.
+- **Retries.** The retry and give-up statuses of `factory-minion` D8, base 30 s, cap 10 min, `give_up_after` 1 h. A given-up job leaves the row as it is. The next run end enqueues a new job that covers the missing items too, so no catch-up path is needed.
 - **Strategy switched back.** Rows are kept and ignored while the project is `mechanical`. A later switch to `minion` continues from them.
 
 *Alternatives:*
@@ -152,12 +154,12 @@ CREATE TABLE task_summaries (
 <task_summaries.text, its "## " headings demoted to "### ", at most 32 KiB>
 
 ## Recent activity
-<mechanical entries from the earlier of: the first event after covers_through, the start of the recent window>
+<mechanical entries from the earlier of: the first item after covers_through, the start of the recent window>
 ```
 
 The stored text normally stays under 32 KiB (the prompt asks for at most 24 KiB). If it is longer, `Assign` keeps its first 8 KiB and its last 24 KiB with the marker `[… <n> bytes cut …]` between them, so the last sections "Current work" and "Next step" always reach the agent. A plain cut at the end would drop exactly them.
 
-The recent activity uses D1-D3 with the remaining budget (at least 28 KiB). So events after the cursor (job still running, failed, or late batches) are never lost, and the last turns stay exact even when the model summary is vague. Without a stored row, `Assign` sends the mechanical summary. The control plane counts `df.continuation.summaries{strategy, source}` with `source` = `stored` or `mechanical`, and records the histograms `df.continuation.summary_bytes{strategy}` and `df.continuation.dropped_entries{strategy}`, so the limits of decision 4 can be measured.
+The recent activity uses D1-D3 with the remaining budget (at least 28 KiB). So items after the cursor (job still running or failed) are never lost, and the last turns stay exact even when the model summary is vague. Without a stored row, `Assign` sends the mechanical summary. The control plane counts `df.continuation.summaries{strategy, source}` with `source` = `stored` or `mechanical`, and records the histograms `df.continuation.summary_bytes{strategy}` and `df.continuation.dropped_entries{strategy}`, so the limits of decision 4 can be measured.
 
 ### D8: Untrusted content
 Both strategies read untrusted content (messages, tool inputs and outputs). Defenses:
@@ -169,12 +171,12 @@ Both strategies read untrusted content (messages, tool inputs and outputs). Defe
 
 - [More tool detail fills the cap faster on long tasks, so older user messages are dropped sooner] → user messages are dropped only after all old tool lines and agent messages and the window outputs (D3).
 - [Raw input keys differ per harness, and whether Claude Code and OpenCode fill ACP `kind` and `locations` in stored `toolCall` payloads is (unverified)] → known keys per kind, compact JSON otherwise; paths from ACP `locations` first, which are harness-independent. Task 1.1 checks stored payloads of both harnesses first and adjusts the key table before the fold is built.
-- [A large backlog (a long `mechanical` period, then a switch to `minion`) costs several summary calls in a row] → bounded by the input cap per call; each call moves the cursor, so a give-up loses no events, only time.
+- [A large backlog (a long `mechanical` period, then a switch to `minion`) costs several summary calls in a row] → bounded by the input cap per call; each call moves the cursor, so a give-up loses no items, only time.
 - [Output of the window can contain injected text (web pages, files)] → framing (D4); output is cut short; it is the same text the earlier session saw in full.
 - [Model summary is wrong or misses a detail] → the recent window is appended in mechanical form (D7); the full transcript stays in the UI.
 - [Second query for window outputs on large tasks] → it loads only the calls of 2 turns, by id.
-- [Minion jobs after every run end cost tokens] → opt-in per project, usage attributed to the task (`factory-minion` D9); a job without new events makes no call (D6).
-- [TD-92: the mechanical summary still reads every earlier event per `Assign`, now with the known input keys (at most 1,024 characters each) or 512 characters of raw input per tool event, and a second query for the window outputs] → reads stay bounded per event and the window query loads 2 turns only. The fix (read newest first and stop past the cap) is independent of this change; TD-92 stays open and gets a note that the minion strategy no longer has the problem.
+- [Minion jobs after every run end cost tokens] → opt-in per project, usage attributed to the task (`factory-minion` D9); a job without new items makes no call (D6).
+- [TD-92: the mechanical summary still reads every earlier summary item per `Assign`, now with the known input keys (at most 1,024 characters each) or 512 characters of raw input per tool call item, and the outputs of the last 2 turns] → reads stay bounded per item, outputs are read for 2 turns only, and items have no chunk rows. The fix (read newest first and stop past the cap) is independent of this change; TD-92 stays open and gets a note that the minion strategy no longer has the problem.
 - [A non-streaming 300 s call is silent on the wire; proxies in front of OpenAI-compatible servers can close it after about 100 s, which gives a retry and a second billed call] → accepted for now. If it shows up, the gateway asks upstream with `stream: true` for this job kind and collects the text (`factory-minion` D8, note).
 
 ## Migration Plan
@@ -182,7 +184,7 @@ Both strategies read untrusted content (messages, tool inputs and outputs). Defe
 1. Mechanical part and framing (D1-D4): no migration, no contract change. Can ship on its own.
 2. Minion part: migration for `projects.continuation_summary` (default `mechanical`) and `task_summaries`, and a third outbox dispatcher in `dark-factory`. Existing projects stay `mechanical`, so nothing changes until a board member selects `minion`.
 
-Rollback: restore the database backup from before `migrate`. Stored summaries need no recovery: the mechanical summary is rebuilt per `Assign` from the restored transcript, and a later switch to `minion` writes them again. All other writes after the backup (tasks, runs, transcript events) are lost, as with every restore (`docs/content/operations/backup.md`).
+Rollback: restore the database backup from before `migrate`. Stored summaries need no recovery: the mechanical summary is rebuilt per `Assign` from the restored transcript, and a later switch to `minion` writes them again. All other writes after the backup (tasks, runs, transcript items) are lost, as with every restore (`docs/content/operations/backup.md`).
 
 ## Decisions (former open questions)
 
@@ -193,7 +195,7 @@ Decided by Peter Kurfer on 2026-12-14.
 3. **Wait at `Assign` for a pending job:** no. The stored summary plus the mechanical recent activity covers the gap (D7).
 4. **Window and limits:** last 2 turns, 2 KiB per output (512 head, 1,536 tail), 24 KiB window, 160 bytes per input, cap 64 KiB. The cap is not raised before `df.continuation.summary_bytes` and `df.continuation.dropped_entries` (D7) show a need.
 5. **Collapse of completed streaks:** removed entirely. Every call gets its own line with its input, and the cap decides what is dropped (D1, D3). Rejected: counting only old `read`/`search` calls (loses which files were read) and one line per streak with the paths (one long line is dropped as a whole).
-6. **Recent window in minion mode:** always appended, with tool output, also when the stored summary covers it (D7). The agent sees the exact errors, commands and paths of its last steps; the duplication with "Current work" and up to about 28 KiB more input once per new session are accepted. Rejected: only events the stored summary does not cover yet.
+6. **Recent window in minion mode:** always appended, with tool output, also when the stored summary covers it (D7). The agent sees the exact errors, commands and paths of its last steps; the duplication with "Current work" and up to about 28 KiB more input once per new session are accepted. Rejected: only items the stored summary does not cover yet.
 7. **Stored rows after a switch back to `mechanical`:** kept and ignored. At archive, the archiving agent reminds Peter Kurfer to consider `task_summaries` in task retention (backlog DF-211 "Task retention and deletion"), next to `task_session_states`.
 8. **Give-up age of a summary job:** 1 h, like titles.
 9. **Line for dropped entries:** yes, it points to `search_history` (D3).

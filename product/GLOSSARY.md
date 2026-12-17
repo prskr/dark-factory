@@ -190,20 +190,24 @@ _Avoid_: Stop, abort, delete
 The ordered history of one task across all its runs.
 _Avoid_: Log, session, chat history
 
+**Transcript item**:
+One entry of a transcript as people read it: a user message, an agent message, a thought, a tool call with its result, a plan, a notice, the start or end of a turn, or a forge or factory activity. An item that stopped before it was finished, because its turn or run ended early, is marked interrupted.
+_Avoid_: Message (that is input for the agent), row, chunk
+
 **Transcript event**:
-One entry of a transcript, written either by the agent runtime or by the control plane.
-_Avoid_: Message, row
+One piece of a transcript as the agent runtime sends it, for example one chunk of agent text or one update of a tool call. The control plane builds transcript items from them and does not keep them.
+_Avoid_: Transcript item, message, row
 
 **Continuation summary**:
 A text built from a task's transcript that starts a new agent session when the earlier one cannot be continued. It is background for the agent, never a request. A project chooses how it is written: mechanically from the transcript (the default) or by the factory minion.
 _Avoid_: Compaction, context, handover, recap
 
 **Notice**:
-A transcript event in which the agent runtime reports something that is not model output, such as a diverged task branch.
+A transcript item in which the agent runtime reports something that is not model output, such as a diverged task branch.
 _Avoid_: System event, warning
 
 **Forge activity**:
-A transcript event in which the control plane records that the task's work reached the forge: a task-branch push (accepted, rejected, or failed at the forge), a pull request opened, or a pull request marked ready for review. It is shown to humans only, never to the agent.
+A transcript item in which the control plane records that the task's work reached the forge: a task-branch push (accepted, rejected, or failed at the forge), a pull request opened, or a pull request marked ready for review. It is shown to humans only, never to the agent.
 _Avoid_: System event, Git event, notice
 
 ### Results
@@ -398,7 +402,7 @@ _Avoid_: Link, log in, install
 
 **Board alert**:
 A message shown to every board member on every page while something of the instance needs a person, such as a credential reference that needs authorization. It disappears when the cause is gone, not when someone dismisses it.
-_Avoid_: Notice (that is a transcript event), notification, banner, warning
+_Avoid_: Notice (that is a transcript item), notification, banner, warning
 
 **Data key**:
 A key Dark Factory generates to protect the OAuth grants and registered client secrets it keeps. Each data key has a key ID; losing it loses what it protects.

@@ -59,11 +59,11 @@ The runs of a deleted task SHALL keep their number, state, outcome and timestamp
 - **THEN** both runs still exist with their numbers and outcomes, and memory provenance naming run 2 still resolves
 
 ### Requirement: Purge of task content
-At the first hourly scan at least 15 minutes after the deletion in which no export of the task is still running, the control plane SHALL remove the deleted task's transcript events, messages, artifacts, session snapshot, tool and MCP call records, agent requests, Git push records, per-request usage records, task-scoped egress rules, history-search rows and per-run skill and memory copies, delete its volume if one exists, and then mark the task as purged.
+At the first hourly scan at least 15 minutes after the deletion in which no export of the task is still running, the control plane SHALL remove the deleted task's transcript items, messages, artifacts, session snapshot, tool and MCP call records, agent requests, Git push records, per-request usage records, task-scoped egress rules, history-search rows and per-run skill and memory copies, delete its volume if one exists, and then mark the task as purged.
 
 #### Scenario: Purge after delete
-- **WHEN** `DF-1` with 40,000 transcript events and 3 artifacts was deleted 20 minutes before a scan
-- **THEN** after that scan no transcript event, message or artifact of `DF-1` is stored and `DF-1` is marked purged
+- **WHEN** `DF-1` with 40,000 transcript items and 3 artifacts was deleted 20 minutes before a scan
+- **THEN** after that scan no transcript item, message or artifact of `DF-1` is stored and `DF-1` is marked purged
 
 #### Scenario: Deleted just before a scan
 - **WHEN** `DF-1` was deleted 5 minutes before a scan
@@ -85,11 +85,11 @@ The purge SHALL remove content in bounded batches, each in its own transaction, 
 - **THEN** `DF-2` is purged in the same scan and `DF-1` is tried again in the next scan
 
 ### Requirement: No new content for deleted tasks
-After a task is deleted, the control plane SHALL store no new transcript events, messages, artifacts, session snapshots or usage records for it. Background jobs for a deleted task (for example pull request sync) SHALL finish without effect.
+After a task is deleted, the control plane SHALL store or change no transcript items and store no new messages, artifacts, session snapshots or usage records for it. Background jobs for a deleted task (for example pull request sync) SHALL finish without effect.
 
 #### Scenario: Pull request sync after delete
 - **WHEN** a pending pull request sync job of deleted `DF-1` runs
-- **THEN** it ends without error and no transcript event of `DF-1` is stored
+- **THEN** it ends without error and no transcript item of `DF-1` is stored
 
 #### Scenario: Late usage report
 - **WHEN** a gateway reports a usage record for a run of deleted `DF-1`
