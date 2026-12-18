@@ -24,7 +24,7 @@ bazel_dep(name = "rules_pkg", version = "1.4.0")
 bazel_dep(name = "rules_proto", version = "7.1.0")
 bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "rules_shell", version = "0.10.0")
-bazel_dep(name = "tar.bzl", version = "0.10.9")
+bazel_dep(name = "tar.bzl", version = "0.10.10")
 
 bazel_dep(name = "bazel_env.bzl", version = "0.11.1", dev_dependency = True)
 bazel_dep(name = "buildifier_prebuilt", version = "10.3.0.2", dev_dependency = True)
