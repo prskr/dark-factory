@@ -23,13 +23,13 @@ Projects need setup that the agent should not have to work out in every run: ins
 
 ## Out of Scope
 
-- **Instance-scope hooks** (decided: project only for now): backlog (proposed at archive).
+- **Instance-scope hooks** (decided: project only for now): Kaneo DF-227, a layer that runs before the project hooks, independent of the repository file (Kaneo DF-32).
 - **Hooks in the repository configuration file** `.dark-factory/config.toml`: Kaneo DF-32. It adds a third layer after the project's hooks, failure policy default `warn` (ADR-0039).
 - **Turn-based hooks for the built-in loop** (full-harness mode, change `full-harness-mode`): backlog (proposed at archive). Native harness hooks through the harness settings and the repository's harness config stay as they are.
 - **Removing the Claude Code commit-message hook of this repository** (`.claude/settings.json`, `scope-prefixed-commits`): a follow-up once this change is deployed and the project `commit-msg` hook is configured; backlog (proposed at archive).
 - **Hooks in chats**: rejected (decided: no point in a chat).
 - **Long-running helper processes started by hooks**: rejected; sidecars (`sidecar-services`) run services.
-- **Running `workspace-init` again when its hook list changes**: rejected for now; "Reset workspace" applies new init hooks to an existing workspace (design D3).
+- **Running `workspace-init` again when its hook list changes**: rejected for now (decided by Peter Kurfer, 2026-12-18; revisit after real use); "Reset workspace" applies new init hooks to an existing workspace (design D3).
 - **Admin-only editing**: rejected (decided: every board member; hooks gain no privilege, ADR-0082).
 - **Secret masking in the hidden prompt block**: rejected; the agent can read the same environment and files itself.
 - **Git config entries per project** (§7.1, `Workspace.git_config`): backlog (proposed at archive); not needed for hooks.
@@ -57,5 +57,5 @@ Projects need setup that the agent should not have to work out in every run: ins
 - **Protocol**: `contract/proto/darkfactory/agent/v1/agent.proto` (new fields and messages), `contract/proto/darkfactory/transcript/v1/transcript.proto` (new event kind). Additive.
 - **Database**: `hook_run` added to the `kind` check of `transcript_items`; new tables `project_lifecycle_hooks`, `project_commit_hooks`; columns `projects.hooks_in_read_only_subtasks`, `projects.run_end_hooks_limit_seconds`.
 - **Open changes**: `transcript-items` is in progress and is implemented before this change (board decision, 2026-12-17): this change builds on its item table and builder and adds the item kind `hook_run` (complete at insert, never a draft) to `Item` and to the `kind` check of `transcript_items`; no edit of `transcript-items` needed. `sidecar-services`: its out-of-scope item "Seed data through lifecycle hooks" points here; seeding and migrations are `run-start` hooks because sidecars keep no state. `full-harness-mode`: its loop starts after `run-start` and stops before `run-end` like an ACP harness.
-- **Kaneo**: DF-33 is built in part (instance scope and repository file stay open). DF-32 gets the lifecycle and commit hook layer of the repository file on top of this change. DF-34 (sidecars) uses `run-start` hooks for seeding.
+- **Kaneo**: DF-33 is built in part (instance scope moves to DF-227, the repository file stays with DF-32). DF-32 gets the lifecycle and commit hook layer of the repository file on top of this change. DF-34 (sidecars) uses `run-start` hooks for seeding.
 - **Domain model**: new glossary terms **Lifecycle hook** and **Commit hook**. New ADR-0082 "Project hooks run as the harness and are board settings".

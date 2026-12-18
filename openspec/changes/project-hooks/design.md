@@ -28,7 +28,7 @@ See proposal.md, "Why". Current state that the design builds on:
 Decisions marked **(Peter)** were taken by Peter Kurfer during the exploration (2026-12-16/17); the others are the author's and can be revised in review.
 
 ### D1. Project scope only, UI only (Peter)
-Hooks are project settings in the database. Instance scope and the repository file (Kaneo DF-32) come later as extra layers: instance → project → repository file, list entries added in that order (ADR-0039 layering). The data model keeps a `phase` and `position` per hook so later layers append without migration of existing rows.
+Hooks are project settings in the database. Instance scope and the repository file come later as extra layers: instance → project → repository file, list entries added in that order (ADR-0039 layering). Instance-wide hooks are their own backlog item, Kaneo DF-227, independent of the repository file (Kaneo DF-32) (Peter, 2026-12-18). The data model keeps a `phase` and `position` per hook so later layers append without migration of existing rows.
 *Alternatives:* project + instance in the Helm config; all three layers now. Rejected by Peter to keep the change small.
 
 ### D2. One command field (author)
@@ -48,7 +48,7 @@ The runtime writes the marker `/data/runtime/workspace-init.done` after every `w
 
 The marker lives in the outbox directory on the task volume (`Layout::outbox_dir()`, `/data/runtime`, `crates/factory-agent/src/config.rs`), not in `RunContext.runtime_dir` (`/run/factory`, tmpfs), which a new pod starts empty.
 
-The marker is written only when at least one `workspace-init` hook ran (review m4): a project that adds its first init hook later gets it on existing workspaces. Beyond that, the marker records nothing about the hook list (author): a further hook added later doesn't run on workspaces that already have the marker; "Reset workspace" applies it. A list hash would re-run *all* init hooks after any edit, which surprises more than it helps. Revisit with real use.
+The marker is written only when at least one `workspace-init` hook ran (review m4): a project that adds its first init hook later gets it on existing workspaces. Beyond that, the marker records nothing about the hook list (Peter, 2026-12-18): a further hook added later doesn't run on workspaces that already have the marker; "Reset workspace" applies it. A list hash would re-run *all* init hooks after any edit, which surprises more than it helps. Revisit after real use.
 
 A cancel during `workspace-init` leaves no marker (D7).
 *Alternative:* run only in the run that cloned (`.git` missing). Rejected by Peter: a pod lost during init left a half-set-up workspace.
@@ -238,4 +238,4 @@ Additive: two tables, two columns with defaults, `hook_run` added to the `kind` 
 
 ## Open Questions
 
-None that change the specs. To watch after release: whether `workspace-init` should re-run after its hook list changed (D3).
+None. Both questions left after the review were decided by Peter on 2026-12-18: init hooks added later (D3) and instance-wide hooks (D1).
