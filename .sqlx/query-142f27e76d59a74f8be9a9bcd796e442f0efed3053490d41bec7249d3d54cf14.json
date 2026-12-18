@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH next AS (SELECT nextval('transcript_item_revisions') AS revision)\n            INSERT INTO transcript_items\n                (task_id, run_id, revision, created_revision, kind, state, turn_id, first_seq,\n                 last_seq, source_key, schema_version, occurred_at, updated_at, payload, text)\n            SELECT $1, $2, next.revision, next.revision, $3, $4, $5, $6, $7, $8, $9, $10, $11,\n                   $12, $13\n            FROM next\n            ON CONFLICT DO NOTHING\n            RETURNING id, revision\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Text",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "142f27e76d59a74f8be9a9bcd796e442f0efed3053490d41bec7249d3d54cf14"
+}

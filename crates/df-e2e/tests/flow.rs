@@ -140,20 +140,20 @@ async fn assigned_task_body(world: Arc<World>) -> Result<()> {
         .expect_text("Model key in the sandbox: df-placeholder", RUN_TIMEOUT)
         .await?;
     assert!(
-        db::transcript_events_containing(&world.pool, &key, "Sandbox environment:").await? >= 1,
+        db::transcript_items_containing(&world.pool, &key, "Sandbox environment:").await? >= 1,
         "the environment dump is in the transcript"
     );
     assert!(
-        db::transcript_events_containing(&world.pool, &key, "ANTHROPIC_BASE_URL=").await? >= 1,
+        db::transcript_items_containing(&world.pool, &key, "ANTHROPIC_BASE_URL=").await? >= 1,
         "the dump has the harness variables"
     );
     assert_eq!(
-        db::transcript_events_containing(&world.pool, &key, data::MODEL_API_KEY).await?,
+        db::transcript_items_containing(&world.pool, &key, data::MODEL_API_KEY).await?,
         0,
         "the provider key reached the sandbox"
     );
     assert_eq!(
-        db::transcript_events_containing(&world.pool, &key, &world.env.forgejo_token).await?,
+        db::transcript_items_containing(&world.pool, &key, &world.env.forgejo_token).await?,
         0,
         "the forge token reached the sandbox"
     );
@@ -296,7 +296,7 @@ async fn follow_up_body(world: Arc<World>) -> Result<()> {
     // The feedback run 2 read names the reviewer with the role `member` (`factory-tools`, "Review
     // feedback"; roles of the forge permission lookup).
     assert!(
-        db::transcript_events_containing_both(&world.pool, &key, data::FORGE_REVIEWER, "member")
+        db::transcript_items_containing_both(&world.pool, &key, data::FORGE_REVIEWER, "member")
             .await?
             > 0,
         "the feedback of run 2 labels {} as a member",
@@ -946,7 +946,7 @@ async fn hidden_path_body(world: Arc<World>) -> Result<()> {
             &format!("transcript event containing `{text}`"),
             RUN_TIMEOUT,
             || async {
-                let events = db::transcript_events_containing(&world.pool, &key, &text).await?;
+                let events = db::transcript_items_containing(&world.pool, &key, &text).await?;
                 Ok((events >= 1).then_some(()))
             },
         )

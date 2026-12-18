@@ -373,10 +373,11 @@ async fn replayed_messages_are_dropped_and_the_ack_covers_the_batch() -> anyhow:
             .await;
     }
     second.recv_until(|m| m.ack == 9).await?;
-    assert_eq!(
-        count(&pool, "SELECT count(*) FROM transcript_events").await,
-        9
-    );
+    // The chunks join into one message; each text is in it once.
+    let text: String = sqlx::query_scalar("SELECT text FROM transcript_items")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(text, "m1m2m3m4m5m6m7m8m9");
     Ok(())
 }
 
@@ -445,10 +446,10 @@ async fn a_sequence_gap_closes_the_stream_with_data_loss() -> anyhow::Result<()>
         .await;
     let status = runtime.recv().await.expect_err("closed");
     assert_eq!(status.code(), Code::DataLoss);
-    assert_eq!(
-        count(&pool, "SELECT count(*) FROM transcript_events").await,
-        10
-    );
+    let text: String = sqlx::query_scalar("SELECT text FROM transcript_items")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(text, "m1m2m3m4m5m6m7m8m9m10");
     Ok(())
 }
 
@@ -491,7 +492,7 @@ async fn reconnect_to_another_replica_resends_assign_and_unconfirmed_prompts() -
     assert_eq!(
         count(
             &pool,
-            "SELECT count(*) FROM transcript_events WHERE kind = 'user_message'"
+            "SELECT count(*) FROM transcript_items WHERE kind = 'user_message'"
         )
         .await,
         0
@@ -618,7 +619,7 @@ async fn a_message_with_an_unknown_body_keeps_its_place_in_the_sequence() -> any
         .await;
     runtime.recv_until(|m| m.ack == 2).await?;
     assert_eq!(
-        count(&pool, "SELECT count(*) FROM transcript_events").await,
+        count(&pool, "SELECT count(*) FROM transcript_items").await,
         1
     );
     Ok(())
@@ -701,13 +702,13 @@ async fn forge_activity_sent_by_the_runtime_is_not_stored_but_its_followers_are(
 
     stream.recv_until(|m| m.ack == 3).await?;
     assert_eq!(
-        count(&pool, "SELECT count(*) FROM transcript_events").await,
+        count(&pool, "SELECT count(*) FROM transcript_items").await,
         2
     );
     assert_eq!(
         count(
             &pool,
-            "SELECT count(*) FROM transcript_events WHERE kind = 'forge_activity'"
+            "SELECT count(*) FROM transcript_items WHERE kind = 'forge_activity'"
         )
         .await,
         0
@@ -744,13 +745,13 @@ async fn factory_activity_sent_by_the_runtime_is_not_stored_but_its_followers_ar
 
     stream.recv_until(|m| m.ack == 3).await?;
     assert_eq!(
-        count(&pool, "SELECT count(*) FROM transcript_events").await,
+        count(&pool, "SELECT count(*) FROM transcript_items").await,
         2
     );
     assert_eq!(
         count(
             &pool,
-            "SELECT count(*) FROM transcript_events WHERE kind = 'factory_activity'"
+            "SELECT count(*) FROM transcript_items WHERE kind = 'factory_activity'"
         )
         .await,
         0

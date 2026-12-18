@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.run_id, s.harness_session_id, s.data\n        FROM task_session_states s\n        JOIN runs reported ON reported.id = s.run_id\n        WHERE s.task_id = $1\n          AND NOT EXISTS (\n              SELECT 1 FROM runs later\n              WHERE later.task_id = s.task_id\n                AND later.number > reported.number AND later.number < $2\n                AND EXISTS (SELECT 1 FROM transcript_events e\n                            WHERE e.run_id = later.id AND e.kind = $3))\n        ",
+  "query": "\n        SELECT s.run_id, s.harness_session_id, s.data\n        FROM task_session_states s\n        JOIN runs reported ON reported.id = s.run_id\n        WHERE s.task_id = $1\n          AND NOT EXISTS (\n              SELECT 1 FROM runs later\n              WHERE later.task_id = s.task_id\n                AND later.number > reported.number AND later.number < $2\n                AND EXISTS (SELECT 1 FROM transcript_items e\n                            WHERE e.run_id = later.id AND e.kind = $3))\n        ",
   "describe": {
     "columns": [
       {
@@ -50,5 +50,5 @@
       false
     ]
   },
-  "hash": "4125304fe1b63d01d071e3e0268ad56d3d13e0b23f30e3dc69aec99931b1a9c7"
+  "hash": "66225c6ac3f72498b1e147c36a5e22eae0d1a8d5f24797e513415990c42f2e50"
 }

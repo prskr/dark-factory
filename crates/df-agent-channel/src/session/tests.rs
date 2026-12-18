@@ -120,8 +120,10 @@ async fn transcript_writes_wait_for_the_task_lock() {
     let earlier = env.insert_run(env.task.id, 2, "failed").await;
     let mut other = pool.begin().await.unwrap();
     sqlx::query(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-             VALUES ($1, $2, 1, now(), 'agent_message_chunk', '{}')",
+        "INSERT INTO transcript_items (task_id, run_id, revision, first_seq, last_seq,
+             schema_version, occurred_at, updated_at, kind, state, payload)
+         VALUES ($1, $2, nextval('transcript_item_revisions'), 1, 1, 1, now(), now(),
+                 'notice', 'complete', '{}')",
     )
     .bind(env.task.id.as_uuid())
     .bind(earlier.as_uuid())
@@ -129,8 +131,10 @@ async fn transcript_writes_wait_for_the_task_lock() {
     .await
     .unwrap();
     let ctx = env.ctx.clone();
-    let write =
-        tokio::spawn(async move { persist_batch(&ctx, &rc, vec![msg(1, text_event())], 0).await });
+    let write = tokio::spawn(async move {
+        let mut stream = StreamState::new(0, None);
+        persist_batch(&ctx, &rc, vec![msg(1, text_event())], &mut stream).await
+    });
 
     df_test_postgres::wait_for_lock_wait(&pool).await;
     assert!(!write.is_finished());
@@ -138,7 +142,7 @@ async fn transcript_writes_wait_for_the_task_lock() {
     other.commit().await.unwrap();
     write.await.unwrap().unwrap();
     let ids: Vec<(i64, uuid::Uuid)> =
-        sqlx::query_as("SELECT id, run_id FROM transcript_events ORDER BY id")
+        sqlx::query_as("SELECT id, run_id FROM transcript_items ORDER BY id")
             .fetch_all(&pool)
             .await
             .unwrap();
@@ -330,8 +334,10 @@ async fn the_preparing_and_finalizing_phases_leave_a_running_run_unchanged() {
 /// Persists a `TurnEnded` of the run that occurred at `at`.
 async fn persist_turn_end(env: &Env, run_id: df_core::RunId, at: Timestamp) {
     sqlx::query(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-             VALUES ($1, $2, 1, $3, 'turn_ended', '{}')",
+        "INSERT INTO transcript_items (task_id, run_id, revision, first_seq, last_seq,
+                 schema_version, occurred_at, updated_at, kind, state, payload)
+             VALUES ($1, $2, nextval('transcript_item_revisions'), 1, 1, 1, $3, $3,
+                     'turn_ended', 'complete', '{\"turnEnded\":{}}')",
     )
     .bind(env.task.id.as_uuid())
     .bind(run_id.as_uuid())
@@ -665,7 +671,9 @@ pub(super) async fn session_for(
     let row = get_run(&env.ctx.pool, run_id).await.unwrap().unwrap();
     let rc = load_run_context(&env.ctx.pool, row).await.unwrap();
     let (tx, rx) = mpsc::channel(64);
+    let stream = StreamState::new(rc.run.last_persisted_seq, None);
     let session = Session {
+        stream,
         ctx: env.ctx.clone(),
         rc: Arc::new(rc),
         out: tx,
@@ -1219,7 +1227,7 @@ async fn a_push_report_without_a_push_record_writes_no_push_activity() {
         .unwrap();
 
     let pushes: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM transcript_events WHERE payload #> '{forgeActivity,branchPushed}' IS NOT NULL",
+        "SELECT count(*) FROM transcript_items WHERE payload #> '{forgeActivity,branchPushed}' IS NOT NULL",
     )
     .fetch_one(&pool)
     .await
@@ -1246,7 +1254,7 @@ async fn a_runtime_timing_takes_its_place_in_the_sequence_without_a_row() {
 
     let run = get_run(&env.ctx.pool, run_id).await.unwrap().unwrap();
     assert_eq!(run.last_persisted_seq, 2);
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM transcript_events")
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM transcript_items")
         .fetch_one(&env.ctx.pool)
         .await
         .unwrap();
@@ -1375,12 +1383,14 @@ async fn a_reconnect_mid_run_summarizes_earlier_runs_only() {
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-         VALUES ($1, $2, 1, now(), 'agent_message_chunk', $3)",
+        "INSERT INTO transcript_items (task_id, run_id, revision, first_seq, last_seq,
+             schema_version, occurred_at, updated_at, kind, state, payload, text)
+         VALUES ($1, $2, nextval('transcript_item_revisions'), 1, 1, 1, now(), now(),
+                 'agent_message', 'complete', $3, 'earlier')",
     )
     .bind(env.task.id.as_uuid())
     .bind(run1.as_uuid())
-    .bind(serde_json::json!({"agentMessageChunk": {"messageId": "e", "content": {"text": {"text": "earlier"}}}}))
+    .bind(serde_json::json!({"agentMessage": {"messageId": "e", "content": [{"text": {"text": "earlier"}}]}}))
     .execute(&pool)
     .await
     .unwrap();

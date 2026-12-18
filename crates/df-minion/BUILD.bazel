@@ -41,7 +41,7 @@ rust_library(
     visibility = ["//crates:__subpackages__"],
     deps = all_crate_deps(normal = True) + [
         "//crates/df-core:df_core",
-        "//crates/df-db:df_db",
+        "//crates/df-db:df_db_test_util",
     ],
 )
 

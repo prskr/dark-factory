@@ -1,9 +1,11 @@
 //! Tests of the transcript writes of the control plane (container-backed).
 
+use df_core::RunOutcome;
 use df_proto::transcript::v1::{
     ArtifactKind, ArtifactWritten, BranchPushed, FactoryActivity, ForgeActivity, PushVerdict,
-    event::Kind, factory_activity, forge_activity,
+    ToolCallStatus, event::Kind, factory_activity, forge_activity,
 };
+use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -74,14 +76,14 @@ async fn append_control_event(
     source_key: &str,
     event: &Event,
 ) -> Result<Option<i64>, DbError> {
-    let mut writer = TranscriptWriter::new(lock);
+    let mut writer = ItemWriter::new(lock);
     let id = writer.append_control(tx, source_key, event).await?;
     writer.finish(tx).await?;
     Ok(id)
 }
 
 async fn count(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM transcript_events")
+    sqlx::query_scalar("SELECT count(*) FROM transcript_items")
         .fetch_one(pool)
         .await
         .unwrap()
@@ -96,8 +98,10 @@ async fn transcript_row_needs_exactly_one_of_seq_and_source_key() {
         let pool = pool.clone();
         async move {
             sqlx::query(
-                "INSERT INTO transcript_events (task_id, run_id, seq, source_key, occurred_at, kind, payload)
-                 VALUES ($1, $2, $3, $4, now(), 'x', '{}')",
+                "INSERT INTO transcript_items (task_id, run_id, revision, first_seq, source_key,
+                     schema_version, occurred_at, updated_at, kind, state, payload)
+                 VALUES ($1, $2, nextval('transcript_item_revisions'), $3, $4, 1, now(), now(),
+                         'notice', 'complete', '{}')",
             )
             .bind(task.as_uuid())
             .bind(run.as_uuid())
@@ -135,7 +139,7 @@ async fn control_event_is_stored_once_per_source_key_as_forge_activity() {
     assert_eq!(again, None);
     assert_eq!(count(&pool).await, 1);
     let (kind, key, seq, payload): (String, Option<String>, Option<i64>, Value) =
-        sqlx::query_as("SELECT kind, source_key, seq, payload FROM transcript_events")
+        sqlx::query_as("SELECT kind, source_key, first_seq, payload FROM transcript_items")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -143,8 +147,8 @@ async fn control_event_is_stored_once_per_source_key_as_forge_activity() {
         (kind.as_str(), key.as_deref(), seq),
         ("forge_activity", Some("push:1"), None)
     );
-    let stored: Event = serde_json::from_value(payload).unwrap();
-    assert!(matches!(stored.kind, Some(Kind::ForgeActivity(_))));
+    let stored: Item = serde_json::from_value(payload).unwrap();
+    assert!(matches!(stored.kind, Some(item::Kind::ForgeActivity(_))));
 }
 
 #[tokio::test]
@@ -156,17 +160,21 @@ async fn control_event_publishes_its_id_only_when_inserted() {
         .await
         .unwrap();
     listener
-        .listen(crate::notify::CHANNEL_TRANSCRIPT_EVENT)
+        .listen(crate::notify::CHANNEL_TRANSCRIPT_ITEM)
         .await
         .unwrap();
 
     let mut tx = pool.begin().await.unwrap();
     let lock = lock_run_and_task(&mut tx, run, task).await.unwrap();
-    let id = append_control_event(&mut tx, &lock, "push:1", &pushed())
+    append_control_event(&mut tx, &lock, "push:1", &pushed())
         .await
         .unwrap()
         .unwrap();
     tx.commit().await.unwrap();
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM transcript_items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let mut tx = pool.begin().await.unwrap();
     let lock = lock_run_and_task(&mut tx, run, task).await.unwrap();
     append_control_event(&mut tx, &lock, "push:1", &pushed())
@@ -176,10 +184,10 @@ async fn control_event_publishes_its_id_only_when_inserted() {
 
     let first = listener.recv().await.unwrap();
     let payload: Value = serde_json::from_str(first.payload()).unwrap();
-    assert_eq!(payload["id"], id);
+    assert_eq!(payload["revision"], revision);
     // The duplicate published nothing: the next notification is a marker we publish ourselves.
     sqlx::query("SELECT pg_notify($1, 'marker')")
-        .bind(crate::notify::CHANNEL_TRANSCRIPT_EVENT)
+        .bind(crate::notify::CHANNEL_TRANSCRIPT_ITEM)
         .execute(&pool)
         .await
         .unwrap();
@@ -248,7 +256,7 @@ async fn factory_activity_is_stored_once_per_source_key_and_published() {
     assert!(first.is_some());
     assert_eq!(again, None);
     let (kind, key, payload): (String, Option<String>, Value) =
-        sqlx::query_as("SELECT kind, source_key, payload FROM transcript_events")
+        sqlx::query_as("SELECT kind, source_key, payload FROM transcript_items")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -256,8 +264,62 @@ async fn factory_activity_is_stored_once_per_source_key_and_published() {
         (kind.as_str(), key.as_deref()),
         ("factory_activity", Some("artifact:1"))
     );
-    let stored: Event = serde_json::from_value(payload).unwrap();
-    assert!(matches!(stored.kind, Some(Kind::FactoryActivity(_))));
+    let stored: Item = serde_json::from_value(payload).unwrap();
+    assert!(matches!(stored.kind, Some(item::Kind::FactoryActivity(_))));
+}
+
+#[tokio::test]
+async fn a_control_plane_item_is_stored_for_a_run_that_has_ended() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let task = seed_task(&pool).await;
+    let run = seed_run(&pool, task, 1).await;
+    sqlx::query("UPDATE runs SET state = 'failed' WHERE id = $1")
+        .bind(run.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let mut tx = pool.begin().await.unwrap();
+    let lock = lock_run_and_task(&mut tx, run, task).await.unwrap();
+    let id = append_control_event(&mut tx, &lock, "pr-opened:1", &pushed())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert!(id.is_some());
+    assert_eq!(count(&pool).await, 1);
+}
+
+#[tokio::test]
+async fn a_nul_in_a_control_plane_item_is_stored_as_the_replacement_character() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let task = seed_task(&pool).await;
+    let run = seed_run(&pool, task, 1).await;
+    // The artifact table refuses such a name; the item writer must not fail on one that gets
+    // past the checks of another caller.
+    let event = factory_event(FactoryActivity {
+        kind: Some(factory_activity::Kind::ArtifactWritten(ArtifactWritten {
+            name: "fin\0dings.md".into(),
+            kind: ArtifactKind::Text.into(),
+            mime_type: "text/markdown".into(),
+            size: 12,
+        })),
+    });
+
+    let mut tx = pool.begin().await.unwrap();
+    let lock = lock_run_and_task(&mut tx, run, task).await.unwrap();
+    append_control_event(&mut tx, &lock, "artifact:1", &event)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let name: String = sqlx::query_scalar(
+        "SELECT payload #>> '{factoryActivity,artifactWritten,name}' FROM transcript_items",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(name, "fin\u{FFFD}dings.md");
 }
 
 #[tokio::test]
@@ -266,7 +328,9 @@ async fn control_event_of_another_kind_is_refused() {
     let task = seed_task(&pool).await;
     let run = seed_run(&pool, task, 1).await;
     let event = Event {
-        kind: Some(Kind::Notice(df_proto::transcript::v1::Notice::default())),
+        kind: Some(Kind::TurnStarted(
+            df_proto::transcript::v1::TurnStarted::default(),
+        )),
         ..Default::default()
     };
 
@@ -331,7 +395,7 @@ impl Fixture {
     async fn append_runtime(&self, run: RunId, events: &[PreparedEvent]) -> Vec<Option<i64>> {
         let mut tx = self.pool.begin().await.unwrap();
         let lock = lock_run_and_task(&mut tx, run, self.task).await.unwrap();
-        let mut writer = TranscriptWriter::new(&lock);
+        let mut writer = ItemWriter::new(&lock);
         let mut ids = Vec::new();
         for event in events {
             ids.push(writer.append_runtime(&mut tx, event).await.unwrap());
@@ -398,10 +462,10 @@ async fn runtime_events_are_stored_once_per_run_and_seq_and_ids_increase_across_
         .unwrap();
     let run2 = seed_run(&f.pool, f.task, 2).await;
 
-    let first = f.prepared(1, chunk("a")).await;
+    let first = f.prepared(1, notice("a")).await;
     let ids = f.append_runtime(f.run, &[first.clone(), first]).await;
     let later = f
-        .append_runtime(run2, &[f.prepared(1, chunk("b")).await])
+        .append_runtime(run2, &[f.prepared(1, notice("b")).await])
         .await;
 
     assert!(ids[0].is_some());
@@ -410,23 +474,379 @@ async fn runtime_events_are_stored_once_per_run_and_seq_and_ids_increase_across_
     assert_eq!(count(&f.pool).await, 2);
 }
 
+fn notice(message: &str) -> Kind {
+    Kind::Notice(Notice {
+        level: NoticeLevel::Info.into(),
+        code: "test".into(),
+        message: message.into(),
+    })
+}
+
+/// The kind, state and text of the items of the task, in id order.
+async fn items_of(pool: &PgPool) -> Vec<(String, String, Option<String>)> {
+    sqlx::query_as("SELECT kind, state, text FROM transcript_items ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn a_nul_in_the_text_of_a_runtime_event_is_stored_as_the_replacement_character() {
     let f = Fixture::new().await;
 
-    let ids = f
-        .append_runtime(f.run, &[f.prepared(1, chunk("a\0b")).await])
-        .await;
+    testing::store_event(&f.pool, f.task, f.run, 1, event_of(chunk("a\0b")))
+        .await
+        .unwrap();
 
-    assert!(ids[0].is_some());
-    let payload: Value = sqlx::query_scalar("SELECT payload FROM transcript_events")
+    let (payload, text): (Value, Option<String>) =
+        sqlx::query_as("SELECT payload, text FROM transcript_items")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        payload["agentMessage"]["content"][0]["text"]["text"],
+        "a\u{FFFD}b"
+    );
+    assert_eq!(text.as_deref(), Some("a\u{FFFD}b"));
+}
+
+fn event_of(kind: Kind) -> Event {
+    Event {
+        schema_version: 1,
+        turn_id: "t1".into(),
+        kind: Some(kind),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_message_streamed_in_chunks_is_one_item_with_the_joined_text() {
+    let f = Fixture::new().await;
+
+    for (seq, text) in [(1, "the RB"), (2, "E failure"), (3, "!")] {
+        testing::store_event(&f.pool, f.task, f.run, seq, event_of(chunk(text)))
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        items_of(&f.pool).await,
+        [(
+            "agent_message".into(),
+            "streaming".into(),
+            Some("the RBE failure!".into())
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_duplicate_chunk_adds_its_text_once() {
+    let f = Fixture::new().await;
+
+    for seq in [1, 2, 2] {
+        testing::store_event(&f.pool, f.task, f.run, seq, event_of(chunk("ha")))
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(items_of(&f.pool).await[0].2.as_deref(), Some("haha"));
+}
+
+#[tokio::test]
+async fn text_that_resumes_after_a_tool_call_is_a_second_message_item() {
+    let f = Fixture::new().await;
+    let call = Kind::ToolCall(ToolCall {
+        tool_call_id: "c1".into(),
+        title: "cargo test".into(),
+        ..Default::default()
+    });
+
+    for (seq, kind) in [(1, chunk("before")), (2, call), (3, chunk("after"))] {
+        testing::store_event(&f.pool, f.task, f.run, seq, event_of(kind))
+            .await
+            .unwrap();
+    }
+
+    let kinds: Vec<_> = items_of(&f.pool)
+        .await
+        .into_iter()
+        .map(|(kind, state, _)| (kind, state))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("agent_message".into(), "complete".into()),
+            ("tool_call".into(), "streaming".into()),
+            ("agent_message".into(), "streaming".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn tool_call_updates_merge_into_one_item_with_a_new_revision_each() {
+    let f = Fixture::new().await;
+    let update = |status: ToolCallStatus| {
+        Kind::ToolCallUpdate(df_proto::transcript::v1::ToolCallUpdate {
+            tool_call_id: "c1".into(),
+            status: Some(status.into()),
+            raw_output_json: Some("{\"ok\":false}".into()),
+            ..Default::default()
+        })
+    };
+    let call = Kind::ToolCall(ToolCall {
+        tool_call_id: "c1".into(),
+        title: "cargo test".into(),
+        status: ToolCallStatus::Pending.into(),
+        ..Default::default()
+    });
+    let mut revisions = Vec::new();
+
+    for (seq, kind) in [
+        (1, call),
+        (2, update(ToolCallStatus::InProgress)),
+        (3, update(ToolCallStatus::Failed)),
+    ] {
+        testing::store_event(&f.pool, f.task, f.run, seq, event_of(kind))
+            .await
+            .unwrap();
+        revisions.push(
+            sqlx::query_scalar::<_, i64>("SELECT revision FROM transcript_items")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap(),
+        );
+    }
+
+    assert!(revisions.windows(2).all(|w| w[0] < w[1]), "{revisions:?}");
+    let (state, payload): (String, Value) =
+        sqlx::query_as("SELECT state, payload FROM transcript_items")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(state, "complete");
+    assert_eq!(payload["toolCall"]["status"], "TOOL_CALL_STATUS_FAILED");
+    assert_eq!(payload["toolCall"]["title"], "cargo test");
+    assert_eq!(payload["toolCall"]["rawOutputJson"], "{\"ok\":false}");
+}
+
+#[tokio::test]
+async fn an_update_before_its_call_creates_the_tool_call_item() {
+    let f = Fixture::new().await;
+    let update = Kind::ToolCallUpdate(df_proto::transcript::v1::ToolCallUpdate {
+        tool_call_id: "t1".into(),
+        title: Some("late".into()),
+        ..Default::default()
+    });
+
+    testing::store_event(&f.pool, f.task, f.run, 1, event_of(update))
+        .await
+        .unwrap();
+
+    let payload: Value = sqlx::query_scalar("SELECT payload FROM transcript_items")
         .fetch_one(&f.pool)
         .await
         .unwrap();
+    assert_eq!(payload["toolCall"]["toolCallId"], "t1");
+    assert_eq!(payload["toolCall"]["title"], "late");
+}
+
+#[tokio::test]
+async fn a_control_plane_item_gets_an_id_after_the_message_that_streams() {
+    let f = Fixture::new().await;
+    testing::store_event(&f.pool, f.task, f.run, 1, event_of(chunk("hi")))
+        .await
+        .unwrap();
+
+    let mut tx = f.pool.begin().await.unwrap();
+    let lock = lock_run_and_task(&mut tx, f.run, f.task).await.unwrap();
+    append_control_event(&mut tx, &lock, "push:1", &pushed())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let kinds: Vec<_> = items_of(&f.pool).await.into_iter().map(|i| i.0).collect();
+    assert_eq!(kinds, ["agent_message", "forge_activity"]);
+}
+
+#[tokio::test]
+async fn a_cancelled_turn_interrupts_the_open_message_and_tool_call() {
+    let f = Fixture::new().await;
+    let call = Kind::ToolCall(ToolCall {
+        tool_call_id: "c1".into(),
+        status: ToolCallStatus::InProgress.into(),
+        ..Default::default()
+    });
+    let ended = Kind::TurnEnded(df_proto::transcript::v1::TurnEnded {
+        stop_reason: df_proto::transcript::v1::StopReason::Cancelled.into(),
+        ..Default::default()
+    });
+    for (seq, kind) in [(1, call), (2, chunk("partial")), (3, ended)] {
+        testing::store_event(&f.pool, f.task, f.run, seq, event_of(kind))
+            .await
+            .unwrap();
+    }
+
+    let states: Vec<_> = items_of(&f.pool)
+        .await
+        .into_iter()
+        .map(|i| (i.0, i.1))
+        .collect();
     assert_eq!(
-        payload["agentMessageChunk"]["content"]["text"]["text"],
-        "a\u{FFFD}b"
+        states,
+        [
+            ("tool_call".into(), "interrupted".into()),
+            ("agent_message".into(), "interrupted".into()),
+            ("turn_ended".into(), "complete".into()),
+        ]
     );
+}
+
+#[tokio::test]
+async fn a_run_end_interrupts_open_items_and_writes_the_run_ended_notice() {
+    let f = Fixture::new().await;
+    testing::store_event(&f.pool, f.task, f.run, 1, event_of(chunk("cut off")))
+        .await
+        .unwrap();
+
+    let mut tx = f.pool.begin().await.unwrap();
+    let lock = lock_run_and_task(&mut tx, f.run, f.task).await.unwrap();
+    interrupt_at_run_end(
+        &mut tx,
+        &lock,
+        RunOutcome::SandboxLost,
+        "pod df-run-3 was evicted (node shutdown)",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let items = items_of(&f.pool).await;
+    assert_eq!(items[0].1, "interrupted");
+    assert_eq!(items[0].2.as_deref(), Some("cut off"));
+    let message: String = sqlx::query_scalar(
+        "SELECT payload #>> '{notice,message}' FROM transcript_items WHERE kind = 'notice'",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        message,
+        "Sandbox lost: pod df-run-3 was evicted (node shutdown)"
+    );
+}
+
+#[tokio::test]
+async fn a_run_end_without_open_items_writes_no_notice() {
+    let f = Fixture::new().await;
+    f.append_runtime(f.run, &[f.prepared(1, notice("done")).await])
+        .await;
+
+    let mut tx = f.pool.begin().await.unwrap();
+    let lock = lock_run_and_task(&mut tx, f.run, f.task).await.unwrap();
+    interrupt_at_run_end(&mut tx, &lock, RunOutcome::Cancelled, "")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(count(&f.pool).await, 1);
+}
+
+#[tokio::test]
+async fn writers_of_one_task_take_their_revisions_in_commit_order() {
+    let f = Fixture::new().await;
+    testing::store_event(&f.pool, f.task, f.run, 1, event_of(chunk("hi")))
+        .await
+        .unwrap();
+    let mut control = f.pool.begin().await.unwrap();
+    let lock = lock_run_and_task(&mut control, f.run, f.task)
+        .await
+        .unwrap();
+    append_control_event(&mut control, &lock, "push:1", &pushed())
+        .await
+        .unwrap();
+    let after_control: i64 = sqlx::query_scalar("SELECT last_value FROM transcript_item_revisions")
+        .fetch_one(&mut *control)
+        .await
+        .unwrap();
+    let draft = {
+        let (pool, task, run) = (f.pool.clone(), f.task, f.run);
+        tokio::spawn(async move {
+            testing::store_event(&pool, task, run, 2, event_of(chunk(" more")))
+                .await
+                .unwrap();
+        })
+    };
+    df_test_postgres::wait_for_lock_wait(&f.pool).await;
+    let while_blocked: i64 = sqlx::query_scalar("SELECT last_value FROM transcript_item_revisions")
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    control.commit().await.unwrap();
+    draft.await.unwrap();
+
+    assert_eq!(
+        while_blocked, after_control,
+        "the draft took no revision yet"
+    );
+    let revisions: Vec<i64> =
+        sqlx::query_scalar("SELECT revision FROM transcript_items ORDER BY id")
+            .fetch_all(&f.pool)
+            .await
+            .unwrap();
+    assert!(revisions[0] > after_control, "the draft update came last");
+}
+
+#[tokio::test]
+async fn the_run_end_takes_its_revisions_after_a_control_plane_item_of_the_same_task() {
+    let f = Fixture::new().await;
+    testing::store_event(&f.pool, f.task, f.run, 1, event_of(chunk("cut off")))
+        .await
+        .unwrap();
+    let mut control = f.pool.begin().await.unwrap();
+    let lock = lock_run_and_task(&mut control, f.run, f.task)
+        .await
+        .unwrap();
+    append_control_event(&mut control, &lock, "push:1", &pushed())
+        .await
+        .unwrap();
+    let after_control: i64 = sqlx::query_scalar("SELECT last_value FROM transcript_item_revisions")
+        .fetch_one(&mut *control)
+        .await
+        .unwrap();
+    let run_end = {
+        let (pool, task, run) = (f.pool.clone(), f.task, f.run);
+        tokio::spawn(async move {
+            let mut tx = pool.begin().await.unwrap();
+            let lock = lock_run_and_task(&mut tx, run, task).await.unwrap();
+            interrupt_at_run_end(&mut tx, &lock, RunOutcome::SandboxLost, "evicted")
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        })
+    };
+    df_test_postgres::wait_for_lock_wait(&f.pool).await;
+    let while_blocked: i64 = sqlx::query_scalar("SELECT last_value FROM transcript_item_revisions")
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    control.commit().await.unwrap();
+    run_end.await.unwrap();
+
+    assert_eq!(
+        while_blocked, after_control,
+        "the run end took no revision yet"
+    );
+    let revisions: Vec<(String, i64)> =
+        sqlx::query_as("SELECT kind, revision FROM transcript_items ORDER BY id")
+            .fetch_all(&f.pool)
+            .await
+            .unwrap();
+    let revision_of = |kind: &str| revisions.iter().find(|(k, _)| k == kind).unwrap().1;
+    assert!(
+        revision_of("agent_message") > after_control,
+        "the interrupted message came last"
+    );
+    assert!(revision_of("notice") > revision_of("forge_activity"));
 }
 
 #[tokio::test]
@@ -470,7 +890,7 @@ async fn queue_review(f: &Fixture) -> df_core::PromptId {
 }
 
 async fn webhook_event_keys(pool: &PgPool) -> Vec<String> {
-    sqlx::query_scalar("SELECT source_key FROM transcript_events WHERE source_key LIKE 'webhook:%'")
+    sqlx::query_scalar("SELECT source_key FROM transcript_items WHERE source_key LIKE 'webhook:%'")
         .fetch_all(pool)
         .await
         .unwrap()
@@ -489,7 +909,7 @@ async fn delivering_a_webhook_message_appends_one_webhook_event() {
         [format!("webhook:{prompt}")]
     );
     let (payload, run): (Value, Uuid) = sqlx::query_as(
-        "SELECT payload, run_id FROM transcript_events WHERE kind = 'forge_activity'",
+        "SELECT payload, run_id FROM transcript_items WHERE kind = 'forge_activity'",
     )
     .fetch_one(&f.pool)
     .await
@@ -631,7 +1051,7 @@ async fn runtime_events_refuse_forge_and_factory_activity() {
 
     let mut tx = f.pool.begin().await.unwrap();
     let lock = lock_run_and_task(&mut tx, f.run, f.task).await.unwrap();
-    let refused = TranscriptWriter::new(&lock)
+    let refused = ItemWriter::new(&lock)
         .append_runtime(&mut tx, &forged)
         .await;
 
@@ -643,7 +1063,7 @@ async fn control_events_are_keyed_by_source_key_not_by_seq() {
     let f = Fixture::new().await;
     let mut tx = f.pool.begin().await.unwrap();
     let lock = lock_run_and_task(&mut tx, f.run, f.task).await.unwrap();
-    let mut writer = TranscriptWriter::new(&lock);
+    let mut writer = ItemWriter::new(&lock);
     // The same text under the key of another event is a new event.
     let a = writer
         .append_control(&mut tx, "k1", &pushed())
@@ -671,26 +1091,30 @@ async fn finish_publishes_one_notification_with_the_newest_id_and_none_without_a
         .await
         .unwrap();
     listener
-        .listen(crate::notify::CHANNEL_TRANSCRIPT_EVENT)
+        .listen(crate::notify::CHANNEL_TRANSCRIPT_ITEM)
         .await
         .unwrap();
 
     let events = [
-        f.prepared(1, chunk("a")).await,
-        f.prepared(2, chunk("b")).await,
+        f.prepared(1, notice("a")).await,
+        f.prepared(2, notice("b")).await,
     ];
-    let ids = f.append_runtime(f.run, &events).await;
+    f.append_runtime(f.run, &events).await;
     // Nothing new: both are duplicates.
     f.append_runtime(f.run, &events).await;
     sqlx::query("SELECT pg_notify($1, 'marker')")
-        .bind(crate::notify::CHANNEL_TRANSCRIPT_EVENT)
+        .bind(crate::notify::CHANNEL_TRANSCRIPT_ITEM)
         .execute(&f.pool)
+        .await
+        .unwrap();
+    let newest: i64 = sqlx::query_scalar("SELECT max(revision) FROM transcript_items")
+        .fetch_one(&f.pool)
         .await
         .unwrap();
 
     let first = listener.recv().await.unwrap();
     let payload: Value = serde_json::from_str(first.payload()).unwrap();
-    assert_eq!(payload["id"], ids[1].unwrap());
+    assert_eq!(payload["revision"], newest);
     assert_eq!(listener.recv().await.unwrap().payload(), "marker");
 }
 

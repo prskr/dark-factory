@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT e.payload FROM transcript_events e JOIN tasks t ON t.id = e.task_id WHERE t.key = $1 AND e.kind = 'turn_started' ORDER BY e.id",
+  "query": "SELECT e.payload FROM transcript_items e JOIN tasks t ON t.id = e.task_id WHERE t.key = $1 AND e.kind = 'turn_started' ORDER BY e.id",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "transcript_events",
+            "table": "transcript_items",
             "name": "payload"
           }
         }
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "53b598d66e86b903152f46e0298a3b1b6b4f104164c86ea9278bb3ed385a4e01"
+  "hash": "9323c17b8fdc27e3629dc1af577438573947e70af048db10aa6bdc7d2126da42"
 }

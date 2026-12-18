@@ -3,7 +3,9 @@
 //! Channels:
 //! - `task_changed` `{task_id}`
 //! - `run_changed` `{run_id, task_id}`
-//! - `transcript_event` `{task_id, id}`
+//! - `transcript_item` `{task_id, revision}` (an item was inserted or changed)
+//! - `transcript_delta` `{task_id, item_id, offset, delta}` (live text on its own listener, see
+//!   [`TranscriptDelta`])
 //! - `task_message_queued` `{task_id}`
 //! - `task_message_changed` `{task_id}` (a queued message was edited or removed)
 //! - `request_changed` `{task_id, request_id}`
@@ -32,7 +34,9 @@ const MAX_BACKOFF: Duration = Duration::from_secs(5);
 
 pub const CHANNEL_TASK_CHANGED: &str = "task_changed";
 pub const CHANNEL_RUN_CHANGED: &str = "run_changed";
-pub const CHANNEL_TRANSCRIPT_EVENT: &str = "transcript_event";
+pub const CHANNEL_TRANSCRIPT_ITEM: &str = "transcript_item";
+/// Live text of a streaming item. Not in [`ALL_CHANNELS`]: it has its own listener (design D6).
+pub const CHANNEL_TRANSCRIPT_DELTA: &str = "transcript_delta";
 pub const CHANNEL_TASK_MESSAGE_QUEUED: &str = "task_message_queued";
 pub const CHANNEL_TASK_MESSAGE_CHANGED: &str = "task_message_changed";
 pub const CHANNEL_REQUEST_CHANGED: &str = "request_changed";
@@ -48,7 +52,7 @@ pub const ALL_CHANNELS: &[&str] = &[
     CHANNEL_IMAGE_BUILD_LOG,
     CHANNEL_TASK_CHANGED,
     CHANNEL_RUN_CHANGED,
-    CHANNEL_TRANSCRIPT_EVENT,
+    CHANNEL_TRANSCRIPT_ITEM,
     CHANNEL_TASK_MESSAGE_QUEUED,
     CHANNEL_TASK_MESSAGE_CHANGED,
     CHANNEL_REQUEST_CHANGED,
@@ -68,9 +72,10 @@ pub enum Notification {
         run_id: RunId,
         task_id: TaskId,
     },
-    TranscriptEvent {
+    /// Items of the task were inserted or changed; `revision` is the newest of the transaction.
+    TranscriptItem {
         task_id: TaskId,
-        id: i64,
+        revision: i64,
     },
     TaskMessageQueued {
         task_id: TaskId,
@@ -126,9 +131,9 @@ struct RunChangedPayload {
 }
 
 #[derive(Serialize, Deserialize)]
-struct TranscriptEventPayload {
+struct TranscriptItemPayload {
     task_id: TaskId,
-    id: i64,
+    revision: i64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -170,7 +175,7 @@ impl Notification {
         match self {
             Self::TaskChanged { .. } => Some(CHANNEL_TASK_CHANGED),
             Self::RunChanged { .. } => Some(CHANNEL_RUN_CHANGED),
-            Self::TranscriptEvent { .. } => Some(CHANNEL_TRANSCRIPT_EVENT),
+            Self::TranscriptItem { .. } => Some(CHANNEL_TRANSCRIPT_ITEM),
             Self::TaskMessageQueued { .. } => Some(CHANNEL_TASK_MESSAGE_QUEUED),
             Self::TaskMessageChanged { .. } => Some(CHANNEL_TASK_MESSAGE_CHANGED),
             Self::RequestChanged { .. } => Some(CHANNEL_REQUEST_CHANGED),
@@ -195,8 +200,8 @@ impl Notification {
             Self::RunChanged { run_id, task_id } => {
                 serde_json::to_string(&RunChangedPayload { run_id, task_id })
             }
-            Self::TranscriptEvent { task_id, id } => {
-                serde_json::to_string(&TranscriptEventPayload { task_id, id })
+            Self::TranscriptItem { task_id, revision } => {
+                serde_json::to_string(&TranscriptItemPayload { task_id, revision })
             }
             Self::RequestChanged {
                 task_id,
@@ -245,11 +250,11 @@ impl Notification {
                     task_id: p.task_id,
                 })
             }
-            CHANNEL_TRANSCRIPT_EVENT => {
-                let p: TranscriptEventPayload = serde_json::from_str(payload)?;
-                Ok(Self::TranscriptEvent {
+            CHANNEL_TRANSCRIPT_ITEM => {
+                let p: TranscriptItemPayload = serde_json::from_str(payload)?;
+                Ok(Self::TranscriptItem {
                     task_id: p.task_id,
-                    id: p.id,
+                    revision: p.revision,
                 })
             }
             CHANNEL_TASK_MESSAGE_QUEUED => {
@@ -332,25 +337,124 @@ where
 /// Process-wide PostgreSQL `LISTEN` fan-out to `tokio::sync::broadcast` subscribers.
 pub struct Notifier {
     tx: broadcast::Sender<Notification>,
+    deltas: broadcast::Sender<TranscriptDelta>,
     task: JoinHandle<()>,
+    delta_task: JoinHandle<()>,
+}
+
+/// Live text of a streaming transcript item (design D6): `delta` follows the first `offset`
+/// bytes of the item's text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptDelta {
+    pub task_id: TaskId,
+    pub item_id: i64,
+    pub offset: usize,
+    pub delta: String,
+}
+
+/// The largest `NOTIFY` payload PostgreSQL accepts is 8,000 bytes; a delta payload stays below
+/// this, the rest is the JSON around the text.
+pub const MAX_DELTA_PAYLOAD_BYTES: usize = 7_900;
+
+impl TranscriptDelta {
+    /// Splits the text `delta` at `offset` of the item into deltas whose payload stays below
+    /// [`MAX_DELTA_PAYLOAD_BYTES`], cut at character boundaries.
+    pub fn split(task_id: TaskId, item_id: i64, offset: usize, delta: &str) -> Vec<Self> {
+        let mut parts = Vec::new();
+        let mut rest = delta;
+        let mut at = offset;
+        while !rest.is_empty() {
+            let mut piece = Self {
+                task_id,
+                item_id,
+                offset: at,
+                delta: String::new(),
+            };
+            // JSON escaping can grow the text (`\u001f` is six bytes): halve until it fits.
+            let mut take = rest.len().min(MAX_DELTA_PAYLOAD_BYTES - 200);
+            loop {
+                while !rest.is_char_boundary(take) {
+                    take -= 1;
+                }
+                rest[..take].clone_into(&mut piece.delta);
+                let size = serde_json::to_string(&piece).map_or(usize::MAX, |json| json.len());
+                if size <= MAX_DELTA_PAYLOAD_BYTES || take <= 4 {
+                    break;
+                }
+                take /= 2;
+            }
+            at += piece.delta.len();
+            rest = &rest[piece.delta.len()..];
+            parts.push(piece);
+        }
+        parts
+    }
+}
+
+/// Publishes `delta` on `transcript_delta`. Call it outside any transaction: a delta is not
+/// stored and must not wait for a commit (design D6).
+pub async fn publish_delta(
+    executor: impl PgExecutor<'_>,
+    delta: &TranscriptDelta,
+) -> Result<(), DbError> {
+    let payload = serde_json::to_string(delta)?;
+    sqlx::query!(
+        "SELECT pg_notify($1, $2)",
+        CHANNEL_TRANSCRIPT_DELTA,
+        payload
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
 }
 
 impl Notifier {
-    /// Connects a dedicated [`PgListener`] on `pool`, subscribes to all Dark Factory channels,
-    /// and spawns a resilient background fan-out task that reconnects on transient errors.
+    /// Connects dedicated [`PgListener`]s on `pool`, one for all Dark Factory channels and one
+    /// for the transcript deltas (so a burst of deltas cannot make a subscriber of the first
+    /// lag and miss an interrupt), and spawns resilient background fan-out tasks that reconnect
+    /// on transient errors.
     pub async fn start(pool: &PgPool) -> Result<Self, DbError> {
         let mut listener = PgListener::connect_with(pool).await?;
         listener.listen_all(ALL_CHANNELS.iter().copied()).await?;
+        let mut delta_listener = PgListener::connect_with(pool).await?;
+        delta_listener.listen(CHANNEL_TRANSCRIPT_DELTA).await?;
 
         let (tx, _) = broadcast::channel(1024);
-        let task = tokio::spawn(fan_out(listener, tx.clone(), pool.clone()));
+        let (deltas, _) = broadcast::channel(1024);
+        let task = tokio::spawn(fan_out(
+            listener,
+            tx.clone(),
+            pool.clone(),
+            ALL_CHANNELS,
+            Notification::from_channel_and_payload,
+            Some(Notification::Reconnected),
+        ));
+        let delta_task = tokio::spawn(fan_out(
+            delta_listener,
+            deltas.clone(),
+            pool.clone(),
+            &[CHANNEL_TRANSCRIPT_DELTA],
+            |_channel, payload| serde_json::from_str::<TranscriptDelta>(payload),
+            None,
+        ));
 
-        Ok(Self { tx, task })
+        Ok(Self {
+            tx,
+            deltas,
+            task,
+            delta_task,
+        })
     }
 
     /// Creates a new broadcast receiver for incoming [`Notification`]s.
     pub fn subscribe(&self) -> broadcast::Receiver<Notification> {
         self.tx.subscribe()
+    }
+
+    /// Creates a new broadcast receiver for the live text of streaming items. A lagged receiver
+    /// re-reads the item instead.
+    pub fn subscribe_deltas(&self) -> broadcast::Receiver<TranscriptDelta> {
+        self.deltas.subscribe()
     }
 
     /// How many receivers of [`Self::subscribe`] exist; tests wait on it until a session listens.
@@ -362,6 +466,7 @@ impl Notifier {
 impl Drop for Notifier {
     fn drop(&mut self) {
         self.task.abort();
+        self.delta_task.abort();
     }
 }
 
@@ -371,20 +476,34 @@ fn next_backoff(backoff: Duration) -> Duration {
 
 /// Forwards the notifications of `listener` to `tx` until `pool` is closed, reconnecting after
 /// connection errors.
-async fn fan_out(mut listener: PgListener, tx: broadcast::Sender<Notification>, pool: PgPool) {
+///
+/// `parse` turns a payload into the message; `reconnected` is sent to subscribers after the
+/// listener recovered (none for the deltas: a gap shows in their offsets).
+async fn fan_out<T, E: std::fmt::Display>(
+    mut listener: PgListener,
+    tx: broadcast::Sender<T>,
+    pool: PgPool,
+    channels: &'static [&'static str],
+    parse: fn(&str, &str) -> Result<T, E>,
+    reconnected: Option<T>,
+) where
+    T: Clone,
+{
     let mut backoff = INITIAL_BACKOFF;
     loop {
         match listener.try_recv().await {
             Ok(Some(msg)) => {
                 backoff = INITIAL_BACKOFF;
-                forward(&tx, msg.channel(), msg.payload());
+                forward(&tx, parse, msg.channel(), msg.payload());
             }
             Ok(None) => {
                 backoff = INITIAL_BACKOFF;
                 warn!(
                     "pg_notify listener reconnected after connection loss; notifying subscribers to resync"
                 );
-                tx.send(Notification::Reconnected).ok(); // receiver may be gone
+                if let Some(message) = &reconnected {
+                    tx.send(message.clone()).ok(); // receiver may be gone
+                }
             }
             Err(err) => {
                 if pool.is_closed() {
@@ -397,21 +516,28 @@ async fn fan_out(mut listener: PgListener, tx: broadcast::Sender<Notification>, 
                 );
                 tokio::time::sleep(backoff).await;
                 backoff = next_backoff(backoff);
-                let Some(new_listener) = reconnect(&pool, &mut backoff).await else {
+                let Some(new_listener) = reconnect(&pool, &mut backoff, channels).await else {
                     return;
                 };
                 listener = new_listener;
-                tx.send(Notification::Reconnected).ok(); // receiver may be gone
+                if let Some(message) = &reconnected {
+                    tx.send(message.clone()).ok(); // receiver may be gone
+                }
             }
         }
     }
 }
 
-/// Broadcasts the notification of `payload`; a malformed payload is logged and dropped.
-fn forward(tx: &broadcast::Sender<Notification>, channel: &str, payload: &str) {
-    match Notification::from_channel_and_payload(channel, payload) {
-        Ok(notification) => {
-            tx.send(notification).ok(); // receiver may be gone
+/// Broadcasts the message of `payload`; a malformed payload is logged and dropped.
+fn forward<T, E: std::fmt::Display>(
+    tx: &broadcast::Sender<T>,
+    parse: fn(&str, &str) -> Result<T, E>,
+    channel: &str,
+    payload: &str,
+) {
+    match parse(channel, payload) {
+        Ok(message) => {
+            tx.send(message).ok(); // receiver may be gone
         }
         Err(err) => {
             warn!(channel, payload, error = %err, "ignoring malformed pg_notify payload");
@@ -420,13 +546,13 @@ fn forward(tx: &broadcast::Sender<Notification>, channel: &str, payload: &str) {
 }
 
 /// Connects a new listener, retrying with `backoff`. `None` once the pool is closed.
-async fn reconnect(pool: &PgPool, backoff: &mut Duration) -> Option<PgListener> {
+async fn reconnect(pool: &PgPool, backoff: &mut Duration, channels: &[&str]) -> Option<PgListener> {
     loop {
         if pool.is_closed() {
             return None;
         }
         match PgListener::connect_with(pool).await {
-            Ok(mut listener) => match listener.listen_all(ALL_CHANNELS.iter().copied()).await {
+            Ok(mut listener) => match listener.listen_all(channels.iter().copied()).await {
                 Ok(()) => return Some(listener),
                 Err(error) => warn!(error = %error, "failed to re-subscribe pg_notify channels"),
             },
@@ -460,7 +586,10 @@ mod tests {
         let notifications = [
             Notification::TaskChanged { task_id },
             Notification::RunChanged { run_id, task_id },
-            Notification::TranscriptEvent { task_id, id: 42 },
+            Notification::TranscriptItem {
+                task_id,
+                revision: 42,
+            },
             Notification::TaskMessageQueued { task_id },
             Notification::TaskMessageChanged { task_id },
             Notification::RequestChanged {
@@ -541,5 +670,63 @@ mod tests {
             .expect("timeout waiting for notification after reconnect")
             .expect("rx recv after reconnect");
         assert_eq!(got, expected);
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_deltas_does_not_make_the_other_subscribers_lag() {
+        let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+        let notifier = Notifier::start(&pool).await.expect("start notifier");
+        let mut notifications = notifier.subscribe();
+        let mut deltas = notifier.subscribe_deltas();
+        let task_id = TaskId::new();
+
+        // Far more than the capacity of one broadcast, and nobody reads the deltas.
+        for offset in 0..3000 {
+            let delta = TranscriptDelta {
+                task_id,
+                item_id: 1,
+                offset,
+                delta: "x".into(),
+            };
+            publish_delta(&pool, &delta).await.expect("publish delta");
+        }
+        let interrupt = Notification::RunInterrupt {
+            run_id: RunId::new(),
+            by: "Peter Kurfer".into(),
+            turn_id: "t1".into(),
+        };
+        publish(&pool, &interrupt).await.expect("publish interrupt");
+
+        let got = tokio::time::timeout(Duration::from_secs(5), notifications.recv())
+            .await
+            .expect("timeout waiting for the interrupt")
+            .expect("the interrupt is not lost to a lagged receiver");
+        assert_eq!(got, interrupt);
+        let first = tokio::time::timeout(Duration::from_secs(5), deltas.recv()).await;
+        assert!(
+            matches!(
+                first,
+                Ok(Ok(_) | Err(broadcast::error::RecvError::Lagged(_)))
+            ),
+            "{first:?}"
+        );
+    }
+
+    #[test]
+    fn a_delta_is_split_below_the_payload_limit_at_character_boundaries() {
+        let task_id = TaskId::new();
+        let text = "ü\u{1}".repeat(8000);
+
+        let parts = TranscriptDelta::split(task_id, 7, 100, &text);
+
+        assert!(parts.len() > 1);
+        let joined: String = parts.iter().map(|p| p.delta.as_str()).collect();
+        assert_eq!(joined, text);
+        let mut offset = 100;
+        for part in &parts {
+            assert_eq!(part.offset, offset);
+            assert!(serde_json::to_string(part).unwrap().len() < 8000);
+            offset += part.delta.len();
+        }
     }
 }

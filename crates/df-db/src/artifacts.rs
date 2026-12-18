@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::blobs::sha256_hex;
 use crate::pool::DbError;
-use crate::transcript::{TranscriptWriter, factory_event, lock_run_and_task};
+use crate::transcript::{ItemWriter, factory_event, lock_run_and_task};
 
 /// An artifact without its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +121,7 @@ pub async fn write_artifact(
             size: meta.size.unsigned_abs(),
         })),
     });
-    let mut transcript = TranscriptWriter::new(&lock);
+    let mut transcript = ItemWriter::new(&lock);
     transcript
         .append_control(&mut tx, &format!("artifact:{}", new.call_id), &written)
         .await?;

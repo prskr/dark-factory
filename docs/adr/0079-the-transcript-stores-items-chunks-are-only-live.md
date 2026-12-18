@@ -1,6 +1,6 @@
 # ADR-0079: The transcript stores items; chunks are only live
 
-- **Status:** Proposed (change `transcript-items`)
+- **Status:** Accepted
 - **Date:** 2026-12-17
 - **Related:** [ADR-0012](0012-postgresql-and-blob-store.md), [ADR-0017](0017-transcript-schema-and-versioning.md), [ADR-0042](0042-live-views-resume-only-from-an-authoritative-sequence.md), [ADR-0046](0046-forge-activity-in-the-transcript.md), [ADR-0057](0057-factory-activity-in-the-transcript.md)
 

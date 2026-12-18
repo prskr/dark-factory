@@ -95,6 +95,34 @@ enum StopReason {
 // Agent output
 // ---------------------------------------------------------------------------
 
+// One stored transcript item (ADR-0079). The control plane builds it from
+// transcript events; the wire between runtime and control plane stays Event.
+message Item {
+  oneof kind {
+    UserMessage user_message = 1;
+    AgentMessage agent_message = 2;
+    AgentMessage thought = 3;
+    // With every update merged in.
+    ToolCall tool_call = 4;
+    // The last plan of the turn.
+    Plan plan = 5;
+    Notice notice = 6;
+    TurnStarted turn_started = 7;
+    TurnEnded turn_ended = 8;
+    ForgeActivity forge_activity = 9;
+    FactoryActivity factory_activity = 10;
+  }
+  // The text was cut at the item limit (1 MiB).
+  bool truncated = 20;
+}
+
+// The joined chunks of one agent message or thought. Consecutive text blocks
+// are merged into one; other blocks keep their position.
+message AgentMessage {
+  string message_id = 1;
+  repeated ContentBlock content = 2;
+}
+
 // A streamed piece of the agent's visible answer. Consecutive chunks with the
 // same message_id form one message; the UI uses message_id as the stable DOM
 // id it morphs while chunks arrive (D4).

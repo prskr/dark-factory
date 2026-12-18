@@ -219,6 +219,24 @@ alias(
     actual = ":df_web",
 )
 
+# `df_web` on the `test-util` variants of `df-db` and `df-minion`, for tests of crates that also
+# link those variants (`dark-factory`): all must see one `df_db`.
+rust_library(
+    name = "df_web_test_util",
+    srcs = DF_WEB_SRCS,
+    aliases = aliases(),
+    compile_data = DF_WEB_COMPILE_DATA,
+    crate_name = "df_web",
+    edition = "2024",
+    lint_config = ":lints",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    visibility = ["//crates:__subpackages__"],
+    deps = all_crate_deps(normal = True) + DF_WEB_DEPS + [
+        "//crates/df-db:df_db_test_util",
+        "//crates/df-minion:df_minion_test_util",
+    ],
+)
+
 # Rebuilt from source (instead of `crate = ":df_web"`) so that the tests use the `test-util`
 # variant of `df-db` (`task_events::set_status_for_test`) without the library linking it.
 rust_test(

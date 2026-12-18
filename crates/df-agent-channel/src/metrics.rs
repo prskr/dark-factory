@@ -74,6 +74,9 @@ pub struct Metrics {
     runtime_rejected: Counter<u64>,
     connections: UpDownCounter<i64>,
     reconnects: Counter<u64>,
+    deltas: Counter<u64>,
+    delta_bytes: Counter<u64>,
+    dropped_events: Counter<u64>,
     models: BoundedLabel,
 }
 
@@ -130,6 +133,19 @@ impl Metrics {
                 .u64_counter("df.agent.reconnects")
                 .with_description("Streams of runs that had a stream before")
                 .build(),
+            deltas: meter
+                .u64_counter("df.transcript.deltas")
+                .with_description("Live text notifications published for streaming items")
+                .build(),
+            delta_bytes: meter
+                .u64_counter("df.transcript.delta_bytes")
+                .with_unit("By")
+                .with_description("Text bytes in the live text notifications")
+                .build(),
+            dropped_events: meter
+                .u64_counter("df.transcript.dropped_events")
+                .with_description("Runtime transcript events dropped instead of stored")
+                .build(),
             models: BoundedLabel::new(MODEL_MAX_VALUES, MODEL_MAX_BYTES),
         }
     }
@@ -177,6 +193,25 @@ impl Metrics {
                 } => self.record_runtime(&project, *operation, *duration, *ok),
             }
         }
+    }
+
+    /// Counts `count` live text notifications with `bytes` of text (`df.transcript.deltas`,
+    /// `df.transcript.delta_bytes`).
+    pub(crate) fn record_deltas(&self, count: u64, bytes: u64) {
+        self.deltas.add(count, &[]);
+        self.delta_bytes.add(bytes, &[]);
+    }
+
+    /// Counts `count` runtime events of an ended run that were dropped
+    /// (`df.transcript.dropped_events`).
+    pub(crate) fn record_dropped_events(&self, project: &str, reason: &'static str, count: u64) {
+        self.dropped_events.add(
+            count,
+            &[
+                KeyValue::new("project", project.to_string()),
+                KeyValue::new("reason", reason),
+            ],
+        );
     }
 
     /// Records the token counts of one stored gateway usage record (`df.agent.tokens`). The

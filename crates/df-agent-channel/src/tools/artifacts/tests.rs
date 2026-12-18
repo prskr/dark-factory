@@ -115,7 +115,7 @@ async fn write_artifact_leaves_one_written_event_in_the_run_transcript_even_when
     execute(&env.ctx, &rc, request).await;
 
     let events: Vec<(Option<String>, Value)> = sqlx::query_as(
-        "SELECT source_key, payload #> '{factoryActivity,artifactWritten}' FROM transcript_events
+        "SELECT source_key, payload #> '{factoryActivity,artifactWritten}' FROM transcript_items
          WHERE run_id = $1 AND kind = 'factory_activity'",
     )
     .bind(rc.run.id.as_uuid())

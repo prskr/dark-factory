@@ -47,6 +47,7 @@ anyhow.workspace = true
 bytes.workspace = true
 df-agent-channel = { path = ".", features = ["test-util"] }
 df-core = { workspace = true, features = ["test-util"] }
+df-db = { workspace = true, features = ["test-util"] }
 df-telemetry = { workspace = true, features = ["test-util"] }
 df-test-postgres.workspace = true
 df-tls = { workspace = true, features = ["test-util"] }

@@ -220,7 +220,7 @@ async fn workspace(
 
 fn selected_columns(s: &Selected) -> Markup {
     let key = s.detail.key.as_str();
-    let events_url = format!("/tasks/{key}/events?after={}", s.folder.last_id());
+    let events_url = format!("/tasks/{key}/events?after=r{}", s.folder.last_revision());
     html! {
         div hx-sse:connect=(events_url) hx-swap="none" {}
         // The scrim closes the details panel where it floats over the transcript.
@@ -302,25 +302,20 @@ pub(crate) fn persona_label(task: &TaskDetail) -> PersonaLabel {
     }
 }
 
-/// The transcript of a task or chat as the page shows it: every stored event folded.
+/// The transcript of a task or chat as the page shows it: every stored item folded. The revision
+/// of the folder is the cursor the page's stream starts from: an item that changes while the
+/// items are read is read again, so no change falls between the page and its stream.
 pub(crate) async fn load_folder(
     state: &WebState,
     id: TaskId,
     persona: PersonaLabel,
 ) -> Result<Folder, df_db::DbError> {
     let mut folder = Folder::new(persona).with_hidden_blocks(state.show_hidden_blocks);
-    loop {
-        let rows =
-            df_db::task_views::transcript_after(&state.pool, id, folder.last_id(), PAGE_BATCH)
-                .await?;
-        let done = i64::try_from(rows.len()).is_ok_and(|n| n < PAGE_BATCH);
-        for row in &rows {
-            folder.apply(row);
-        }
-        if done {
-            return Ok(folder);
-        }
-    }
+    df_db::task_views::read_transcript(&state.pool, id, PAGE_BATCH, |item| {
+        folder.apply(item);
+    })
+    .await?;
+    Ok(folder)
 }
 
 async fn task_detail(

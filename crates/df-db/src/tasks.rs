@@ -1141,15 +1141,15 @@ async fn open_turn_id(
     run_id: RunId,
 ) -> Result<Option<String>, DbError> {
     let last = sqlx::query!(
-        r#"SELECT kind, payload ->> 'turnId' AS "turn_id?" FROM transcript_events
+        r#"SELECT kind, turn_id FROM transcript_items
          WHERE run_id = $1 AND kind IN ('turn_started', 'turn_ended')
-         ORDER BY seq DESC LIMIT 1"#,
+         ORDER BY id DESC LIMIT 1"#,
         run_id.as_uuid()
     )
     .fetch_optional(&mut **tx)
     .await?;
     Ok(match last {
-        Some(last) if last.kind == "turn_started" => last.turn_id,
+        Some(last) if last.kind == "turn_started" => Some(last.turn_id).filter(|id| !id.is_empty()),
         _ => None,
     })
 }

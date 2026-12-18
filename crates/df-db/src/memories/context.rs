@@ -10,7 +10,7 @@ use sqlx::PgExecutor;
 
 use super::{MemoryRow, RunMemoryChange, Visibility, run_changes, visible};
 use crate::pool::DbError;
-use crate::transcript::{TranscriptWriter, factory_event, lock_run_and_task};
+use crate::transcript::{ItemWriter, factory_event, lock_run_and_task};
 
 /// Source key of the run's memory-loaded event: it is stored once per run.
 const MEMORY_LOADED_KEY: &str = "memory-loaded";
@@ -162,7 +162,7 @@ pub async fn ensure_run_memory_context(
     .rows_affected()
         == 1;
     if inserted && !block.text.is_empty() {
-        let mut writer = TranscriptWriter::new(&lock);
+        let mut writer = ItemWriter::new(&lock);
         let event = factory_event(FactoryActivity {
             kind: Some(factory_activity::Kind::MemoryLoaded(MemoryLoaded {
                 pinned: block.pinned,

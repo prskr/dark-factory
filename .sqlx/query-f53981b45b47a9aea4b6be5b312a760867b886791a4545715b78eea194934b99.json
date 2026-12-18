@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT kind, occurred_at FROM transcript_events\n         WHERE run_id = $1 AND kind = ANY($2)\n         ORDER BY seq DESC LIMIT 1",
+  "query": "SELECT kind, occurred_at FROM transcript_items\n         WHERE run_id = $1 AND kind = ANY($2)\n         ORDER BY id DESC LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "transcript_events",
+            "table": "transcript_items",
             "name": "kind"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "transcript_events",
+            "table": "transcript_items",
             "name": "occurred_at"
           }
         }
@@ -37,5 +37,5 @@
       false
     ]
   },
-  "hash": "93799370c8a8a1888e06e38d225d4e8dccb0f3e3b4f55e57cdfa02e497a1eea8"
+  "hash": "f53981b45b47a9aea4b6be5b312a760867b886791a4545715b78eea194934b99"
 }

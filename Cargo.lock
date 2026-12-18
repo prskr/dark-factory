@@ -1781,6 +1781,7 @@ dependencies = [
  "df-db",
  "df-proto",
  "df-test-postgres",
+ "jiff 1.1.0",
  "playwright-rs",
  "regex",
  "reqwest",

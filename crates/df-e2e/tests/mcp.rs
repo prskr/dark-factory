@@ -90,19 +90,19 @@ async fn run_task(world: &World, docs: &str, other: &str) -> Result<()> {
         ),
     ] {
         eventually(&format!("{what} in the transcript"), UI_TIMEOUT, || async {
-            let found = db::transcript_events_containing(&world.pool, &key, text).await?;
+            let found = db::transcript_items_containing(&world.pool, &key, text).await?;
             Ok((found >= 1).then_some(()))
         })
         .await?;
     }
     assert_eq!(
-        db::transcript_events_containing(&world.pool, &key, &format!("{other} reached")).await?,
+        db::transcript_items_containing(&world.pool, &key, &format!("{other} reached")).await?,
         0,
         "the server that is not enabled was never reached"
     );
     // The sandbox holds no credential: it is nowhere in what the agent and its harness wrote.
     assert_eq!(
-        db::transcript_events_containing(&world.pool, &key, data::MCP_TOKEN).await?,
+        db::transcript_items_containing(&world.pool, &key, data::MCP_TOKEN).await?,
         0,
         "the credential never reaches the transcript"
     );

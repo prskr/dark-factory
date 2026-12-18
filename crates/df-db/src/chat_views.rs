@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::pool::DbError;
 use crate::requests::RequestState;
-use crate::transcript::{KIND_AGENT_MESSAGE_CHUNK, KIND_USER_MESSAGE};
+use crate::transcript::{KIND_AGENT_MESSAGE, KIND_USER_MESSAGE};
 
 /// A project of the chat page with the number of its chats that are not archived.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,22 +132,8 @@ pub async fn list_chats(
                ps.display_name AS persona_display_name,
                task_last_activity(t.id, t.created_at) AS "last_activity_at!",
                COALESCE((
-                   SELECT CASE e.kind
-                       WHEN $4 THEN (
-                           SELECT string_agg(b.block #>> '{text,text}', E'\n' ORDER BY b.ord)
-                           FROM jsonb_array_elements(e.payload #> '{userMessage,content}')
-                                WITH ORDINALITY AS b(block, ord)
-                           WHERE COALESCE((b.block ->> 'hidden')::boolean, false) = false)
-                       ELSE (
-                           SELECT string_agg(c.payload #>> '{agentMessageChunk,content,text,text}',
-                                             '' ORDER BY c.id)
-                           FROM transcript_events c
-                           WHERE c.task_id = t.id AND c.kind = $5
-                             AND c.payload #>> '{agentMessageChunk,messageId}'
-                                 = e.payload #>> '{agentMessageChunk,messageId}')
-                   END
-                   FROM transcript_events e
-                   WHERE e.task_id = t.id AND e.kind IN ($4, $5)
+                   SELECT e.text FROM transcript_items e
+                   WHERE e.task_id = t.id AND e.kind IN ($4, $5) AND e.text IS NOT NULL
                    ORDER BY e.id DESC LIMIT 1), '') AS "last_message!",
                EXISTS (SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $3)
                    AS "needs_you!",
@@ -159,18 +145,9 @@ pub async fn list_chats(
         WHERE t.kind = 'chat' AND p.key = $1 AND (t.archived_at IS NOT NULL) = $2
           AND ($6::text IS NULL
                OR t.title ILIKE $6 OR ps.display_name ILIKE $6 OR ps.handle ILIKE $6
-               -- Agent text arrives in chunks: search the joined text, not one chunk.
-               OR (SELECT string_agg(
-                          COALESCE(s.payload #>> '{agentMessageChunk,content,text,text}', ''),
-                          '' ORDER BY s.id)
-                   FROM transcript_events s WHERE s.task_id = t.id AND s.kind = $5) ILIKE $6
                OR EXISTS (
-                   SELECT 1 FROM transcript_events s
-                   WHERE s.task_id = t.id AND s.kind = $4
-                     AND EXISTS (
-                         SELECT 1 FROM jsonb_path_query(
-                             s.payload, '$.userMessage.content[*].text.text') AS v
-                         WHERE (v #>> '{}') ILIKE $6)))
+                   SELECT 1 FROM transcript_items s
+                   WHERE s.task_id = t.id AND s.kind IN ($4, $5) AND s.text ILIKE $6))
         ORDER BY CASE WHEN t.archived_at IS NULL THEN EXISTS (
                      SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $3)
                  END DESC NULLS LAST,
@@ -183,7 +160,7 @@ pub async fn list_chats(
         archived,
         RequestState::Pending.as_str(),
         KIND_USER_MESSAGE,
-        KIND_AGENT_MESSAGE_CHUNK,
+        KIND_AGENT_MESSAGE,
         pattern
     )
     .fetch_all(pool)

@@ -1,21 +1,22 @@
-//! Folding of `transcript.v1` events into view items and their rendering (design D3).
+//! Views of stored `transcript.v1` items and their rendering (design D3, D9 of `transcript-items`).
 //!
-//! [`Folder`] is fed the stored events in id order and reports which items were added or changed;
+//! [`Folder`] is fed the stored items and reports which view items were added or changed;
 //! [`render_item`] is a pure function of an item. Everything in a transcript is untrusted: text is
 //! escaped, Markdown is rendered without raw HTML.
 
 use std::collections::HashMap;
 
-use df_db::task_views::StoredEvent;
+use df_db::task_views::TranscriptItem;
+use df_db::transcript::items::ItemState;
 use df_proto::transcript::v1::{
-    ArtifactWritten, ContentBlock, FactoryActivity, ForgeActivity, NoticeLevel, Plan,
-    PlanEntryStatus, PushVerdict, ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate,
-    ToolKind, UserMessage, WebhookReceived, content_block, event, tool_call_content,
+    ArtifactWritten, ContentBlock, FactoryActivity, ForgeActivity, Item as StoredItem, NoticeLevel,
+    Plan, PlanEntryStatus, PushVerdict, ToolCall, ToolCallContent, ToolCallStatus, ToolKind,
+    WebhookReceived, content_block, item, tool_call_content,
 };
 use jiff::Timestamp;
 use maud::{Markup, html};
 
-use crate::components::transcript::ToolStatus;
+use crate::components::transcript::{Markers, ToolStatus};
 use crate::components::{Icon, PersonaLabel, transcript as c};
 use crate::htmx::Region;
 use crate::markdown;
@@ -27,15 +28,15 @@ pub(crate) mod webhook;
 /// A rendered element of the transcript.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
-    /// DOM id; stable for the lifetime of the item so it can be morphed in place.
+    /// DOM id: `item-<id>` of the stored item, stable for its lifetime so it can be morphed in
+    /// place.
     pub dom_id: String,
-    turn_id: String,
     pub kind: ItemKind,
     /// Who wrote the item (board member or the persona), empty for items without an author.
     pub author: String,
     /// The persona that wrote the item; `None` for items of a board member or of the control plane.
     pub persona: Option<PersonaLabel>,
-    /// When the event that created the item was recorded.
+    /// When the item was started.
     pub at: Timestamp,
     /// DOM id of the tool call group the item belongs to (design D3). A group is a streak of
     /// consecutive items: its tool calls and the thoughts and notices after the first of them.
@@ -53,18 +54,25 @@ pub enum ItemKind {
     },
     Agent {
         text: String,
+        /// The item is not streaming any more: the text is rendered as Markdown.
         complete: bool,
+        markers: Markers,
     },
     Thought {
         text: String,
-        /// The turn ended: the text is rendered as Markdown.
+        /// The item is not streaming any more: the text is rendered as Markdown.
         complete: bool,
+        markers: Markers,
     },
     Tool(ToolItem),
     Plan(Vec<PlanItem>),
     Notice {
         level: String,
         code: String,
+        message: String,
+    },
+    /// The control plane's note that the run ended with items unfinished (`run.ended`).
+    RunEnded {
         message: String,
     },
     /// Something the control plane did on the forge (push, pull request).
@@ -149,7 +157,7 @@ pub struct PlanItem {
     pub status: String,
 }
 
-/// What an event did to the folded transcript.
+/// What a stored item did to the folded transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Change {
     /// Index into [`Folder::items`].
@@ -158,27 +166,34 @@ pub struct Change {
     pub added: bool,
 }
 
-/// Folds events into items.
+/// What a live text delta did to the item it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delta {
+    /// The item shows more text now.
+    Applied(Change),
+    /// The item shows that text already, is not streaming, or is not known: nothing to do.
+    Ignored,
+    /// A part of the text was missed: read the item again.
+    Missed,
+}
+
+/// Folds stored items into view items.
 #[derive(Debug, Default)]
 pub struct Folder {
     items: Vec<Item>,
-    /// Agent messages and thoughts by their DOM id.
-    streams: HashMap<String, usize>,
-    /// Tool calls by turn and call id.
-    tools: HashMap<(String, String), usize>,
-    /// The plan of a turn.
-    plans: HashMap<String, usize>,
-    /// Id of the last event folded.
-    last_id: i64,
+    /// View items by the id of the stored item.
+    by_id: HashMap<i64, usize>,
+    /// Newest revision of the items folded.
+    last_revision: i64,
     /// The persona, the author of agent items.
     agent: PersonaLabel,
-    /// Run of the last event folded, 0 before the first.
+    /// Run of the last item folded, 0 before the first.
     run: i64,
     /// A run that started and has no item yet: its divider goes in front of the next item.
     run_start: Option<(i64, Timestamp)>,
-    /// Time of the event being folded.
+    /// Time of the item being folded.
     now: Timestamp,
-    /// Changes of dividers pushed while folding the current event.
+    /// Changes of dividers pushed while folding the current item.
     carry: Vec<Change>,
     /// Keep hidden content blocks in user messages (`web.showHiddenBlocks`).
     show_hidden: bool,
@@ -208,203 +223,193 @@ impl Folder {
         &self.items
     }
 
-    /// Id of the last event folded, 0 if none.
-    pub fn last_id(&self) -> i64 {
-        self.last_id
+    /// Newest revision of the items folded, 0 if none.
+    pub fn last_revision(&self) -> i64 {
+        self.last_revision
     }
 
-    /// Folds one event. Returns the touched items in order.
-    pub fn apply(&mut self, stored: &StoredEvent) -> Vec<Change> {
-        self.last_id = self.last_id.max(stored.id);
+    /// Folds one stored item, new or changed. Returns the touched items in order.
+    pub fn apply(&mut self, stored: &TranscriptItem) -> Vec<Change> {
+        self.last_revision = self.last_revision.max(stored.revision);
+        if let Some(&index) = self.by_id.get(&stored.id) {
+            return self.update(index, stored).into_iter().collect();
+        }
         self.now = stored.occurred_at;
         if stored.run_number != self.run {
             self.run = stored.run_number;
             self.run_start = Some((stored.run_number, stored.run_started_at));
         }
-        let changes = self.apply_event(stored);
-        // Dividers pushed on the way come first.
-        let mut all = std::mem::take(&mut self.carry);
-        all.extend(changes);
+        let dom_id = format!("item-{}", stored.id);
+        let kind = match &stored.item {
+            None => Some(ItemKind::Unreadable),
+            Some(item) => self.view_kind(stored.state, item),
+        };
+        let mut all = Vec::new();
+        if let Some(kind) = kind {
+            let change = self.push(dom_id, kind);
+            self.by_id.insert(stored.id, change.index);
+            // Dividers pushed on the way come first.
+            all = std::mem::take(&mut self.carry);
+            all.push(change);
+        }
         all
     }
 
-    fn apply_event(&mut self, stored: &StoredEvent) -> Vec<Change> {
-        let Some(event) = &stored.event else {
-            return vec![self.push(
-                format!("ev-{}", stored.id),
-                String::new(),
-                ItemKind::Unreadable,
-            )];
-        };
-        let turn = event.turn_id.clone();
-        let Some(kind) = &event.kind else {
-            return Vec::new();
-        };
-        let id = stored.id;
-        match kind {
-            event::Kind::TurnStarted(_) => Vec::new(),
-            event::Kind::UserMessage(m) => self.apply_user_message(id, turn, m),
-            event::Kind::AgentMessageChunk(c) => {
-                let text = c.content.as_ref().map_or_default(block_text);
-                // Message ids restart with every run.
-                let dom_id = format!("msg-r{}-{}", self.run, dom_safe(&c.message_id));
-                vec![self.append_stream(dom_id, turn, &text, false)]
-            }
-            event::Kind::AgentThoughtChunk(c) => {
-                let text = c.content.as_ref().map_or_default(block_text);
-                let dom_id = format!("thought-r{}-{}", self.run, dom_safe(&c.message_id));
-                vec![self.append_stream(dom_id, turn, &text, true)]
-            }
-            event::Kind::ToolCall(t) => vec![self.apply_tool_call(id, &turn, t)],
-            event::Kind::ToolCallUpdate(u) => vec![self.apply_tool_call_update(id, &turn, u)],
-            event::Kind::Plan(p) => self.apply_plan(id, turn, p),
-            event::Kind::TurnEnded(ended) => {
-                let mut changes = self.complete_agent_messages(&turn);
-                if !ended.interrupted_by.is_empty() {
-                    let kind = ItemKind::Interrupted {
-                        by: ended.interrupted_by.clone(),
-                    };
-                    changes.push(self.push(format!("ev-{id}"), turn, kind));
-                }
-                changes
-            }
-            event::Kind::ForgeActivity(activity) => forge_item(activity)
-                .map(|item| self.push(format!("ev-{id}"), turn, ItemKind::Forge(item)))
-                .into_iter()
-                .collect(),
-            event::Kind::FactoryActivity(activity) => factory_item(activity, self.run)
-                .map(|item| self.push(format!("ev-{id}"), turn, item))
-                .into_iter()
-                .collect(),
-            event::Kind::Notice(n) => vec![self.push(
-                format!("ev-{id}"),
-                turn,
-                ItemKind::Notice {
-                    level: notice_level(n.level),
-                    code: n.code.clone(),
-                    message: n.message.clone(),
-                },
-            )],
+    /// A changed item: while it streams, the text it shows wins if the stored text is a prefix of
+    /// it (a live delta can arrive before the draft write that contains it commits). Once it
+    /// ended, the stored text is the truth.
+    fn update(&mut self, index: usize, stored: &TranscriptItem) -> Option<Change> {
+        let item = stored.item.as_ref()?;
+        let mut kind = self.view_kind(stored.state, item)?;
+        let current = &mut self.items.get_mut(index)?.kind;
+        if let (
+            ItemKind::Agent { text: shown, .. } | ItemKind::Thought { text: shown, .. },
+            ItemKind::Agent { text, .. } | ItemKind::Thought { text, .. },
+        ) = (&*current, &mut kind)
+            && stored.state == ItemState::Streaming
+            && shown.starts_with(text.as_str())
+        {
+            text.clone_from(shown);
         }
+        if *current == kind {
+            return None;
+        }
+        *current = kind;
+        Some(Change {
+            index,
+            added: false,
+        })
     }
 
-    /// A user message; one without visible parts adds nothing.
-    fn apply_user_message(&mut self, id: i64, turn: String, m: &UserMessage) -> Vec<Change> {
-        let author = m.author.as_ref().map_or_else(String::new, author_name);
-        let parts = block_parts(&m.content, self.show_hidden);
-        if parts.is_empty() {
-            return Vec::new();
-        }
-        vec![self.push(
-            format!("ev-{id}"),
-            turn,
-            ItemKind::User {
-                prompt_id: m.prompt_id.clone(),
-                author,
-                parts,
+    /// Applies the live text `delta` that follows the first `offset` bytes of the text of item
+    /// `item_id` (design D6).
+    pub fn apply_delta(&mut self, item_id: i64, offset: usize, delta: &str) -> Delta {
+        let Some(&index) = self.by_id.get(&item_id) else {
+            return Delta::Ignored;
+        };
+        let Some(
+            ItemKind::Agent {
+                text,
+                complete: false,
+                ..
+            }
+            | ItemKind::Thought {
+                text,
+                complete: false,
+                ..
             },
-        )]
-    }
-
-    /// A tool call announcement: sets all fields of the tool item.
-    fn apply_tool_call(&mut self, id: i64, turn: &str, t: &ToolCall) -> Change {
-        self.upsert_tool(turn, &t.tool_call_id, id, |item| {
-            item.title.clone_from(&t.title);
-            item.kind = tool_kind(t.kind);
-            item.status = tool_status(t.status);
-            item.content = t.content.iter().filter_map(tool_content).collect();
-            item.locations = t.locations.iter().map(location).collect();
-            item.raw_input.clone_from(&t.raw_input_json);
-            item.raw_output.clone_from(&t.raw_output_json);
-            item.truncated = t.truncated;
+        ) = self.items.get_mut(index).map(|item| &mut item.kind)
+        else {
+            return Delta::Ignored;
+        };
+        match offset.cmp(&text.len()) {
+            std::cmp::Ordering::Greater => return Delta::Missed,
+            std::cmp::Ordering::Equal => text.push_str(delta),
+            std::cmp::Ordering::Less => {
+                // A replayed delta: only the part beyond what is shown.
+                let overlap = text.len() - offset;
+                let Some(rest) = delta.get(overlap..) else {
+                    return if delta.len() <= overlap {
+                        Delta::Ignored
+                    } else {
+                        Delta::Missed
+                    };
+                };
+                if rest.is_empty() {
+                    return Delta::Ignored;
+                }
+                text.push_str(rest);
+            }
+        }
+        Delta::Applied(Change {
+            index,
+            added: false,
         })
     }
 
-    /// A tool call update: sets the fields it carries.
-    fn apply_tool_call_update(&mut self, id: i64, turn: &str, u: &ToolCallUpdate) -> Change {
-        self.upsert_tool(turn, &u.tool_call_id, id, |item| {
-            if let Some(title) = &u.title {
-                item.title.clone_from(title);
-            }
-            if let Some(kind) = u.kind {
-                item.kind = tool_kind(kind);
-            }
-            if let Some(status) = u.status {
-                item.status = tool_status(status);
-            }
-            if let Some(content) = &u.content {
-                item.content = content.items.iter().filter_map(tool_content).collect();
-            }
-            if let Some(locations) = &u.locations {
-                item.locations = locations.items.iter().map(location).collect();
-            }
-            if let Some(raw) = &u.raw_input_json {
-                item.raw_input.clone_from(raw);
-            }
-            if let Some(raw) = &u.raw_output_json {
-                item.raw_output.clone_from(raw);
-            }
-            if let Some(truncated) = u.truncated {
-                item.truncated = truncated;
-            }
-        })
-    }
-
-    /// A plan: one item per turn, replaced by later plans of the turn.
-    fn apply_plan(&mut self, id: i64, turn: String, p: &Plan) -> Vec<Change> {
-        let entries = p
-            .entries
+    /// The stored ids of the items that still stream text.
+    pub fn streaming_item_ids(&self) -> Vec<i64> {
+        self.by_id
             .iter()
-            .map(|e| PlanItem {
-                content: e.content.clone(),
-                status: PlanEntryStatus::try_from(e.status)
-                    .map_or("unspecified", |s| plan_status(s))
-                    .to_string(),
+            .filter(|&(_, &index)| {
+                matches!(
+                    self.items.get(index).map(|item| &item.kind),
+                    Some(
+                        ItemKind::Agent {
+                            complete: false,
+                            ..
+                        } | ItemKind::Thought {
+                            complete: false,
+                            ..
+                        }
+                    )
+                )
             })
-            .collect();
-        // `plans` only holds indices of pushed items, which are never removed.
-        let known = self
-            .plans
-            .get(&turn)
-            .and_then(|&index| Some((index, self.items.get_mut(index)?)));
-        if let Some((index, item)) = known {
-            item.kind = ItemKind::Plan(entries);
-            return vec![Change {
-                index,
-                added: false,
-            }];
-        }
-        let change = self.push(format!("ev-{id}"), turn.clone(), ItemKind::Plan(entries));
-        self.plans.insert(turn, change.index);
-        vec![change]
+            .map(|(&id, _)| id)
+            .collect()
     }
 
-    /// The turn is over: its agent messages and thoughts are complete and get rendered as
-    /// Markdown.
-    fn complete_agent_messages(&mut self, turn: &str) -> Vec<Change> {
-        let mut changes: Vec<Change> = Vec::new();
-        for (index, item) in self.items.iter_mut().enumerate() {
-            if item.turn_id == turn
-                && let ItemKind::Agent { complete, .. } | ItemKind::Thought { complete, .. } =
-                    &mut item.kind
-                && !*complete
-            {
-                *complete = true;
-                changes.push(Change {
-                    index,
-                    added: false,
-                });
+    /// The view of a stored item; `None` if it shows nothing (a turn start, a message without a
+    /// visible part, an activity this build does not know).
+    fn view_kind(&self, state: ItemState, item: &StoredItem) -> Option<ItemKind> {
+        let complete = state != ItemState::Streaming;
+        let markers = Markers {
+            truncated: item.truncated,
+            interrupted: state == ItemState::Interrupted,
+        };
+        Some(match item.kind.as_ref()? {
+            item::Kind::UserMessage(m) => {
+                let parts = block_parts(&m.content, self.show_hidden);
+                if parts.is_empty() {
+                    return None;
+                }
+                ItemKind::User {
+                    prompt_id: m.prompt_id.clone(),
+                    author: m.author.as_ref().map_or_else(String::new, author_name),
+                    parts,
+                }
             }
-        }
-        changes
+            item::Kind::AgentMessage(m) => ItemKind::Agent {
+                text: blocks_text(&m.content),
+                complete,
+                markers,
+            },
+            item::Kind::Thought(m) => ItemKind::Thought {
+                text: blocks_text(&m.content),
+                complete,
+                markers,
+            },
+            item::Kind::ToolCall(t) => ItemKind::Tool(tool_item(t, state)),
+            item::Kind::Plan(p) => ItemKind::Plan(plan_items(p)),
+            item::Kind::Notice(n) if n.code == df_db::transcript::RUN_ENDED_CODE => {
+                ItemKind::RunEnded {
+                    message: n.message.clone(),
+                }
+            }
+            item::Kind::Notice(n) => ItemKind::Notice {
+                level: notice_level(n.level),
+                code: n.code.clone(),
+                message: n.message.clone(),
+            },
+            item::Kind::TurnStarted(_) => return None,
+            item::Kind::TurnEnded(ended) => {
+                if ended.interrupted_by.is_empty() {
+                    return None;
+                }
+                ItemKind::Interrupted {
+                    by: ended.interrupted_by.clone(),
+                }
+            }
+            item::Kind::ForgeActivity(activity) => ItemKind::Forge(forge_item(activity)?),
+            item::Kind::FactoryActivity(activity) => factory_item(activity, self.run)?,
+        })
     }
 
-    fn push(&mut self, dom_id: String, turn_id: String, kind: ItemKind) -> Change {
+    fn push(&mut self, dom_id: String, kind: ItemKind) -> Change {
         if let Some((number, started_at)) = self.run_start.take() {
             self.open_group = None;
             self.items.push(Item {
                 dom_id: format!("run-{number}"),
-                turn_id: String::new(),
                 kind: ItemKind::RunStart { number, started_at },
                 author: String::new(),
                 persona: None,
@@ -426,7 +431,6 @@ impl Folder {
         let group = self.group_for(&dom_id, &kind);
         self.items.push(Item {
             dom_id,
-            turn_id,
             kind,
             author,
             persona,
@@ -489,74 +493,33 @@ impl Folder {
             .find(|i| i.group.as_ref() != Some(group))?;
         Some(after.group.clone().unwrap_or_else(|| after.dom_id.clone()))
     }
+}
 
-    fn append_stream(&mut self, dom_id: String, turn: String, text: &str, thought: bool) -> Change {
-        if let Some(&index) = self.streams.get(&dom_id) {
-            if let Some(ItemKind::Agent { text: t, .. } | ItemKind::Thought { text: t, .. }) =
-                self.items.get_mut(index).map(|item| &mut item.kind)
-            {
-                t.push_str(text);
-            }
-            return Change {
-                index,
-                added: false,
-            };
-        }
-        let kind = if thought {
-            ItemKind::Thought {
-                text: text.to_string(),
-                complete: false,
-            }
+fn tool_item(t: &ToolCall, state: ItemState) -> ToolItem {
+    ToolItem {
+        title: t.title.clone(),
+        kind: tool_kind(t.kind),
+        status: if state == ItemState::Interrupted {
+            ToolStatus::Interrupted
         } else {
-            ItemKind::Agent {
-                text: text.to_string(),
-                complete: false,
-            }
-        };
-        let change = self.push(dom_id.clone(), turn, kind);
-        self.streams.insert(dom_id, change.index);
-        change
-    }
-
-    fn upsert_tool(
-        &mut self,
-        turn: &str,
-        call_id: &str,
-        event_id: i64,
-        update: impl FnOnce(&mut ToolItem),
-    ) -> Change {
-        let key = (turn.to_string(), call_id.to_string());
-        if let Some(&index) = self.tools.get(&key)
-            && let Some(ItemKind::Tool(item)) = self.items.get_mut(index).map(|i| &mut i.kind)
-        {
-            update(item);
-            return Change {
-                index,
-                added: false,
-            };
-        }
-        let mut item = ToolItem::default();
-        update(&mut item);
-        let change = self.push(
-            format!("ev-{event_id}"),
-            turn.to_string(),
-            ItemKind::Tool(item),
-        );
-        self.tools.insert(key, change.index);
-        change
+            tool_status(t.status)
+        },
+        content: t.content.iter().filter_map(tool_content).collect(),
+        locations: t.locations.iter().map(location).collect(),
+        raw_input: t.raw_input_json.clone(),
+        raw_output: t.raw_output_json.clone(),
+        truncated: t.truncated,
     }
 }
 
-/// Restricts an id coming from the runtime to characters that are safe in an HTML id and in the
-/// CSS selector htmx targets it with.
-fn dom_safe(id: &str) -> String {
-    id.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
+fn plan_items(p: &Plan) -> Vec<PlanItem> {
+    p.entries
+        .iter()
+        .map(|e| PlanItem {
+            content: e.content.clone(),
+            status: PlanEntryStatus::try_from(e.status)
+                .map_or("unspecified", |s| plan_status(s))
+                .to_string(),
         })
         .collect()
 }
@@ -580,6 +543,11 @@ pub(crate) fn block_parts(blocks: &[ContentBlock], show_hidden: bool) -> Vec<(St
         .filter(|b| show_hidden || !b.hidden)
         .map(|b| (block_text(b), b.hidden))
         .collect()
+}
+
+/// The text of the blocks of an agent message or thought, joined.
+fn blocks_text(blocks: &[ContentBlock]) -> String {
+    blocks.iter().map(block_text).collect()
 }
 
 fn block_text(block: &ContentBlock) -> String {
@@ -679,7 +647,7 @@ fn forge_item(activity: &ForgeActivity) -> Option<ForgeItem> {
             url: p.url.clone(),
             change: PullRequestChange::Ready,
         },
-        // An event of a kind this build does not know has no row.
+        // An item of a kind this build does not know has no row.
         Kind::WebhookReceived(w) => {
             webhook::summary(w)?;
             ForgeItem::Webhook(w.clone())
@@ -789,7 +757,8 @@ fn group_slice(items: &[Item], index: usize) -> &[Item] {
     rest.get(..len).unwrap_or_default()
 }
 
-/// The head of a group: its calls, how many failed, whether one is in progress.
+/// The head of a group: its calls, how many failed or were interrupted, whether one is in
+/// progress.
 fn group_head(members: &[Item]) -> c::GroupHead {
     let tools = members.iter().filter_map(|item| match &item.kind {
         ItemKind::Tool(tool) => Some(tool),
@@ -798,11 +767,13 @@ fn group_head(members: &[Item]) -> c::GroupHead {
     let mut head = c::GroupHead {
         calls: 0,
         failed: 0,
+        interrupted: 0,
         running: false,
     };
     for tool in tools {
         head.calls += 1;
         head.failed += usize::from(tool.status.is_failed());
+        head.interrupted += usize::from(tool.status.is_interrupted());
         head.running |= tool.status.is_running();
     }
     head
@@ -837,17 +808,25 @@ pub fn render_item(item: &Item) -> Markup {
             author,
             parts,
         } => c::user_message(id, prompt_id, author, item.at, parts),
-        ItemKind::Agent { text, complete } => {
+        ItemKind::Agent {
+            text,
+            complete,
+            markers,
+        } => {
             let body = if *complete {
                 markdown::render(text)
             } else {
                 html! { (text) }
             };
             let author = item.persona.clone().unwrap_or_default();
-            c::agent_message(id, &author, item.at, body, *complete)
+            c::agent_message(id, &author, item.at, body, *complete, *markers)
         }
         ItemKind::RunStart { number, started_at } => c::run_divider(id, *number, *started_at),
-        ItemKind::Thought { text, complete } => c::thought(id, text, *complete),
+        ItemKind::Thought {
+            text,
+            complete,
+            markers,
+        } => c::thought(id, text, *complete, *markers),
         ItemKind::Tool(tool) => render_tool(id, tool),
         ItemKind::Plan(entries) => {
             let entries: Vec<(String, String)> = entries
@@ -861,6 +840,7 @@ pub fn render_item(item: &Item) -> Markup {
             code,
             message,
         } => c::notice(id, level, code, message),
+        ItemKind::RunEnded { message } => c::system_row(id, Icon::Stop, true, message, None, ""),
         ItemKind::Forge(forge) => render_forge(id, forge),
         ItemKind::ArtifactWritten(written) => crate::artifacts::artifact_row(id, written),
         ItemKind::MemoryLoaded {
@@ -974,10 +954,10 @@ impl Item {
     pub(crate) fn test_agent(id: &str, at: Timestamp) -> Self {
         Self {
             dom_id: id.to_string(),
-            turn_id: String::new(),
             kind: ItemKind::Agent {
                 text: "x".to_string(),
                 complete: true,
+                markers: Markers::default(),
             },
             author: String::new(),
             persona: None,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"count!\" FROM transcript_events e JOIN tasks t ON t.id = e.task_id\n         WHERE t.key = $1 AND strpos(e.payload::text, $2) > 0",
+  "query": "SELECT count(*) AS \"count!\" FROM transcript_items e JOIN tasks t ON t.id = e.task_id\n         WHERE t.key = $1 AND strpos(e.payload::text, $2) > 0",
   "describe": {
     "columns": [
       {
@@ -20,5 +20,5 @@
       null
     ]
   },
-  "hash": "774dcec2ef8e73911d31698428fa1626e58868b95595c75a351bbc5b8dd6e7ed"
+  "hash": "256965c26bbcd5a088d52571ab616c17da177e07eb0a3b134f05ba0d2e8af75d"
 }

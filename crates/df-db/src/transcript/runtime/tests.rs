@@ -7,6 +7,8 @@ use df_proto::transcript::v1::{
 
 use super::*;
 use crate::blobs::sha256_hex;
+use crate::transcript::items::payload_of;
+use df_proto::transcript::v1::{Item, item};
 
 fn image_event(bytes: &'static [u8]) -> Event {
     Event {
@@ -38,7 +40,8 @@ async fn inline_image_is_replaced_by_its_hash() -> Result<(), DbError> {
     let prepared = prepare(&blobs, 1, image_event(b"png-bytes")).await?;
 
     let sha = sha256_hex(b"png-bytes");
-    let data = &prepared.payload["agentMessageChunk"]["content"]["image"]["data"];
+    let payload = serde_json::to_value(&prepared.event).unwrap();
+    let data = &payload["agentMessageChunk"]["content"]["image"]["data"];
     assert_eq!(data["sha256"], sha.as_str());
     assert!(data.get("inline").is_none());
     assert_eq!(
@@ -64,30 +67,30 @@ async fn tool_call_content_blobs_are_externalized_too() -> Result<(), DbError> {
         ..Default::default()
     }));
     let prepared = prepare(&blobs, 1, event).await?;
-    let data = &prepared.payload["toolCall"]["content"][0]["content"]["image"]["data"];
+    let payload = serde_json::to_value(&prepared.event).unwrap();
+    let data = &payload["toolCall"]["content"][0]["content"]["image"]["data"];
     assert_eq!(data["sha256"], sha256_hex(b"shot").as_str());
     Ok(())
 }
 
 #[test]
-fn a_nul_in_any_string_of_a_payload_becomes_the_replacement_character() -> Result<(), DbError> {
-    let event = Event {
-        turn_id: "t\0".into(),
-        kind: Some(event::Kind::AgentMessageChunk(AgentMessageChunk {
-            message_id: "m".into(),
-            content: Some(ContentBlock::text("a\0b")),
+fn a_nul_in_any_string_of_a_payload_becomes_the_replacement_character() {
+    let item = Item {
+        kind: Some(item::Kind::Notice(df_proto::transcript::v1::Notice {
+            code: "c\0".into(),
+            message: "a\0b".into(),
+            ..Default::default()
         })),
-        ..Default::default()
+        truncated: false,
     };
 
-    let payload = payload_of(&event)?.to_string();
+    let payload = payload_of(&item).unwrap().to_string();
 
     assert!(!payload.contains("\\u0000"), "{payload}");
     assert!(
-        payload.contains("a\u{FFFD}b") && payload.contains("t\u{FFFD}"),
+        payload.contains("a\u{FFFD}b") && payload.contains("c\u{FFFD}"),
         "{payload}"
     );
-    Ok(())
 }
 
 #[test]

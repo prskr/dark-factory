@@ -139,6 +139,11 @@ pub async fn apply_run_event(
         // The skills a run got are only read by its Assign; the transcript keeps their versions.
         crate::skills::delete_run_snapshot(tx, run_id).await?;
     }
+    if let (Some(end), Some(_)) = (&next.set.end, ended_at) {
+        // Run row (held), then task row: item revisions become visible in order (ADR-0079 D5).
+        let lock = crate::transcript::lock_run_and_task(tx, run_id, task_id).await?;
+        crate::transcript::interrupt_at_run_end(tx, &lock, end.outcome, &end.detail).await?;
+    }
     for effect in &next.effects {
         match effect {
             RunEffect::Publish => {

@@ -27,15 +27,16 @@ async fn chat_with_a_run(pool: &PgPool) -> (TaskId, RunId) {
 }
 
 async fn turn_started(pool: &PgPool, task: TaskId, run: RunId) {
-    sqlx::query(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-         VALUES ($1, $2, 1, now(), 'turn_started', '{}')",
-    )
-    .bind(task.as_uuid())
-    .bind(run.as_uuid())
-    .execute(pool)
-    .await
-    .unwrap();
+    let event = df_proto::transcript::v1::Event {
+        schema_version: 1,
+        kind: Some(df_proto::transcript::v1::event::Kind::TurnStarted(
+            df_proto::transcript::v1::TurnStarted::default(),
+        )),
+        ..Default::default()
+    };
+    crate::transcript::testing::store_event(pool, task, run, 1, event)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

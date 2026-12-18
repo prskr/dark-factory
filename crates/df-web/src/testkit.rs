@@ -391,6 +391,8 @@ pub(crate) struct Extras {
     pub generated_prefix: Option<&'static str>,
     /// `sandbox.defaultImage` and `imageBuild`.
     pub images: crate::ImageSources,
+    /// The database of another app: a second replica of the same instance.
+    pub pool: Option<PgPool>,
 }
 
 impl Default for Extras {
@@ -403,6 +405,7 @@ impl Default for Extras {
             plugin_store: false,
             generated_prefix: None,
             images: crate::ImageSources::default(),
+            pool: None,
         }
     }
 }
@@ -448,6 +451,23 @@ impl TestApp {
 
     pub(crate) async fn new() -> Self {
         Self::with_forges(default_forge("forgejo")).await
+    }
+
+    /// A second replica of the instance of `other`: the same database and sessions, its own
+    /// notification listeners.
+    pub(crate) async fn replica_of(other: &Self) -> Self {
+        Self::build(
+            default_forge("forgejo"),
+            None,
+            None,
+            false,
+            false,
+            Extras {
+                pool: Some(other.pool.clone()),
+                ..Extras::default()
+            },
+        )
+        .await
     }
 
     pub(crate) async fn with_forges(forges: ForgeRoutes) -> Self {
@@ -561,7 +581,10 @@ impl TestApp {
         allow_plain_http: bool,
         extras: Extras,
     ) -> Self {
-        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let pool = match extras.pool.clone() {
+            Some(pool) => pool,
+            None => df_test_postgres::migrated_pool(&df_db::MIGRATOR).await,
+        };
         let idp = Idp::start().await;
         let dir = tempfile::tempdir().unwrap();
         let secret_file = dir.path().join("secret");
@@ -1191,18 +1214,11 @@ pub(crate) async fn insert_turn_event(
     kind: &str,
     turn: &str,
 ) {
-    sqlx::query(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-         VALUES ($1, $2, $3, now(), $4, $5)",
-    )
-    .bind(task.as_uuid())
-    .bind(run)
-    .bind(seq)
-    .bind(kind)
-    .bind(serde_json::json!({"schemaVersion": 1, "turnId": turn}))
-    .execute(pool)
-    .await
-    .unwrap();
+    let body = match kind {
+        "turn_started" => serde_json::json!({"turnStarted": {}}),
+        _ => serde_json::json!({"turnEnded": {}}),
+    };
+    add_event(pool, task, run, seq, turn, body).await;
 }
 
 pub(crate) async fn insert_run(
@@ -1247,8 +1263,10 @@ pub(crate) async fn add_usage(
     .unwrap();
 }
 
-/// Stores a transcript event (`kind` is the `snake_case` name of the event's oneof field) and
-/// publishes the notification the writer publishes. Returns the event id.
+/// Stores a transcript event (`body` is its JSON with the oneof field, `turn` its turn) as the
+/// control plane does: folded into the run's items, with the notification the writer publishes.
+/// Returns the id of the item the event created or changed, the number of its DOM id
+/// (`item-<id>`).
 pub(crate) async fn add_event(
     pool: &PgPool,
     task: df_core::TaskId,
@@ -1257,41 +1275,32 @@ pub(crate) async fn add_event(
     turn: &str,
     body: serde_json::Value,
 ) -> i64 {
-    let (name, _) = body.as_object().unwrap().iter().next().unwrap();
-    let kind: String = name
-        .chars()
-        .flat_map(|c| {
-            if c.is_ascii_uppercase() {
-                vec!['_', c.to_ascii_lowercase()]
-            } else {
-                vec![c]
-            }
-        })
-        .collect();
-    let mut payload = serde_json::json!({"schemaVersion": 1, "turnId": turn});
-    payload
+    let mut event = serde_json::json!({"schemaVersion": 1, "turnId": turn});
+    event
         .as_object_mut()
         .unwrap()
         .extend(body.as_object().unwrap().clone());
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-         VALUES ($1, $2, $3, now(), $4, $5) RETURNING id",
-    )
-    .bind(task.as_uuid())
-    .bind(run)
-    .bind(seq)
-    .bind(kind)
-    .bind(payload)
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    df_db::publish(
+    let event = serde_json::from_value(event).expect("the event decodes");
+    df_db::transcript::testing::store_event(
         pool,
-        &df_db::Notification::TranscriptEvent { task_id: task, id },
+        task,
+        df_core::RunId::from_uuid(run),
+        u64::try_from(seq).unwrap(),
+        event,
     )
     .await
-    .unwrap();
-    id
+    .unwrap()
+    .expect("a new event")
+}
+
+/// The SSE cursor of the item `id` as it is now (`r<revision>`).
+pub(crate) async fn cursor_of(pool: &PgPool, id: i64) -> String {
+    let revision: i64 = sqlx::query_scalar("SELECT revision FROM transcript_items WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    format!("r{revision}")
 }
 
 pub(crate) fn chunk(message: &str, text: &str) -> serde_json::Value {

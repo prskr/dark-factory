@@ -15,7 +15,7 @@ use df_db::outbox::{JobError, OutboxHandler, RetryPolicy, has_unfinished_pr_open
 use df_db::runs::completion_summary;
 use df_db::task_updates::lock_task_pr;
 use df_db::tasks::{PR_SYNC_KIND, PrSyncJob, get_task, has_message_queued_after};
-use df_db::transcript::{TranscriptWriter, forge_event, lock_run_and_task};
+use df_db::transcript::{ItemWriter, forge_event, lock_run_and_task};
 use df_db::{DbError, TaskRow};
 use df_proto::transcript::v1::{
     ForgeActivity, PullRequestOpened, PullRequestReady, forge_activity,
@@ -200,7 +200,7 @@ impl PrSyncHandler {
             });
             let lock = lock_run_and_task(&mut tx, run_id, task.id).await?;
             let key = format!("pr-ready:{}", pr.number);
-            let mut transcript = TranscriptWriter::new(&lock);
+            let mut transcript = ItemWriter::new(&lock);
             transcript.append_control(&mut tx, &key, &ready).await?;
             transcript.finish(&mut tx).await?;
         }
@@ -352,7 +352,7 @@ async fn record_pr(
             })),
         });
         let key = format!("pr-opened:{}", pr.id.number);
-        let mut transcript = TranscriptWriter::new(&lock);
+        let mut transcript = ItemWriter::new(&lock);
         transcript.append_control(tx, &key, &opened).await?;
         transcript.finish(tx).await?;
     }

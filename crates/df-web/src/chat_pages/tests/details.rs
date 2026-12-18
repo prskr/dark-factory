@@ -132,7 +132,7 @@ async fn the_compaction_notice_is_one_line_expandable_to_the_summary() {
 
     let html = text(app.get("/chats/DF-1-CHAT", &cookie).await).await;
 
-    let notice = between(&html, "<details id=\"ev-", "</details>");
+    let notice = between(&html, "<details id=\"item-", "</details>");
     assert!(
         notice.contains("context_compacted") && notice.contains("<summary"),
         "{notice}"

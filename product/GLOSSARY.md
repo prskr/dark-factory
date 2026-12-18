@@ -203,7 +203,7 @@ A text built from a task's transcript that starts a new agent session when the e
 _Avoid_: Compaction, context, handover, recap
 
 **Notice**:
-A transcript item in which the agent runtime reports something that is not model output, such as a diverged task branch.
+A transcript item that reports something that is not model output: the agent runtime reports, for example, a diverged task branch, and the control plane writes one when a run ends with items unfinished (`run.ended`, "Sandbox lost: ...").
 _Avoid_: System event, warning
 
 **Forge activity**:

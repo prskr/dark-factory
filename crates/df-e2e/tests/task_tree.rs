@@ -44,7 +44,7 @@ async fn a_reviewer_based_on_the_implementation_finds_its_commit_in_its_workspac
             );
             // The reviewer's script lists its `git log`: the implementation's commit is in it.
             assert!(
-                db::transcript_events_containing(&world.pool, &review, data::TASK_TREE_COMMIT)
+                db::transcript_items_containing(&world.pool, &review, data::TASK_TREE_COMMIT)
                     .await?
                     > 0,
                 "the reviewer's workspace has the commit of {implementation}"
@@ -111,7 +111,7 @@ async fn a_feature_agent_merges_its_iterations_and_the_next_one_starts_on_the_me
 
             // The second iteration's workspace contained the first one's commit.
             assert!(
-                db::transcript_events_containing(&world.pool, &two, "Add iteration one file")
+                db::transcript_items_containing(&world.pool, &two, "Add iteration one file")
                     .await?
                     > 0
             );

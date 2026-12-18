@@ -1,0 +1,133 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT t.key, t.title, t.title_source, t.status, ps.id AS persona_id,\n               ps.display_name AS persona_display_name,\n               task_last_activity(t.id, t.created_at) AS \"last_activity_at!\",\n               COALESCE((\n                   SELECT e.text FROM transcript_items e\n                   WHERE e.task_id = t.id AND e.kind IN ($4, $5) AND e.text IS NOT NULL\n                   ORDER BY e.id DESC LIMIT 1), '') AS \"last_message!\",\n               EXISTS (SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $3)\n                   AS \"needs_you!\",\n               (SELECT count(*) FROM task_artifacts a WHERE a.task_id = t.id) AS \"artifacts!\",\n               t.archived_at\n        FROM tasks t\n        JOIN projects p ON p.id = t.project_id\n        JOIN personas ps ON ps.id = t.persona_id\n        WHERE t.kind = 'chat' AND p.key = $1 AND (t.archived_at IS NOT NULL) = $2\n          AND ($6::text IS NULL\n               OR t.title ILIKE $6 OR ps.display_name ILIKE $6 OR ps.handle ILIKE $6\n               OR EXISTS (\n                   SELECT 1 FROM transcript_items s\n                   WHERE s.task_id = t.id AND s.kind IN ($4, $5) AND s.text ILIKE $6))\n        ORDER BY CASE WHEN t.archived_at IS NULL THEN EXISTS (\n                     SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $3)\n                 END DESC NULLS LAST,\n                 CASE WHEN t.archived_at IS NULL THEN task_last_activity(t.id, t.created_at) END\n                     DESC NULLS LAST,\n                 t.archived_at DESC NULLS LAST,\n                 t.number DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title_source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title_source"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "persona_display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_activity_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "last_message!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "needs_you!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "artifacts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "archived_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "archived_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "b8e48165dc4fe2ea367a1df52c63e1bcc2048e4de81f0a97e6491a464a657c99"
+}

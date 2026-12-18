@@ -13,18 +13,22 @@ use crate::notify::Notifier;
 
 /// Stores a turn event (`turn_started` or `turn_ended`) of `turn` as the runtime's `seq`-th event.
 async fn turn_event(pool: &PgPool, task: TaskId, run: Uuid, seq: i64, kind: &str, turn: &str) {
-    sqlx::query(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-         VALUES ($1, $2, $3, now(), $4, $5)",
-    )
-    .bind(task.as_uuid())
-    .bind(run)
-    .bind(seq)
-    .bind(kind)
-    .bind(serde_json::json!({"schemaVersion": 1, "turnId": turn}))
-    .execute(pool)
-    .await
-    .unwrap();
+    use df_proto::transcript::v1::{Event, TurnEnded, TurnStarted, event::Kind};
+    let kind = if kind == "turn_started" {
+        Kind::TurnStarted(TurnStarted::default())
+    } else {
+        Kind::TurnEnded(TurnEnded::default())
+    };
+    let event = Event {
+        schema_version: 1,
+        turn_id: turn.into(),
+        kind: Some(kind),
+        ..Default::default()
+    };
+    let run = RunId::from_uuid(run);
+    crate::transcript::testing::store_event(pool, task, run, u64::try_from(seq).unwrap(), event)
+        .await
+        .unwrap();
 }
 
 async fn run_of(pool: &PgPool, task: TaskId) -> Uuid {

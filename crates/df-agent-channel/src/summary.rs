@@ -2,12 +2,10 @@
 //! of a task, rebuilt on every `Assign` (design D1-D5). Seeds a session that cannot be resumed.
 //! *ponytail:* built-in strategy, no model-generated summary.
 
-use std::collections::HashMap;
-
-use df_db::transcript::continuation_events;
+use df_db::transcript::continuation_items;
+use df_db::transcript::items::ItemState;
 use df_proto::transcript::v1::ToolCallStatus;
 use sqlx::PgPool;
-use uuid::Uuid;
 
 use crate::error::ChannelError;
 use df_orchestrator::run_context::RunContext;
@@ -18,94 +16,93 @@ pub(crate) const SUMMARY_MAX_BYTES: usize = 64 * 1024;
 const SUMMARY_HEADER_MAX_BYTES: usize = 4 * 1024;
 const SEPARATOR: &str = "\n\n";
 
-/// A transcript event the fold reads. Which fields are set depends on `kind`: `text` for
-/// messages (visible text of a user message), `message_id` for agent chunks, `turn_id`,
-/// `tool_call_id`, `title` and `status` for tool events.
+/// A transcript item the fold reads. Which fields are set depends on `kind`: `text` for
+/// messages (visible text of a user message), `title` and `status` for tool calls.
 #[derive(Debug, Clone)]
-pub struct SummaryEvent {
-    pub run_id: Uuid,
-    pub kind: EventKind,
-    pub turn_id: String,
-    pub message_id: String,
+pub struct SummaryItem {
+    pub kind: ItemKind,
+    /// The item stopped unfinished (design D7 of `transcript-items`).
+    pub interrupted: bool,
     pub text: String,
-    pub tool_call_id: String,
     pub title: Option<String>,
     pub status: Option<ToolCallStatus>,
 }
 
-/// The transcript event kinds the summary reads.
+/// The transcript item kinds the summary reads; thoughts, notices and activity are left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventKind {
+pub enum ItemKind {
     UserMessage,
-    AgentMessageChunk,
+    AgentMessage,
     ToolCall,
-    ToolCallUpdate,
 }
 
-impl EventKind {
+impl ItemKind {
     fn parse(kind: &str) -> Option<Self> {
         match kind {
             "user_message" => Some(Self::UserMessage),
-            "agent_message_chunk" => Some(Self::AgentMessageChunk),
+            "agent_message" => Some(Self::AgentMessage),
             "tool_call" => Some(Self::ToolCall),
-            "tool_call_update" => Some(Self::ToolCallUpdate),
             _ => None,
         }
     }
 }
 
-/// Folds `events` (oldest first) into entries that fit `budget` bytes (separators included).
-/// Consecutive chunks of one agent message are merged, a tool call becomes one line with its last
-/// title and status, two or more consecutive completed calls collapse into a counted line, hidden
-/// blocks of user messages are left out. At the budget, tool lines and agent messages are dropped
-/// oldest first, user messages only when nothing else is left; the newest entry stays.
-pub fn fold_summary(events: &[SummaryEvent], budget: usize) -> Vec<String> {
-    let mut entries: Vec<Entry> = Vec::new();
-    let mut tools: HashMap<ToolKey, usize> = HashMap::new();
-    for event in events {
-        match event.kind {
-            EventKind::UserMessage => {
-                if !event.text.is_empty() {
-                    entries.push(Entry::User(event.text.clone()));
-                }
+/// Folds `items` (oldest first) into entries that fit `budget` bytes (separators included). A
+/// tool call is one line with its title and status, two or more consecutive completed calls
+/// collapse into a counted line, hidden blocks of user messages are left out, interrupted items
+/// are marked. At the budget, tool lines and agent messages are dropped oldest first, user
+/// messages only when nothing else is left; the newest entry stays.
+pub fn fold_summary(items: &[SummaryItem], budget: usize) -> Vec<String> {
+    let entries = items
+        .iter()
+        .filter_map(|item| match item.kind {
+            ItemKind::UserMessage => {
+                (!item.text.is_empty()).then(|| Entry::User(item.text.clone()))
             }
-            EventKind::AgentMessageChunk => fold_chunk(&mut entries, event),
-            EventKind::ToolCall | EventKind::ToolCallUpdate => {
-                fold_tool(&mut entries, &mut tools, event);
-            }
-        }
-    }
+            ItemKind::AgentMessage => (!item.text.is_empty()).then(|| Entry::Agent {
+                text: item.text.clone(),
+                interrupted: item.interrupted,
+            }),
+            ItemKind::ToolCall => Some(Entry::Tool {
+                title: item
+                    .title
+                    .as_deref()
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or("tool call")
+                    .to_owned(),
+                status: item.status.filter(|s| *s != ToolCallStatus::Unspecified),
+                interrupted: item.interrupted,
+            }),
+        })
+        .collect();
     fit_entries(collapse_completed(entries), budget)
 }
 
 /// Task header (cut to [`SUMMARY_HEADER_MAX_BYTES`]) followed by the folded entries, within
 /// [`SUMMARY_MAX_BYTES`].
-pub(crate) fn render_summary(header: String, events: &[SummaryEvent]) -> String {
+pub(crate) fn render_summary(header: String, items: &[SummaryItem]) -> String {
     let header = truncate_utf8(header, SUMMARY_HEADER_MAX_BYTES);
-    let entries = fold_summary(events, SUMMARY_MAX_BYTES - header.len());
+    let entries = fold_summary(items, SUMMARY_MAX_BYTES - header.len());
     std::iter::once(header)
         .chain(entries)
         .collect::<Vec<_>>()
         .join(SEPARATOR)
 }
 
-/// Builds the summary of a task for the run being assigned from all transcript events of the
-/// other runs (design D1). Only the payload fields the fold reads are selected.
+/// Builds the summary of a task for the run being assigned from all transcript items of the
+/// other runs (design D1).
 pub(crate) async fn continuation_summary(
     pool: &PgPool,
     rc: &RunContext,
 ) -> Result<String, ChannelError> {
-    let rows = continuation_events(pool, rc.task.id, rc.run.id).await?;
-    let events: Vec<SummaryEvent> = rows
+    let rows = continuation_items(pool, rc.task.id, rc.run.id).await?;
+    let items: Vec<SummaryItem> = rows
         .into_iter()
         .filter_map(|row| {
-            Some(SummaryEvent {
-                run_id: row.run_id,
-                kind: EventKind::parse(&row.kind)?,
-                turn_id: row.turn_id,
-                message_id: row.message_id,
+            Some(SummaryItem {
+                kind: ItemKind::parse(&row.kind)?,
+                interrupted: row.state == ItemState::Interrupted,
                 text: row.text,
-                tool_call_id: row.tool_call_id,
                 title: row.title,
                 status: row
                     .status
@@ -115,22 +112,19 @@ pub(crate) async fn continuation_summary(
         })
         .collect();
     let header = format!("# {}\n\n{}", rc.task.title, rc.task.description);
-    Ok(render_summary(header, &events))
+    Ok(render_summary(header, &items))
 }
-
-/// `(run_id, turn_id, tool_call_id)`: the harness id is unique within a turn only.
-type ToolKey = (Uuid, String, String);
 
 enum Entry {
     User(String),
     Agent {
-        run_id: Uuid,
-        message_id: String,
         text: String,
+        interrupted: bool,
     },
     Tool {
         title: String,
         status: Option<ToolCallStatus>,
+        interrupted: bool,
     },
     CompletedTools(usize),
 }
@@ -139,14 +133,25 @@ impl Entry {
     fn render(&self) -> String {
         match self {
             Self::User(text) => format!("User: {text}"),
+            Self::Agent {
+                text,
+                interrupted: true,
+            } => format!("Agent: {text} (interrupted)"),
             Self::Agent { text, .. } => format!("Agent: {text}"),
             Self::Tool {
                 title,
+                interrupted: true,
+                ..
+            } => format!("Tool: {title} (interrupted)"),
+            Self::Tool {
+                title,
                 status: Some(status),
+                ..
             } => format!("Tool: {title} ({})", status_label(*status)),
             Self::Tool {
                 title,
                 status: None,
+                ..
             } => format!("Tool: {title}"),
             Self::CompletedTools(n) => format!("Tool: {n} calls completed"),
         }
@@ -161,6 +166,7 @@ impl Entry {
             self,
             Self::Tool {
                 status: Some(ToolCallStatus::Completed),
+                interrupted: false,
                 ..
             }
         )
@@ -195,62 +201,6 @@ fn flush_streak(out: &mut Vec<Entry>, streak: &mut Vec<Entry>) {
 /// `in progress`, `failed`, ...
 fn status_label(status: ToolCallStatus) -> String {
     crate::metrics::label(status.as_str_name(), "TOOL_CALL_STATUS_").replace('_', " ")
-}
-
-fn fold_chunk(entries: &mut Vec<Entry>, event: &SummaryEvent) {
-    if event.text.is_empty() {
-        return;
-    }
-    match entries.last_mut() {
-        // Message ids restart per run, so the run has to match as well.
-        Some(Entry::Agent {
-            run_id,
-            message_id,
-            text,
-        }) if *run_id == event.run_id && *message_id == event.message_id => {
-            text.push_str(&event.text);
-        }
-        _ => entries.push(Entry::Agent {
-            run_id: event.run_id,
-            message_id: event.message_id.clone(),
-            text: event.text.clone(),
-        }),
-    }
-}
-
-fn fold_tool(entries: &mut Vec<Entry>, tools: &mut HashMap<ToolKey, usize>, event: &SummaryEvent) {
-    let key = (
-        event.run_id,
-        event.turn_id.clone(),
-        event.tool_call_id.clone(),
-    );
-    let title = event.title.as_deref().filter(|t| !t.is_empty());
-    let status = event.status.filter(|s| *s != ToolCallStatus::Unspecified);
-    // Without an id a call cannot be matched: a call gets its own line, an update is dropped.
-    let has_id = !event.tool_call_id.is_empty();
-    if let Some(&at) = tools.get(&key).filter(|_| has_id) {
-        if let Some(Entry::Tool {
-            title: t,
-            status: s,
-        }) = entries.get_mut(at)
-        {
-            if let Some(title) = title {
-                *t = title.to_string();
-            }
-            if status.is_some() {
-                *s = status;
-            }
-        }
-    } else if event.kind == EventKind::ToolCall {
-        if has_id {
-            tools.insert(key, entries.len());
-        }
-        entries.push(Entry::Tool {
-            title: title.unwrap_or("tool call").to_string(),
-            status,
-        });
-    }
-    // An update without its `tool_call` is dropped.
 }
 
 /// Drops entries until the rest fits `budget` bytes (separators included): tool lines and agent

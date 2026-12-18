@@ -172,7 +172,8 @@ async fn detail_renders_the_transcript_escaped_and_connects_after_the_last_event
     assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
     assert!(
         html.contains(&format!(
-            "hx-sse:connect=\"/tasks/DF-1/events?after={last}\""
+            "hx-sse:connect=\"/tasks/DF-1/events?after={}\"",
+            crate::testkit::cursor_of(&app.pool, last).await
         )),
         "{html}"
     );

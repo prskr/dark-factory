@@ -497,6 +497,49 @@ pub async fn append_edit_tool_call(
     append_call(pool, key, seq, call).await
 }
 
+/// Appends `text` to the agent message `message` of the newest run of task `key` as the runtime's
+/// chunk `seq` (see [`append_tool_call`] for the numbering): the control plane's draft write of
+/// the message. Returns the id of the message item.
+pub async fn append_agent_text(
+    pool: &PgPool,
+    key: &str,
+    seq: u64,
+    message: &str,
+    text: &str,
+) -> Result<i64> {
+    let task = df_core::TaskId::from_uuid(task_id(pool, key).await?);
+    let run = df_core::RunId::from_uuid(latest_run_id(pool, key).await?);
+    let event: Event = serde_json::from_value(serde_json::json!({
+        "schemaVersion": 1,
+        "turnId": "e2e-stream",
+        "agentMessageChunk": {"messageId": message, "content": {"text": {"text": text}}},
+    }))?;
+    df_db::transcript::testing::store_event(pool, task, run, 1_000_000 + seq, event)
+        .await
+        .context("append the agent text")?
+        .context("the chunk was stored once")
+}
+
+/// Publishes the live text `delta` of message item `item`, which follows its first `offset`
+/// bytes: what the agent session sends before the draft write that contains it.
+pub async fn publish_text_delta(
+    pool: &PgPool,
+    key: &str,
+    item: i64,
+    offset: usize,
+    delta: &str,
+) -> Result<()> {
+    let delta = df_db::notify::TranscriptDelta {
+        task_id: df_core::TaskId::from_uuid(task_id(pool, key).await?),
+        item_id: item,
+        offset,
+        delta: delta.to_owned(),
+    };
+    df_db::notify::publish_delta(pool, &delta)
+        .await
+        .context("publish the text delta")
+}
+
 async fn append_call(pool: &PgPool, key: &str, seq: u64, call: ToolCall) -> Result<()> {
     let task = df_core::TaskId::from_uuid(task_id(pool, key).await?);
     let run = df_core::RunId::from_uuid(latest_run_id(pool, key).await?);
@@ -506,18 +549,10 @@ async fn append_call(pool: &PgPool, key: &str, seq: u64, call: ToolCall) -> Resu
         turn_id: "e2e-streak".to_owned(),
         kind: Some(event::Kind::ToolCall(call)),
     };
-    let prepared = df_db::transcript::prepare(
-        &df_db::PgBlobStore::new(pool.clone()),
-        1_000_000 + seq,
-        call,
-    )
-    .await?;
-    let mut tx = pool.begin().await?;
-    let lock = df_db::transcript::lock_run_and_task(&mut tx, run, task).await?;
-    let mut writer = df_db::transcript::TranscriptWriter::new(&lock);
-    writer.append_runtime(&mut tx, &prepared).await?;
-    writer.finish(&mut tx).await?;
-    tx.commit().await.context("append the tool call")
+    df_db::transcript::testing::store_event(pool, task, run, 1_000_000 + seq, call)
+        .await
+        .context("append the tool call")?;
+    Ok(())
 }
 
 /// The keys of the tasks created by task `parent`, in creation order.
@@ -610,7 +645,7 @@ pub async fn tasks_submitted_since(
 /// The prompt IDs each turn of task `key` started with, oldest turn first.
 pub async fn turn_prompt_ids(pool: &PgPool, key: &str) -> Result<Vec<Vec<String>>> {
     let events = sqlx::query_scalar!(
-        "SELECT e.payload FROM transcript_events e JOIN tasks t ON t.id = e.task_id \
+        "SELECT e.payload FROM transcript_items e JOIN tasks t ON t.id = e.task_id \
          WHERE t.key = $1 AND e.kind = 'turn_started' ORDER BY e.id",
         key
     )
@@ -693,10 +728,10 @@ pub async fn model_usage(pool: &PgPool, key: &str) -> Result<(i64, i64)> {
     Ok((usage.known, usage.unknown))
 }
 
-/// Number of transcript events of task `key` that contain `text`.
-pub async fn transcript_events_containing(pool: &PgPool, key: &str, text: &str) -> Result<i64> {
+/// Number of transcript items of task `key` that contain `text`.
+pub async fn transcript_items_containing(pool: &PgPool, key: &str, text: &str) -> Result<i64> {
     sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count!" FROM transcript_events e JOIN tasks t ON t.id = e.task_id
+        r#"SELECT count(*) AS "count!" FROM transcript_items e JOIN tasks t ON t.id = e.task_id
          WHERE t.key = $1 AND strpos(e.payload::text, $2) > 0"#,
         key,
         text
@@ -706,15 +741,15 @@ pub async fn transcript_events_containing(pool: &PgPool, key: &str, text: &str) 
     .with_context(|| format!("transcript of task {key}"))
 }
 
-/// Number of transcript events of task `key` that contain both `first` and `second`.
-pub async fn transcript_events_containing_both(
+/// Number of transcript items of task `key` that contain both `first` and `second`.
+pub async fn transcript_items_containing_both(
     pool: &PgPool,
     key: &str,
     first: &str,
     second: &str,
 ) -> Result<i64> {
     sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count!" FROM transcript_events e JOIN tasks t ON t.id = e.task_id
+        r#"SELECT count(*) AS "count!" FROM transcript_items e JOIN tasks t ON t.id = e.task_id
          WHERE t.key = $1 AND strpos(e.payload::text, $2) > 0
            AND strpos(e.payload::text, $3) > 0"#,
         key,

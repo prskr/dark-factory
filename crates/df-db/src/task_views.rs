@@ -5,13 +5,14 @@ use df_core::{
     DependencyKind, Principal, RunState, StatusSet, TaskId, TaskKey, TaskSort, TaskStatus,
     TitleSource, is_satisfied,
 };
-use df_proto::transcript::v1::Event;
+use df_proto::transcript::v1::Item;
 use jiff::Timestamp;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::pool::DbError;
 use crate::tasks::PR_SYNC_KIND;
+use crate::transcript::items::ItemState;
 
 /// How far the direct subtasks of a task are (`task-ui`, "Subtask progress on task rows"): done
 /// counts those `in_review` or `completed`, total those that are not `cancelled`.
@@ -407,15 +408,22 @@ struct RunUsageRow {
     cache_write_tokens: i64,
 }
 
-/// A stored transcript row; `event` is `None` if the payload cannot be decoded as v1.
+/// A stored transcript item; `item` is `None` if the payload cannot be decoded as v1.
 #[derive(Debug, Clone, PartialEq)]
-pub struct StoredEvent {
-    /// Task-wide, increasing id; the SSE event id.
+pub struct TranscriptItem {
+    /// Task-wide id in the order the items started; the DOM id of the item.
     pub id: i64,
-    pub event: Option<Event>,
-    /// When the runtime recorded the event.
+    /// Task-wide revision of the last write; the cursor of the live transcript.
+    pub revision: i64,
+    /// The revision of the insert: a page that has seen up to revision R shows the item iff
+    /// `created_revision <= R`.
+    pub created_revision: i64,
+    pub state: ItemState,
+    pub item: Option<Item>,
+    /// When the item started and when it last changed.
     pub occurred_at: Timestamp,
-    /// Number of the run that produced the event and when that run started.
+    pub updated_at: Timestamp,
+    /// Number of the run that produced the item and when that run started.
     pub run_number: i64,
     pub run_started_at: Timestamp,
 }
@@ -876,61 +884,154 @@ pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, D
 
 struct TranscriptRow {
     id: i64,
+    revision: i64,
+    created_revision: i64,
+    state: String,
     payload: serde_json::Value,
     occurred_at: Timestamp,
+    updated_at: Timestamp,
     number: i64,
     started_at: Timestamp,
 }
 
-/// Decodes a stored transcript event. Events stored before the gateway measured usage carry
-/// `turnEnded.usage` and `turnEnded.usageSource`, fields that no longer exist: they are dropped
-/// (the decoder rejects unknown fields otherwise).
-fn decode_event(mut payload: serde_json::Value) -> Result<Event, serde_json::Error> {
-    if let Some(ended) = payload
-        .get_mut("turnEnded")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        ended.remove("usage");
-        ended.remove("usageSource");
+impl TranscriptRow {
+    fn into_item(self) -> Result<TranscriptItem, DbError> {
+        let state = ItemState::from_column(&self.state)?;
+        let item = serde_json::from_value(self.payload)
+            .inspect_err(|error| {
+                tracing::warn!(%error, id = self.id, "undecodable transcript item");
+            })
+            .ok();
+        Ok(TranscriptItem {
+            id: self.id,
+            revision: self.revision,
+            created_revision: self.created_revision,
+            state,
+            item,
+            occurred_at: self.occurred_at,
+            updated_at: self.updated_at,
+            run_number: self.number,
+            run_started_at: self.started_at,
+        })
     }
-    serde_json::from_value(payload)
 }
 
-/// Transcript rows of a task with `id > after`, in id order, at most `limit`.
-pub async fn transcript_after(
+/// Transcript items of a task with `id > after`, in id order, at most `limit`.
+pub async fn transcript_items_after_id(
     pool: &PgPool,
     task_id: TaskId,
     after: i64,
     limit: i64,
-) -> Result<Vec<StoredEvent>, DbError> {
-    let rows = sqlx::query_as!(
+) -> Result<Vec<TranscriptItem>, DbError> {
+    sqlx::query_as!(
         TranscriptRow,
-        "SELECT e.id, e.payload, e.occurred_at, r.number, r.started_at
-         FROM transcript_events e JOIN runs r ON r.id = e.run_id
-         WHERE e.task_id = $1 AND e.id > $2 ORDER BY e.id LIMIT $3",
+        "SELECT i.id, i.revision, i.created_revision, i.state, i.payload, i.occurred_at,
+                i.updated_at,
+                r.number, r.started_at
+         FROM transcript_items i JOIN runs r ON r.id = i.run_id
+         WHERE i.task_id = $1 AND i.id > $2 ORDER BY i.id LIMIT $3",
         task_id.as_uuid(),
         after,
         limit
     )
     .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let event = decode_event(row.payload)
-                .inspect_err(
-                    |error| tracing::warn!(%error, id = row.id, "undecodable transcript event"),
-                )
-                .ok();
-            StoredEvent {
-                id: row.id,
-                event,
-                occurred_at: row.occurred_at,
-                run_number: row.number,
-                run_started_at: row.started_at,
-            }
-        })
-        .collect())
+    .await?
+    .into_iter()
+    .map(TranscriptRow::into_item)
+    .collect()
+}
+
+/// Transcript items of a task with `revision > after`, in revision order, at most `limit`.
+pub async fn transcript_items_after_revision(
+    pool: &PgPool,
+    task_id: TaskId,
+    after: i64,
+    limit: i64,
+) -> Result<Vec<TranscriptItem>, DbError> {
+    sqlx::query_as!(
+        TranscriptRow,
+        "SELECT i.id, i.revision, i.created_revision, i.state, i.payload, i.occurred_at,
+                i.updated_at,
+                r.number, r.started_at
+         FROM transcript_items i JOIN runs r ON r.id = i.run_id
+         WHERE i.task_id = $1 AND i.revision > $2 ORDER BY i.revision LIMIT $3",
+        task_id.as_uuid(),
+        after,
+        limit
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(TranscriptRow::into_item)
+    .collect()
+}
+
+/// One transcript item of a task, `None` if it does not exist.
+pub async fn transcript_item(
+    pool: &PgPool,
+    task_id: TaskId,
+    item_id: i64,
+) -> Result<Option<TranscriptItem>, DbError> {
+    sqlx::query_as!(
+        TranscriptRow,
+        "SELECT i.id, i.revision, i.created_revision, i.state, i.payload, i.occurred_at,
+                i.updated_at,
+                r.number, r.started_at
+         FROM transcript_items i JOIN runs r ON r.id = i.run_id
+         WHERE i.task_id = $1 AND i.id = $2",
+        task_id.as_uuid(),
+        item_id
+    )
+    .fetch_optional(pool)
+    .await?
+    .map(TranscriptRow::into_item)
+    .transpose()
+}
+
+/// The newest revision of the task's transcript, 0 if it has no item. Read it before the items
+/// themselves: whatever changes after it is newer than the cursor.
+pub async fn transcript_revision(pool: &PgPool, task_id: TaskId) -> Result<i64, DbError> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT COALESCE(max(revision), 0) AS "revision!" FROM transcript_items WHERE task_id = $1"#,
+        task_id.as_uuid()
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Reads the whole transcript of a task and hands every item to `each`: first all items in id
+/// order, in pages of `batch`, then what changed while they were read, in revision order, so no
+/// change falls between a page and its live stream (ADR-0079). An item that changed meanwhile
+/// is handed over twice; the second time is the newer one.
+pub async fn read_transcript(
+    pool: &PgPool,
+    task_id: TaskId,
+    batch: i64,
+    mut each: impl FnMut(&TranscriptItem),
+) -> Result<(), DbError> {
+    let before = transcript_revision(pool, task_id).await?;
+    let mut after_id = 0;
+    loop {
+        let items = transcript_items_after_id(pool, task_id, after_id, batch).await?;
+        for item in &items {
+            after_id = after_id.max(item.id);
+            each(item);
+        }
+        if i64::try_from(items.len()).is_ok_and(|n| n < batch) {
+            break;
+        }
+    }
+    let mut cursor = before;
+    loop {
+        let changed = transcript_items_after_revision(pool, task_id, cursor, batch).await?;
+        for item in &changed {
+            cursor = cursor.max(item.revision);
+            each(item);
+        }
+        if i64::try_from(changed.len()).is_ok_and(|n| n < batch) {
+            return Ok(());
+        }
+    }
 }
 
 pub(crate) fn statuses_of(set: StatusSet) -> Vec<String> {
