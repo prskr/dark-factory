@@ -149,6 +149,7 @@ pub(crate) fn test_project(repo: &str, issue: Option<&str>, credential: bool) ->
         branch_rewrite_policy: df_core::RewritePolicy::default(),
         agent_branch_globs: df_core::default_agent_branch_globs(),
         subtask_merge: df_core::SubtaskMerge::default(),
+        continuation_summary: df_core::ContinuationSummary::default(),
         has_tasks: false,
     }
 }

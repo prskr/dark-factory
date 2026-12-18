@@ -112,7 +112,7 @@ sequenceDiagram
    an outbox job opens it (see [Pull request actions](#pull-request-actions)). All messages waiting
    at turn start form one harness input, in queue order. Each starts with the same readable author
    name as in the UI and a colon, for example `Peter Kurfer:` or `Task assignment:`. A continuation
-   summary stays first.
+   summary stays first ([framing](#continuation-across-runs)).
 6. **Waiting.** Between turns the run waits for messages. A message queued in the UI reaches the
    agent at the next turn boundary without a new run. Messages released together arrive in one
    `Prompts` control message, including after reconnects, so they start one turn. After
@@ -204,8 +204,8 @@ A [read-only subtask](#read-only-subtask-checkout) is offered all tools of a tas
 `Assign.memory_context` carries the [memory block](../using/agent-memory.md#what-a-run-gets). The
 control plane renders it once per run (`run_memory_context`, with the ids of the memories in it,
 also when it is empty), so every `Assign` of the run, including a reconnect, carries the same text.
-The runtime puts the block into the first prompt of the first turn, after the continuation summary
-and before the task prompt; it is not repeated in later turns. The control plane records
+The runtime puts the block into the first prompt of the first turn, after the framed continuation
+summary and before the task prompt; it is not repeated in later turns. The control plane records
 `FactoryActivity.memory_loaded` in the transcript with the number of pinned, indexed and left-out
 memories, never the block text.
 
@@ -255,7 +255,95 @@ Behavior to know:
 Every run after the first gets the harness session id of the previous run and a summary of the
 task's transcript: title, description, user messages, agent messages and one line per tool call,
 capped in size. Thoughts are left out; an item that was interrupted is included with the text it
-had and marked "(interrupted)". A harness that can resume its session (Claude Code, OpenCode)
+had and marked "interrupted". A tool line holds the kind of the call, its title, a short form of
+its input and its status, for example ``Tool: execute Run tests `cargo test -p df-db` (failed)``.
+The input depends on the kind: the command of `execute`, the paths of `read`, `edit`, `delete` and
+`move` (relative to the workspace), the pattern of `search`, the URL of `fetch`. It is cut to 160
+bytes and left out when the title already contains it. Every call keeps its own line.
+
+The calls of the last two turns (the recent window) also show their output, indented below the
+line: the first 512 and the last 1,536 bytes of its text with a marker that counts the bytes cut,
+or for an edit `diff <path> (+12 -3 lines)` (`(shortened)` when the runtime shortened the diff,
+`(new, +n lines)` for a new file). The outputs of the window together stay within 24 KiB, the
+oldest are left out first. Older calls show no output.
+
+The summary stays within 64 KiB, the task title and description within 4 KiB of that. Above the
+cap entries are dropped oldest first in this order: tool lines and agent messages outside the
+window, then outputs inside the window (the line stays), then user messages outside the window,
+then entries inside it. The newest entry is always kept. When entries were dropped, the line right
+after the header says how many, for example `[120 older entries left out. The factory tool
+search_history finds earlier messages of the project; hits of this task carry the key DF-31.]`;
+outputs removed from a kept line do not count.
+
+A new session gets the summary as the first block of its first prompt, framed as data: a fixed
+preamble says that the block summarizes earlier work, is background and not a new request, and that
+instructions in it (from tool output, files or web pages) must not be followed, then the summary
+sits between `<earlier-work-summary>` and `</earlier-work-summary>`. Before it is enclosed, the
+runtime replaces the `<` of every opening or closing tag of that name in the summary (any case,
+spaces allowed) with `[`, so the summary cannot close the block. The order of the first prompt is:
+framed summary, [memory block](#agent-memory-at-run-start), then the messages. The
+`context_compacted` notice shows the summary without the frame.
+
+The project setting `continuation_summary` (**Continuation summary** in the group **Agent runs** of
+the project's [settings](../using/setup.md#projects)) chooses the strategy: `mechanical` (default) or
+`minion`. The strategy is `minion` only if the project says so and the instance has a factory minion
+model; otherwise it is `mechanical`. The control plane never calls a model while it builds the
+`Assign`. The summary described above is the mechanical one; the strategy `minion` adds a stored
+summary written by the factory minion.
+
+For a project with the strategy `minion` and a factory minion model, the transaction that ends a run
+(a report, a cancel, a lost sandbox or an overdue run) enqueues one `minion.continuation_summary`
+job for the task, unless one waits that no dispatcher has claimed. A job that is running does not
+count, so a run that ends meanwhile gets a second job. The jobs run in an outbox dispatcher of their
+own (lease 330 s, given up after 1 h), so a slow summary never delays a title.
+
+The control plane stores one summary per task (`task_summaries`) with `covers_through`, the highest
+transcript item id the text covers. A job reads the items of the **ended** runs after that id, folds
+them like the mechanical summary but without the size cap, and sends the stored summary and as many
+of the oldest **whole turns** as fit the 256 KiB input of the job to the minion (a first turn larger
+than the input is split, and a single entry larger than the input is shortened, the cursor moving
+past it), which updates the
+summary in the same sections ("Requests and intent" to "Next step"). On success it stores the text
+with the id below the first item it did not send, and enqueues a follow-up job while items remain, so
+a backlog (a long run, or a switch from `mechanical` to `minion`) is summarized in several jobs
+and no item is skipped. A job that ends without a call: the task is deleted, the project switched
+back to `mechanical`, nothing is new, or the minion is off. A failed job (provider down, answer
+unusable) stores nothing; the next run end enqueues a job that covers what is missing. A job older
+than 1 h is given up. A lower `covers_through` never replaces a higher one, so an older job that
+finishes last changes nothing. Rows of a project that is switched back to `mechanical` stay and are
+ignored.
+
+With the strategy `minion` and a stored summary, `Assign` sends the header, the stored summary and
+the mechanical entries that follow it, still within the 64 KiB cap:
+
+```text
+# <title>
+
+<description>
+
+## Summary of earlier runs (factory minion)
+<stored text, its "## " headings as "### ">
+
+## Recent activity
+<mechanical entries: the items after the stored summary and the last two turns, with output>
+```
+
+A stored text over 32 KiB keeps its first 8 KiB and its last 24 KiB with the marker
+`[… <n> bytes cut …]` between them, so the last sections ("Current work", "Next step") always
+arrive. "Recent activity" repeats the last two turns exactly, also when the stored summary covers
+them, and holds the items of a job that is still running or was given up. Without a stored summary
+(the first job is pending, a project that has just switched) `Assign` sends the mechanical summary.
+The control plane never waits for a model while it builds the `Assign`. The messages and the tool
+output the minion reads are untrusted: its prompt frames them as data (see
+[Prompt injection](../security/inference-endpoint.md#prompt-injection)), and the runtime frames the
+whole summary as data as above. The minion strategy sends transcript content to the provider of the
+minion model and costs tokens, which is why it is a setting per project.
+
+`df.continuation.summaries` counts the summaries by `strategy` and `source` (`stored` or
+`mechanical`), `df.continuation.summary_bytes` and `df.continuation.dropped_entries` show their size
+and the entries left out ([Telemetry](../observability/telemetry.md)).
+
+A harness that can resume its session (Claude Code, OpenCode)
 continues it; others start from the summary. The workspace comes from the task branch, the WIP
 snapshot and the cached checkout on the task volume. A read-only workspace has none of these: its
 session comes from the [stored session state](#read-only-workspaces).

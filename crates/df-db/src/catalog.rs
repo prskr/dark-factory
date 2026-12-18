@@ -8,7 +8,7 @@ use df_core::{
     ApiUrl, CredentialKind, CredentialKindName, CredentialRef, CredentialRefId, Principal,
     SecretRef,
 };
-use df_core::{ProjectImage, RewritePolicy, SubtaskMerge};
+use df_core::{ContinuationSummary, ProjectImage, RewritePolicy, SubtaskMerge};
 use df_sandbox_contract::glob::protected_glob;
 use serde::Serialize;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
@@ -73,6 +73,8 @@ pub struct ProjectInput {
     pub agent_branch_globs: Vec<String>,
     /// Who merges the pull requests of subtasks into their parent's branch.
     pub subtask_merge: SubtaskMerge,
+    /// How the summary for a new run of a task is built.
+    pub continuation_summary: ContinuationSummary,
 }
 
 /// A stored project.
@@ -91,6 +93,7 @@ pub struct ProjectRecord {
     pub branch_rewrite_policy: RewritePolicy,
     pub agent_branch_globs: Vec<String>,
     pub subtask_merge: SubtaskMerge,
+    pub continuation_summary: ContinuationSummary,
     /// Whether tasks exist.
     pub has_tasks: bool,
 }
@@ -368,6 +371,7 @@ struct ProjectRow {
     branch_rewrite_policy: String,
     agent_branch_globs: Vec<String>,
     subtask_merge: String,
+    continuation_summary: String,
     has_tasks: bool,
 }
 
@@ -390,6 +394,7 @@ impl TryFrom<ProjectRow> for ProjectRecord {
             branch_rewrite_policy: row.branch_rewrite_policy.parse()?,
             agent_branch_globs: row.agent_branch_globs,
             subtask_merge: row.subtask_merge.parse()?,
+            continuation_summary: row.continuation_summary.parse()?,
             has_tasks: row.has_tasks,
         })
     }
@@ -439,7 +444,7 @@ pub async fn list_projects(pool: &PgPool) -> Result<Vec<ProjectRecord>, DbError>
         SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,
                p.base_branch,
                p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,
-               p.agent_branch_globs, p.subtask_merge,
+               p.agent_branch_globs, p.subtask_merge, p.continuation_summary,
                EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS "has_tasks!"
         FROM projects p ORDER BY p.key
         "#
@@ -461,7 +466,7 @@ pub async fn get_project_by_key(
         SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,
                p.base_branch,
                p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,
-               p.agent_branch_globs, p.subtask_merge,
+               p.agent_branch_globs, p.subtask_merge, p.continuation_summary,
                EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS "has_tasks!"
         FROM projects p WHERE p.key = $1
         "#,
@@ -483,7 +488,7 @@ pub async fn get_project(
         SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,
                p.base_branch,
                p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,
-               p.agent_branch_globs, p.subtask_merge,
+               p.agent_branch_globs, p.subtask_merge, p.continuation_summary,
                EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS "has_tasks!"
         FROM projects p WHERE p.id = $1
         "#,
@@ -492,6 +497,22 @@ pub async fn get_project(
     .fetch_optional(executor)
     .await?
     .map(ProjectRecord::try_from)
+    .transpose()
+}
+
+/// The `continuation_summary` setting of the project of `task_id`, `None` for an unknown task.
+pub async fn continuation_summary_of_task(
+    executor: impl PgExecutor<'_>,
+    task_id: df_core::TaskId,
+) -> Result<Option<ContinuationSummary>, DbError> {
+    sqlx::query_scalar!(
+        "SELECT p.continuation_summary FROM tasks t JOIN projects p ON p.id = t.project_id
+         WHERE t.id = $1",
+        task_id.as_uuid()
+    )
+    .fetch_optional(executor)
+    .await?
+    .map(|value| value.parse().map_err(DbError::from))
     .transpose()
 }
 
@@ -953,7 +974,8 @@ async fn save_project_in(
                 UPDATE projects SET key = $2, name = $3, repo_url = $4, issue_tracker_url = $5,
                     image = $6, base_branch = $7, forge_credential_id = $8, adapter_command = $9,
                     webhook_wake = $10, branch_rewrite_policy = $11, agent_branch_globs = $12,
-                    subtask_merge = $13, image_source = $14, updated_at = now()
+                    subtask_merge = $13, image_source = $14, continuation_summary = $15,
+                    updated_at = now()
                 WHERE id = $1 RETURNING id
                 "#,
                 b.id,
@@ -969,7 +991,8 @@ async fn save_project_in(
                 input.branch_rewrite_policy.as_str(),
                 &input.agent_branch_globs,
                 input.subtask_merge.as_str(),
-                input.image.source()
+                input.image.source(),
+                input.continuation_summary.as_str()
             )
             .fetch_one(&mut **tx)
             .await
@@ -979,8 +1002,9 @@ async fn save_project_in(
                 r#"
                 INSERT INTO projects (id, key, name, repo_url, issue_tracker_url, image,
                     base_branch, forge_credential_id, adapter_command, webhook_wake,
-                    branch_rewrite_policy, agent_branch_globs, subtask_merge, image_source)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                    branch_rewrite_policy, agent_branch_globs, subtask_merge, image_source,
+                    continuation_summary)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 RETURNING id
                 "#,
                 Uuid::now_v7(),
@@ -996,7 +1020,8 @@ async fn save_project_in(
                 input.branch_rewrite_policy.as_str(),
                 &input.agent_branch_globs,
                 input.subtask_merge.as_str(),
-                input.image.source()
+                input.image.source(),
+                input.continuation_summary.as_str()
             )
             .fetch_one(&mut **tx)
             .await
@@ -1254,6 +1279,7 @@ pub(crate) fn project_input(p: &ProjectRecord) -> ProjectInput {
         branch_rewrite_policy: p.branch_rewrite_policy,
         agent_branch_globs: p.agent_branch_globs.clone(),
         subtask_merge: p.subtask_merge,
+        continuation_summary: p.continuation_summary,
     }
 }
 

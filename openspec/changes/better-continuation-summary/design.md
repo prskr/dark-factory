@@ -49,14 +49,22 @@ opencode's model: before compaction it prunes old tool outputs (it walks back fr
 | other, unspecified, factory tools | the known keys as compact JSON; without any, the first 512 characters of the raw input |
 | any kind, raw input not valid JSON | the first 512 characters of the raw input as text |
 
+**Checked for task 1.1.** No stored payload of a real Claude Code or OpenCode run was available (no e2e environment with a real harness, no recorded fixture), so the key table rests on these sources:
+- Repository fixtures: `crates/df-e2e/src/seed/demo/tasks.rs` and `crates/df-harness/tests/smoke.rs` carry `{"command": …}` for execute calls and `crates/df-e2e/src/db.rs` `{"path": …}` for a read; `crates/df-web/src/transcript/tool.rs` reads `command` the same way. `crates/factory-agent/src/transcript.rs` passes the ACP `kind`, `locations` and `rawInput` of a call on unchanged. These show the keys the runtime and the web UI already assume, not what a harness sends.
+- The ACP adapters' documented tool inputs (not checked against a run): Claude Code sends the SDK tool input, so `command` (Bash), `file_path` (Read, Edit, Write), `pattern` and `path` (Grep, Glob), `url` (WebFetch) and `query` (WebSearch), with `kind` and `locations` set by the adapter for file tools; OpenCode sends its tool arguments, so `command`, `filePath`, `pattern`, `path`, `url`. The table covers `file_path`, `filePath` and `path` for that reason.
+
+The table stays as it is. A real stored payload of both harnesses is still to be read; until then the harness-specific claims are (unverified), and the fallbacks (compact JSON of the known keys, or the start of the raw input) keep a line useful when a key differs.
+
 Paths under the workspace directory (`df-sandbox-contract`) are shown relative to it. The input is cut to 160 bytes on a character boundary with `…`, line breaks become spaces. If the title already contains the input, the input is left out (Claude Code titles often are the command). Line format:
 
 ```
-Tool: execute `cargo test -p df-db` (failed)
-Tool: edit src/billing/invoice.rs (completed)
+Tool: execute Run tests `cargo test -p df-db` (failed)
+Tool: edit Edit src/billing/invoice.rs (completed)
 ```
 
-An interrupted item (`transcript-items` D7) keeps its line with the marker: `Tool: execute `cargo test` (in_progress, interrupted)`, `Agent (interrupted): I will now refactor the`. Thoughts are never entries.
+The line is the kind (left out for `other` and unspecified), the title, the input (an `execute` command in backticks) and the status. The title stays: it is the harness's own description and the only text of a call without input.
+
+An interrupted item (`transcript-items` D7) keeps its line with the marker: ``Tool: execute Run `cargo test` (in progress, interrupted)``, `Agent (interrupted): I will now refactor the`. Thoughts are never entries.
 
 The collapse of completed streaks is removed: it hid the information this change adds. The budget (D3) decides what is dropped instead.
 *Alternative:* keep collapsing but list the inputs on the counted line. Rejected: one long line is dropped as a whole, so it is worse at the cap than single lines.
@@ -104,7 +112,7 @@ follows after the block (after the project memories, if there are any).
 Before wrapping, the runtime neutralizes the tags in the summary: in every case-insensitive match of `<\s*/?\s*earlier-work-summary` it replaces the `<` with `[`. Replacing instead of deleting is on purpose: deleting can re-form a tag from the remnants (`</earlier-work-</earlier-work-summarysummary>` becomes `</earlier-work-summary>`). A replacement adds no `<` and changes no text after any other `<`, so one pass leaves no tag that can open or close the block. The summary stays inside the user prompt: ACP has no other channel for a new session, and putting it into the system prompt would give it more authority, not less. The `context_compacted` notice is unchanged (it shows the summary in the transcript). The memory block keeps its place after the summary block; it ends with its own end line, so the order is: framed summary, memory block, prompts.
 
 ### D5: Strategy per project
-New project setting `continuation_summary`: `mechanical` (default) or `minion`, in the project form next to `subtask_merge`, audited like other project edits. The effective strategy is `minion` only if the project says `minion` and the instance has a minion model (`df_db::minion::get_minion`, `factory-minion` D11). Otherwise it is `mechanical`. This setting chooses the strategy, not the model: the minion model stays one instance setting (`factory-minion` decision 1). The form allows `minion` also when the minion is off and shows a hint that the mechanical summary is used until a minion model is set.
+New project setting `continuation_summary`: `mechanical` (default) or `minion`, in the project form as the select "Continuation summary" of a new last group "Agent runs" on the General tab (parsed like `subtask_merge`; labels in the spec, boards in `design-boards.md`), audited like other project edits. The effective strategy is `minion` only if the project says `minion` and the instance has a minion model (`df_db::minion::get_minion`, `factory-minion` D11). Otherwise it is `mechanical`. This setting chooses the strategy, not the model: the minion model stays one instance setting (`factory-minion` decision 1). Without a minion model the form disables the option `minion` and adds a hint that it needs a factory minion model: the setting would have no effect. A project that already stores `minion` (the minion model was removed later) keeps the option enabled and selected, with a notice that the mechanical summary is used until a minion model is set: a disabled selected option is not submitted, so saving the form would otherwise reset the value without notice. The server does not reject `minion` without a minion model; the effective-strategy rule above already covers it.
 
 Per project because the minion strategy sends transcript content to a model provider and costs tokens, and both are decisions per codebase. Chats are tasks of a project and follow the same setting.
 *Alternative:* instance setting only. Rejected (decision 1).

@@ -470,6 +470,7 @@ async fn forge_and_model_provider_credentials_are_refused_for_a_server_and_the_o
                 branch_rewrite_policy: project.branch_rewrite_policy,
                 agent_branch_globs: project.agent_branch_globs.clone(),
                 subtask_merge: project.subtask_merge,
+                continuation_summary: project.continuation_summary,
             }
         },
     )

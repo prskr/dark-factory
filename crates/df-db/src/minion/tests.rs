@@ -13,7 +13,7 @@ fn actor() -> (Principal, Vec<String>) {
 
 /// A provider with the models `claude-sonnet-5-5` (Anthropic Messages) and `glm-5.3` (Chat
 /// Completions).
-async fn provider(pool: &PgPool) -> ModelProviderRecord {
+pub(crate) async fn provider(pool: &PgPool) -> ModelProviderRecord {
     let (principal, roles) = actor();
     let actor = Actor {
         principal: &principal,
@@ -39,7 +39,7 @@ async fn provider(pool: &PgPool) -> ModelProviderRecord {
         .unwrap()
 }
 
-fn setting(provider: &ModelProviderRecord, effort: Option<&str>) -> MinionSetting {
+pub(crate) fn setting(provider: &ModelProviderRecord, effort: Option<&str>) -> MinionSetting {
     MinionSetting {
         provider_id: provider.id,
         model_id: "claude-sonnet-5-5".into(),

@@ -75,6 +75,19 @@ impl JobKind {
         }
         .trim_end()
     }
+
+    /// The instructions for a job that updates a previous summary: `prompts/<name>-update.md`.
+    /// Only the summary job has one; the other kinds use [`Self::instructions`].
+    pub fn update_instructions(self) -> &'static str {
+        match self {
+            Self::ContinuationSummary => {
+                include_str!("../prompts/continuation-summary-update.md").trim_end()
+            }
+            Self::TaskTitle | Self::PersonaDescription | Self::SkillDescription => {
+                self.instructions()
+            }
+        }
+    }
 }
 
 /// The headings a summary must have, or it is rejected (design D13).

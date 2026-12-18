@@ -67,6 +67,13 @@ pub enum JobError {
     GiveUp(String),
 }
 
+/// A database error ends an attempt; the job runs again after the backoff.
+impl From<DbError> for JobError {
+    fn from(error: DbError) -> Self {
+        Self::Retry(error.to_string())
+    }
+}
+
 /// Runs the jobs of one kind. Must tolerate running a job more than once.
 #[async_trait]
 pub trait OutboxHandler: Send + Sync {

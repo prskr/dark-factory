@@ -11,6 +11,9 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use df_core::ContinuationSummary;
+
+use crate::summary::SummarySource;
 use df_proto::agent::v1::{PushStatus, PushTarget, RunOutcome, RuntimeOperation};
 use df_proto::transcript::v1::{StopReason, ToolCallStatus, ToolKind, ToolOrigin};
 use opentelemetry::KeyValue;
@@ -33,6 +36,13 @@ const RUNTIME_DURATION_BOUNDS: [f64; 16] = [
     0.01, 0.05, 0.1, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0,
     7200.0,
 ];
+
+/// Continuation summaries: from a few KiB to the 64 KiB cap.
+const SUMMARY_BYTES_BOUNDS: [f64; 8] = [
+    1024.0, 4096.0, 8192.0, 16384.0, 32768.0, 49152.0, 65535.0, 65536.0,
+];
+/// Entries left out of a continuation summary.
+const DROPPED_ENTRIES_BOUNDS: [f64; 8] = [0.0, 1.0, 5.0, 10.0, 50.0, 100.0, 500.0, 1000.0];
 
 /// Something a persisted message says happened.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +87,9 @@ pub struct Metrics {
     deltas: Counter<u64>,
     delta_bytes: Counter<u64>,
     dropped_events: Counter<u64>,
+    continuation_summaries: Counter<u64>,
+    continuation_summary_bytes: Histogram<u64>,
+    continuation_dropped_entries: Histogram<u64>,
     models: BoundedLabel,
 }
 
@@ -146,8 +159,47 @@ impl Metrics {
                 .u64_counter("df.transcript.dropped_events")
                 .with_description("Runtime transcript events dropped instead of stored")
                 .build(),
+            continuation_summaries: meter
+                .u64_counter("df.continuation.summaries")
+                .with_description("Continuation summaries sent in an Assign")
+                .build(),
+            continuation_summary_bytes: meter
+                .u64_histogram("df.continuation.summary_bytes")
+                .with_unit("By")
+                .with_description("Size of the continuation summaries sent in an Assign")
+                .with_boundaries(SUMMARY_BYTES_BOUNDS.to_vec())
+                .build(),
+            continuation_dropped_entries: meter
+                .u64_histogram("df.continuation.dropped_entries")
+                .with_description("Entries a continuation summary left out to fit its size cap")
+                .with_boundaries(DROPPED_ENTRIES_BOUNDS.to_vec())
+                .build(),
             models: BoundedLabel::new(MODEL_MAX_VALUES, MODEL_MAX_BYTES),
         }
+    }
+
+    /// Records a continuation summary of `bytes` that left out `dropped` entries: built with
+    /// `strategy` from `source`.
+    pub(crate) fn record_continuation(
+        &self,
+        strategy: ContinuationSummary,
+        source: SummarySource,
+        bytes: usize,
+        dropped: usize,
+    ) {
+        let strategy_attr = KeyValue::new("strategy", strategy.as_str());
+        self.continuation_summaries.add(
+            1,
+            &[
+                strategy_attr.clone(),
+                KeyValue::new("source", source.as_str()),
+            ],
+        );
+        let to_u64 = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        self.continuation_summary_bytes
+            .record(to_u64(bytes), std::slice::from_ref(&strategy_attr));
+        self.continuation_dropped_entries
+            .record(to_u64(dropped), std::slice::from_ref(&strategy_attr));
     }
 
     /// Records `observations` of a run of `project`.

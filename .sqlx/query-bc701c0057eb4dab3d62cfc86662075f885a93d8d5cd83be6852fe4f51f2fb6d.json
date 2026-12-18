@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,\n               p.base_branch,\n               p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,\n               p.agent_branch_globs, p.subtask_merge,\n               EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS \"has_tasks!\"\n        FROM projects p WHERE p.id = $1\n        ",
+  "query": "\n        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,\n               p.base_branch,\n               p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,\n               p.agent_branch_globs, p.subtask_merge, p.continuation_summary,\n               EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS \"has_tasks!\"\n        FROM projects p ORDER BY p.key\n        ",
   "describe": {
     "columns": [
       {
@@ -159,15 +159,24 @@
       },
       {
         "ordinal": 14,
+        "name": "continuation_summary",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "continuation_summary"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "has_tasks!",
         "type_info": "Bool",
         "origin": "Expression"
       }
     ],
     "parameters": {
-      "Left": [
-        "Uuid"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -184,8 +193,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "ecba6421bf56c769ef79c652d943369a3f8092cd18c7e6de9cc58ebad0047657"
+  "hash": "bc701c0057eb4dab3d62cfc86662075f885a93d8d5cd83be6852fe4f51f2fb6d"
 }

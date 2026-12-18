@@ -8,7 +8,7 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use df_core::routing::{ForgeRoutes, ForgeServing};
 use df_core::webhooks::WebhookWake;
-use df_core::{CredentialRef, ProjectImage, RewritePolicy, StatusSet};
+use df_core::{ContinuationSummary, CredentialRef, ProjectImage, RewritePolicy, StatusSet};
 use df_db::DbError;
 use df_db::catalog::{Actor, ProjectInput, ProjectRecord};
 use df_db::push_checks::PushPolicy;
@@ -34,6 +34,7 @@ use crate::responses::{htmx_location, internal_error, invalid, not_found};
 use crate::task_pages::StatusFilter;
 use crate::{project_subscriptions, project_webhook};
 
+mod agent_runs;
 mod branches;
 mod credential_detail;
 mod credentials;
@@ -101,6 +102,8 @@ pub(crate) struct ProjectForm {
     branch_rewrite_policy: String,
     /// `human` or `parent-agent`; empty like `branch_rewrite_policy`.
     subtask_merge: String,
+    /// `mechanical` or `minion`; empty like `branch_rewrite_policy`.
+    continuation_summary: String,
     /// One glob per line; missing when the form doesn't carry the field (the stored globs stay on
     /// an edit, the defaults apply to a new project). An empty field means no agent branches.
     agent_branch_globs: Option<String>,
@@ -215,6 +218,7 @@ fn validate_project(
             })
     };
     let subtask_merge = branches::parse_subtask_merge(&mut errors, &form.subtask_merge);
+    let continuation_summary = agent_runs::parse(&mut errors, &form.continuation_summary);
     let agent_branch_globs =
         branches::parse_agent_branches(&mut errors, form.agent_branch_globs.as_deref());
     errors.into_result(ProjectInput {
@@ -231,6 +235,7 @@ fn validate_project(
         branch_rewrite_policy,
         agent_branch_globs,
         subtask_merge,
+        continuation_summary,
     })
 }
 
@@ -640,6 +645,7 @@ fn project_values(p: &ProjectRecord, push_policy: &PushPolicy) -> ProjectForm {
         webhook_wake: p.webhook_wake.as_str().to_string(),
         branch_rewrite_policy: p.branch_rewrite_policy.as_str().to_string(),
         subtask_merge: p.subtask_merge.as_str().to_string(),
+        continuation_summary: p.continuation_summary.as_str().to_string(),
         agent_branch_globs: Some(p.agent_branch_globs.join("\n")),
         tab: String::new(),
         push: PushPolicyForm::from_policy(push_policy),
@@ -777,8 +783,8 @@ impl Editing {
     }
 }
 
-/// The groups Project, Repository, Sandbox and Forge events: the "General" tab and the new-project
-/// form.
+/// The groups Project, Repository, Sandbox, Forge events and Agent runs: the "General" tab and the
+/// new-project form.
 fn general_groups(
     values: &ProjectForm,
     errors: &FormErrors,
@@ -814,6 +820,9 @@ fn general_groups(
                 &values.webhook_wake, None,
                 Some("Reviews and @mentions of the bot account wake the task. Merged or closed PRs and failed checks apply regardless."),
                 errors)))
+        })))
+        (form_group("Agent runs", form_grid(html! {
+            (full_row(agent_runs::field(&values.continuation_summary, context.minion_on, errors)))
         })))
     }
 }
@@ -866,6 +875,8 @@ struct FormContext<'a> {
     skills: Option<&'a skill_choice::SkillChoice>,
     /// The filters of the Memory tab in the page's URL.
     memory_filters: Option<&'a memory_tab::Filters>,
+    /// Whether the instance has a factory minion model (the field "Continuation summary").
+    minion_on: bool,
 }
 
 /// The project form: untabbed for a new project, the tabs of the settings page otherwise.
@@ -1000,6 +1011,7 @@ fn new_project_values() -> ProjectForm {
     ProjectForm {
         base_branch: "main".into(),
         webhook_wake: WebhookWake::default().as_str().to_string(),
+        continuation_summary: ContinuationSummary::default().as_str().to_string(),
         ..ProjectForm::default()
     }
 }
@@ -1254,6 +1266,7 @@ async fn project_new(State(state): State<WebState>, headers: HeaderMap) -> Respo
                 tab: "",
                 skills: None,
                 memory_filters: None,
+                minion_on: crate::minion_pages::is_on(&state).await,
             },
         ),
     )
@@ -1276,7 +1289,8 @@ async fn project_update(
     save_project(state, user, Some(key), form.0).await
 }
 
-/// A form without the fields of the Security tab's "Branches" group keeps the stored values.
+/// A form without the fields of the Security tab's "Branches" group or the select "Continuation
+/// summary" keeps the stored values.
 fn keep_stored_branch_settings(form: &mut ProjectForm, stored: &ProjectRecord) {
     if form.branch_rewrite_policy.is_empty() {
         stored
@@ -1292,6 +1306,12 @@ fn keep_stored_branch_settings(form: &mut ProjectForm, stored: &ProjectRecord) {
     }
     if form.agent_branch_globs.is_none() {
         form.agent_branch_globs = Some(stored.agent_branch_globs.join("\n"));
+    }
+    if form.continuation_summary.is_empty() {
+        stored
+            .continuation_summary
+            .as_str()
+            .clone_into(&mut form.continuation_summary);
     }
 }
 
@@ -1471,6 +1491,7 @@ async fn save_project(
             tab: &form.tab,
             skills: choice.as_ref(),
             memory_filters: None,
+            minion_on: crate::minion_pages::is_on(&state).await,
         },
     ))
 }

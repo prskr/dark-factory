@@ -6,6 +6,8 @@
 
 mod dispatcher;
 
+use std::time::Duration;
+
 use df_core::TaskId;
 use sqlx::{PgConnection, PgExecutor};
 
@@ -16,6 +18,41 @@ pub use self::dispatcher::{
 use crate::notify::{Notification, publish};
 use crate::pool::DbError;
 use crate::tasks::PR_SYNC_KIND;
+
+/// The UUID in `field` of a job payload; a payload without one never succeeds.
+pub fn payload_uuid(payload: &serde_json::Value, field: &str) -> Result<uuid::Uuid, JobError> {
+    payload
+        .get(field)
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .ok_or_else(|| JobError::GiveUp(format!("the payload has no `{field}`")))
+}
+
+/// Whether a job of `kind` for `task_id` (payload field `task_id`) waits: not done, not given up,
+/// not leased, so no handler has read what the job will read, and younger than `give_up_after`
+/// (the dispatcher gives an older job up without running it).
+pub async fn has_waiting_job(
+    executor: impl PgExecutor<'_>,
+    kind: &str,
+    task_id: TaskId,
+    give_up_after: Duration,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar!(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM outbox
+            WHERE kind = $1 AND payload ->> 'task_id' = $2
+              AND done_at IS NULL AND gave_up_at IS NULL
+              AND (lease_until IS NULL OR lease_until < now())
+              AND EXTRACT(EPOCH FROM now() - created_at)::float8 < $3::float8) AS "waiting!"
+        "#,
+        kind,
+        task_id.to_string(),
+        give_up_after.as_secs_f64()
+    )
+    .fetch_one(executor)
+    .await?)
+}
 
 /// Enqueues one job of `kind` and notifies `outbox` when the transaction commits.
 pub async fn enqueue(

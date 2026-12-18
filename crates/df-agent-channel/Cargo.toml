@@ -23,6 +23,7 @@ test-util = [
 async-trait.workspace = true
 df-core.workspace = true
 df-db.workspace = true
+df-minion.workspace = true
 df-orchestrator.workspace = true
 df-proto.workspace = true
 df-sandbox-contract.workspace = true
@@ -49,6 +50,7 @@ bytes.workspace = true
 df-agent-channel = { path = ".", features = ["test-util"] }
 df-core = { workspace = true, features = ["test-util"] }
 df-db = { workspace = true, features = ["test-util"] }
+df-minion = { workspace = true, features = ["test-util"] }
 df-telemetry = { workspace = true, features = ["test-util"] }
 df-test-postgres.workspace = true
 df-tls = { workspace = true, features = ["test-util"] }

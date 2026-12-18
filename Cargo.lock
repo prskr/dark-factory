@@ -1667,6 +1667,7 @@ dependencies = [
  "df-agent-channel",
  "df-core",
  "df-db",
+ "df-minion",
  "df-orchestrator",
  "df-proto",
  "df-sandbox-contract",

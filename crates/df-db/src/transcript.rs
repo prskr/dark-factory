@@ -6,9 +6,10 @@
 //! needs a [`RunTaskLock`] and ends with one `transcript_item` notification carrying the newest
 //! revision of the transaction.
 
-use df_core::{RunId, RunOutcome, TaskId};
+use df_core::{RunId, RunOutcome, RunState, TaskId};
 use df_proto::transcript::v1::{
-    Event, FactoryActivity, ForgeActivity, Item, Notice, NoticeLevel, ToolCall, event, item,
+    Event, FactoryActivity, ForgeActivity, Item, Notice, NoticeLevel, ToolCall, ToolCallContent,
+    event, item,
 };
 use jiff::Timestamp;
 use sqlx::{PgExecutor, Postgres, Transaction};
@@ -215,19 +216,70 @@ pub async fn stored_tool_call(
 /// set depends on `kind`.
 #[derive(Debug, Clone)]
 pub struct ContinuationRow {
+    /// The id of the transcript item.
+    pub id: i64,
     pub kind: String,
     pub state: ItemState,
     pub text: String,
     pub title: Option<String>,
     pub status: Option<String>,
+    /// The `ToolKind` name of a tool call (`TOOL_KIND_EXECUTE`), unset when the harness sent none.
+    pub tool_kind: Option<String>,
+    /// The paths of the tool call's locations.
+    pub locations: Vec<String>,
+    /// The short form of the tool call's raw input; `None` when it is empty.
+    pub input: Option<RawInput>,
+    pub run_id: RunId,
+    /// The turn of the item; empty for items the runtime did not tag (control-plane items).
+    pub turn_id: String,
+    /// The final output of a tool call of the last 2 `(run_id, turn_id)` groups, `None` for every
+    /// other item.
+    pub output: Option<ToolOutput>,
 }
 
+/// The final output of a tool call (design D2 of `better-continuation-summary`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolOutput {
+    pub content: Vec<ToolCallContent>,
+    /// `rawOutputJson` as the runtime stored it, empty when none.
+    pub raw: String,
+}
+
+/// What the continuation summary reads of a tool call's raw input (design D1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RawInput {
+    /// The known keys of a raw input that is a JSON object, each value cut to 1,024 characters.
+    Fields(serde_json::Map<String, serde_json::Value>),
+    /// The first 512 characters of a raw input that is not valid JSON, or has no known key.
+    Text(String),
+}
+
+/// The raw input keys the continuation summary reads, in the order of its `Fields`.
+pub const CONTINUATION_INPUT_KEYS: [&str; 7] = [
+    "command",
+    "file_path",
+    "filePath",
+    "path",
+    "pattern",
+    "query",
+    "url",
+];
+
 struct ContinuationRecord {
+    id: i64,
     kind: String,
     state: String,
     text: String,
     title: Option<String>,
     status: Option<String>,
+    tool_kind: Option<String>,
+    locations: Vec<String>,
+    fields: Option<serde_json::Value>,
+    input_text: Option<String>,
+    run_id: uuid::Uuid,
+    turn_id: String,
+    output_content: Option<serde_json::Value>,
+    output_raw: Option<String>,
 }
 
 impl TryFrom<ContinuationRecord> for ContinuationRow {
@@ -235,49 +287,193 @@ impl TryFrom<ContinuationRecord> for ContinuationRow {
 
     fn try_from(row: ContinuationRecord) -> Result<Self, DbError> {
         let state = ItemState::from_column(&row.state)?;
+        let input = match (row.fields, row.input_text) {
+            (Some(serde_json::Value::Object(fields)), _) if !fields.is_empty() => {
+                Some(RawInput::Fields(fields))
+            }
+            (_, Some(text)) if !text.is_empty() => Some(RawInput::Text(text)),
+            _ => None,
+        };
+        let output = match row.output_content {
+            Some(content) => Some(ToolOutput {
+                content: serde_json::from_value(content)?,
+                raw: row.output_raw.unwrap_or_default(),
+            }),
+            None => None,
+        };
         Ok(Self {
+            id: row.id,
+            run_id: RunId::from_uuid(row.run_id),
+            turn_id: row.turn_id,
+            output,
             kind: row.kind,
             state,
             text: row.text,
             title: row.title,
             status: row.status,
+            tool_kind: row.tool_kind,
+            locations: row.locations,
+            input,
         })
     }
 }
 
-/// The user messages, agent messages and tool calls of the task's runs other than
-/// `excluding_run`, oldest first, as flat columns (no raw tool input or output). The text of a
-/// user message holds its visible blocks only (`hidden` blocks are left out).
-pub async fn continuation_items(
-    executor: impl PgExecutor<'_>,
-    task_id: TaskId,
-    excluding_run: RunId,
-) -> Result<Vec<ContinuationRow>, DbError> {
-    let kinds = [
+/// Which items [`continuation_range`] reads.
+#[derive(Debug, Clone, Copy)]
+pub struct ContinuationRange {
+    /// The run left out, the one that is being assigned; `None` reads every run.
+    pub excluding_run: Option<RunId>,
+    /// Only items with an id above this one ...
+    pub after_item: i64,
+    /// ... and up to this one.
+    pub up_to_item: i64,
+    /// Also the items of the last 2 turns, whatever their id.
+    pub with_recent_window: bool,
+}
+
+impl ContinuationRange {
+    /// Every item of the other runs; the base of [`Self::after_stored_summary`].
+    const fn all_of_other_runs(run: RunId) -> Self {
+        Self {
+            excluding_run: Some(run),
+            after_item: 0,
+            up_to_item: i64::MAX,
+            with_recent_window: false,
+        }
+    }
+
+    /// The items of the other runs after `covers_through` and the last 2 turns: what every
+    /// `Assign` reads. `covers_through` is the id a stored minion summary covers (design D7), 0
+    /// without one, which reads every item.
+    pub const fn after_stored_summary(run: RunId, covers_through: i64) -> Self {
+        Self {
+            after_item: covers_through,
+            with_recent_window: true,
+            ..Self::all_of_other_runs(run)
+        }
+    }
+
+    /// The items of every run with an id in `(after_item, up_to_item]`: what the summary job
+    /// sends (design D6).
+    pub const fn ids_between(after_item: i64, up_to_item: i64) -> Self {
+        Self {
+            excluding_run: None,
+            after_item,
+            up_to_item,
+            with_recent_window: false,
+        }
+    }
+}
+
+/// The kinds of the items a summary reads.
+fn summary_kinds() -> [String; 3] {
+    [
         KIND_USER_MESSAGE.to_owned(),
         KIND_AGENT_MESSAGE.to_owned(),
         KIND_TOOL_CALL.to_owned(),
-    ];
+    ]
+}
+
+/// The user messages, agent messages and tool calls of `range` of the task, oldest first, as flat
+/// columns. The text of a user message holds its visible blocks only (`hidden` blocks are left
+/// out). Of a tool call's raw input only the known keys ([`CONTINUATION_INPUT_KEYS`], each cut to
+/// 1,024 characters) come back when it is a JSON object, otherwise its first 512 characters. The
+/// tool calls of the last 2 `(run_id, turn_id)` groups also carry their final `content` and raw
+/// output ([`ToolOutput`]); no other item does.
+pub async fn continuation_range(
+    executor: impl PgExecutor<'_>,
+    task_id: TaskId,
+    range: ContinuationRange,
+) -> Result<Vec<ContinuationRow>, DbError> {
+    let ContinuationRange {
+        excluding_run,
+        after_item: after,
+        up_to_item: up_to,
+        with_recent_window: window,
+    } = range;
+    let kinds = summary_kinds();
+    // `command` may be an array of arguments (joined with spaces); the other keys are strings.
     sqlx::query_as!(
         ContinuationRecord,
         r#"
-        SELECT kind, state,
-          COALESCE(text, '') AS "text!",
-          payload #>> '{toolCall,title}' AS title,
-          payload #>> '{toolCall,status}' AS status
-        FROM transcript_items
-        WHERE task_id = $1 AND run_id <> $2 AND kind = ANY($3)
-        ORDER BY id
+        WITH window_turns AS (
+          SELECT run_id, turn_id FROM transcript_items
+          WHERE task_id = $1 AND ($2::uuid IS NULL OR run_id <> $2) AND kind = ANY($3)
+            AND turn_id <> ''
+          GROUP BY run_id, turn_id ORDER BY max(id) DESC LIMIT 2
+        )
+        SELECT i.id AS "id!", i.kind, i.state,
+          COALESCE(i.text, '') AS "text!",
+          i.payload #>> '{toolCall,title}' AS title,
+          i.payload #>> '{toolCall,status}' AS status,
+          i.payload #>> '{toolCall,kind}' AS tool_kind,
+          COALESCE(
+            ARRAY(SELECT l ->> 'path'
+                  FROM jsonb_array_elements(COALESCE(i.payload #> '{toolCall,locations}', '[]')) l
+                  WHERE l ->> 'path' IS NOT NULL),
+            '{}') AS "locations!",
+          CASE WHEN pg_input_is_valid(r.raw, 'jsonb') THEN
+            CASE WHEN jsonb_typeof(r.raw::jsonb) = 'object' THEN jsonb_strip_nulls(jsonb_build_object(
+              'command', left(CASE jsonb_typeof(r.raw::jsonb -> 'command')
+                WHEN 'array' THEN (SELECT string_agg(a, ' ')
+                                   FROM jsonb_array_elements_text(r.raw::jsonb -> 'command') a)
+                ELSE r.raw::jsonb ->> 'command' END, 1024),
+              'file_path', left(r.raw::jsonb ->> 'file_path', 1024),
+              'filePath', left(r.raw::jsonb ->> 'filePath', 1024),
+              'path', left(r.raw::jsonb ->> 'path', 1024),
+              'pattern', left(r.raw::jsonb ->> 'pattern', 1024),
+              'query', left(r.raw::jsonb ->> 'query', 1024),
+              'url', left(r.raw::jsonb ->> 'url', 1024))) END
+          END AS fields,
+          left(r.raw, 512) AS input_text,
+          i.run_id AS "run_id!",
+          i.turn_id AS "turn_id!",
+          CASE WHEN i.kind = 'tool_call' AND w.run_id IS NOT NULL
+            THEN COALESCE(i.payload #> '{toolCall,content}', '[]') END AS output_content,
+          CASE WHEN i.kind = 'tool_call' AND w.run_id IS NOT NULL
+            THEN i.payload #>> '{toolCall,rawOutputJson}' END AS output_raw
+        FROM transcript_items i
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(i.payload #>> '{toolCall,rawInputJson}', '') AS raw
+        ) r
+        LEFT JOIN window_turns w ON w.run_id = i.run_id AND w.turn_id = i.turn_id
+        WHERE i.task_id = $1 AND ($2::uuid IS NULL OR i.run_id <> $2) AND i.kind = ANY($3)
+          AND (i.id > $4 OR ($6 AND w.run_id IS NOT NULL)) AND i.id <= $5
+        ORDER BY i.id
         "#,
         task_id.as_uuid(),
-        excluding_run.as_uuid(),
-        &kinds
+        excluding_run.as_ref().map(RunId::as_uuid),
+        &kinds,
+        after,
+        up_to,
+        window
     )
     .fetch_all(executor)
     .await?
     .into_iter()
     .map(ContinuationRow::try_from)
     .collect()
+}
+
+/// The highest id of a summary item (user message, agent message, tool call) of an ended run of the
+/// task. Items of an ended run never change and have lower ids than every item of a later run, so
+/// everything up to it is final (design D6).
+pub async fn summary_limit(
+    executor: impl PgExecutor<'_>,
+    task_id: TaskId,
+) -> Result<Option<i64>, DbError> {
+    let kinds = summary_kinds();
+    Ok(sqlx::query_scalar!(
+        r#"
+        SELECT max(i.id) FROM transcript_items i JOIN runs r ON r.id = i.run_id
+        WHERE i.task_id = $1 AND i.kind = ANY($2) AND r.state = ANY($3)
+        "#,
+        task_id.as_uuid(),
+        &kinds,
+        &crate::runs::state_list(RunState::TERMINAL)
+    )
+    .fetch_one(executor)
+    .await?)
 }
 
 #[cfg(test)]

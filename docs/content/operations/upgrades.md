@@ -120,6 +120,13 @@ plane.
   chart and the instance configuration check `sandbox.pvcSize` and
   `sandbox.readOnlyDataSizeLimit` at startup: a value that is no Kubernetes quantity above zero
   (`10GB`, `0`, `-1Gi`) now stops the control plane with an error that names the option.
+- The continuation summary changed: tool lines now show the command, paths, pattern or URL of the
+  call, the calls of the last two turns show their output, and a line names the entries dropped at
+  the size cap. The agent gets the summary inside a block marked as background. No setting or
+  stored data changes; a run that starts a new session after the upgrade gets the new format.
+  The migrations add the project setting `continuation_summary` (default `mechanical`, so nothing
+  changes until a board member selects `minion`) and the table `task_summaries`. The minion strategy
+  runs its jobs in a third outbox dispatcher on the leader.
 - The first run of an existing chat has no stored session: it starts a new session with the summary
   of the transcript (one `context_compacted` notice). Its files are stored when the run ends, and
   the run after it resumes the session.

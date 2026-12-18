@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT max(i.id) FROM transcript_items i JOIN runs r ON r.id = i.run_id\n        WHERE i.task_id = $1 AND i.kind = ANY($2) AND r.state = ANY($3)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "max",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "baf91e14de95b6649dc5eca739aacacc2f189e58d0b7bc808898c25c3e3e8e8d"
+}

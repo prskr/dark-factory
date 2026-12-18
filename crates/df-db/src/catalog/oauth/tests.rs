@@ -449,6 +449,7 @@ fn project(key: &str, credential: Uuid, repo_url: &str) -> crate::catalog::Proje
         branch_rewrite_policy: df_core::RewritePolicy::default(),
         agent_branch_globs: vec![],
         subtask_merge: df_core::SubtaskMerge::default(),
+        continuation_summary: df_core::ContinuationSummary::default(),
     }
 }
 

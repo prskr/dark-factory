@@ -10,10 +10,15 @@ pub(crate) struct Framed {
     pub(crate) input: String,
 }
 
-/// Frames `input` for `kind`: the input is cut to the cap of the kind and wrapped in
-/// `<data-NONCE>` tags, with a nonce that does not occur in it. `nonce` makes one candidate per
-/// call.
-pub(crate) fn frame(kind: JobKind, input: &str, mut nonce: impl FnMut() -> String) -> Framed {
+/// Frames `input` for `kind` with the job's `instructions`: the input is cut to the cap of the
+/// kind and wrapped in `<data-NONCE>` tags, with a nonce that does not occur in it. `nonce` makes
+/// one candidate per call.
+pub(crate) fn frame(
+    kind: JobKind,
+    instructions: &str,
+    input: &str,
+    mut nonce: impl FnMut() -> String,
+) -> Framed {
     let input = cut(input, kind.input_cap());
     let nonce = loop {
         let candidate = nonce();
@@ -24,7 +29,7 @@ pub(crate) fn frame(kind: JobKind, input: &str, mut nonce: impl FnMut() -> Strin
     let framing = include_str!("../prompts/data-framing.md")
         .trim_end()
         .replace("{nonce}", &nonce);
-    let instructions = format!("{task}\n\n{framing}", task = kind.instructions());
+    let instructions = format!("{instructions}\n\n{framing}");
     Framed {
         instructions,
         input: format!("<data-{nonce}>\n{input}\n</data-{nonce}>"),

@@ -1,5 +1,6 @@
 use df_telemetry::testing::Probe;
 use serde_json::json;
+use uuid::Uuid;
 
 use super::*;
 use crate::call::{CompleteCall, CompleteReply, FakeModelCall, ModelCall};

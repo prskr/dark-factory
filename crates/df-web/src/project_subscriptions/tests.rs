@@ -345,6 +345,7 @@ async fn unknown_projects_and_other_projects_subscriptions_are_not_found() {
             branch_rewrite_policy: df_core::RewritePolicy::default(),
             agent_branch_globs: df_core::default_agent_branch_globs(),
             subtask_merge: df_core::SubtaskMerge::default(),
+            continuation_summary: df_core::ContinuationSummary::default(),
         },
     )
     .await

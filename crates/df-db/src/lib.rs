@@ -46,6 +46,7 @@ pub mod runs;
 pub mod skills;
 pub mod task_events;
 pub mod task_session_states;
+pub mod task_summaries;
 pub mod task_updates;
 pub mod task_views;
 pub mod tasks;

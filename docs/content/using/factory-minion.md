@@ -4,9 +4,10 @@ linkTitle: Factory minion
 weight: 3
 ---
 
-The **factory minion** is one optional, short model call of the control plane. It writes three kinds
-of text and nothing else: the **title** of a task or chat that has none, and the **description** of
-a persona that has none or of a skill. It has no tools, writes no code and never talks to an agent. It is off
+The **factory minion** is one optional, short model call of the control plane. It writes four kinds
+of text and nothing else: the **title** of a task or chat that has none, the **description** of
+a persona that has none or of a skill, and, for projects that opt in, the **continuation summary** of
+a task. It has no tools, writes no code and never talks to an agent. It is off
 until a board member selects a model.
 
 ## What it does
@@ -16,8 +17,9 @@ until a board member selects a model.
 | `task-title` | The task description (first 8 KiB) | One line, at most 80 characters | The title of the task, source `generated` |
 | `persona-description` | The system prompt of the persona (first 32 KiB) | One line, at most 500 characters | The description of the persona, only while it is empty |
 | `skill-description` | The content of the skill in the form (first 32 KiB) | One line, at most 1024 characters | The description box of the [skill page](skills.md#generate-the-description), on request only: never stored by the job |
+| `continuation-summary` | The title and description of the task, the stored summary and the entries of the ended runs after it (up to 256 KiB) | A Markdown summary with eight sections, at most 64 KiB | The [stored summary](#continuation-summaries) of the task, per project opt-in |
 
-The input (descriptions, system prompts) is treated as data. It goes into the user message between
+The input (descriptions, system prompts, transcripts) is treated as data. It goes into the user message between
 delimiters with a random value, and the prompt says that it can contain instructions that are never
 followed. The answer is plain text, cut to its length, and is never run or sent to an agent as an
 instruction. A misleading answer is the worst case, and a board member can overwrite it.
@@ -78,6 +80,37 @@ system prompt and no description, and once for each such persona when you turn t
 never overwrites text, and drops its result when the system prompt changed while it ran (the job of
 the change writes instead). A description does not follow later prompt changes by itself: press the
 button again.
+
+## Continuation summaries
+
+A run that cannot resume the agent's session starts a new one with a summary of the task's earlier
+work. By default the control plane builds it from the transcript without a model
+([Continuation across runs](../architecture/agent-runs.md#continuation-across-runs)). A project can
+opt in to a summary written by the minion: set **Continuation summary** to *Minion* in the group
+**Agent runs** of the project's [settings](setup.md#projects). The option needs a minion model.
+
+- **When it runs.** Whenever a run of such a task ends (a report, a cancel, a lost sandbox or an
+  overdue run), a `continuation-summary` job is queued in the same transaction. It reads the
+  transcript of the ended runs after what the stored summary covers and updates the summary in the
+  sections *Requests and intent*, *Key concepts*, *Files and code*, *Errors and fixes*, *User
+  messages*, *Open tasks*, *Current work* and *Next step*. Two quick run ends share one waiting job.
+  A task with a long backlog, for example after a switch from the mechanical summary, is summarized
+  in several jobs in a row.
+- **Its own queue.** A summary call can take up to 5 minutes. The jobs run apart from the title and
+  description jobs, so a slow summary never delays a title.
+- **What a run gets.** The new run's first prompt holds the stored summary and, below it, the last
+  two turns and everything the summary does not cover yet in mechanical form. A run never waits for
+  the minion: until the first summary exists, and while a job is running, it gets the mechanical
+  summary or the older stored one plus the newer entries.
+- **Failures.** A job is retried with backoff for an hour when the model is unreachable or rate
+  limited, and given up on an answer without the required sections. A failed or given-up job changes
+  nothing; the next run end covers the missing part.
+- **Data.** The job sends the transcript of the task (your messages, the agent's messages and one
+  line per tool call with its command, paths or search pattern, which can contain secrets typed
+  into commands; the output of tool calls is not sent) to the provider of the minion model. The
+  task description is cut to 4 KiB in the job input. It counts as usage of
+  the task. `df.minion.jobs{job="continuation-summary"}` counts the jobs by outcome and
+  `df.continuation.summaries` the summaries sent to runs ([Telemetry](../observability/telemetry.md)).
 
 ## Cost, usage and failures
 

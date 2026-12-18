@@ -3,6 +3,7 @@
 pub mod artifacts;
 pub mod branch;
 pub mod config;
+pub mod continuation_summary;
 pub mod domain;
 pub mod forge;
 pub mod harness;
@@ -49,6 +50,7 @@ pub use config::{
     NetworkConfig, PluginConfig, SandboxEndpointsConfig, SandboxProvisioningConfig,
     SandboxSectionConfig, WebhookSecretConfig,
 };
+pub use continuation_summary::ContinuationSummary;
 pub use domain::{
     CAPACITY_DETAIL, DependencyKind, PERSONA_DESCRIPTION_MAX_CHARS, ParseEnumError, Principal,
     RunOutcome, RunState, StatusGroup, StatusSet, TaskKind, TaskSort, TaskStatus, is_satisfied,

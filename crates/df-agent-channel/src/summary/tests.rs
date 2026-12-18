@@ -5,10 +5,11 @@ use crate::assign::build_assign;
 use crate::testing::Env;
 use df_core::RunId;
 use df_db::runs::get_run;
+use df_db::transcript::ToolOutput;
 use df_db::transcript::testing::store_event;
 use df_orchestrator::run_context::load_run_context;
 use df_proto::transcript::v1 as wire;
-use df_proto::transcript::v1::ToolCallStatus;
+use df_proto::transcript::v1::{ToolCallStatus, ToolKind};
 use sqlx::PgPool;
 use wire::event::Kind;
 
@@ -19,6 +20,11 @@ fn item(kind: ItemKind) -> SummaryItem {
         text: String::new(),
         title: None,
         status: None,
+        tool_kind: None,
+        locations: Vec::new(),
+        input: None,
+        recent: false,
+        output: None,
     }
 }
 
@@ -89,88 +95,138 @@ fn a_tool_call_without_a_title_is_named_tool_call() {
     assert_eq!(fold_summary(&items, CAP), ["Tool: tool call (failed)"]);
 }
 
+fn with_input(item: SummaryItem, kind: ToolKind, input: &str) -> SummaryItem {
+    let input = match serde_json::from_str(input) {
+        Ok(serde_json::Value::Object(fields)) => RawInput::Fields(fields),
+        _ => RawInput::Text(input.to_owned()),
+    };
+    SummaryItem {
+        tool_kind: Some(kind),
+        input: Some(input),
+        ..item
+    }
+}
+
 #[test]
-fn consecutive_completed_calls_collapse_into_one_counted_line() {
+fn completed_calls_stay_individual_lines() {
     let items: Vec<_> = (0..37).map(|_| completed("ls")).collect();
 
-    assert_eq!(fold_summary(&items, CAP), ["Tool: 37 calls completed"]);
+    let entries = fold_summary(&items, CAP);
+
+    assert_eq!(entries.len(), 37);
+    assert!(entries.iter().all(|e| e == "Tool: ls (completed)"));
 }
 
 #[test]
-fn a_single_completed_call_keeps_its_own_line() {
-    assert_eq!(
-        fold_summary(&[completed("ls")], CAP),
-        ["Tool: ls (completed)"]
-    );
-}
-
-#[test]
-fn a_failed_call_breaks_a_streak_and_stays_individual() {
+fn pending_and_in_progress_calls_show_their_status() {
     let items = [
-        completed("a"),
-        completed("b"),
-        tool("cargo test", "TOOL_CALL_STATUS_FAILED"),
-        completed("c"),
-        completed("d"),
-        completed("e"),
-    ];
-
-    assert_eq!(
-        fold_summary(&items, CAP),
-        [
-            "Tool: 2 calls completed",
-            "Tool: cargo test (failed)",
-            "Tool: 3 calls completed"
-        ]
-    );
-}
-
-#[test]
-fn pending_and_in_progress_calls_are_not_collapsed() {
-    let items = [
-        completed("a"),
         tool("b", "TOOL_CALL_STATUS_IN_PROGRESS"),
         tool("c", "TOOL_CALL_STATUS_PENDING"),
-        completed("d"),
     ];
 
     assert_eq!(
         fold_summary(&items, CAP),
-        [
-            "Tool: a (completed)",
-            "Tool: b (in progress)",
-            "Tool: c (pending)",
-            "Tool: d (completed)"
-        ]
+        ["Tool: b (in progress)", "Tool: c (pending)"]
     );
 }
 
 #[test]
-fn a_message_between_completed_calls_breaks_the_streak() {
-    let items = [completed("a"), completed("b"), agent("hm"), completed("c")];
+fn an_execute_line_shows_the_kind_and_the_command() {
+    let call = with_input(
+        completed("Run tests"),
+        ToolKind::Execute,
+        r#"{"command":"cargo test -p df-db"}"#,
+    );
 
     assert_eq!(
-        fold_summary(&items, CAP),
-        [
-            "Tool: 2 calls completed",
-            "Agent: hm",
-            "Tool: c (completed)"
-        ]
+        fold_summary(&[call], CAP),
+        ["Tool: execute Run tests `cargo test -p df-db` (completed)"]
     );
+}
+
+#[test]
+fn the_input_is_left_out_when_the_title_contains_it() {
+    let call = with_input(
+        completed("cargo test -p df-db"),
+        ToolKind::Execute,
+        r#"{"command":"cargo test -p df-db"}"#,
+    );
+
+    assert_eq!(
+        fold_summary(&[call], CAP),
+        ["Tool: execute cargo test -p df-db (completed)"]
+    );
+}
+
+#[test]
+fn an_edit_line_shows_the_path_relative_to_the_workspace() {
+    let call = SummaryItem {
+        tool_kind: Some(ToolKind::Edit),
+        locations: vec!["/data/repo/src/billing/invoice.rs".into()],
+        ..completed("Edit")
+    };
+
+    let entries = fold_summary(&[call], CAP);
+
+    assert_eq!(
+        entries,
+        ["Tool: edit Edit src/billing/invoice.rs (completed)"]
+    );
+    assert!(!entries[0].contains("/data/repo"));
+}
+
+#[test]
+fn a_long_command_shows_its_first_160_bytes_without_line_breaks() {
+    let command = format!("echo\\n{}", "x".repeat(5000));
+    let call = with_input(
+        completed("Run"),
+        ToolKind::Execute,
+        &format!(r#"{{"command":"{command}"}}"#),
+    );
+
+    let entries = fold_summary(&[call], CAP);
+
+    let line = &entries[0];
+    assert!(
+        line.contains(&format!("`echo {}", "x".repeat(155))),
+        "{line}"
+    );
+    assert!(!line.contains(&"x".repeat(156)), "{line}");
+    assert!(!line.contains('\n'));
+    assert!(line.contains("…`"), "{line}");
+}
+
+#[test]
+fn a_raw_input_cut_by_the_runtime_shows_its_start() {
+    let call = with_input(
+        completed("Run"),
+        ToolKind::Execute,
+        &format!(r#"{{"command":"{}"#, "y".repeat(3000)),
+    );
+
+    let entries = fold_summary(&[call], CAP);
+
+    let line = &entries[0];
+    assert!(line.contains(r#"{"command":"yyyy"#), "{line}");
+    assert!(!line.contains(&"y".repeat(160)), "{line}");
 }
 
 #[test]
 fn an_interrupted_message_and_tool_call_are_marked() {
     let items = [
         interrupted(agent("I will now refactor the")),
-        interrupted(tool("cargo test", "TOOL_CALL_STATUS_IN_PROGRESS")),
+        interrupted(with_input(
+            tool("Run", "TOOL_CALL_STATUS_IN_PROGRESS"),
+            ToolKind::Execute,
+            r#"{"command":"cargo test"}"#,
+        )),
     ];
 
     assert_eq!(
         fold_summary(&items, CAP),
         [
-            "Agent: I will now refactor the (interrupted)",
-            "Tool: cargo test (interrupted)"
+            "Agent (interrupted): I will now refactor the",
+            "Tool: execute Run `cargo test` (in progress, interrupted)"
         ]
     );
 }
@@ -267,12 +323,156 @@ fn a_long_header_is_cut_and_the_whole_summary_stays_within_the_cap() {
         .map(|i| agent(&format!("msg-{i:03} {}", "y".repeat(1000))))
         .collect();
 
-    let summary = render_summary("x".repeat(10 * 1024), &items);
+    let (summary, _) = render_summary("x".repeat(10 * 1024), "DF-1", &items);
 
     assert!(summary.len() <= SUMMARY_MAX_BYTES);
     assert!(summary.starts_with(&"x".repeat(SUMMARY_HEADER_MAX_BYTES)));
     assert!(summary.contains("msg-099"));
     assert!(!summary.contains("msg-000"));
+}
+
+fn recent_tool_with_output(title: &str, output: &str) -> SummaryItem {
+    SummaryItem {
+        recent: true,
+        output: Some(ToolOutput {
+            content: vec![wire::ToolCallContent {
+                kind: Some(wire::tool_call_content::Kind::Content(
+                    wire::ContentBlock::text(output),
+                )),
+            }],
+            raw: String::new(),
+        }),
+        ..completed(title)
+    }
+}
+
+#[test]
+fn the_output_of_a_call_in_the_recent_window_follows_its_line_indented() {
+    let items = [recent_tool_with_output("cargo test", "line one\nline two")];
+
+    assert_eq!(
+        fold_summary(&items, CAP),
+        ["Tool: cargo test (completed)\n  line one\n  line two"]
+    );
+}
+
+#[test]
+fn a_call_outside_the_recent_window_shows_no_output() {
+    let call = SummaryItem {
+        recent: false,
+        ..recent_tool_with_output("cargo test", "hidden")
+    };
+
+    assert_eq!(fold_summary(&[call], CAP), ["Tool: cargo test (completed)"]);
+}
+
+#[test]
+fn old_messages_drop_before_any_output_of_the_recent_window() {
+    let items = [
+        agent(&"a".repeat(1000)),
+        user(&"u".repeat(1000)),
+        recent_tool_with_output("cargo test", &"o".repeat(1000)),
+    ];
+    let full = fold_summary(&items, CAP);
+    // Room for everything but the old agent message.
+    let budget = cost(&full) - cost(&full[..1]);
+
+    let entries = fold_summary(&items, budget);
+
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(entries[1].contains(&"o".repeat(1000)), "{entries:?}");
+}
+
+#[test]
+fn outputs_of_the_recent_window_are_removed_oldest_first_before_any_user_message() {
+    let items = [
+        user(&"u".repeat(1000)),
+        recent_tool_with_output("first", &"1".repeat(1000)),
+        recent_tool_with_output("second", &"2".repeat(1000)),
+        recent_tool_with_output("third", &"3".repeat(1000)),
+    ];
+    let full = fold_summary(&items, CAP);
+    // Room for the user message and the last output only.
+    let budget = cost(&full) - 2 * 1003;
+
+    let entries = fold_summary(&items, budget);
+
+    assert_eq!(entries.len(), 4, "{entries:?}");
+    assert!(entries[0].starts_with("User: "));
+    assert_eq!(entries[1], "Tool: first (completed)");
+    assert_eq!(entries[2], "Tool: second (completed)");
+    assert!(entries[3].contains(&"3".repeat(1000)), "{entries:?}");
+}
+
+#[test]
+fn entries_of_the_recent_window_drop_last_when_everything_else_is_gone() {
+    let recent = |item: SummaryItem| SummaryItem {
+        recent: true,
+        ..item
+    };
+    let items = [
+        user(&"u".repeat(1000)),
+        recent(agent(&"b".repeat(1000))),
+        recent(user(&"v".repeat(1000))),
+        recent(completed("newest")),
+    ];
+    let full = fold_summary(&items, CAP);
+    // Room for the newest line and the recent user message.
+    let budget = cost(&full[2..]);
+
+    let entries = fold_summary(&items, budget);
+
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(entries[0].starts_with("User: vvv"), "{entries:?}");
+    assert_eq!(entries[1], "Tool: newest (completed)");
+}
+
+fn old_messages(count: usize) -> Vec<SummaryItem> {
+    (0..count)
+        .map(|i| agent(&format!("msg-{i:03} {}", "y".repeat(3000))))
+        .collect()
+}
+
+#[test]
+fn the_summary_names_the_number_of_dropped_entries_and_the_task_key_right_after_the_header() {
+    let (summary, _) = render_summary("# Fix login\n\nbody".into(), "DF-31", &old_messages(60));
+
+    let blocks: Vec<&str> = summary.split(SEPARATOR).collect();
+    let kept = blocks.iter().filter(|b| b.starts_with("Agent: ")).count();
+    let dropped = 60 - kept;
+    assert!(dropped > 0 && kept > 0, "{kept}");
+    assert_eq!(blocks[0], "# Fix login");
+    assert_eq!(
+        blocks[2],
+        format!(
+            "[{dropped} older entries left out. The factory tool search_history finds earlier messages of the project; hits of this task carry the key DF-31.]"
+        )
+    );
+    assert!(summary.len() <= SUMMARY_MAX_BYTES, "{}", summary.len());
+}
+
+#[test]
+fn the_summary_has_no_dropped_line_when_all_entries_fit() {
+    let (summary, _) = render_summary("# Fix login".into(), "DF-31", &old_messages(3));
+
+    assert!(!summary.contains("left out"), "{summary}");
+}
+
+#[test]
+fn the_summary_has_no_dropped_line_when_only_window_outputs_were_removed() {
+    let slots: Vec<Slot> = (0..3)
+        .map(|i| Slot::tool_with_output(&format!("call-{i}"), "o".repeat(1000)))
+        .collect();
+    let lines_only: usize = slots
+        .iter()
+        .map(|s| s.entry.render().len() + SEPARATOR.len())
+        .sum();
+
+    let (line, entries, _) = fit::fit_with_line(&slots, lines_only + 10, "DF-31");
+
+    assert_eq!(line, None);
+    assert_eq!(entries.len(), 3);
+    assert!(entries.iter().all(|e| !e.contains('\n')), "{entries:?}");
 }
 
 fn event(kind: Kind) -> wire::Event {
@@ -398,7 +598,7 @@ async fn the_oldest_item_of_a_long_transcript_is_in_the_summary() -> anyhow::Res
 }
 
 #[tokio::test]
-async fn a_tool_call_of_run_one_is_in_the_summary_of_run_two_with_its_final_status()
+async fn a_tool_call_of_run_one_is_in_the_summary_of_run_two_with_its_kind_input_and_final_status()
 -> anyhow::Result<()> {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool.clone()).await;
@@ -406,9 +606,11 @@ async fn a_tool_call_of_run_one_is_in_the_summary_of_run_two_with_its_final_stat
     let kinds = vec![
         Kind::ToolCall(wire::ToolCall {
             tool_call_id: "c".into(),
-            title: "cargo test".into(),
+            title: "Run tests".into(),
+            kind: wire::ToolKind::Execute.into(),
             status: ToolCallStatus::Pending.into(),
-            raw_input_json: "x".repeat(100),
+            raw_input_json: r#"{"command":"cargo test","description":"secret detail"}"#.into(),
+            raw_output_json: "output of the call".into(),
             ..wire::ToolCall::default()
         }),
         Kind::ToolCallUpdate(wire::ToolCallUpdate {
@@ -421,8 +623,83 @@ async fn a_tool_call_of_run_one_is_in_the_summary_of_run_two_with_its_final_stat
 
     let summary = run_two_summary(&env, &pool, run1).await?;
 
-    assert!(summary.contains("Tool: cargo test (failed)"), "{summary}");
-    assert!(!summary.contains(&"x".repeat(100)), "{summary}");
+    assert!(
+        summary.contains("Tool: execute Run tests `cargo test` (failed)"),
+        "{summary}"
+    );
+    assert!(!summary.contains("secret detail"), "{summary}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_output_and_the_diff_of_the_last_turn_of_run_one_are_in_the_assign_summary_of_run_two()
+-> anyhow::Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    let run1 = env.insert_run(env.task.id, 1, "running").await;
+    let long = format!("{}{}error[E0425]", "a".repeat(5000), "b".repeat(5000));
+    let call = |id: &str, content: wire::tool_call_content::Kind| {
+        Kind::ToolCall(wire::ToolCall {
+            tool_call_id: id.into(),
+            title: id.into(),
+            status: ToolCallStatus::Completed.into(),
+            content: vec![wire::ToolCallContent {
+                kind: Some(content),
+            }],
+            ..wire::ToolCall::default()
+        })
+    };
+    let kinds = vec![
+        call(
+            "build",
+            wire::tool_call_content::Kind::Content(wire::ContentBlock::text(&long)),
+        ),
+        call(
+            "edit",
+            wire::tool_call_content::Kind::Diff(wire::Diff {
+                path: "/data/repo/src/a.rs".into(),
+                old_text: Some("keep\ngone\n".into()),
+                new_text: "keep\nnew\nnewer\n".into(),
+                truncated: false,
+            }),
+        ),
+    ];
+    store(&pool, &env, run1, kinds).await;
+
+    let summary = run_two_summary(&env, &pool, run1).await?;
+
+    assert!(summary.contains(&"a".repeat(512)), "{summary}");
+    assert!(!summary.contains(&"a".repeat(513)), "{summary}");
+    assert!(summary.contains("error[E0425]"), "{summary}");
+    assert!(summary.contains("[… 7964 bytes cut …]"), "{summary}");
+    assert!(summary.contains("diff src/a.rs (+2 -1 lines)"), "{summary}");
+    assert!(!summary.contains("newer"), "{summary}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_edit_of_run_one_shows_its_location_relative_to_the_workspace_in_the_assign_summary()
+-> anyhow::Result<()> {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    let run1 = env.insert_run(env.task.id, 1, "running").await;
+    let kinds = vec![Kind::ToolCall(wire::ToolCall {
+        tool_call_id: "c".into(),
+        title: "Edit".into(),
+        kind: wire::ToolKind::Edit.into(),
+        status: ToolCallStatus::Completed.into(),
+        locations: vec![wire::Location {
+            path: "/data/repo/src/billing/invoice.rs".into(),
+            line: None,
+        }],
+        ..wire::ToolCall::default()
+    })];
+    store(&pool, &env, run1, kinds).await;
+
+    let summary = run_two_summary(&env, &pool, run1).await?;
+
+    assert!(summary.contains("src/billing/invoice.rs"), "{summary}");
+    assert!(!summary.contains("/data/repo"), "{summary}");
     Ok(())
 }
 
@@ -483,7 +760,7 @@ async fn an_interrupted_message_is_in_the_assign_summary_marked() -> anyhow::Res
     let summary = run_two_summary(&env, &pool, run1).await?;
 
     assert!(
-        summary.contains("Agent: I will now refactor the (interrupted)"),
+        summary.contains("Agent (interrupted): I will now refactor the"),
         "{summary}"
     );
     Ok(())
@@ -525,4 +802,15 @@ async fn forge_and_factory_activity_stay_out_of_the_assign_summary() -> anyhow::
     assert!(summary.contains("User: please fix"), "{summary}");
     assert!(!summary.contains("findings-xyz"), "{summary}");
     Ok(())
+}
+
+#[test]
+fn a_long_stored_summary_of_multibyte_characters_is_cut_on_character_boundaries() {
+    let text = format!("## Next step\n{}", "é".repeat(20_000));
+
+    let section = stored_section(&text);
+
+    assert!(section.starts_with("### Next step\n"));
+    assert!(section.contains(" bytes cut …]"), "{}", section.len());
+    assert!(section.len() <= STORED_HEAD_BYTES + STORED_TAIL_BYTES + 64);
 }

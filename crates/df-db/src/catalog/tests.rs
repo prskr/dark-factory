@@ -22,6 +22,7 @@ fn project(key: &str, credential: Option<Uuid>) -> ProjectInput {
         branch_rewrite_policy: RewritePolicy::default(),
         agent_branch_globs: df_core::default_agent_branch_globs(),
         subtask_merge: SubtaskMerge::default(),
+        continuation_summary: ContinuationSummary::default(),
     }
 }
 
@@ -389,6 +390,47 @@ async fn subtask_merge_defaults_to_human_and_changes_are_audited() {
     let updated = audit_details(&pool, "project.update").await;
     assert_eq!(updated[0]["before"]["subtask_merge"], "human");
     assert_eq!(updated[0]["after"]["subtask_merge"], "parent-agent");
+}
+
+#[tokio::test]
+async fn continuation_summary_defaults_to_mechanical_and_changes_are_audited() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (principal, roles) = actor();
+    let actor = Actor {
+        principal: &principal,
+        roles: &roles,
+    };
+    let p = save_project(&pool, actor, None, &project("DF", None))
+        .await
+        .unwrap();
+    assert_eq!(p.continuation_summary, ContinuationSummary::Mechanical);
+
+    let mut input = project("DF", None);
+    input.continuation_summary = ContinuationSummary::Minion;
+    save_project(&pool, actor, Some(p.id), &input)
+        .await
+        .unwrap();
+
+    let stored = get_project_by_key(&pool, "DF").await.unwrap().unwrap();
+    assert_eq!(stored.continuation_summary, ContinuationSummary::Minion);
+    let updated = audit_details(&pool, "project.update").await;
+    assert_eq!(updated[0]["before"]["continuation_summary"], "mechanical");
+    assert_eq!(updated[0]["after"]["continuation_summary"], "minion");
+}
+
+#[tokio::test]
+async fn the_database_rejects_an_unknown_continuation_summary() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+
+    let result = sqlx::query(
+        "INSERT INTO projects (id, key, name, repo_url, image, continuation_summary) \
+         VALUES ($1, 'BAD', 'Bad', 'https://example.test/r.git', 'img', 'model')",
+    )
+    .bind(Uuid::now_v7())
+    .execute(&pool)
+    .await;
+
+    assert!(result.is_err());
 }
 
 #[tokio::test]

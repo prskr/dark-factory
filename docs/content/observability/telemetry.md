@@ -60,6 +60,9 @@ never for replayed messages, so a crash between commit and recording loses the s
 | `df.agent.tokens` | counter | | `model`, `token_type` (`input`, `output`, `cache_read`, `cache_write`) | stored gateway usage records (a record that is stored twice counts once) |
 | `df.minion.tokens` | counter | | `job` (`task-title`, `persona-description`, `skill-description`, `continuation-summary`), `model`, `token_type` (as `df.agent.tokens`) | stored gateway usage records of the factory minion; these tokens are not counted in `df.agent.tokens` |
 | `df.minion.jobs` | counter | | `job`, `outcome` (`ok`, `failed`, `rejected_output`, `skipped`) | every factory minion job: `skipped` when the minion was off, `rejected_output` when the model's answer was empty or malformed |
+| `df.continuation.summaries` | counter | | `strategy` (`mechanical`, `minion`), `source` (`stored`, `mechanical`) | continuation summaries sent in an `Assign`; `minion` with source `mechanical` means no summary was stored yet |
+| `df.continuation.summary_bytes` | histogram | By | `strategy` | size of each continuation summary sent in an `Assign` (cap 64 KiB) |
+| `df.continuation.dropped_entries` | histogram | | `strategy` | entries a continuation summary left out to fit the cap (0 when none) |
 | `df.agent.tool_calls` | counter | | `project`, `kind`, `origin`, `status` (`completed`, `failed`) | terminal status of a tool call |
 | `df.agent.pushes` | counter | | `project`, `target`, `status` | `PushReport` |
 | `df.agent.runtime.duration` | histogram | s | `project`, `operation`, `result` (`ok`, `error`) | `RuntimeTiming` |

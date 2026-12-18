@@ -51,6 +51,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 df-agent-channel = { workspace = true, features = ["test-util"] }
+df-db = { workspace = true, features = ["test-util"] }
+df-minion = { workspace = true, features = ["test-util"] }
 df-orchestrator = { workspace = true, features = ["test-util"] }
 df-telemetry = { workspace = true, features = ["clap", "http", "otel", "test-util"] }
 df-test-postgres.workspace = true
