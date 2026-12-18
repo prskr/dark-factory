@@ -134,6 +134,10 @@ _Avoid_: Custom image, sandbox image, base image
 The project image an operator sets for the whole instance, used by every project that names no image and doesn't build one.
 _Avoid_: Fallback image, base image
 
+**Harness image**:
+The image that brings one harness's programs and everything they need to start, down to the C runtime, into a run's sandbox. It is mounted read-only next to the project image and takes no libraries or language runtime from it.
+_Avoid_: Harness container, agent image
+
 **Image build**:
 Building a project image from the build context at the current commit of the project's base branch, on a human's request. While a project's latest image build that wasn't cancelled hasn't succeeded, its runs don't start; a cancelled build leaves the project image as it was.
 _Avoid_: Image rebuild, Docker build
