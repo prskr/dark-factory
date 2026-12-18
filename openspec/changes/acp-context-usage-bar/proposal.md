@@ -6,8 +6,8 @@ A board member wants to follow how close a run gets to the context window of its
 
 ## What Changes
 
-- The runtime forwards the harness's `UsageUpdate` as a new agent message `ContextUsage { used, size }` (new `AgentMessage.body` field, not a transcript event). Updates are coalesced: at most one message every 5 seconds during a turn, and the latest value always at turn end.
-- The control plane stores the latest `used` and `size` on the run (`runs.context_used`, `runs.context_size`, both NULL until the first update) and publishes `RunChanged` when the stored value changes.
+- The runtime forwards the harness's `UsageUpdate` as a new agent message `ContextUsage { used, size }` (new `AgentMessage.body` field, not a transcript event). Updates are coalesced: at most one message every 5 seconds (a held value goes out when the interval is over), and the latest value always at turn end.
+- The control plane stores the latest `used` and `size` on the run (`runs.context_used`, `runs.context_size`, both NULL until the first update) and publishes `TaskChanged` (read by the web page only) when the stored value changes.
 - The run card (task details and chat details) shows a bar with "used / size, percent" (for example "142k / 200k, 71%") below the model usage. A run without a value shows no bar. A finished run keeps its last value.
 - No compaction marker or event. No fallback from gateway records for harnesses that send nothing (design D4).
 - The `model-usage` rule "No usage from the runtime" is narrowed to token usage per turn; context fill is a separate value.
@@ -26,10 +26,11 @@ None.
 - `run-orchestration`: the control plane stores the latest context usage of a run.
 - `task-ui`: context bar in the run card.
 - `chat-ui`: context bar in the run card of the chat details.
+- `fake-acp-agent`: a script step that sends a `usage_update`, for the e2e check.
 
 ## Out of Scope
 
 - A compaction marker or a history of context fill over time (a chart): not wanted by the board; the bar shows the latest value only.
-- Gateway-based fallback for harnesses without `UsageUpdate` (D4): both current harnesses send it.
+- Gateway-based fallback for harnesses without `UsageUpdate` (D4): Claude Code and OpenCode send it; Mistral Vibe is unverified and shows no bar if it sends nothing.
 - Other ACP features the runtime ignores (terminals, config options, images, slash commands) and ACP v2 (DF-220).
 - Warnings or limits based on the fill (for example ending a run at 95%).
