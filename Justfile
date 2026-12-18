@@ -116,8 +116,16 @@ deps:
 migrate CONFIG="/tmp/dark-factory-dev/config.yaml":
     cargo run -p dark-factory -- --config {{CONFIG}} migrate
 
+# Install sqlx-cli at the version of the sqlx pin in Cargo.toml (sqlx ships no prebuilt binaries, so it is not in .bazel_env)
+sqlx-cli:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(sed -nE 's/^sqlx = \{ version = "=([0-9.]+)".*/\1/p' Cargo.toml)"
+    if cargo sqlx --version 2>/dev/null | grep -qx ".* $version"; then exit 0; fi
+    cargo install sqlx-cli --version "$version" --locked --no-default-features --features postgres,rustls,sqlx-toml
+
 # Regenerate the checked-in sqlx offline metadata after changing a query! macro (needs DATABASE_URL, see docs/development.md section 2)
-sqlx-prepare:
+sqlx-prepare: sqlx-cli
     cargo sqlx prepare --workspace -- --all-targets
     SQLX_OFFLINE=true cargo build --workspace
 
