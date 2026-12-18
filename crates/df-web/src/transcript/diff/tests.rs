@@ -205,6 +205,30 @@ fn lines_are_highlighted_in_the_context_of_their_text() {
 }
 
 #[test]
+fn a_markdown_diff_shows_plain_escaped_lines() {
+    let block = diff_block(&[part(
+        "openspec/changes/x/design.md",
+        Some("# Title\n\nSome *text* with `code`.\n"),
+        "# Title\n\nSome *text* with `code` and <b>more</b>.\n",
+    )]);
+
+    let html: Vec<&str> = block
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::Line(line) => Some(line.html.0.as_str()),
+            DiffRow::Gap(_) => None,
+        })
+        .collect();
+    assert!(!html.is_empty());
+    assert!(html.iter().all(|line| !line.contains("hl-")), "{html:?}");
+    assert!(
+        html.iter().any(|line| line.contains("&lt;b&gt;more")),
+        "{html:?}"
+    );
+}
+
+#[test]
 fn an_unknown_extension_shows_plain_escaped_lines() {
     let block = diff_block(&[part("data/notes.unknownext", None, "<b>x</b>\n")]);
 
