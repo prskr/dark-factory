@@ -109,23 +109,23 @@ When a cluster target of the run is temporarily unresolvable and has no earlier 
 - **THEN** `Assign.workspace.repo_url` is `https://df-gateway.df.svc:8443/git/DF-1.git` and contains no credentials
 
 ### Requirement: Continuation across runs
-Every run after the first SHALL carry the harness session id reported by the previous run, and a summary of the task's transcript for harnesses that can't resume the session. The control plane SHALL build the summary when it assigns a run, from all transcript events of the task except the events of the run being assigned.
+Every run after the first SHALL carry the harness session id reported by the previous run, and a summary of the task's transcript for harnesses that can't resume the session. The control plane SHALL build the summary when it assigns a run, from all transcript items of the task except the items of the run being assigned.
 
 #### Scenario: Follow-up run
 - **WHEN** run 2 of a task starts after run 1 reported session id `S`
 - **THEN** `Assign.continuation.harness_session_id` is `S` and `summary` is not empty
 
 #### Scenario: Old history beyond a row window
-- **WHEN** a task has more than 500 transcript events and its entries fit the cap
-- **THEN** the summary contains the entries of its oldest events
+- **WHEN** a task has more than 500 transcript items and its entries fit the cap
+- **THEN** the summary contains the entries of its oldest items
 
 #### Scenario: Reconnect mid-run
 - **WHEN** the sandbox of run 2 reconnects mid-run
-- **THEN** the summary in the new `Assign` contains run 1's events and none of run 2's
+- **THEN** the summary in the new `Assign` contains run 1's items and none of run 2's
 
 #### Scenario: Run ended without a report
 - **WHEN** run 1 ended through a lost sandbox or a hard timeout and run 2 starts
-- **THEN** the summary includes run 1's events
+- **THEN** the summary includes run 1's items
 
 ### Requirement: Continuation summary content
 The continuation summary SHALL contain the task title and description, the visible text of user messages (blocks marked `hidden` are left out), the agent text messages and one line per tool call (final title and status), in transcript order. Two or more consecutive successful tool calls SHALL be collapsed into one line with their count.
@@ -512,7 +512,7 @@ When the `RunReport` of a run with a read-only workspace sets `session_state` wi
 - **THEN** nothing is stored, the earlier session state is deleted and a warning is logged
 
 ### Requirement: Session state in Assign
-`Assign.continuation.session_state` of a run whose task has a read-only workspace SHALL carry the stored session state unless a run of the task earlier than the assigned run and newer than the one that reported it has a persisted `turn_started` transcript event; then `harness_session_id` SHALL be the id stored with it. Otherwise both SHALL be empty, without a fallback to an earlier run's or the task's session id. `session_state` SHALL be empty for runs with a writable workspace.
+`Assign.continuation.session_state` of a run whose task has a read-only workspace SHALL carry the stored session state unless a run of the task earlier than the assigned run and newer than the one that reported it has a turn start item; then `harness_session_id` SHALL be the id stored with it. Otherwise both SHALL be empty, without a fallback to an earlier run's or the task's session id. It SHALL be empty for runs with a writable workspace.
 
 #### Scenario: Next run resumes
 - **WHEN** run 2 of `DF-12-CHAT` stored session state with session id S and run 3 connects
@@ -527,8 +527,8 @@ When the `RunReport` of a run with a read-only workspace sets `session_state` wi
 - **THEN** run 4's `Assign.continuation` carries run 2's session state and session id
 
 #### Scenario: Lost run in between
-- **WHEN** run 2 stored session state, run 3 has a `turn_started` event and was lost without a report, and run 4 connects
-- **THEN** run 4's `Assign.continuation` has an empty `session_state` and an empty `harness_session_id`, and its summary includes the events of runs 1 to 3
+- **WHEN** run 2 stored session state, run 3 has a turn start item and was lost without a report, and run 4 connects
+- **THEN** run 4's `Assign.continuation` has an empty `session_state` and an empty `harness_session_id`, and its summary includes the items of runs 1 to 3
 
 #### Scenario: Reconnect of the run that started a turn
 - **WHEN** run 3 started a turn, its stream reconnects and its `Assign` is built again
@@ -635,3 +635,14 @@ Runs of tasks of kind `task` with a read-only workspace SHALL count against `run
 #### Scenario: Message within the keep-alive window
 - **WHEN** `DF-21` ended a turn without `complete_task` and a message arrives 5 minutes later
 - **THEN** the message starts the next turn in the same run, without a new checkout and without a new `workspace.read_only_checkout` notice
+
+### Requirement: Interrupted items in the continuation summary
+The continuation summary SHALL include interrupted agent messages with the text stored so far and interrupted tool calls with their last title, each marked "(interrupted)". Thoughts SHALL NOT be in the summary.
+
+#### Scenario: Interrupted message
+- **WHEN** run 1's last agent message "I will now refactor the" was interrupted when its sandbox was lost, and run 2 starts
+- **THEN** the summary contains "I will now refactor the" marked "(interrupted)"
+
+#### Scenario: Thought left out
+- **WHEN** run 1 has a thought "maybe the cache is stale" and run 2 starts
+- **THEN** the summary does not contain "maybe the cache is stale"
