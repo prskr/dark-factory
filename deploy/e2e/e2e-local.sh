@@ -29,8 +29,11 @@ namespace=dark-factory
 release=dark-factory
 
 # Pinned versions of what the cluster runs besides the images built from this repository.
+# renovate: datasource=github-releases depName=cert-manager/cert-manager
 cert_manager_version=v1.21.3
+# renovate: datasource=github-releases depName=cert-manager/csi-driver
 csi_driver_version=v0.16.1
+# renovate: datasource=docker depName=code.forgejo.org/forgejo-helm/forgejo
 forgejo_chart_version=17.3.2
 
 # Host ports of the NodePort Services (`extraPortMappings` of kind.yaml, `nodePort` in the manifests).

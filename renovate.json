@@ -160,6 +160,16 @@
     },
     {
       "customType": "regex",
+      "description": "cert-manager, its CSI driver and the Forgejo chart of the e2e cluster (`# renovate:` comment above the variable)",
+      "managerFilePatterns": [
+        "/^deploy/e2e/e2e-local\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\w+_version=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
       "description": "TypeScript compiler run through npx in CI and in the pre-commit hook",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci\\.yaml$/",

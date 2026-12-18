@@ -26,7 +26,7 @@ spec:
   secretName: {{ include "dark-factory.clusterScoped.base" . }}-ca-key-pair
   privateKey:
     algorithm: ECDSA
-    size: 256
+    size: 384
   issuerRef:
     name: {{ include "dark-factory.clusterScoped.base" . }}-selfsigned-issuer
     kind: Issuer
@@ -65,7 +65,7 @@ spec:
     - client auth
   privateKey:
     algorithm: ECDSA
-    size: 256
+    size: 384
   issuerRef:
     {{- include "dark-factory.issuerRef" . | nindent 4 }}
 ---
@@ -93,6 +93,6 @@ spec:
     - client auth
   privateKey:
     algorithm: ECDSA
-    size: 256
+    size: 384
   issuerRef:
     {{- include "dark-factory.issuerRef" . | nindent 4 }}

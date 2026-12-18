@@ -13,6 +13,27 @@ templates:
   - httproute.yaml
   - servicemonitor.yaml
 tests:
+  - it: issues every Certificate with an ECDSA P-384 key
+    template: certs.yaml
+    asserts:
+      - equal:
+          path: spec.privateKey
+          value:
+            algorithm: ECDSA
+            size: 384
+        documentIndex: 1
+      - equal:
+          path: spec.privateKey
+          value:
+            algorithm: ECDSA
+            size: 384
+        documentIndex: 3
+      - equal:
+          path: spec.privateKey
+          value:
+            algorithm: ECDSA
+            size: 384
+        documentIndex: 4
   - it: renders the CA in the cert-manager namespace behind a ClusterIssuer and issues all Certificates from it
     template: certs.yaml
     release:
