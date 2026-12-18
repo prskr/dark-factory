@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Dark Factory gateway link, v1 (iter1-egress-gateway design D1).
 //
 // Internal gRPC API between the control plane and the egress gateway pods, both directions on

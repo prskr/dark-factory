@@ -65,6 +65,18 @@ Crates and their boundaries: [`docs/architecture.md`](docs/architecture.md).
 
 Read [`docs/development.md`](docs/development.md) for the local setup (Rust toolchain, PostgreSQL and Dex through `just db`, `just serve-local`). The build uses Cargo (`cargo build --workspace`) and Bazel.
 
+## License
+
+Dark Factory is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). Two parts are licensed under the [Apache License 2.0](contract/LICENSE) (`Apache-2.0`), so that third parties can write plugins and clients without AGPL duties:
+
+| Path | License |
+|---|---|
+| `contract/` (WIT, protobuf and MCP tool contracts) | `Apache-2.0` ([`contract/LICENSE`](contract/LICENSE)) |
+| `plugins/forge-common/` (shared crate of the forge and secret store plugins) | `Apache-2.0` ([`plugins/forge-common/LICENSE`](plugins/forge-common/LICENSE)) |
+| everything else | `AGPL-3.0-only` ([`LICENSE`](LICENSE)) |
+
+Third-party files vendored below `contract/` (`wit/*/deps/`) keep the license of their origin. The reasons are in [ADR-0084](docs/adr/0084-agpl-for-the-application-apache-for-contracts-and-plugin-sdk.md).
+
 ## Documentation
 
 | Path | Content |

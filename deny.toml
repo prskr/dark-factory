@@ -43,6 +43,12 @@ allow = [
     "Zlib",
 ]
 
+# Our own crates are AGPL-3.0-only (`plugins/forge-common`: Apache-2.0) and all `publish = false`:
+# cargo-deny skips them instead of putting the AGPL on the allow list, which would also admit AGPL
+# dependencies. A new crate needs `publish = false`.
+[licenses.private]
+ignore = true
+
 [[licenses.clarify]]
 name = "ring"
 expression = "MIT AND ISC AND OpenSSL"

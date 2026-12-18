@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Dark Factory agent protocol, v1 (D6, D7, D17).
 //
 // The agent runtime inside a sandbox dials the control plane's dedicated agent

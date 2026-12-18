@@ -2,7 +2,7 @@
 name = "forge-common"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 repository.workspace = true
 publish = false
 
