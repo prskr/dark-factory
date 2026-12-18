@@ -14,7 +14,10 @@ publicUrl: ''
 image:
   pullPolicy: IfNotPresent
   pullSecrets: []
-  # First-party images (control plane, runtime, test project) default to the chart appVersion, i.e. the release.
+  # Control plane, runtime and plugin images default to the chart appVersion when no digest
+  # is set; the release pins the digests of the default images (see docs/releasing.md).
+  # A set digest wins over the tag. The harness images below fall back to their own tag
+  # (the adapter or OpenCode version), not the appVersion.
   controlPlane:
     repository: ghcr.io/prskr/dark-factory/control-plane
     tag: ''

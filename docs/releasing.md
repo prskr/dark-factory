@@ -24,7 +24,7 @@ Format `YYYY.M.N`: year and month (UTC, no leading zero) of the release date, an
 flowchart LR
   A[version: guard main, cargo xtask next-version] --> B[images: bazel run //deploy:push_images]
   A --> C[reference-images: claude-project, claude-harness, opencode-harness, harness digests]
-  B --> D[chart: pin harness digest, helm package, helm push]
+  B --> D[chart: pin image digests, helm package, helm push]
   C --> D
   D --> E[publish: gh release create]
   E --> F[docs: publish.sh release]
@@ -35,7 +35,7 @@ flowchart LR
 | `version` | Fails unless the run is on `main`. Outputs the version and the commit SHA that all later jobs check out. |
 | `images` | Verifies the images and pushes control plane, runtime, the plugins and test project with `--//build:version=<version>`; outputs the digest of each (computed by the build with the same flags). |
 | `reference-images` | Pushes `claude-project:<version>`, `claude-harness:<adapter version>` and `opencode-harness:<OpenCode version>`; outputs their digests and the harness tags. The chart pins the harness digests. |
-| `chart` | Runs after both image jobs, so a published chart never references a missing image. Copies the chart, writes the harness digests into `image.harness.claudeCode.digest` and `image.harness.opencode.digest`, packages it with `--version` and `--app-version` set to the release version and pushes it to `oci://ghcr.io/prskr/dark-factory/charts/dark-factory`. |
+| `chart` | Runs after both image jobs, so a published chart never references a missing image. Copies the chart, writes the digests of the six default chart images into the values (`image.controlPlane.digest`, `image.runtime.digest`, `image.harness.claudeCode.digest`, `image.harness.opencode.digest`, `plugins.forgejo.image.digest`, `plugins.github.image.digest`), packages it with `--version` and `--app-version` set to the release version and pushes it to `oci://ghcr.io/prskr/dark-factory/charts/dark-factory`. Optional images the operator enables later (e.g. the OpenBao secret-store plugin) are not pinned; the operator supplies their digest. |
 | `publish` | Checks out the built commit with all tags, renders the notes with `git-cliff` (`cliff.toml`) and creates tag `v<version>` on that commit and the GitHub Release with `--notes-file`. Only job with `contents: write`. |
 | `docs` | Runs after `publish`, so no docs exist for a version without a tag. Builds the docs from the released commit and publishes `/docs/<version>/`, `/docs/latest/` and `/versions.json` to `gh-pages` (see "Docs site"). Re-run this job alone when it fails. |
 
@@ -98,7 +98,7 @@ helm install df oci://ghcr.io/prskr/dark-factory/charts/dark-factory --version 2
 helm template df oci://ghcr.io/prskr/dark-factory/charts/dark-factory --version 2026.11.0 | grep 'image:'
 ```
 
-First-party images default to the chart `appVersion`; the harness image is pinned by the digest the release pushed.
+The six default chart images (control plane, runtime, both harnesses, forgejo and github plugins) are pinned by the digest the release pushed. For the control plane, runtime and plugin images the chart `appVersion` tag is the fallback when no digest is set; the harness images fall back to their configured tag (the adapter or OpenCode version) and the render fails when both digest and tag are empty. Optional images the operator enables later (e.g. the OpenBao secret-store plugin) are not pinned by the release.
 
 ## One-time setup
 

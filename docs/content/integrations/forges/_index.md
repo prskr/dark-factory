@@ -116,8 +116,9 @@ that fails to load. Both in-tree plugins have them, so keep the plugin images at
 `appVersion`; the contract is in `contract/README.md`.
 
 **Upgrade a plugin**: set the new `plugins.<name>.image.tag` (or `digest`) and run `helm upgrade`.
-The control plane rolls; a plugin image that cannot be pulled keeps the new pod in
-`ContainerCreating` while the old pods keep serving.
+A set digest wins over the tag (the release pins one): to move to a different tag, also clear the
+digest (`digest: ''`) or set the new digest. The control plane rolls; a plugin image that cannot be
+pulled keeps the new pod in `ContainerCreating` while the old pods keep serving.
 
 **Cluster without image volumes**: build a control plane image that contains the component and set
 a path instead of an image:
@@ -131,6 +132,8 @@ COPY plugin.wasm /custom/forgejo.wasm
 image:
   controlPlane:
     repository: registry.example.org/control-plane-with-plugin
+    # Clear the digest the release pinned: it refers to the upstream image, not this custom build.
+    digest: ''
 plugins:
   forgejo:
     image: null

@@ -57,7 +57,7 @@ jobs:
     permissions:
       contents: read
       packages: write # push to ghcr.io/prskr/dark-factory/*
-    # The digests the push uploads, for the artifact table of the release notes
+    # The digests the push uploads, for the artifact table of the release notes and the chart values
     outputs:
       control-plane-digest: ${{ steps.digests.outputs.control-plane }}
       runtime-digest: ${{ steps.digests.outputs.runtime }}
@@ -193,7 +193,7 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "tag=$version" >> "$GITHUB_OUTPUT"
 
-  # After all images: the chart references them by the release version, and it is installable
+  # After all images: the chart pins the default chart images by digest, and it is installable
   # from the registry even without a GitHub Release.
   chart:
     needs: [version, images, reference-images]
@@ -220,14 +220,25 @@ jobs:
       - name: Package the chart
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          CONTROL_PLANE_DIGEST: ${{ needs.images.outputs.control-plane-digest }}
+          RUNTIME_DIGEST: ${{ needs.images.outputs.runtime-digest }}
+          PLUGIN_FORGEJO_DIGEST: ${{ needs.images.outputs.plugin-forgejo-digest }}
+          PLUGIN_GITHUB_DIGEST: ${{ needs.images.outputs.plugin-github-digest }}
           HARNESS_DIGEST: ${{ needs.reference-images.outputs.harness-digest }}
           OPENCODE_DIGEST: ${{ needs.reference-images.outputs.opencode-digest }}
         run: |
           # bazel_env exits 1 when direnv is missing (runners), after it has written .bazel_env/bin
           bazel run $BAZEL_ARGS //:bazel_env || test -x .bazel_env/bin/helm
-          # the repository's values.yaml keeps an empty digest; the packaged one pins the harness
+          # the repository's values.yaml keeps empty digests; the packaged one pins the default chart images
           cp -r deploy/helm/dark-factory "$RUNNER_TEMP/dark-factory"
-          build/with_tools.sh yq -i '.image.harness.claudeCode.digest = strenv(HARNESS_DIGEST) | .image.harness.opencode.digest = strenv(OPENCODE_DIGEST)' "$RUNNER_TEMP/dark-factory/values.yaml"
+          build/with_tools.sh yq -i '
+            .image.controlPlane.digest = strenv(CONTROL_PLANE_DIGEST)
+            | .image.runtime.digest = strenv(RUNTIME_DIGEST)
+            | .image.harness.claudeCode.digest = strenv(HARNESS_DIGEST)
+            | .image.harness.opencode.digest = strenv(OPENCODE_DIGEST)
+            | .plugins.forgejo.image.digest = strenv(PLUGIN_FORGEJO_DIGEST)
+            | .plugins.github.image.digest = strenv(PLUGIN_GITHUB_DIGEST)
+          ' "$RUNNER_TEMP/dark-factory/values.yaml"
           build/with_tools.sh helm package "$RUNNER_TEMP/dark-factory" --version "$VERSION" --app-version "$VERSION" --destination "$RUNNER_TEMP/out"
 
       - name: Push the chart
