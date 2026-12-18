@@ -8,11 +8,13 @@ use super::*;
 use crate::ChannelConfig;
 use crate::testing::Env;
 
+mod continuation_summary;
 mod memory;
 mod persona_model;
 mod read_only;
 mod read_only_subtask;
 mod skills;
+mod stored_summary;
 
 /// The Skills section of the system prompt of a `claude-code` persona.
 const CLAUDE_SKILLS_SECTION: &str = "## Skills\n\nLoad the skill `dark-factory-basics` before your \

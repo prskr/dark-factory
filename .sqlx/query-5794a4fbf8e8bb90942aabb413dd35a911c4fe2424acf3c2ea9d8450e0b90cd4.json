@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT covers_through, text FROM task_summaries WHERE task_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "covers_through",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "task_summaries",
+            "name": "covers_through"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "text",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_summaries",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5794a4fbf8e8bb90942aabb413dd35a911c4fe2424acf3c2ea9d8450e0b90cd4"
+}

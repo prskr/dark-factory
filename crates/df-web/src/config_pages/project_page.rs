@@ -160,6 +160,7 @@ async fn form_of(
             tab: tab.unwrap_or_default(),
             skills: Some(&choice),
             memory_filters,
+            minion_on: crate::minion_pages::is_on(state).await,
         },
     ))
 }

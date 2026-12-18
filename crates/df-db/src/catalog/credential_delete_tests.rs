@@ -73,6 +73,7 @@ impl Fixture {
                 branch_rewrite_policy: RewritePolicy::default(),
                 agent_branch_globs: df_core::default_agent_branch_globs(),
                 subtask_merge: SubtaskMerge::default(),
+                continuation_summary: df_core::ContinuationSummary::default(),
             },
         )
         .await

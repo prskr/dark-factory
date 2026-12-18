@@ -85,18 +85,26 @@ impl Minion {
         .await
     }
 
-    /// A summary of the transcript `entries` of a task. The entries are folded by the caller; the
-    /// oldest are dropped when they do not fit.
+    /// A summary of the transcript `entries` of a task, or with a `previous` summary its update
+    /// with the entries. The entries are folded by the caller; the oldest are dropped when they do
+    /// not fit, the previous summary never.
     pub async fn continuation_summary(
         &self,
         about: About,
         title: &str,
         description: &str,
+        previous: Option<&str>,
         entries: &[String],
     ) -> Result<String, MinionError> {
-        let input = summary::input(title, description, entries);
-        self.run(
+        let input = summary::input(title, description, previous, entries);
+        let instructions = if previous.is_some() {
+            JobKind::ContinuationSummary.update_instructions()
+        } else {
+            JobKind::ContinuationSummary.instructions()
+        };
+        self.run_with(
             JobKind::ContinuationSummary,
+            instructions,
             about,
             &input,
             sanitize::summary,
@@ -111,7 +119,21 @@ impl Minion {
         input: &str,
         sanitize: fn(&str) -> Option<String>,
     ) -> Result<String, MinionError> {
-        let result = self.call_and_sanitize(kind, about, input, sanitize).await;
+        self.run_with(kind, kind.instructions(), about, input, sanitize)
+            .await
+    }
+
+    async fn run_with(
+        &self,
+        kind: JobKind,
+        instructions: &str,
+        about: About,
+        input: &str,
+        sanitize: fn(&str) -> Option<String>,
+    ) -> Result<String, MinionError> {
+        let result = self
+            .call_and_sanitize(kind, instructions, about, input, sanitize)
+            .await;
         let outcome = match &result {
             Ok(_) => JobOutcome::Ok,
             Err(MinionError::Off) => JobOutcome::Skipped,
@@ -137,6 +159,7 @@ impl Minion {
     async fn call_and_sanitize(
         &self,
         kind: JobKind,
+        instructions: &str,
         about: About,
         input: &str,
         sanitize: fn(&str) -> Option<String>,
@@ -144,7 +167,7 @@ impl Minion {
         if !self.is_on().await? {
             return Err(MinionError::Off);
         }
-        let framed = prompt::frame(kind, input, prompt::random_nonce);
+        let framed = prompt::frame(kind, instructions, input, prompt::random_nonce);
         let started = Instant::now();
         let call = CompleteCall {
             instructions: framed.instructions,

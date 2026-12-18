@@ -98,7 +98,15 @@ A chat run differs from a task run:
   subtasks to the humans; only a pending approval request still blocks archiving.
 - **Context.** When a run cannot resume the harness session of the run before and starts a new one
   with the summary of the transcript, the transcript shows a **context_compacted** notice (a bot
-  icon, one line). Expand it to read the summary the session started with. Tasks show the same
+  icon, one line). Expand it to read the summary the session started with: the title and description,
+  your messages, the agent's messages and one line per tool call with its command, paths or search
+  pattern; the calls of the last two turns also show their output, cut short. When the summary was
+  cut to its size cap, a line after the header says how many older entries are left out. The agent
+  gets the summary in a block marked as background, not as a new request; the notice shows the
+  summary without that frame. In a project with the
+  [minion strategy](factory-minion.md#continuation-summaries) the notice starts with the section
+  **Summary of earlier runs (factory minion)**, the stored summary, followed by **Recent activity**,
+  the entries in the form above; until a stored summary exists it shows the mechanical one. Tasks show the same
   notice. A chat run starts with the summary when it has no stored session: the first run after an
   upgrade from a version with chat volumes, a run before it lost its pod or its sandbox before its
   files were reported (the session is stored only when a run ends), a session over 8 MiB, or an

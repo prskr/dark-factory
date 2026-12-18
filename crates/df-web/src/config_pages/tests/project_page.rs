@@ -303,9 +303,9 @@ async fn groups_are_separated_by_a_line_except_above_the_first() {
     let html = text(app.get("/projects/DF", &app.login().await).await).await;
 
     let sections = html.matches("<section aria-labelledby=\"group-").count();
-    // Four groups of General, "Push checks" and "Branches" of Security, "Skills".
-    assert_eq!(sections, 7, "{html}");
-    assert_eq!(html.matches("first:border-t-0").count(), 7, "{html}");
+    // Five groups of General, "Push checks" and "Branches" of Security, "Skills".
+    assert_eq!(sections, 8, "{html}");
+    assert_eq!(html.matches("first:border-t-0").count(), 8, "{html}");
 }
 
 #[tokio::test]

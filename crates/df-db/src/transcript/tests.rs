@@ -13,6 +13,8 @@ use super::*;
 use crate::blobs::PgBlobStore;
 use crate::tasks::tests::seed_project_and_persona;
 
+mod continuation_range;
+
 /// Seeds a project, persona and task; returns the task and a function-local run factory input.
 async fn seed_task(pool: &PgPool) -> TaskId {
     let (project, persona, task) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
@@ -1150,5 +1152,223 @@ async fn the_turn_state_follows_the_last_turn_event() {
     assert_eq!(
         last_turn_event(&f.pool, f.run).await.unwrap().unwrap().0,
         KIND_TURN_ENDED
+    );
+}
+
+fn execute_call(id: &str, raw_input: &str) -> Kind {
+    Kind::ToolCall(ToolCall {
+        tool_call_id: id.into(),
+        title: "Run".into(),
+        kind: df_proto::transcript::v1::ToolKind::Execute.into(),
+        status: ToolCallStatus::Completed.into(),
+        locations: vec![df_proto::transcript::v1::Location {
+            path: "/data/repo/src/lib.rs".into(),
+            line: Some(3),
+        }],
+        raw_input_json: raw_input.into(),
+        ..Default::default()
+    })
+}
+
+/// The continuation rows of the task as seen from a run that does not exist yet.
+async fn continuation_rows(f: &Fixture) -> Vec<ContinuationRow> {
+    let range = ContinuationRange::all_of_other_runs(RunId::new());
+    continuation_range(&f.pool, f.task, range).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_continuation_range_returns_kind_locations_and_the_known_input_keys_cut_to_1024_characters()
+ {
+    let f = Fixture::new().await;
+    let raw = serde_json::json!({
+        "command": "c".repeat(3000),
+        "file_path": "src/a.rs",
+        "content": "not a known key",
+    })
+    .to_string();
+    testing::store_event(
+        &f.pool,
+        f.task,
+        f.run,
+        1,
+        event_of(execute_call("c1", &raw)),
+    )
+    .await
+    .unwrap();
+
+    let rows = continuation_rows(&f).await;
+
+    let [row] = rows.as_slice() else {
+        panic!("{rows:?}")
+    };
+    assert_eq!(row.tool_kind.as_deref(), Some("TOOL_KIND_EXECUTE"));
+    assert_eq!(row.locations, ["/data/repo/src/lib.rs"]);
+    let Some(RawInput::Fields(fields)) = &row.input else {
+        panic!("{row:?}")
+    };
+    assert_eq!(fields["command"], "c".repeat(1024));
+    assert_eq!(fields["file_path"], "src/a.rs");
+    assert!(!fields.contains_key("content"), "{fields:?}");
+}
+
+#[tokio::test]
+async fn the_continuation_range_returns_the_first_512_characters_of_a_raw_input_that_is_not_valid_json()
+ {
+    let f = Fixture::new().await;
+    let raw = format!("{{\"command\":\"{}", "ä".repeat(2000));
+    testing::store_event(
+        &f.pool,
+        f.task,
+        f.run,
+        1,
+        event_of(execute_call("c1", &raw)),
+    )
+    .await
+    .unwrap();
+
+    let rows = continuation_rows(&f).await;
+
+    let [row] = rows.as_slice() else {
+        panic!("{rows:?}")
+    };
+    assert_eq!(
+        row.input,
+        Some(RawInput::Text(raw.chars().take(512).collect()))
+    );
+}
+
+#[tokio::test]
+async fn the_continuation_range_joins_a_command_given_as_an_array_with_spaces() {
+    let f = Fixture::new().await;
+    let raw = r#"{"command":["cargo","test","-p","df-db"]}"#;
+    testing::store_event(&f.pool, f.task, f.run, 1, event_of(execute_call("c1", raw)))
+        .await
+        .unwrap();
+
+    let rows = continuation_rows(&f).await;
+
+    let Some(RawInput::Fields(fields)) = rows.first().and_then(|r| r.input.clone()) else {
+        panic!("{rows:?}")
+    };
+    assert_eq!(fields["command"], "cargo test -p df-db");
+}
+
+#[tokio::test]
+async fn the_continuation_range_returns_the_start_of_a_raw_input_without_known_keys_as_text() {
+    let f = Fixture::new().await;
+    testing::store_event(
+        &f.pool,
+        f.task,
+        f.run,
+        1,
+        event_of(execute_call("c1", r#"{"todos":[1,2]}"#)),
+    )
+    .await
+    .unwrap();
+
+    let rows = continuation_rows(&f).await;
+
+    assert_eq!(
+        rows.first().and_then(|r| r.input.clone()),
+        Some(RawInput::Text(r#"{"todos":[1,2]}"#.into()))
+    );
+}
+
+#[tokio::test]
+async fn the_continuation_range_returns_interrupted_items_with_their_state_and_never_thoughts() {
+    let f = Fixture::new().await;
+    let thought = Kind::AgentThoughtChunk(df_proto::transcript::v1::AgentThoughtChunk {
+        message_id: "t".into(),
+        content: Some(df_proto::transcript::v1::ContentBlock::text("hmm")),
+    });
+    let open_call = Kind::ToolCall(ToolCall {
+        tool_call_id: "c1".into(),
+        title: "cargo test".into(),
+        status: ToolCallStatus::InProgress.into(),
+        ..Default::default()
+    });
+    for (seq, kind) in [(1, thought), (2, open_call)] {
+        testing::store_event(&f.pool, f.task, f.run, seq, event_of(kind))
+            .await
+            .unwrap();
+    }
+    let mut tx = f.pool.begin().await.unwrap();
+    let lock = lock_run_and_task(&mut tx, f.run, f.task).await.unwrap();
+    interrupt_at_run_end(&mut tx, &lock, RunOutcome::SandboxLost, "")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let rows = continuation_rows(&f).await;
+
+    let [row] = rows.as_slice() else {
+        panic!("{rows:?}")
+    };
+    assert_eq!(row.kind, KIND_TOOL_CALL);
+    assert_eq!(row.state, ItemState::Interrupted);
+    assert_eq!(row.status.as_deref(), Some("TOOL_CALL_STATUS_IN_PROGRESS"));
+}
+
+fn call_with_output(id: &str, text: &str, raw_output: &str) -> Kind {
+    Kind::ToolCall(ToolCall {
+        tool_call_id: id.into(),
+        title: id.into(),
+        status: ToolCallStatus::Completed.into(),
+        content: vec![ToolCallContent {
+            kind: Some(df_proto::transcript::v1::tool_call_content::Kind::Content(
+                df_proto::transcript::v1::ContentBlock::text(text),
+            )),
+        }],
+        raw_output_json: raw_output.into(),
+        ..Default::default()
+    })
+}
+
+#[tokio::test]
+async fn the_continuation_range_returns_the_output_of_the_tool_calls_of_the_last_two_turns_only() {
+    let f = Fixture::new().await;
+    for (seq, turn) in [(1, "t1"), (2, "t2"), (3, "t3")] {
+        let mut event = event_of(call_with_output(
+            &format!("c{seq}"),
+            &format!("out {turn}"),
+            r#"{"raw":1}"#,
+        ));
+        event.turn_id = turn.into();
+        testing::store_event(&f.pool, f.task, f.run, seq, event)
+            .await
+            .unwrap();
+    }
+    let mut message = event_of(chunk("said in the last turn"));
+    message.turn_id = "t3".into();
+    testing::store_event(&f.pool, f.task, f.run, 4, message)
+        .await
+        .unwrap();
+
+    let rows = continuation_rows(&f).await;
+
+    let outputs: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.turn_id.as_str(),
+                row.output.as_ref().map(|o| o.raw.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        outputs,
+        [
+            ("t1", None),
+            ("t2", Some(r#"{"raw":1}"#)),
+            ("t3", Some(r#"{"raw":1}"#)),
+            ("t3", None),
+        ]
+    );
+    let Some(output) = rows.get(2).and_then(|row| row.output.as_ref()) else {
+        panic!("{rows:?}")
+    };
+    assert!(
+        format!("{:?}", output.content).contains("out t3"),
+        "{output:?}"
     );
 }

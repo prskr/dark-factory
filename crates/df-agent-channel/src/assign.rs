@@ -11,7 +11,9 @@ use df_core::skill::{
     BASICS_SKILL, DARK_FACTORY_VERSION, MAX_RUN_SKILLS_BYTES, SkillScope, always_builtin_skills,
     builtin_skill, split_frontmatter,
 };
-use df_core::{Principal, RewritePolicy, RunOutcome, TaskId, TaskStatus};
+use df_core::{
+    ContinuationSummary, Principal, ProjectId, RewritePolicy, RunOutcome, TaskId, TaskStatus,
+};
 use df_db::mcp_servers::project_mcp_server_ids;
 use df_db::memories::ensure_run_memory_context;
 use df_db::model_providers::ModelProviderRecord;
@@ -395,7 +397,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
             }),
             max_turns: None,
         }),
-        continuation: continuation(&ctx.pool, rc).await?,
+        continuation: continuation(ctx, rc).await?,
         memory_context: memory.block,
     })
 }
@@ -696,10 +698,26 @@ pub fn proxy_repo_url(proxy: &GitProxy, task_key: &str) -> String {
     gateway_url(proxy, &format!("/git/{task_key}.git"))
 }
 
-async fn continuation(
+/// The strategy that builds the summary of a run of `project`: `minion` only if the project
+/// chose it and the instance has a factory minion model, else `mechanical` (design D5).
+async fn effective_continuation_summary(
     pool: &PgPool,
+    project: ProjectId,
+) -> Result<ContinuationSummary, ChannelError> {
+    let id = project.as_uuid();
+    let (project, minion) = tokio::try_join!(
+        df_db::catalog::get_project(pool, id),
+        df_db::minion::get_minion(pool),
+    )?;
+    let project = project.ok_or_else(|| df_db::DbError::NotFound(format!("project `{id}`")))?;
+    Ok(project.continuation_summary.effective(minion.is_some()))
+}
+
+async fn continuation(
+    ctx: &ChannelContext,
     rc: &RunContext,
 ) -> Result<Option<Continuation>, ChannelError> {
+    let pool = &ctx.pool;
     if rc.run.number <= 1 {
         return Ok(None);
     }
@@ -716,9 +734,15 @@ async fn continuation(
             Vec::new(),
         )
     };
+    let strategy = effective_continuation_summary(pool, rc.project.id).await?;
+    let built = crate::summary::continuation_summary(pool, rc, strategy).await?;
+    let source = built.source;
+    tracing::debug!(%strategy, source = source.as_str(), run = %rc.run.id, "built the continuation summary");
+    ctx.metrics
+        .record_continuation(strategy, source, built.text.len(), built.dropped);
     Ok(Some(Continuation {
         harness_session_id,
-        summary: crate::summary::continuation_summary(pool, rc).await?,
+        summary: built.text,
         session_state: session_state.into(),
     }))
 }

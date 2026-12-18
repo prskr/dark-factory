@@ -659,7 +659,8 @@ fn spawn_leader_tasks(
         &ctx.notifier,
         delivery,
         ctx.forge.clone(),
-        df_minion::outbox::handlers(minion, ctx.pool.clone()),
+        df_minion::outbox::handlers(minion.clone(), ctx.pool.clone()),
+        df_agent_channel::summary::handler(minion, ctx.pool.clone()),
         &ctx.config.scheduling,
         &meter,
     )?;

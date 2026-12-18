@@ -190,11 +190,11 @@ async fn the_summary_job_sends_its_sections_and_rejects_an_answer_without_the_he
     let entries = vec!["user: fix it".to_owned()];
 
     let summary = minion
-        .continuation_summary(About::default(), "T", "D", &entries)
+        .continuation_summary(About::default(), "T", "D", None, &entries)
         .await
         .unwrap();
     let rejected = minion
-        .continuation_summary(About::default(), "T", "D", &entries)
+        .continuation_summary(About::default(), "T", "D", None, &entries)
         .await;
 
     assert_eq!(summary, good);
@@ -204,6 +204,113 @@ async fn the_summary_job_sends_its_sections_and_rejects_an_answer_without_the_he
     assert_eq!(calls[0].max_output_tokens, 32768);
     assert!(calls[0].instructions.contains("## Next step"));
     assert!(calls[0].input.contains("user: fix it"));
+}
+
+const SECTIONS: [&str; 8] = [
+    "## Requests and intent",
+    "## Key concepts",
+    "## Files and code",
+    "## Errors and fixes",
+    "## User messages",
+    "## Open tasks",
+    "## Current work",
+    "## Next step",
+];
+
+fn all_sections() -> String {
+    SECTIONS.map(|heading| format!("{heading}\n-")).join("\n")
+}
+
+#[tokio::test]
+async fn the_summary_of_two_runs_has_the_eight_sections_in_order() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await;
+    turn_on(&pool, &seed).await;
+    let (call, probe) = (
+        Arc::new(FakeModelCall::new([reply(&all_sections())])),
+        Probe::new(),
+    );
+    let entries = vec!["user: run 1".to_owned(), "user: run 2".to_owned()];
+
+    let summary = minion(&call, &pool, &probe)
+        .continuation_summary(About::default(), "T", "D", None, &entries)
+        .await
+        .unwrap();
+
+    let positions: Vec<_> = SECTIONS.iter().map(|h| summary.find(h).unwrap()).collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[tokio::test]
+async fn an_update_sends_the_previous_summary_and_the_entries_with_the_update_prompt() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await;
+    turn_on(&pool, &seed).await;
+    let (call, probe) = (
+        Arc::new(FakeModelCall::new([
+            reply(&all_sections()),
+            reply(&all_sections()),
+        ])),
+        Probe::new(),
+    );
+    let minion = minion(&call, &pool, &probe);
+    let entries = vec!["user: run 2 entry".to_owned()];
+
+    let summary = minion
+        .continuation_summary(
+            About::default(),
+            "T",
+            "D",
+            Some("## Requests and intent\nearlier summary text"),
+            &entries,
+        )
+        .await
+        .unwrap();
+    minion
+        .continuation_summary(About::default(), "T", "D", None, &entries)
+        .await
+        .unwrap();
+
+    let calls = call.calls();
+    assert!(calls[0].input.contains("earlier summary text"));
+    assert!(calls[0].input.contains("user: run 2 entry"));
+    assert!(
+        calls[0]
+            .instructions
+            .contains("Update the previous summary")
+    );
+    assert!(
+        !calls[1]
+            .instructions
+            .contains("Update the previous summary"),
+        "without a previous summary the first prompt is used"
+    );
+    let positions: Vec<_> = SECTIONS.iter().map(|h| summary.find(h).unwrap()).collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[tokio::test]
+async fn a_large_update_keeps_the_whole_previous_summary_and_the_newest_entries() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let seed = seed(&pool).await;
+    turn_on(&pool, &seed).await;
+    let (call, probe) = (
+        Arc::new(FakeModelCall::new([reply(&all_sections())])),
+        Probe::new(),
+    );
+    let previous = format!("## Requests and intent\n{}", "p".repeat(30 * 1024));
+    let entry = |n: usize| format!("{n:04} {}", "x".repeat(1019));
+    let entries: Vec<String> = (0..400).map(entry).collect();
+
+    minion(&call, &pool, &probe)
+        .continuation_summary(About::default(), "T", "D", Some(&previous), &entries)
+        .await
+        .unwrap();
+
+    let input = &call.calls()[0].input;
+    assert!(input.contains(&previous), "the previous summary is whole");
+    assert!(input.contains(&entry(399)), "the newest entry stays");
+    assert!(!input.contains(&entry(0)), "the oldest entry is dropped");
 }
 
 fn persona_text(minion: &Minion) -> impl Future<Output = Result<String, MinionError>> {

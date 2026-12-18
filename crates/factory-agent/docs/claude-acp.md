@@ -23,7 +23,7 @@ This document captures the behavior, constraints, and integration specifics of `
 
 ### `session/load` & Resumption
 - When `Assign.continuation.harness_session_id` is present, `factory-agent` attempts `session/load`.
-- If the adapter returns an error or does not support `session/load`, `factory-agent` falls back to `session/new`, prepending `Assign.continuation.summary` to the first prompt, and emits a `harness.session_resume_failed` notice to the control plane.
+- If the adapter returns an error or does not support `session/load`, `factory-agent` falls back to `session/new`, prepending `Assign.continuation.summary` to the first prompt as its own text block, framed as data (a fixed preamble, then the summary between `<earlier-work-summary>` and `</earlier-work-summary>`; tags of that name inside the summary get their `<` replaced with `[`), and emits a `harness.session_resume_failed` notice to the control plane.
 - **Read-only workspaces (no volume).** Claude Code keeps its session in
   `~/.claude/projects/<working directory slug>/<session>.jsonl`, so `/data/home/.claude/projects`
   is the session state directory of the profile (`Assign.harness.acp.session_state_dirs`). With a

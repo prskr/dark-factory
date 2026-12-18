@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,\n               p.base_branch,\n               p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,\n               p.agent_branch_globs, p.subtask_merge,\n               EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS \"has_tasks!\"\n        FROM projects p WHERE p.key = $1\n        ",
+  "query": "\n        SELECT p.id, p.key, p.name, p.repo_url, p.issue_tracker_url, p.image, p.image_source,\n               p.base_branch,\n               p.adapter_command, p.forge_credential_id, p.webhook_wake, p.branch_rewrite_policy,\n               p.agent_branch_globs, p.subtask_merge, p.continuation_summary,\n               EXISTS (SELECT 1 FROM tasks t WHERE t.project_id = p.id) AS \"has_tasks!\"\n        FROM projects p WHERE p.key = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -159,6 +159,17 @@
       },
       {
         "ordinal": 14,
+        "name": "continuation_summary",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "continuation_summary"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "has_tasks!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -184,8 +195,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "9917d3fe24040fbb0b7df2b98f5d69528395c7857515ef6746707b8e4a9735bf"
+  "hash": "c363c50ad0e5859d815bda6faa825bc9753a87991ba94f9b960cb648b4058701"
 }

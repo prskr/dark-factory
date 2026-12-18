@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT EXISTS (\n            SELECT 1 FROM outbox\n            WHERE kind = $1 AND payload ->> 'task_id' = $2\n              AND done_at IS NULL AND gave_up_at IS NULL\n              AND (lease_until IS NULL OR lease_until < now())\n              AND EXTRACT(EPOCH FROM now() - created_at)::float8 < $3::float8) AS \"waiting!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waiting!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "85b4d31af8915baf0e1d4677f4d4c4c0920515e062ab02387cada1f7b746754f"
+}

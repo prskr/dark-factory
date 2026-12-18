@@ -1,5 +1,10 @@
 use super::*;
 
+/// [`super::frame`] with the first prompt of `kind`.
+fn frame(kind: JobKind, input: &str, nonce: impl FnMut() -> String) -> Framed {
+    super::frame(kind, kind.instructions(), input, nonce)
+}
+
 fn fixed(nonces: &[&str]) -> impl FnMut() -> String {
     let mut nonces = nonces.iter().map(ToString::to_string).collect::<Vec<_>>();
     nonces.reverse();

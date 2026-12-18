@@ -25,6 +25,7 @@ rust_library(
     deps = all_crate_deps(normal = True) + [
         "//crates/df-core:df_core",
         "//crates/df-db:df_db",
+        "//crates/df-minion:df_minion",
         "//crates/df-orchestrator:df_orchestrator",
         "//crates/df-proto:df_proto",
         "//crates/df-sandbox-contract:df_sandbox_contract",
@@ -52,6 +53,7 @@ rust_library(
     deps = all_crate_deps(normal = True) + [
         "//crates/df-core:df_core",
         "//crates/df-db:df_db_test_util",
+        "//crates/df-minion:df_minion_test_util",
         "//crates/df-orchestrator:df_orchestrator_test_util",
         "//crates/df-proto:df_proto",
         "//crates/df-sandbox-contract:df_sandbox_contract",
@@ -74,6 +76,7 @@ rust_test(
     deps = all_crate_deps(normal_dev = True) + [
         "//crates/df-core:df_core",
         "//crates/df-db:df_db_test_util",
+        "//crates/df-minion:df_minion_test_util",
         "//crates/df-orchestrator:df_orchestrator_test_util",
         "//crates/df-proto:df_proto",
         "//crates/df-telemetry:df_telemetry_test_util",

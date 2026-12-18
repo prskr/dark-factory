@@ -59,7 +59,7 @@ None.
 - `df-agent-channel → df-minion`: new dependency for the outbox handler (announced in `factory-minion` design D12); `docs/architecture.md` updated.
 - `crates/dark-factory/src/outbox.rs`: `dispatchers` returns a third dispatcher with the summary kind.
 - `crates/factory-agent/src/harness.rs`: `build_acp_prompt_blocks` frames the summary; the memory block keeps its place after it.
-- `crates/df-web/src/config_pages.rs`: project form setting, parsed next to `subtask_merge`.
+- `crates/df-web/src/config_pages.rs`: project form setting in a new group "Agent runs" on the General tab, parsed like `subtask_merge`.
 - No contract change: `Continuation.summary` stays a string.
 - Domain model: new glossary term **Continuation summary** (with its two ways of writing it); the entry **Factory minion** adds continuation summaries to what it writes. Both are written into `product/GLOSSARY.md` in this proposal. No new ADR; the change follows ADR-0064 (minion calls through the gateway) and leaves ADR-0040 (agent memory) unchanged.
 - The mechanical part and the framing can ship before the minion part.

@@ -586,7 +586,7 @@ async fn apply_end(
     env: &RunEnv<'_>,
 ) -> Result<Option<EndedRun>, DbError> {
     let applied = apply_run_event(tx, run_id, event, env).await?;
-    Ok(applied
+    let ended = applied
         .filter(|applied| applied.changed)
         .and_then(|applied| {
             Some(EndedRun {
@@ -594,7 +594,11 @@ async fn apply_end(
                 run_state: applied.state,
                 task_status: applied.task_status?,
             })
-        }))
+        });
+    if let Some(ended) = &ended {
+        crate::minion::after_run_end(tx, ended.task_id).await?;
+    }
+    Ok(ended)
 }
 
 /// Records that the sandbox of `run_id` is up at `pod_ip`: `pending`/`provisioning` → `connecting`,

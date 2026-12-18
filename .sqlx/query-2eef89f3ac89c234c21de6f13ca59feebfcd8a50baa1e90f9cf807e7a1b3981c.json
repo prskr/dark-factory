@@ -1,0 +1,144 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH window_turns AS (\n          SELECT run_id, turn_id FROM transcript_items\n          WHERE task_id = $1 AND ($2::uuid IS NULL OR run_id <> $2) AND kind = ANY($3)\n            AND turn_id <> ''\n          GROUP BY run_id, turn_id ORDER BY max(id) DESC LIMIT 2\n        )\n        SELECT i.id AS \"id!\", i.kind, i.state,\n          COALESCE(i.text, '') AS \"text!\",\n          i.payload #>> '{toolCall,title}' AS title,\n          i.payload #>> '{toolCall,status}' AS status,\n          i.payload #>> '{toolCall,kind}' AS tool_kind,\n          COALESCE(\n            ARRAY(SELECT l ->> 'path'\n                  FROM jsonb_array_elements(COALESCE(i.payload #> '{toolCall,locations}', '[]')) l\n                  WHERE l ->> 'path' IS NOT NULL),\n            '{}') AS \"locations!\",\n          CASE WHEN pg_input_is_valid(r.raw, 'jsonb') THEN\n            CASE WHEN jsonb_typeof(r.raw::jsonb) = 'object' THEN jsonb_strip_nulls(jsonb_build_object(\n              'command', left(CASE jsonb_typeof(r.raw::jsonb -> 'command')\n                WHEN 'array' THEN (SELECT string_agg(a, ' ')\n                                   FROM jsonb_array_elements_text(r.raw::jsonb -> 'command') a)\n                ELSE r.raw::jsonb ->> 'command' END, 1024),\n              'file_path', left(r.raw::jsonb ->> 'file_path', 1024),\n              'filePath', left(r.raw::jsonb ->> 'filePath', 1024),\n              'path', left(r.raw::jsonb ->> 'path', 1024),\n              'pattern', left(r.raw::jsonb ->> 'pattern', 1024),\n              'query', left(r.raw::jsonb ->> 'query', 1024),\n              'url', left(r.raw::jsonb ->> 'url', 1024))) END\n          END AS fields,\n          left(r.raw, 512) AS input_text,\n          i.run_id AS \"run_id!\",\n          i.turn_id AS \"turn_id!\",\n          CASE WHEN i.kind = 'tool_call' AND w.run_id IS NOT NULL\n            THEN COALESCE(i.payload #> '{toolCall,content}', '[]') END AS output_content,\n          CASE WHEN i.kind = 'tool_call' AND w.run_id IS NOT NULL\n            THEN i.payload #>> '{toolCall,rawOutputJson}' END AS output_raw\n        FROM transcript_items i\n        CROSS JOIN LATERAL (\n          SELECT COALESCE(i.payload #>> '{toolCall,rawInputJson}', '') AS raw\n        ) r\n        LEFT JOIN window_turns w ON w.run_id = i.run_id AND w.turn_id = i.turn_id\n        WHERE i.task_id = $1 AND ($2::uuid IS NULL OR i.run_id <> $2) AND i.kind = ANY($3)\n          AND (i.id > $4 OR ($6 AND w.run_id IS NOT NULL)) AND i.id <= $5\n        ORDER BY i.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "text!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "title",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "tool_kind",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "locations!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "fields",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "input_text",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "run_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "turn_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "output_content",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "output_raw",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Int8",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "2eef89f3ac89c234c21de6f13ca59feebfcd8a50baa1e90f9cf807e7a1b3981c"
+}

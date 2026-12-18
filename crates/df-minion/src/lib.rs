@@ -28,6 +28,7 @@ pub use call::{About, Caller, CompleteCall, CompleteReply, ModelCall, ModelCallE
 pub use jobs::JobKind;
 pub use metrics::{JobOutcome, Metrics};
 pub use service::{Minion, MinionError};
+pub use summary::entry_budget;
 
 #[cfg(any(test, feature = "test-util"))]
 pub use call::FakeModelCall;

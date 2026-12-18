@@ -2,6 +2,7 @@
 //! model provider it calls, and the optional reasoning effort. One row that always exists; no
 //! provider and model means the minion is off.
 
+use df_core::ContinuationSummary;
 use serde::Serialize;
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
@@ -16,6 +17,12 @@ pub const TASK_TITLE_KIND: &str = "minion.task_title";
 /// Outbox kind of the job that fills an empty persona description; payload `{persona_id}`.
 pub const PERSONA_DESCRIPTION_KIND: &str = "minion.persona_description";
 
+/// Outbox kind of the job that updates the stored summary of a task; payload `{task_id}`.
+pub const CONTINUATION_SUMMARY_KIND: &str = "minion.continuation_summary";
+/// How old a `minion.continuation_summary` job may get before the dispatcher gives it up.
+pub const CONTINUATION_SUMMARY_GIVE_UP_AFTER: std::time::Duration =
+    std::time::Duration::from_hours(1);
+
 /// Enqueues a `minion.persona_description` job for `persona_id` in the transaction of `conn`.
 pub(crate) async fn enqueue_persona_description(
     conn: &mut PgConnection,
@@ -27,6 +34,46 @@ pub(crate) async fn enqueue_persona_description(
         &serde_json::json!({ "persona_id": persona_id }),
     )
     .await
+}
+
+/// Enqueues a `minion.continuation_summary` job for `task_id` unless the task has one that waits:
+/// not done, not given up and not leased. That job reads its range when it runs, so it covers what
+/// the caller changed. A leased job may have read its range already and does not count (design D6).
+pub async fn enqueue_continuation_summary_unless_waiting(
+    conn: &mut PgConnection,
+    task_id: df_core::TaskId,
+) -> Result<(), DbError> {
+    let waiting = crate::outbox::has_waiting_job(
+        &mut *conn,
+        CONTINUATION_SUMMARY_KIND,
+        task_id,
+        CONTINUATION_SUMMARY_GIVE_UP_AFTER,
+    )
+    .await?;
+    if waiting {
+        return Ok(());
+    }
+    crate::outbox::enqueue(
+        conn,
+        CONTINUATION_SUMMARY_KIND,
+        &serde_json::json!({ "task_id": task_id }),
+    )
+    .await
+}
+
+/// Enqueues the summary job of a task whose run just ended, when its project's strategy is
+/// `minion` and the minion is on. The setting is read with `FOR SHARE`, like a persona save does:
+/// a switch of the minion waits for this transaction or sees its job (design D6).
+pub(crate) async fn after_run_end(
+    conn: &mut PgConnection,
+    task_id: df_core::TaskId,
+) -> Result<(), DbError> {
+    let minion_on = get_minion_for_share(conn).await?.is_some();
+    let chosen = crate::catalog::continuation_summary_of_task(&mut *conn, task_id).await?;
+    if chosen.map(|chosen| chosen.effective(minion_on)) == Some(ContinuationSummary::Minion) {
+        enqueue_continuation_summary_unless_waiting(conn, task_id).await?;
+    }
+    Ok(())
 }
 
 /// Enqueues the title job of a new task or chat and returns `true` if the minion makes its title:
@@ -230,4 +277,4 @@ pub(crate) async fn uses_model(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

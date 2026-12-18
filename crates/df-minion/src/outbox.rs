@@ -9,9 +9,8 @@ use async_trait::async_trait;
 use df_core::{TaskId, TitleSource};
 use df_db::PgPool;
 use df_db::minion::{PERSONA_DESCRIPTION_KIND, TASK_TITLE_KIND};
-use df_db::outbox::{JobError, OutboxHandler, RetryPolicy};
+use df_db::outbox::{JobError, OutboxHandler, RetryPolicy, payload_uuid};
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::call::{About, ModelCallError};
 use crate::service::{Minion, MinionError};
@@ -43,7 +42,7 @@ fn policy(give_up_after: Duration) -> RetryPolicy {
 
 /// What a failed minion call means for the job: tries again, or never will succeed. The minion
 /// turned off since the job was enqueued ends it without work.
-fn job_result(result: Result<(), MinionError>) -> Result<(), JobError> {
+pub fn job_result(result: Result<(), MinionError>) -> Result<(), JobError> {
     match result {
         Ok(()) | Err(MinionError::Off) => Ok(()),
         Err(MinionError::Call(ModelCallError::Retryable(reason))) => Err(JobError::Retry(reason)),
@@ -53,18 +52,6 @@ fn job_result(result: Result<(), MinionError>) -> Result<(), JobError> {
         Err(error @ MinionError::Rejected(_)) => Err(JobError::GiveUp(error.to_string())),
         Err(error @ MinionError::Db(_)) => Err(JobError::Retry(error.to_string())),
     }
-}
-
-fn id_of(payload: &Value, field: &str) -> Result<Uuid, JobError> {
-    payload
-        .get(field)
-        .and_then(Value::as_str)
-        .and_then(|id| Uuid::parse_str(id).ok())
-        .ok_or_else(|| JobError::GiveUp(format!("the payload has no `{field}`")))
-}
-
-fn db(error: df_db::DbError) -> JobError {
-    JobError::Retry(error.to_string())
 }
 
 /// `minion.task_title`: makes the title of the task from its description when it runs.
@@ -84,8 +71,8 @@ impl OutboxHandler for TaskTitleJob {
     }
 
     async fn handle(&self, payload: &Value) -> Result<(), JobError> {
-        let task_id = TaskId::from_uuid(id_of(payload, "task_id")?);
-        let Some(task) = df_db::get_task(&self.pool, task_id).await.map_err(db)? else {
+        let task_id = TaskId::from_uuid(payload_uuid(payload, "task_id")?);
+        let Some(task) = df_db::get_task(&self.pool, task_id).await? else {
             return Ok(());
         };
         // A title of the agent is replaced (the precedence of `set_task_title` says so); one of
@@ -107,9 +94,7 @@ impl OutboxHandler for TaskTitleJob {
             Err(error) => return job_result(Err(error)),
         };
         // The write is conditional: a rename since the read stays.
-        df_db::set_task_title(&self.pool, task_id, &title, TitleSource::Generated)
-            .await
-            .map_err(db)?;
+        df_db::set_task_title(&self.pool, task_id, &title, TitleSource::Generated).await?;
         Ok(())
     }
 }
@@ -131,11 +116,8 @@ impl OutboxHandler for PersonaDescriptionJob {
     }
 
     async fn handle(&self, payload: &Value) -> Result<(), JobError> {
-        let persona_id = id_of(payload, "persona_id")?;
-        let Some(persona) = df_db::catalog::get_persona(&self.pool, persona_id)
-            .await
-            .map_err(db)?
-        else {
+        let persona_id = payload_uuid(payload, "persona_id")?;
+        let Some(persona) = df_db::catalog::get_persona(&self.pool, persona_id).await? else {
             return Ok(());
         };
         if !persona.description.is_empty() || persona.system_prompt.trim().is_empty() {
@@ -161,8 +143,7 @@ impl OutboxHandler for PersonaDescriptionJob {
             &persona.system_prompt,
             &description,
         )
-        .await
-        .map_err(db)?;
+        .await?;
         Ok(())
     }
 }
