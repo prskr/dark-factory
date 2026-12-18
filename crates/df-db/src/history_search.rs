@@ -1,18 +1,16 @@
-//! Full-text search over the tasks and transcript messages of one project
-//! (`specs/history-search/spec.md`, design D9).
+//! Full-text search over the tasks and transcript items of one project
+//! (`specs/history-search/spec.md`, design D10).
 //!
-//! `transcript_messages` holds one row per whole message. [`index_event`] fills it in the
-//! transaction that stores a runtime event; the migration backfilled older transcripts. Only the
-//! first 32,768 characters of a text are indexed (see the migration), the stored text is complete.
+//! `transcript_items.text` holds the visible text of a user message and the text of an agent
+//! message, drafts and interrupted messages included; its generated `search` column is the
+//! index, so no write path maintains it. Only the first 32,768 characters of a text are indexed
+//! (see the migration), the stored text is complete.
 
-use df_core::{ProjectId, RunId, TaskId, TaskKind};
+use df_core::{ProjectId, TaskKind};
 use jiff::Timestamp;
-use jiff_sqlx::ToSqlx;
-use serde_json::Value;
-use sqlx::{PgExecutor, Postgres, Transaction};
+use sqlx::PgExecutor;
 
 use crate::pool::DbError;
-use crate::transcript::{KIND_AGENT_MESSAGE_CHUNK, KIND_USER_MESSAGE, PreparedEvent};
 
 /// Most bytes of the text of a hit.
 pub const EXCERPT_BYTES: usize = 2048;
@@ -75,7 +73,7 @@ impl TryFrom<HitRecord> for HistoryHit {
     }
 }
 
-/// The hits for `query` (web search syntax) in the tasks and transcript messages of `project`,
+/// The hits for `query` (web search syntax) in the tasks and transcript items of `project`,
 /// archived chats included, ranked by relevance and then newest first, at most `limit`. The text
 /// of a hit is complete: the caller masks secrets before it builds the excerpt ([`excerpt`]).
 pub async fn search(
@@ -92,20 +90,20 @@ pub async fn search(
                title AS "title!", at AS "at!", author AS "author!", run_number, text AS "text!"
         FROM (
             SELECT 'message' AS source, t.key AS task_key, t.kind AS task_kind, t.title,
-                   m.occurred_at AS at,
-                   CASE m.kind
-                       WHEN 'user' THEN COALESCE(m.author #>> '{human,displayName}',
-                                                 m.author #>> '{agent,displayName}',
-                                                 'Dark Factory')
+                   i.occurred_at AS at,
+                   CASE i.kind
+                       WHEN 'user_message' THEN COALESCE(i.payload #>> '{userMessage,author,human,displayName}',
+                                                         i.payload #>> '{userMessage,author,agent,displayName}',
+                                                         'Dark Factory')
                        ELSE p.display_name
                    END AS author,
-                   r.number AS run_number, m.text, ts_rank(m.search, q.query) AS rank
-            FROM transcript_messages m
-            JOIN tasks t ON t.id = m.task_id
-            JOIN runs r ON r.id = m.run_id
+                   r.number AS run_number, i.text, ts_rank(i.search, q.query) AS rank
+            FROM transcript_items i
+            JOIN tasks t ON t.id = i.task_id
+            JOIN runs r ON r.id = i.run_id
             JOIN personas p ON p.id = t.persona_id
             CROSS JOIN q
-            WHERE t.project_id = $1 AND m.search @@ q.query
+            WHERE t.project_id = $1 AND i.search @@ q.query
             UNION ALL
             SELECT 'task', t.key, t.kind, t.title, t.created_at,
                    COALESCE(t.created_by ->> 'display_name', 'Dark Factory'),
@@ -161,112 +159,6 @@ fn cut(mut text: String, max: usize) -> String {
         text.truncate(end);
     }
     text
-}
-
-/// Adds a newly stored runtime `event` to the message index: the visible text of a user message
-/// as a row of its own, the text of an agent chunk appended to the row of its message. Other
-/// events are not indexed. Call it only for an event that was stored new, so a re-delivered chunk
-/// is not appended twice.
-pub(crate) async fn index_event(
-    tx: &mut Transaction<'_, Postgres>,
-    task_id: TaskId,
-    run_id: RunId,
-    prepared: &PreparedEvent,
-) -> Result<(), DbError> {
-    match prepared.kind {
-        KIND_USER_MESSAGE => index_user_message(tx, task_id, run_id, prepared).await,
-        KIND_AGENT_MESSAGE_CHUNK => index_agent_chunk(tx, task_id, run_id, prepared).await,
-        _ => Ok(()),
-    }
-}
-
-async fn index_user_message(
-    tx: &mut Transaction<'_, Postgres>,
-    task_id: TaskId,
-    run_id: RunId,
-    prepared: &PreparedEvent,
-) -> Result<(), DbError> {
-    let message = prepared.payload.get("userMessage");
-    let text = visible_text(message.and_then(|m| m.get("content")));
-    if text.is_empty() {
-        return Ok(());
-    }
-    let key = message
-        .and_then(|m| m.get("promptId"))
-        .and_then(Value::as_str)
-        .filter(|key| !key.is_empty())
-        .map_or_else(|| format!("seq-{}", prepared.seq), str::to_owned);
-    let author = message.and_then(|m| m.get("author"));
-    sqlx::query!(
-        r#"
-        INSERT INTO transcript_messages (task_id, run_id, kind, message_key, author, occurred_at, text)
-        VALUES ($1, $2, 'user', $3, $4, $5, $6)
-        ON CONFLICT (run_id, kind, message_key) DO NOTHING
-        "#,
-        task_id.as_uuid(),
-        run_id.as_uuid(),
-        key,
-        author,
-        prepared.occurred_at.to_sqlx(),
-        text
-    )
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
-async fn index_agent_chunk(
-    tx: &mut Transaction<'_, Postgres>,
-    task_id: TaskId,
-    run_id: RunId,
-    prepared: &PreparedEvent,
-) -> Result<(), DbError> {
-    let chunk = prepared.payload.get("agentMessageChunk");
-    let text = chunk
-        .and_then(|c| c.pointer("/content/text/text"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if text.is_empty() {
-        return Ok(());
-    }
-    let key = chunk
-        .and_then(|c| c.get("messageId"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    sqlx::query!(
-        r#"
-        INSERT INTO transcript_messages (task_id, run_id, kind, message_key, occurred_at, text)
-        VALUES ($1, $2, 'agent', $3, $4, $5)
-        ON CONFLICT (run_id, kind, message_key)
-        DO UPDATE SET text = transcript_messages.text || excluded.text
-        "#,
-        task_id.as_uuid(),
-        run_id.as_uuid(),
-        key,
-        prepared.occurred_at.to_sqlx(),
-        text
-    )
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
-/// The text of the visible text blocks of a `userMessage.content` array, one per line.
-fn visible_text(content: Option<&Value>) -> String {
-    let blocks = content
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    blocks
-        .iter()
-        .filter(|block| {
-            !block
-                .get("hidden")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        })
-        .filter_map(|block| block.pointer("/text/text").and_then(Value::as_str))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[cfg(test)]

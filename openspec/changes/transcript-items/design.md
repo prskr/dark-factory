@@ -53,6 +53,10 @@ CREATE TABLE transcript_items (
     run_id         UUID NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     -- D5: new value from transcript_item_revisions on every insert and update.
     revision       BIGINT NOT NULL,
+    -- D5: the revision of the insert. A page that has seen revision R shows the item iff
+    -- created_revision <= R, so a reconnect appends an item the page lacks and morphs one it
+    -- has but that changed since (an item is never sent twice).
+    created_revision BIGINT NOT NULL DEFAULT 0,
     kind           TEXT NOT NULL CHECK (kind IN ('user_message', 'agent_message', 'thought',
                        'tool_call', 'plan', 'notice', 'turn_started', 'turn_ended',
                        'forge_activity', 'factory_activity')),
@@ -139,7 +143,7 @@ Every write sets `last_seq` to the newest chunk in the stored text. A replica th
 
 Each transaction of the session that advances `runs.last_persisted_seq` (draft writes and the application of other messages) is a compare-and-set under the run row lock: it checks that `runs.last_persisted_seq` still equals the value this session wrote last (or read at connect). On a mismatch another session has written for the run since (a replica that did not notice its stream broke, or a takeover); the session discards its in-memory draft and closes the stream, and the runtime reconnects and replays from the stored value. So a stale session can never overwrite newer text.
 
-The same check, under the same lock, also requires that the run is not terminal. Run end from outside the session (hard timeout, lost sandbox, stop) marks the items `interrupted` without changing `last_persisted_seq`; without this check a later timer write would set the item back to `streaming`. On a terminal run the session discards its draft and treats the held chunks as events of an ended run (D8). Only runtime transcript events are dropped there: other agent messages of the transaction (`PushReport`, `RunReport`, the `JobEnded` of the proposed change `run-job-tool`, ...) are still applied by their own rules, control-plane items they write (such as the `job.ended` notice) are stored, and `last_persisted_seq` advances, so they are acked once.
+The same check, under the same lock, also requires that the run is not terminal. Run end from outside the session (hard timeout, lost sandbox, stop) marks the items `interrupted` without changing `last_persisted_seq`; without this check a later timer write would set the item back to `streaming`. On a terminal run the session discards its draft and treats the held chunks as events of an ended run (D8). Only runtime transcript events are dropped there: other agent messages of the transaction (`PushReport`, `RunReport`, the `JobEnded` of the proposed change `run-job-tool`, ...) are still applied by their own rules, control-plane items they write (such as the `job.ended` notice of `run-job-tool`, whose scenario "Job end after an outside run end" covers it) are stored, and `last_persisted_seq` advances, so they are acked once.
 
 ### D4: Ack only what is stored (Peter: ack after the draft is written)
 
@@ -193,7 +197,7 @@ A `TurnEnded` with any other stop reason closes messages as `complete` and leave
 
 A `ToolCallUpdate` that arrives later in the same run for an `interrupted` tool call (a harness that reports a result after the cancel) is applied: newer information wins, and the state follows the reported status (`completed` or `failed` gives `complete`). Messages and thoughts stay `interrupted`. After the run ended, D8 applies.
 
-The run-end transaction locks the run row and then the task row (`lock_run_and_task`) before it marks items, see D5.
+The run-end transaction locks the run row and then the task row (`lock_run_and_task`) before it marks items, see D5. When it marks at least one item, it also writes a control-plane notice item of the run: code `run.ended`, level `error`, message "<outcome label>: <detail>" from the run's `outcome` and `detail` (labels in `design-boards.md`). It is a control-plane item, so D8's freeze does not block it; history search, summary and export skip notices as today. The transcript UI renders this notice as a row like "Interrupted by <name>" (Peter).
 
 Interrupted items are shown with an "interrupted" marker, indexed by history search, and included in the continuation summary and the `conversation.md` export with "(interrupted)". The partial text is often what the next run needs.
 
@@ -224,14 +228,14 @@ Consequence for `better-continuation-summary`: its cursor becomes "highest item 
 
 ### D11: 1 MiB per message or thought item (Peter)
 
-The text of one agent message or thought item is capped at 1 MiB. At the cap the text is cut at a character boundary, `Item.truncated` is set, the item stays open until it closes normally, and later chunks of it are acked and dropped. The UI shows "truncated". User messages keep their current behavior (a 3 MiB message is stored complete, `history-search` "Oversized messages"); tool call items keep the runtime's limits (64 KiB raw input and output, 64 KiB per diff text and 1 MiB of diffs per event, D2).
+The text of one agent message or thought item is capped at 1 MiB. At the cap the text is cut at a character boundary, `Item.truncated` is set, the item stays open until it closes normally, and later chunks of it are acked and dropped. The UI shows "truncated". The cap applies to text written after the migration: the migration (D12) keeps the text of the items it builds, so a migrated message can be longer than 1 MiB. User messages keep their current behavior (a 3 MiB message is stored complete, `history-search` "Oversized messages"); tool call items keep the runtime's limits (64 KiB raw input and output, 64 KiB per diff text and 1 MiB of diffs per event, D2).
 
 ### D12: Migration of existing transcripts (Peter: migrate)
 
 One SQL migration in `crates/df-db/migrations/` (sqlx runs it in one transaction):
 0. Starts with `LOCK TABLE transcript_events, transcript_messages IN ACCESS EXCLUSIVE MODE`. Old replicas still ingest while the `migrate` job runs (`docs/content/operations/upgrades.md`); without the lock an old replica could commit and ack events after the fold read the table and before the drop, and they would be lost for good. With the lock, old writers wait, then fail after the drop and roll back without an ack, so the runtime replays them to a new replica (D13).
 1. Creates `transcript_items` and the revision sequence.
-2. Folds `transcript_events` into items per run in `seq` order (control-plane events by `id`): chunks join while kind and `message_id` stay the same between consecutive events of the run (window function over `seq`), tool call updates merge field by field into their call, the last plan of a turn wins. Every migrated item is `complete`, except open messages and tool calls of runs that already ended without a `TurnEnded` (`interrupted`) and of a run that is still active (`streaming`). The `id` order of items follows the `id` of their first event; revisions are assigned in that order.
+2. Folds `transcript_events` into items per run in `seq` order (control-plane events by `id`): chunks join while kind and `message_id` stay the same between consecutive events of the run (window function over `seq`), tool call updates merge field by field into their call, the last plan of a turn wins. Every migrated item is `complete`, except open messages and tool calls of runs that already ended without a `TurnEnded` (`interrupted`) and of a run that is still active (`streaming`), and the messages and tool calls that a `TurnEnded` with stop reason cancelled or error found open (`interrupted`, as the builder does). The migration keeps the text it folds: the 1 MiB cap of D11 applies to text written after it. The `id` order of items follows the `id` of their first event; revisions are assigned in that order.
 3. Fills `text` like the `transcript_messages` backfill did.
 4. Lets the identity and the revision sequence continue after the migrated rows: rows are inserted without explicit ids and revisions, in the order of the first event's id, so both continue by themselves; if the implementation inserts explicit values, it calls `setval` on `transcript_item_revisions` and restarts the `id` identity past the maximum.
 5. Redefines `task_last_activity` over `transcript_items.updated_at` (D9).

@@ -82,15 +82,16 @@ async fn a_read_only_run_after_a_lost_run_with_a_started_turn_gets_neither_state
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-         VALUES ($1, $2, 1, now(), 'turn_started', '{}')",
-    )
-    .bind(chat.id.as_uuid())
-    .bind(lost.as_uuid())
-    .execute(&pool)
-    .await
-    .unwrap();
+    let started = df_proto::transcript::v1::Event {
+        schema_version: 1,
+        kind: Some(df_proto::transcript::v1::event::Kind::TurnStarted(
+            df_proto::transcript::v1::TurnStarted::default(),
+        )),
+        ..Default::default()
+    };
+    df_db::transcript::testing::store_event(&pool, chat.id, lost, 1, started)
+        .await
+        .unwrap();
     let rc = context(&env, chat.id, 3).await;
 
     let continuation = continuation_of(build_assign(&env.ctx, &rc).await.unwrap());

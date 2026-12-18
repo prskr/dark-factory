@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE transcript_items\n            SET revision = nextval('transcript_item_revisions'), state = $2, last_seq = $3,\n                updated_at = $4, payload = $5, text = $6\n            WHERE id = $1\n            RETURNING revision\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b91f541ee101fc455c14d70a20d2eb4edc4f305a7d5b24b7bbb6de8446e94877"
+}

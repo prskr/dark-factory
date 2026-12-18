@@ -55,14 +55,33 @@ pub fn user_message(
     }
 }
 
+/// How an agent message or thought ended up, shown as a note (`design-boards.md` of the change
+/// `transcript-items`): cut at the size cap and/or stopped unfinished.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Markers {
+    pub truncated: bool,
+    pub interrupted: bool,
+}
+
+impl Markers {
+    /// The notes in the order `truncated`, `interrupted`, each preceded by a middle dot.
+    fn notes(self) -> Markup {
+        html! {
+            @if self.truncated { span class="text-xs text-status-waiting-fg" { " \u{b7} truncated" } }
+            @if self.interrupted { span class="text-xs text-status-waiting-fg" { " \u{b7} interrupted" } }
+        }
+    }
+}
+
 /// A message of the agent: a bubble on the left, plain text while it streams, rendered Markdown
-/// (`body`) when done.
+/// (`body`) when done. The `markers` end the line under the bubble.
 pub fn agent_message(
     id: &str,
     author: &PersonaLabel,
     at: Timestamp,
     body: Markup,
     markdown: bool,
+    markers: Markers,
 ) -> Markup {
     let name = if author.display_name.is_empty() {
         "Agent"
@@ -85,6 +104,7 @@ pub fn agent_message(
                     @if !author.handle.is_empty() { " " span class="text-faint" { "@" (author.handle) } }
                     " · "
                     time datetime=(at.to_string()) { (clock(at)) }
+                    (markers.notes())
                 }
             }
         }
@@ -103,7 +123,7 @@ fn meta(author: &str, at: Timestamp, class: &str) -> Markup {
 /// The agent's reasoning: a row in the layout of a tool row, collapsed to the brain icon,
 /// "Thinking" and the first non-empty line of `text`. The opened body is the whole thought, plain
 /// text while it streams and rendered Markdown once its turn has ended (`complete`).
-pub fn thought(id: &str, text: &str, complete: bool) -> Markup {
+pub fn thought(id: &str, text: &str, complete: bool, markers: Markers) -> Markup {
     let preview = text
         .lines()
         .map(str::trim)
@@ -116,6 +136,7 @@ pub fn thought(id: &str, text: &str, complete: bool) -> Markup {
                 span class="text-muted" { (icon(Icon::Brain)) }
                 span class="shrink-0 text-muted" { "Thinking" }
                 span class="min-w-0 flex-1 truncate text-xs text-faint" { (preview) }
+                (markers.notes())
                 span class="text-faint transition-transform group-open:rotate-180" { (icon(Icon::ChevronDown)) }
             }
             div class="mb-3 rounded-lg bg-sunk p-3 text-sm" {
@@ -219,6 +240,8 @@ pub enum ToolStatus {
     InProgress,
     Completed,
     Failed,
+    /// The turn or the run ended before the call did.
+    Interrupted,
     /// A status this build does not know.
     Unknown,
 }
@@ -232,17 +255,22 @@ impl ToolStatus {
             Self::InProgress => "in_progress",
             Self::Completed => "completed",
             Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
             Self::Unknown => "unknown",
         }
     }
 
-    /// The call ended, successfully or not: its output is final.
+    /// The call ended, successfully or not, or was interrupted: its output is final.
     pub const fn is_finished(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed)
+        matches!(self, Self::Completed | Self::Failed | Self::Interrupted)
     }
 
     pub const fn is_failed(self) -> bool {
         matches!(self, Self::Failed)
+    }
+
+    pub const fn is_interrupted(self) -> bool {
+        matches!(self, Self::Interrupted)
     }
 
     /// The call has not ended yet.
@@ -401,6 +429,7 @@ pub fn tool_row(row: &ToolRow<'_>) -> Markup {
     let status_class = match row.status {
         ToolStatus::Completed => "text-status-completed-fg",
         ToolStatus::Failed => "text-status-failed-fg",
+        ToolStatus::Interrupted => "text-status-waiting-fg",
         _ => "text-faint",
     };
     html! {
@@ -552,6 +581,8 @@ fn safe_link(label: &str, url: &str, class: &str) -> Markup {
 pub struct GroupHead {
     pub calls: usize,
     pub failed: usize,
+    /// Calls that were interrupted.
+    pub interrupted: usize,
     /// A call of the group is in progress.
     pub running: bool,
 }
@@ -583,6 +614,9 @@ pub fn tool_group_head(id: &str, head: GroupHead) -> Markup {
                 span { (head.calls) " tool calls" }
                 @if head.failed > 0 {
                     span class="text-xs text-status-failed-fg" { "\u{b7} " (head.failed) " failed" }
+                }
+                @if head.interrupted > 0 {
+                    span class="text-xs text-status-waiting-fg" { "\u{b7} " (head.interrupted) " interrupted" }
                 }
                 span class="min-w-0 flex-1" {}
                 @if head.running {
@@ -649,8 +683,15 @@ mod tests {
 
     #[test]
     fn the_markdown_of_an_agent_message_marks_the_inverted_bubble_for_its_inline_code() {
-        let done = agent_message("msg-1", &"Linus".into(), at(), html! { p { "done" } }, true)
-            .into_string();
+        let done = agent_message(
+            "msg-1",
+            &"Linus".into(),
+            at(),
+            html! { p { "done" } },
+            true,
+            Markers::default(),
+        )
+        .into_string();
 
         assert!(tag_around(&done, "md-body").contains("md-agent"), "{done}");
     }
@@ -730,16 +771,30 @@ mod tests {
 
     #[test]
     fn agent_message_is_a_left_bubble_and_markdown_sits_in_md_body() {
-        let streaming =
-            agent_message("msg-1", &"Linus".into(), at(), html! { "partial" }, false).into_string();
+        let streaming = agent_message(
+            "msg-1",
+            &"Linus".into(),
+            at(),
+            html! { "partial" },
+            false,
+            Markers::default(),
+        )
+        .into_string();
         assert!(
             streaming.contains("data-author=\"agent\"") && streaming.contains("bg-agent-bg"),
             "{streaming}"
         );
         assert!(streaming.contains("whitespace-pre-wrap") && !streaming.contains("md-body"));
         assert!(streaming.find("class=\"avatar").unwrap() < streaming.find("bg-agent-bg").unwrap());
-        let done = agent_message("msg-1", &"Linus".into(), at(), html! { p { "done" } }, true)
-            .into_string();
+        let done = agent_message(
+            "msg-1",
+            &"Linus".into(),
+            at(),
+            html! { p { "done" } },
+            true,
+            Markers::default(),
+        )
+        .into_string();
         assert!(done.contains("md-body") && done.contains("Linus · <time"));
     }
 
@@ -939,7 +994,7 @@ mod tests {
     #[test]
     fn a_thought_is_a_tool_row_with_the_brain_a_preview_and_a_chevron() {
         let text = "\n  Check the failing test first\nthen the rest";
-        let html = thought("th-1", text, false).into_string();
+        let html = thought("th-1", text, false, Markers::default()).into_string();
 
         assert!(
             html.starts_with(
@@ -977,7 +1032,7 @@ mod tests {
 
     #[test]
     fn a_finished_thought_body_is_markdown() {
-        let html = thought("th-1", "x", true).into_string();
+        let html = thought("th-1", "x", true, Markers::default()).into_string();
 
         assert!(
             html.contains("md-body") && !html.contains("whitespace-pre-wrap"),
@@ -993,6 +1048,7 @@ mod tests {
                 GroupHead {
                     calls,
                     failed,
+                    interrupted: 0,
                     running,
                 },
             )
@@ -1030,6 +1086,7 @@ mod tests {
             GroupHead {
                 calls: 1,
                 failed: 0,
+                interrupted: 0,
                 running: false,
             },
         )
@@ -1039,6 +1096,7 @@ mod tests {
             GroupHead {
                 calls: 2,
                 failed: 0,
+                interrupted: 0,
                 running: false,
             },
         )
@@ -1053,6 +1111,7 @@ mod tests {
         let head = GroupHead {
             calls: 2,
             failed: 0,
+            interrupted: 0,
             running: false,
         };
         let html = tool_group("grp-ev-1", head, &html! { div id="ev-1" {} }).into_string();

@@ -63,9 +63,8 @@ async fn a_task_reads_the_failing_check_of_its_own_branch_and_is_told_logs_need_
                 .await?;
             // The script ends with this line, after its calls.
             let reached = eventually("the agent to read the CI state", RUN_TIMEOUT, || async {
-                let said =
-                    db::transcript_events_containing(&world.pool, &key, "Read the CI state.")
-                        .await?;
+                let said = db::transcript_items_containing(&world.pool, &key, "Read the CI state.")
+                    .await?;
                 Ok((said > 0).then_some(()))
             })
             .await;
@@ -77,16 +76,16 @@ async fn a_task_reads_the_failing_check_of_its_own_branch_and_is_told_logs_need_
             // The task works on this branch, so other events could name it: require it in the
             // event of the `list_pull_requests` result, which carries the key `pull_requests`.
             assert!(
-                db::transcript_events_containing_both(pool, key, &branch, "pull_requests").await?
+                db::transcript_items_containing_both(pool, key, &branch, "pull_requests").await?
                     > 0,
                 "the list_pull_requests result names the branch {branch}"
             );
             assert!(
-                db::transcript_events_containing_both(pool, key, CHECK, "failure").await? > 0,
+                db::transcript_items_containing_both(pool, key, CHECK, "failure").await? > 0,
                 "the check {CHECK} of pull request #{number} is reported as failure"
             );
             assert!(
-                db::transcript_events_containing(pool, key, "job logs need Forgejo v16 or later")
+                db::transcript_items_containing(pool, key, "job logs need Forgejo v16 or later")
                     .await?
                     > 0,
                 "the log call says why it has no log"

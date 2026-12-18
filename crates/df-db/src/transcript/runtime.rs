@@ -8,7 +8,6 @@ use df_proto::transcript::v1::{
     tool_call_content,
 };
 use jiff::Timestamp;
-use serde_json::Value;
 
 use super::{
     KIND_AGENT_MESSAGE_CHUNK, KIND_AGENT_THOUGHT_CHUNK, KIND_FACTORY_ACTIVITY, KIND_FORGE_ACTIVITY,
@@ -18,16 +17,21 @@ use super::{
 use crate::blobs::PgBlobStore;
 use crate::pool::DbError;
 
-/// An event ready to be stored: binary data moved to the blob store, payload serialized.
+/// An event ready to be folded into an item: binary data moved to the blob store.
 #[derive(Debug, Clone)]
 pub struct PreparedEvent {
     pub seq: u64,
     pub kind: &'static str,
     pub schema_version: i32,
     pub occurred_at: Timestamp,
-    pub payload: Value,
+    pub event: Event,
     /// Set for `UserMessage` events: the queued message this event confirms.
     pub prompt_id: Option<PromptId>,
+}
+
+/// Whether events of stored kind `kind` are streamed text (they join the open draft).
+pub fn is_chunk(kind: &str) -> bool {
+    matches!(kind, KIND_AGENT_MESSAGE_CHUNK | KIND_AGENT_THOUGHT_CHUNK)
 }
 
 /// Moves inline binary content of `event` into `blobs` and serializes the result.
@@ -41,7 +45,7 @@ pub async fn prepare(
             externalize_block(blobs, block).await?;
         }
     }
-    let kind = event.kind.as_ref().map_or("unknown", kind_name);
+    let kind = kind_of(&event);
     let prompt_id = match &event.kind {
         Some(event::Kind::UserMessage(m)) => m.prompt_id.parse().ok(),
         _ => None,
@@ -49,41 +53,15 @@ pub async fn prepare(
     Ok(PreparedEvent {
         seq,
         kind,
-        schema_version: i32::try_from(event.schema_version).unwrap_or(1),
+        schema_version: i32::try_from(event.schema_version).unwrap_or(super::SCHEMA_VERSION),
         occurred_at: event
             .occurred_at
             .as_ref()
             .and_then(from_proto)
             .unwrap_or_else(Timestamp::now),
-        payload: payload_of(&event)?,
+        event,
         prompt_id,
     })
-}
-
-/// The JSON `event` is stored as. PostgreSQL rejects `\u0000` in JSONB and NUL in TEXT, and agent
-/// text can contain it: a batch that fails to store is replayed forever. So every NUL in a string
-/// of the value becomes U+FFFD, here, where both the stored payload and the message index read it.
-pub(super) fn payload_of(event: &Event) -> Result<Value, DbError> {
-    let mut value = serde_json::to_value(event)?;
-    replace_nul(&mut value);
-    Ok(value)
-}
-
-fn replace_nul(value: &mut Value) {
-    match value {
-        Value::String(text) if text.contains('\0') => *text = text.replace('\0', "\u{FFFD}"),
-        Value::Array(items) => items.iter_mut().for_each(replace_nul),
-        Value::Object(map) => {
-            if map.keys().any(|key| key.contains('\0')) {
-                *map = std::mem::take(map)
-                    .into_iter()
-                    .map(|(key, value)| (key.replace('\0', "\u{FFFD}"), value))
-                    .collect();
-            }
-            map.values_mut().for_each(replace_nul);
-        }
-        _ => {}
-    }
 }
 
 /// Whether the runtime may send `event`. Forge and factory activity are written by the control
@@ -122,6 +100,11 @@ pub async fn externalize_block(
         }
         _ => Ok(()),
     }
+}
+
+/// The stored kind name of `event`.
+pub(super) fn kind_of(event: &Event) -> &'static str {
+    event.kind.as_ref().map_or("unknown", kind_name)
 }
 
 const fn kind_name(kind: &event::Kind) -> &'static str {

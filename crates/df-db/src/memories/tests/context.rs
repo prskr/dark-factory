@@ -22,7 +22,7 @@ async fn remember(env: &Env, agent: &Agent, scope: MemoryScope, summary: &str) -
 /// The factory activity payloads of the run's transcript.
 async fn loaded_events(env: &Env, run: RunId) -> Vec<Value> {
     sqlx::query_scalar(
-        "SELECT payload -> 'factoryActivity' -> 'memoryLoaded' FROM transcript_events
+        "SELECT payload -> 'factoryActivity' -> 'memoryLoaded' FROM transcript_items
          WHERE run_id = $1 AND kind = 'factory_activity'",
     )
     .bind(run.as_uuid())
@@ -194,7 +194,7 @@ async fn the_non_empty_block_appends_one_memory_loaded_event_with_the_counts_and
     assert_eq!(events[0]["indexed"], 3);
     assert!(events[0].get("leftOut").is_none());
     let payload: String = sqlx::query_scalar(
-        "SELECT payload::text FROM transcript_events WHERE kind = 'factory_activity'",
+        "SELECT payload::text FROM transcript_items WHERE kind = 'factory_activity'",
     )
     .fetch_one(&env.pool)
     .await
@@ -204,7 +204,7 @@ async fn the_non_empty_block_appends_one_memory_loaded_event_with_the_counts_and
         "the event carries no text"
     );
     let source_key: String = sqlx::query_scalar(
-        "SELECT source_key FROM transcript_events WHERE kind = 'factory_activity'",
+        "SELECT source_key FROM transcript_items WHERE kind = 'factory_activity'",
     )
     .fetch_one(&env.pool)
     .await

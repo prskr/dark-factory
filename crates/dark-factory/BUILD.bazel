@@ -101,18 +101,18 @@ rust_test(
     ) + [
         "//crates/df-agent-channel:df_agent_channel_test_util",
         "//crates/df-core:df_core",
-        "//crates/df-db:df_db",
+        "//crates/df-db:df_db_test_util",
         "//crates/df-gateway:df_gateway_test_util",
         "//crates/df-gateway-control:df_gateway_control_test_util",
         "//crates/df-k8s:df_k8s_test_util",
-        "//crates/df-minion:df_minion",
+        "//crates/df-minion:df_minion_test_util",
         "//crates/df-orchestrator:df_orchestrator_test_util",
         "//crates/df-plugins:df_plugins",
         "//crates/df-proto:df_proto",
         "//crates/df-telemetry:df_telemetry_test_util",
         "//crates/df-test-postgres:df_test_postgres",
         "//crates/df-tls:df_tls_test_util",
-        "//crates/df-web:df_web",
+        "//crates/df-web:df_web_test_util",
     ],
 )
 

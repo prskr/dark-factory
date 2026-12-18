@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT payload FROM transcript_events\n         WHERE run_id = $1 AND kind = $3 AND payload -> 'toolCall' ->> 'toolCallId' = $2\n         ORDER BY seq LIMIT 1",
+  "query": "SELECT payload FROM transcript_items\n         WHERE run_id = $1 AND kind = $3 AND payload #>> '{toolCall,toolCallId}' = $2\n         ORDER BY id LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "transcript_events",
+            "table": "transcript_items",
             "name": "payload"
           }
         }
@@ -26,5 +26,5 @@
       false
     ]
   },
-  "hash": "d900162b9bed65054c87c2c21fc2bfb2efba9d34ae3d6a5418318da3964316f1"
+  "hash": "42ab1a8b1a429a82aee9d3c1caf1f61343439f84b970ffab79883b29007ae6e0"
 }

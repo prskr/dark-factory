@@ -15,7 +15,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0009](0009-agent-managed-workspaces-git-durable.md) | Agent-managed workspaces with Git as the only durable state | Accepted |
 | [ADR-0010](0010-credentials-in-the-sandbox.md) | Credentials in the sandbox | Accepted (amended by ADR-0050) |
 | [ADR-0011](0011-authentication-authorization-personas.md) | Authentication, authorization and agent personas | Accepted (amended on 2026-11-26: `project:context:write` dropped) |
-| [ADR-0012](0012-postgresql-and-blob-store.md) | PostgreSQL plus a blob store abstraction | Accepted |
+| [ADR-0012](0012-postgresql-and-blob-store.md) | PostgreSQL plus a blob store abstraction | Accepted (amended by ADR-0079) |
 | [ADR-0013](0013-single-tenant-instances.md) | Single-tenant instances | Accepted |
 | [ADR-0014](0014-tasks-authoritative-issues-linked.md) | Tasks are authoritative; issues are linked | Accepted |
 | [ADR-0015](0015-webhook-filtering-and-routing.md) | Inbound events: plugins normalize, the control plane filters and routes | Accepted (amended by ADR-0051) |
@@ -81,4 +81,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0075](0075-project-links-give-runs-read-only-clones.md) | Project links give runs read-only clones, protected at the Git proxy | Proposed (change `project-links-read-only-repos`) |
 | [ADR-0076](0076-control-plane-deletes-replaced-project-images.md) | The control plane deletes replaced project images with the push Secret | Proposed (change `image-build-retention`) |
 | [ADR-0078](0078-jobs-owned-by-the-runtime-end-in-a-message.md) | Jobs are owned by the runtime and end in a message | Proposed (change `run-job-tool`) |
-| [ADR-0079](0079-the-transcript-stores-items-chunks-are-only-live.md) | The transcript stores items; chunks are only live | Proposed (change `transcript-items`) |
+| [ADR-0079](0079-the-transcript-stores-items-chunks-are-only-live.md) | The transcript stores items; chunks are only live | Accepted |

@@ -97,7 +97,17 @@ sequenceDiagram
    run's skills (read-only, without following links), warns about repository skills that have the
    name of one of them, and writes the harness files (system prompt, settings) after that.
 5. **Turns.** The harness works on the prompt. Every message and tool call is streamed to the
-   control plane and stored as the task's transcript. After a turn with new commits the runtime
+   control plane as transcript events, which it stores as the task's transcript, one *item* per
+   message, thought, tool call (updates merged), plan, notice, turn start or end and forge or
+   factory activity. A message that is still streaming is a draft item: the replica that holds the
+   agent stream rewrites it about once per second, and acknowledges the chunks to the runtime only
+   once a draft write has stored them, so a replica that fails loses no text (the runtime sends
+   the rest again to another replica). The live text goes to the open pages over PostgreSQL
+   `NOTIFY` (at most every 150 ms per item), which is why a page on any replica shows a message
+   growing. An item that was unfinished when its turn was interrupted or its run ended is marked
+   `interrupted` and kept; a message or thought is cut at 1 MiB (marked `truncated`). Once a run
+   has ended, its items no longer change: later runtime events of the run are acknowledged and
+   dropped with a warning. After a turn with new commits the runtime
    pushes the task branch. The first push ahead of the base branch enqueues the draft pull request;
    an outbox job opens it (see [Pull request actions](#pull-request-actions)). All messages waiting
    at turn start form one harness input, in queue order. Each starts with the same readable author
@@ -244,10 +254,11 @@ Behavior to know:
 
 Every run after the first gets the harness session id of the previous run and a summary of the
 task's transcript: title, description, user messages, agent messages and one line per tool call,
-capped in size. A harness that can resume its session (Claude Code, OpenCode) continues it; others
-start from the summary. The workspace comes from the task branch, the WIP snapshot and the cached
-checkout on the task volume. A read-only workspace has none of these: its session comes from the
-[stored session state](#read-only-workspaces).
+capped in size. Thoughts are left out; an item that was interrupted is included with the text it
+had and marked "(interrupted)". A harness that can resume its session (Claude Code, OpenCode)
+continues it; others start from the summary. The workspace comes from the task branch, the WIP
+snapshot and the cached checkout on the task volume. A read-only workspace has none of these: its
+session comes from the [stored session state](#read-only-workspaces).
 
 ## Read-only workspaces
 

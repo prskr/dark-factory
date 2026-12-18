@@ -124,7 +124,7 @@ async fn clean_up(world: &World, server: &str) -> Result<()> {
 
 async fn transcript_has(world: &World, key: &str, what: &str, text: &str) -> Result<()> {
     eventually(&format!("{what} in the transcript"), UI_TIMEOUT, || async {
-        let found = db::transcript_events_containing(&world.pool, key, text).await?;
+        let found = db::transcript_items_containing(&world.pool, key, text).await?;
         Ok((found >= 1).then_some(()))
     })
     .await
@@ -159,7 +159,7 @@ async fn an_mcp_oauth_server_created_in_the_form_and_connected_serves_a_tool_cal
                 let name = df_db::catalog::owned_credential_name(&server);
                 let token = db::oauth_access_token(&world.env, &world.pool, &name).await?;
                 assert_eq!(
-                    db::transcript_events_containing(&world.pool, &key, &token).await?,
+                    db::transcript_items_containing(&world.pool, &key, &token).await?,
                     0,
                     "the access token never reaches the transcript"
                 );

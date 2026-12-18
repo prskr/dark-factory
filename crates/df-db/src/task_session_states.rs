@@ -132,7 +132,7 @@ pub async fn for_assign(
               SELECT 1 FROM runs later
               WHERE later.task_id = s.task_id
                 AND later.number > reported.number AND later.number < $2
-                AND EXISTS (SELECT 1 FROM transcript_events e
+                AND EXISTS (SELECT 1 FROM transcript_items e
                             WHERE e.run_id = later.id AND e.kind = $3))
         "#,
         task_id.as_uuid(),

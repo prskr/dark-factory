@@ -282,7 +282,7 @@ async fn git_push_stale_forwarding_is_marked_unknown_and_a_late_verdict_still_la
 /// The `forge_activity` payloads of the transcript, oldest first.
 async fn forge_events(pool: &PgPool) -> Vec<serde_json::Value> {
     sqlx::query_scalar(
-        "SELECT payload FROM transcript_events WHERE kind = 'forge_activity' ORDER BY id",
+        "SELECT payload FROM transcript_items WHERE kind = 'forge_activity' ORDER BY id",
     )
     .fetch_all(pool)
     .await
@@ -320,7 +320,7 @@ async fn accepted_task_branch_push_writes_one_branch_pushed_event_with_its_ref()
     assert_eq!(pushed["oldSha"], "0".repeat(40).as_str());
     assert_eq!(pushed["newSha"], "a".repeat(40).as_str());
     assert_eq!(pushed["verdict"], "PUSH_VERDICT_ACCEPTED");
-    let key: String = sqlx::query_scalar("SELECT source_key FROM transcript_events")
+    let key: String = sqlx::query_scalar("SELECT source_key FROM transcript_items")
         .fetch_one(&pool)
         .await
         .unwrap();

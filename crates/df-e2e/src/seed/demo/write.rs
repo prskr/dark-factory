@@ -18,14 +18,16 @@ use df_core::{
     TaskStatus, UserId,
 };
 use df_db::tasks::{create_task_on_tx, text_block};
+use df_db::transcript::items::BuiltItem;
 use df_db::transcript::{
-    RunTaskLock, TranscriptWriter, factory_event, forge_event, lock_run_and_task,
+    Draft, ItemWriter, RunTaskLock, factory_event, forge_event, lock_run_and_task,
 };
 use df_db::{AttachedPr, NewDependency, NewTask, PgPool, TaskMessageRow, TaskPlacement};
 use df_proto::transcript::v1::{
     self as pb, ArtifactWritten, BranchPushed, Event, FactoryActivity, ForgeActivity,
     PullRequestOpened, StopReason, ToolCallStatus, event, factory_activity, forge_activity,
 };
+use jiff::Timestamp;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -414,7 +416,6 @@ async fn write_prompt<'s>(
     writer
         .push(
             tx,
-            "turn_started",
             event_of(
                 &turn,
                 event::Kind::TurnStarted(pb::TurnStarted {
@@ -427,7 +428,6 @@ async fn write_prompt<'s>(
     writer
         .push(
             tx,
-            "user_message",
             event_of(
                 &turn,
                 event::Kind::UserMessage(pb::UserMessage {
@@ -448,47 +448,41 @@ async fn write_steps(
     steps: &[Step],
 ) -> Result<()> {
     for (index, step) in steps.iter().enumerate() {
-        let (kind, kind_event) = match step {
-            Step::Agent(text) => (
-                "agent_message_chunk",
-                event::Kind::AgentMessageChunk(pb::AgentMessageChunk {
-                    message_id: format!("{turn}-message-{index}"),
-                    content: Some(text_block((*text).to_owned(), false)),
-                }),
-            ),
+        let kind_event = match step {
+            Step::Agent(text) => event::Kind::AgentMessageChunk(pb::AgentMessageChunk {
+                message_id: format!("{turn}-message-{index}"),
+                content: Some(text_block((*text).to_owned(), false)),
+            }),
             Step::Tool {
                 title,
                 kind,
                 input,
                 output,
                 diffs,
-            } => (
-                "tool_call",
-                event::Kind::ToolCall(pb::ToolCall {
-                    tool_call_id: format!("{turn}-tool-{index}"),
-                    title: (*title).to_owned(),
-                    kind: tool_kind(*kind).into(),
-                    status: ToolCallStatus::Completed.into(),
-                    content: diffs
-                        .iter()
-                        .map(|diff| pb::ToolCallContent {
-                            kind: Some(pb::tool_call_content::Kind::Diff(pb::Diff {
-                                path: diff.path.to_owned(),
-                                old_text: diff.old.map(str::to_owned),
-                                new_text: diff.new.to_owned(),
-                                truncated: false,
-                            })),
-                        })
-                        .collect(),
-                    raw_input_json: (*input).to_owned(),
-                    raw_output_json: serde_json::to_string(output)?,
-                    origin: pb::ToolOrigin::Harness.into(),
-                    ..pb::ToolCall::default()
-                }),
-            ),
+            } => event::Kind::ToolCall(pb::ToolCall {
+                tool_call_id: format!("{turn}-tool-{index}"),
+                title: (*title).to_owned(),
+                kind: tool_kind(*kind).into(),
+                status: ToolCallStatus::Completed.into(),
+                content: diffs
+                    .iter()
+                    .map(|diff| pb::ToolCallContent {
+                        kind: Some(pb::tool_call_content::Kind::Diff(pb::Diff {
+                            path: diff.path.to_owned(),
+                            old_text: diff.old.map(str::to_owned),
+                            new_text: diff.new.to_owned(),
+                            truncated: false,
+                        })),
+                    })
+                    .collect(),
+                raw_input_json: (*input).to_owned(),
+                raw_output_json: serde_json::to_string(output)?,
+                origin: pb::ToolOrigin::Harness.into(),
+                ..pb::ToolCall::default()
+            }),
             Step::Message { .. } => bail!("a follow-up message is only allowed first in a run"),
         };
-        writer.push(tx, kind, event_of(turn, kind_event)).await?;
+        writer.push(tx, event_of(turn, kind_event)).await?;
     }
     Ok(())
 }
@@ -515,11 +509,7 @@ async fn write_turn_end(
         interrupted_by: String::new(),
     };
     writer
-        .push(
-            tx,
-            "turn_ended",
-            event_of(turn, event::Kind::TurnEnded(ended)),
-        )
+        .push(tx, event_of(turn, event::Kind::TurnEnded(ended)))
         .await
 }
 
@@ -635,7 +625,7 @@ async fn append_control_event(
     source_key: &str,
     event: &Event,
 ) -> Result<Option<i64>> {
-    let mut writer = TranscriptWriter::new(lock);
+    let mut writer = ItemWriter::new(lock);
     let id = writer.append_control(tx, source_key, event).await?;
     writer.finish(tx).await?;
     Ok(id)
@@ -646,11 +636,14 @@ async fn set_event_time(
     id: Option<i64>,
     ago: i64,
 ) -> Result<()> {
-    sqlx::query("UPDATE transcript_events SET occurred_at = now() - make_interval(secs => $2) WHERE id = $1")
-        .bind(id)
-        .bind(secs(ago))
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query(
+        "UPDATE transcript_items SET occurred_at = now() - make_interval(secs => $2),
+             updated_at = now() - make_interval(secs => $2) WHERE id = $1",
+    )
+    .bind(id)
+    .bind(secs(ago))
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -761,34 +754,29 @@ struct Transcript {
 }
 
 impl Transcript {
-    async fn push(
-        &mut self,
-        tx: &mut Transaction<'_, Postgres>,
-        kind: &str,
-        event: Event,
-    ) -> Result<()> {
+    /// Stores `event` as one complete item: an agent message is one item with its whole text.
+    async fn push(&mut self, tx: &mut Transaction<'_, Postgres>, event: Event) -> Result<()> {
         self.seq += 1;
         // Events of a run happen in its first 90 %, one every 20 seconds at most.
         let offset = (self.length * 9 / 10).min(self.seq * 20);
-        sqlx::query(
-            "INSERT INTO transcript_events (task_id, run_id, seq, schema_version, occurred_at, kind, payload)
-             VALUES ($1, $2, $3, 1, now() - make_interval(secs => $4), $5, $6)",
-        )
-        .bind(self.task)
-        .bind(self.run)
-        .bind(self.seq)
-        .bind(secs(self.started_ago - offset))
-        .bind(kind)
-        .bind(serde_json::to_value(&event)?)
-        .execute(&mut **tx)
-        .await?;
-        Ok(())
+        let mut built = BuiltItem::from_event(self.seq.try_into()?, Timestamp::now(), &event)
+            .context("a demo event has a kind")?;
+        built.close();
+        let lock =
+            lock_run_and_task(tx, RunId::from_uuid(self.run), TaskId::from_uuid(self.task)).await?;
+        let mut writer = ItemWriter::new(&lock);
+        let mut draft = Draft { id: None, built };
+        writer
+            .write_draft(tx, &mut draft, df_db::transcript::SCHEMA_VERSION)
+            .await?;
+        writer.finish(tx).await?;
+        set_event_time(tx, draft.id, self.started_ago - offset).await
     }
 }
 
 fn event_of(turn: &str, kind: event::Kind) -> Event {
     Event {
-        schema_version: 1,
+        schema_version: df_db::transcript::SCHEMA_VERSION.cast_unsigned(),
         occurred_at: None,
         turn_id: turn.to_owned(),
         kind: Some(kind),

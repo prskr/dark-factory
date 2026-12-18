@@ -213,7 +213,7 @@ async fn workspace(
 fn chat_columns(s: &Selected, show_hidden: bool) -> Markup {
     let task = &s.data.task;
     let key = task.key.as_str();
-    let events_url = format!("/chats/{key}/events?after={}", s.folder.last_id());
+    let events_url = format!("/chats/{key}/events?after=r{}", s.folder.last_revision());
     html! {
         div hx-sse:connect=(events_url) hx-swap="none" {}
         // The scrim closes the details panel where it floats over the transcript.

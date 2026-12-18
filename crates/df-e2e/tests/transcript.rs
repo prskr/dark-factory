@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use df_e2e::browser::{DESKTOP, PHONE, assert_no_sideways_scroll, diff_block, diff_block_selector};
+use df_e2e::browser::{
+    DESKTOP, PHONE, Session, assert_no_sideways_scroll, diff_block, diff_block_selector,
+};
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT};
 use df_e2e::{data, db};
@@ -332,4 +334,123 @@ async fn a_long_diff_line_scrolls_inside_its_block_on_a_phone() -> Result<()> {
 )]
 fn opened_row_input(transcript: &Locator) -> Locator {
     transcript.get_by_text("Input", true).first()
+}
+
+/// Opens a held task whose first turn writes nothing more, so the transcript is the test's.
+async fn held_task(world: &World) -> Result<String> {
+    let key = world
+        .session
+        .create_task(
+            &world.env,
+            data::NETWORK_PROJECT_KEY,
+            "Fetch the package index",
+            None,
+        )
+        .await?;
+    world
+        .session
+        .expect_text(data::NETWORK_NEED, RUN_TIMEOUT)
+        .await?;
+    Ok(key)
+}
+
+/// The agent's message of these tests, split into the chunks it streams.
+const STREAMED: [&str; 3] = [
+    "The index lists ",
+    "three packages, ",
+    "all of them current.",
+];
+
+/// task-ui, "Streaming answer": a message that streams in chunks grows in place on an open page,
+/// from the live text and from the draft writes that contain it, without a repeated part.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_streaming_answer_grows_in_place_without_a_repeated_part() -> Result<()> {
+    fixture::run(
+        "a_streaming_answer_grows_in_place_without_a_repeated_part",
+        streaming_body,
+    )
+    .await
+}
+
+async fn streaming_body(world: Arc<World>) -> Result<()> {
+    let key = held_task(&world).await?;
+    let transcript = world.session.page.locator("#transcript");
+
+    let message = db::append_agent_text(&world.pool, &key, 1, "m1", STREAMED[0]).await?;
+    world
+        .session
+        .expect_region_text("#transcript", STREAMED[0], UI_TIMEOUT)
+        .await?;
+    // The live text arrives before the draft write that contains it.
+    db::publish_text_delta(&world.pool, &key, message, STREAMED[0].len(), STREAMED[1]).await?;
+    world
+        .session
+        .expect_region_text("#transcript", "The index lists three packages,", UI_TIMEOUT)
+        .await?;
+    db::append_agent_text(&world.pool, &key, 2, "m1", STREAMED[1]).await?;
+    db::publish_text_delta(
+        &world.pool,
+        &key,
+        message,
+        STREAMED[0].len() + STREAMED[1].len(),
+        STREAMED[2],
+    )
+    .await?;
+    db::append_agent_text(&world.pool, &key, 3, "m1", STREAMED[2]).await?;
+
+    world
+        .session
+        .expect_region_text("#transcript", &STREAMED.concat(), UI_TIMEOUT)
+        .await?;
+    expect(transcript.get_by_text("The index lists", false))
+        .with_timeout(UI_TIMEOUT)
+        .to_have_count(1)
+        .await
+        .context("one message element holds the text, nothing is repeated")
+}
+
+/// task-ui, "Late viewer": a board member opens the task while a message has been streaming for a
+/// while; the page shows the text so far and the message keeps growing from there.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_late_viewer_sees_the_text_so_far_and_the_message_keeps_growing() -> Result<()> {
+    fixture::run(
+        "a_late_viewer_sees_the_text_so_far_and_the_message_keeps_growing",
+        late_viewer_body,
+    )
+    .await
+}
+
+async fn late_viewer_body(world: Arc<World>) -> Result<()> {
+    let key = held_task(&world).await?;
+    // The message has been streaming for a while: its draft holds the first two chunks.
+    let message = db::append_agent_text(&world.pool, &key, 1, "m1", STREAMED[0]).await?;
+    db::append_agent_text(&world.pool, &key, 2, "m1", STREAMED[1]).await?;
+    let so_far = STREAMED[..2].concat();
+
+    let viewer = Session::start_logged_in(&world.env).await?;
+    let result = async {
+        viewer.open_task(&world.env, &key).await?;
+        viewer
+            .expect_region_text("#transcript", &so_far, UI_TIMEOUT)
+            .await?;
+        db::publish_text_delta(&world.pool, &key, message, so_far.len(), STREAMED[2]).await?;
+        viewer
+            .expect_region_text("#transcript", &STREAMED.concat(), UI_TIMEOUT)
+            .await?;
+        expect(
+            viewer
+                .page
+                .locator("#transcript")
+                .get_by_text("The index lists", false),
+        )
+        .with_timeout(UI_TIMEOUT)
+        .to_have_count(1)
+        .await
+        .context("the text so far appears once")
+    }
+    .await;
+    viewer.close_page().await;
+    result
 }

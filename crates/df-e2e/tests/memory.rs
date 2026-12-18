@@ -35,17 +35,16 @@ async fn a_run_gets_the_memory_block_saves_a_memory_and_a_board_member_undoes_it
                 .await?;
             world.wait_for_status(&key, TaskStatus::Waiting).await?;
             anyhow::ensure!(
-                db::transcript_events_containing(&world.pool, &key, data::MEMORY_BLOCK_SEEN)
-                    .await?
+                db::transcript_items_containing(&world.pool, &key, data::MEMORY_BLOCK_SEEN).await?
                     >= 1,
                 "the agent says its first prompt held the memory block"
             );
             anyhow::ensure!(
-                db::transcript_events_containing(&world.pool, &key, "memoryLoaded").await? == 1,
+                db::transcript_items_containing(&world.pool, &key, "memoryLoaded").await? == 1,
                 "the transcript has one memory-loaded event"
             );
             anyhow::ensure!(
-                db::transcript_events_containing(&world.pool, &key, data::MEMORY_BLOCK_HEADING)
+                db::transcript_items_containing(&world.pool, &key, data::MEMORY_BLOCK_HEADING)
                     .await?
                     == 0,
                 "the block text is not in the transcript"

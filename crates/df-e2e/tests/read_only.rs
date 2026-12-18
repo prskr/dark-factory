@@ -194,12 +194,12 @@ async fn read_only_subtask_sees_new_head_after_message() -> Result<()> {
             let head = pull["head"]["sha"].as_str().context("head sha")?;
             let notice = "workspace.read_only_checkout";
             assert_eq!(
-                db::transcript_events_containing(&world.pool, &flow.subtask, notice).await?,
+                db::transcript_items_containing(&world.pool, &flow.subtask, notice).await?,
                 2,
                 "one notice per run"
             );
             assert_eq!(
-                db::transcript_events_containing_both(&world.pool, &flow.subtask, notice, head)
+                db::transcript_items_containing_both(&world.pool, &flow.subtask, notice, head)
                     .await?,
                 1,
                 "only the second run checked out {head}"

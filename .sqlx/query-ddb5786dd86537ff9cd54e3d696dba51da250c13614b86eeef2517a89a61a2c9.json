@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id, state, turn_id, first_seq, last_seq, occurred_at, updated_at, payload\n            FROM transcript_items\n            WHERE run_id = $1 AND kind = $2 AND turn_id = $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "turn_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "turn_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "first_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "first_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "last_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "last_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "occurred_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "occurred_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "payload",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "payload"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ddb5786dd86537ff9cd54e3d696dba51da250c13614b86eeef2517a89a61a2c9"
+}

@@ -13,15 +13,16 @@ const MINUTE: Duration = Duration::from_secs(60);
 /// An `awaiting_input` run of `task` whose turn ended just now.
 async fn idle_run(env: &Env, task: df_core::TaskId) -> RunId {
     let run = env.insert_run(task, 1, "awaiting_input").await;
-    sqlx::query(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-         VALUES ($1, $2, 1, now(), 'turn_ended', '{}')",
-    )
-    .bind(task.as_uuid())
-    .bind(run.as_uuid())
-    .execute(&env.ctx.pool)
-    .await
-    .unwrap();
+    let ended = Event {
+        schema_version: 1,
+        kind: Some(event::Kind::TurnEnded(
+            df_proto::transcript::v1::TurnEnded::default(),
+        )),
+        ..Default::default()
+    };
+    transcript::testing::store_event(&env.ctx.pool, task, run, 1, ended)
+        .await
+        .unwrap();
     run
 }
 

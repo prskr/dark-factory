@@ -42,6 +42,33 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Transcript items
+
+The transcript is stored as one row per item (message, thought, tool call, plan, notice, turn start
+or end, forge activity, factory activity) in the new table `transcript_items`, instead of one row
+per streamed chunk in `transcript_events` and a second copy of every message in
+`transcript_messages` ([Agent runs](../architecture/agent-runs.md)).
+
+- **Back up the database first.** The `migrate` job folds every existing transcript into items
+  (messages and tool calls are joined, history search text is filled) and drops
+  `transcript_events` and `transcript_messages` in the same transaction. Rolling back means
+  restoring the backup taken before the upgrade; the old tables are gone afterwards.
+- **A rollout window with errors.** The migration locks the old tables, so control plane replicas
+  of the old release cannot write transcript events from then on, and their task pages and event
+  streams fail until they are replaced. A run's runtime gets no acknowledgement for what the old
+  replica could not store, keeps it, and sends it again to a new replica: no agent text is lost.
+  The window lasts as long as the rolling update.
+- **Open pages reload their transcript once.** A task page loaded before the upgrade reconnects
+  with an event id the new release does not know and receives the whole transcript once, then
+  follows live.
+- Items of runs that ended in the middle of a message, thought or tool call, and messages,
+  thoughts and tool calls that were still open when a turn ended with stop reason cancelled or
+  error (an interrupt or a harness failure), show the marker "interrupted";
+  items that were cut at the size limit of 1 MiB per message or thought show "truncated" (the
+  migration does not cut existing text).
+- New metrics: `df.transcript.deltas`, `df.transcript.delta_bytes` and
+  `df.transcript.dropped_events` ([Telemetry](../observability/telemetry.md)).
+
 ### Read-only subtasks
 
 Agents can create [read-only subtasks](../using/delegation.md#read-only-subtasks).

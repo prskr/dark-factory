@@ -115,7 +115,7 @@ impl Env {
     /// The artifact-written payloads of the task's transcript, oldest first.
     async fn written_events(&self, task: TaskId) -> Vec<serde_json::Value> {
         sqlx::query_scalar(
-            "SELECT payload #> '{factoryActivity,artifactWritten}' FROM transcript_events
+            "SELECT payload #> '{factoryActivity,artifactWritten}' FROM transcript_items
              WHERE task_id = $1 AND kind = 'factory_activity' ORDER BY id",
         )
         .bind(task.as_uuid())

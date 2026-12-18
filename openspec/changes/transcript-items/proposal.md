@@ -42,6 +42,7 @@ None.
 - TD-92 (the continuation summary reads every earlier transcript event): stays. Items remove the chunk rows, but the mechanical summary still reads all earlier items; the stored summary of `better-continuation-summary` addresses it.
 - TD-146 (the e2e runner keeps its internet tests by hand): stays; this change only checks whether `deploy/e2e/` can run two control plane replicas.
 - TD-15 (duplicated run update and publish in `df-db/src/runs.rs`): stays; this change only adds the item lock and the interrupted marking to the run-end path and does not touch the run state updates it describes.
+- TD-68 (keep-alive tests wait on real deadlines): stays; this change only ports the fixtures of `keep_alive_tests.rs` to items. Its own timer tests (the draft timer and the 150 ms delta coalescing in `session/draft_tests.rs`) run on a paused clock that the test polls without ever blocking (`settle`), so they add no real-time wait; the keep-alive deadline is not injected.
 - TD-142 (a teardown aborted at shutdown leaves the sandbox): stays; unrelated to transcript storage, this change only touches the batch handling in `df-agent-channel/src/session.rs`.
 
 ## Impact

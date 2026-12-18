@@ -1,9 +1,10 @@
 //! Server-sent events for the task list and the task detail page (design D4).
 //!
 //! Each message is a bundle of `<hx-partial>` elements that htmx 4 swaps into the page. Transcript
-//! messages carry the global id of the last event they contain; on reconnect the client sends it as
-//! `Last-Event-ID` (the spike in `README.md` shows htmx 4 does), and the first connect of a page
-//! passes the id it was rendered with as `?after=`.
+//! messages carry the highest item revision they contain, as `r<revision>`; on reconnect the client
+//! sends it as `Last-Event-ID` (the spike in `README.md` shows htmx 4 does), and the first connect
+//! of a page passes the revision it was rendered with as `?after=`. A cursor without the `r` (a
+//! page from before the items) gets the whole transcript once.
 //!
 //! Streams end when the session's token is due for refresh: the reconnect passes the auth
 //! middleware again, so a removed role or an ended session also ends live updates.
@@ -19,9 +20,10 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use df_core::{RequestId, TaskId, TaskKind};
 use df_db::Notification;
+use df_db::notify::TranscriptDelta;
 use df_db::requests::TaskRef;
-use df_db::task_views::StoredEvent;
-use df_proto::transcript::v1::event;
+use df_db::task_views::TranscriptItem;
+use df_proto::transcript::v1::item;
 use futures::StreamExt;
 use maud::{Markup, html};
 use serde::Deserialize;
@@ -36,7 +38,10 @@ use crate::task_pages::{
     head_region, interruptible, load_detail, load_list, pending_region, runs_region,
     subtasks_panel, task_rows,
 };
-use crate::transcript::{Change, Folder, ItemKind, render_group, render_group_head, render_item};
+use crate::transcript::{
+    Change, Delta, Folder, ItemKind, render_group, render_group_head, render_item,
+    render_transcript,
+};
 
 /// Chunks of one message that arrive within this window are sent as one update.
 const COALESCE: Duration = Duration::from_millis(150);
@@ -48,7 +53,30 @@ pub(crate) const BATCH: i64 = 500;
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct AfterQuery {
-    after: Option<i64>,
+    after: Option<String>,
+}
+
+/// Where the transcript of a connection starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// The page has every item up to this revision.
+    Revision(i64),
+    /// The cursor is not a revision (a page from before the transcript items): the page gets the
+    /// whole transcript once.
+    Legacy,
+}
+
+impl Start {
+    /// `r<revision>` is a revision, no cursor starts from 0, anything else is [`Self::Legacy`].
+    fn parse(cursor: Option<&str>) -> Self {
+        match cursor.map(str::trim).filter(|c| !c.is_empty()) {
+            None => Self::Revision(0),
+            Some(cursor) => cursor
+                .strip_prefix('r')
+                .and_then(|revision| revision.parse::<i64>().ok())
+                .map_or(Self::Legacy, |revision| Self::Revision(revision.max(0))),
+        }
+    }
 }
 
 /// `GET /tasks/{key}/events` and `GET /chats/{key}/events`: the transcript and the regions of the
@@ -65,7 +93,8 @@ pub(crate) async fn task_events(
         Ok(task) => task,
         Err(response) => return *response,
     };
-    let start = last_event_id(&headers).or(query.after).unwrap_or(0).max(0);
+    let cursor = last_event_id(&headers).or(query.after);
+    let start = Start::parse(cursor.as_deref());
     let folder = Folder::new(crate::task_pages::persona_label(&task))
         .with_hidden_blocks(state.show_hidden_blocks);
     let task_id = TaskId::from_uuid(task.id);
@@ -79,10 +108,14 @@ pub(crate) async fn task_events(
         requests: HashMap::new(),
         check_requests: true,
         rx: state.notifier.subscribe(),
+        deltas: state.notifier.subscribe_deltas(),
         state,
         start,
+        loaded: false,
         cursor: 0,
         folder,
+        pending_deltas: Vec::new(),
+        reread: Vec::new(),
         check_regions: true,
         regions: Vec::new(),
         settle: None,
@@ -107,11 +140,19 @@ struct DetailStream {
     /// Re-render the request cards at the next opportunity.
     check_requests: bool,
     rx: broadcast::Receiver<Notification>,
-    /// Events up to this id are folded silently (the client has them already).
-    start: i64,
-    /// Id of the last transcript row read.
+    /// Live text of streaming items (design D6), from its own listener.
+    deltas: broadcast::Receiver<TranscriptDelta>,
+    /// What the client has: items up to this revision are folded silently.
+    start: Start,
+    /// The items were read once (design D5); from then on they are read by revision.
+    loaded: bool,
+    /// Newest revision read.
     cursor: i64,
     folder: Folder,
+    /// Deltas received for this task, applied at the next step.
+    pending_deltas: Vec<TranscriptDelta>,
+    /// Items to read again: a delta was missed or the receiver lagged.
+    reread: Vec<i64>,
     /// Re-render the regions at the next opportunity.
     check_regions: bool,
     /// Last sent markup of every region of [`Self::rendered_regions`], in its order.
@@ -142,14 +183,45 @@ impl DetailStream {
         }
     }
 
-    /// Reads new rows and regions; `Some` if there is something to send.
+    /// Reads new items, live text and regions; `Some` if there is something to send.
     async fn step(&mut self) -> Result<Option<Event>, df_db::DbError> {
-        let rows =
-            df_db::task_views::transcript_after(&self.state.pool, self.task_id, self.cursor, BATCH)
-                .await?;
-        let full = i64::try_from(rows.len()).is_ok_and(|n| n >= BATCH);
-        let (touched, streamed) = self.fold(&rows);
-        let mut partials = self.transcript_partials(&touched);
+        let mut touched: Vec<Change> = Vec::new();
+        let mut streamed = false;
+        let mut full = false;
+        let mut whole = None;
+        if self.loaded {
+            let items = df_db::task_views::transcript_items_after_revision(
+                &self.state.pool,
+                self.task_id,
+                self.cursor,
+                BATCH,
+            )
+            .await?;
+            full = i64::try_from(items.len()).is_ok_and(|n| n >= BATCH);
+            for item in &items {
+                self.cursor = self.cursor.max(item.revision);
+                let changes = self.folder.apply(item);
+                self.note(item, changes, &mut touched, &mut streamed);
+            }
+        } else {
+            self.loaded = true;
+            self.load(&mut touched, &mut streamed).await?;
+            if self.start == Start::Legacy {
+                whole = Some(partial(
+                    Region::Transcript.selector(),
+                    "outerMorph",
+                    render_transcript(self.folder.items(), &[]),
+                ));
+            }
+        }
+        self.apply_deltas(&mut touched, &mut streamed).await?;
+        let mut partials = match whole {
+            Some(whole) => {
+                touched.clear();
+                vec![whole]
+            }
+            None => self.transcript_partials(&touched),
+        };
         if self.check_regions {
             self.check_regions = false;
             partials.extend(self.changed_regions().await?);
@@ -170,10 +242,120 @@ impl DetailStream {
             self.settle = Some(COALESCE);
         }
         let mut event = Event::default().data(html! { @for p in &partials { (p) } }.into_string());
-        if !touched.is_empty() {
-            event = event.id(self.cursor.to_string());
+        if !touched.is_empty() || self.start == Start::Legacy {
+            // The cursor of a connection that sent the whole transcript is a revision from now on.
+            self.start = Start::Revision(self.cursor);
+            event = event.id(format!("r{}", self.cursor));
         }
         Ok(Some(event))
+    }
+
+    /// Reads the items once, when the connection starts (design D5): the whole transcript, in
+    /// pieces, then what changed while it was read. The folder knows every item afterwards; the
+    /// ones the client lacks or has outdated are touched.
+    async fn load(
+        &mut self,
+        touched: &mut Vec<Change>,
+        streamed: &mut bool,
+    ) -> Result<(), df_db::DbError> {
+        let pool = self.state.pool.clone();
+        df_db::task_views::read_transcript(&pool, self.task_id, BATCH, |item| {
+            let changes = self.folder.apply(item);
+            let changes = self.since_start(item, changes);
+            self.note(item, changes, touched, streamed);
+        })
+        .await?;
+        self.cursor = self.folder.last_revision();
+        Ok(())
+    }
+
+    /// The changes of `item` the client lacks, judged by the revision it has: an item it has not
+    /// seen is appended, one it has seen and that changed since is morphed, one it has up to date
+    /// is not sent. A run divider goes with the first item of its run.
+    fn since_start(&self, item: &TranscriptItem, changes: Vec<Change>) -> Vec<Change> {
+        let Start::Revision(after) = self.start else {
+            return Vec::new();
+        };
+        if item.revision <= after {
+            return Vec::new();
+        }
+        let new = item.created_revision > after;
+        changes
+            .into_iter()
+            .filter_map(|change| {
+                let divider = matches!(
+                    self.folder.items().get(change.index).map(|i| &i.kind),
+                    Some(ItemKind::RunStart { .. })
+                );
+                if divider {
+                    new.then_some(change)
+                } else {
+                    Some(Change {
+                        added: new,
+                        ..change
+                    })
+                }
+            })
+            .collect()
+    }
+
+    /// Applies the live text of the streaming items; a delta that skips text reads the item
+    /// again (design D6).
+    async fn apply_deltas(
+        &mut self,
+        touched: &mut Vec<Change>,
+        streamed: &mut bool,
+    ) -> Result<(), df_db::DbError> {
+        for delta in std::mem::take(&mut self.pending_deltas) {
+            match self
+                .folder
+                .apply_delta(delta.item_id, delta.offset, &delta.delta)
+            {
+                Delta::Applied(change) => {
+                    *streamed = true;
+                    push_touched(touched, change);
+                }
+                Delta::Ignored => {}
+                Delta::Missed => self.reread.push(delta.item_id),
+            }
+        }
+        for id in std::mem::take(&mut self.reread) {
+            if let Some(item) =
+                df_db::task_views::transcript_item(&self.state.pool, self.task_id, id).await?
+            {
+                let changes = self.folder.apply(&item);
+                self.note(&item, changes, touched, streamed);
+            }
+        }
+        Ok(())
+    }
+
+    /// Records what an applied item means for the page: its changes, whether text streams, which
+    /// regions to check again.
+    fn note(
+        &mut self,
+        item: &TranscriptItem,
+        changes: Vec<Change>,
+        touched: &mut Vec<Change>,
+        streamed: &mut bool,
+    ) {
+        // The run's token usage changes with a turn end, which adds no transcript item.
+        if matches!(
+            item.item.as_ref().and_then(|i| i.kind.as_ref()),
+            Some(item::Kind::TurnEnded(_))
+        ) {
+            self.check_regions = true;
+        }
+        for change in changes {
+            push_touched(touched, change);
+            match self.folder.items().get(change.index).map(|item| &item.kind) {
+                Some(ItemKind::Agent {
+                    complete: false, ..
+                }) => *streamed = true,
+                Some(ItemKind::User { .. }) => self.check_regions = true,
+                _ => {}
+            }
+        }
     }
 
     /// The partials for the touched items (design D3). An item outside a tool call group is
@@ -223,43 +405,6 @@ impl DetailStream {
             }
         }
         partials
-    }
-
-    /// Folds `rows`; returns the changes to send (deduplicated) and whether agent text streamed.
-    fn fold(&mut self, rows: &[StoredEvent]) -> (Vec<Change>, bool) {
-        let mut touched: Vec<Change> = Vec::new();
-        let mut streamed = false;
-        for row in rows {
-            self.cursor = self.cursor.max(row.id);
-            let changes = self.folder.apply(row);
-            if row.id <= self.start {
-                continue;
-            }
-            // The run's token usage changes with a turn end, which adds no transcript item.
-            if matches!(
-                row.event.as_ref().and_then(|e| e.kind.as_ref()),
-                Some(event::Kind::TurnEnded(_))
-            ) {
-                self.check_regions = true;
-            }
-            for change in changes {
-                match touched.iter_mut().find(|t| t.index == change.index) {
-                    // Added in this batch: still added, now with its latest content.
-                    Some(_) => {}
-                    None => touched.push(change),
-                }
-                match self.folder.items().get(change.index).map(|item| &item.kind) {
-                    Some(ItemKind::Agent {
-                        complete: false, ..
-                    }) => streamed = true,
-                    Some(ItemKind::User { .. }) => {
-                        self.check_regions = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-        (touched, streamed)
     }
 
     async fn changed_regions(&mut self) -> Result<Vec<Markup>, df_db::DbError> {
@@ -403,15 +548,35 @@ impl DetailStream {
     /// Returns `false` if the notifier is gone.
     async fn wait_for_change(&mut self) -> bool {
         loop {
-            match tokio::time::timeout(POLL, self.rx.recv()).await {
-                Err(_) => {
+            let received = tokio::select! {
+                () = tokio::time::sleep(POLL) => None,
+                note = self.rx.recv() => Some(note),
+                delta = self.deltas.recv() => {
+                    match delta {
+                        Ok(delta) if delta.task_id == self.task_id => {
+                            self.pending_deltas.push(delta);
+                            return true;
+                        }
+                        Ok(_) => {}
+                        // Live text was missed: the streaming items are read again.
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            self.reread.extend(self.folder.streaming_item_ids());
+                            return true;
+                        }
+                        Err(broadcast::error::RecvError::Closed) => return false,
+                    }
+                    continue;
+                }
+            };
+            match received {
+                None => {
                     // Safety net: a lost task notification must not leave the regions stale.
                     self.check_regions = true;
                     self.check_requests = true;
                     return true;
                 }
-                Ok(Ok(notification)) => match notification {
-                    Notification::TranscriptEvent { task_id, .. } if task_id == self.task_id => {
+                Some(Ok(notification)) => match notification {
+                    Notification::TranscriptItem { task_id, .. } if task_id == self.task_id => {
                         return true;
                     }
                     Notification::TaskChanged { task_id }
@@ -439,14 +604,22 @@ impl DetailStream {
                     }
                     _ => {}
                 },
-                Ok(Err(broadcast::error::RecvError::Lagged(_))) => {
+                Some(Err(broadcast::error::RecvError::Lagged(_))) => {
                     self.check_regions = true;
                     self.check_requests = true;
                     return true;
                 }
-                Ok(Err(broadcast::error::RecvError::Closed)) => return false,
+                Some(Err(broadcast::error::RecvError::Closed)) => return false,
             }
         }
+    }
+}
+
+/// Adds `change` to the touched items; an item added in this batch stays added, now with its
+/// latest content.
+fn push_touched(touched: &mut Vec<Change>, change: Change) {
+    if !touched.iter().any(|t| t.index == change.index) {
+        touched.push(change);
     }
 }
 
@@ -558,7 +731,7 @@ pub(crate) async fn chat_list_events(
                 n,
                 Notification::TaskChanged { .. }
                     | Notification::RequestChanged { .. }
-                    | Notification::TranscriptEvent { .. }
+                    | Notification::TranscriptItem { .. }
                     | Notification::Reconnected
             )
         },
@@ -589,14 +762,15 @@ fn item_partial(item: &crate::transcript::Item, added: bool, container: &str) ->
     }
 }
 
-fn last_event_id(headers: &HeaderMap) -> Option<i64> {
-    headers
-        .get("last-event-id")?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
+fn last_event_id(headers: &HeaderMap) -> Option<String> {
+    Some(
+        headers
+            .get("last-event-id")?
+            .to_str()
+            .ok()?
+            .trim()
+            .to_owned(),
+    )
 }
 
 #[cfg(test)]

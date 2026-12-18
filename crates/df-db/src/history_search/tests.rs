@@ -9,9 +9,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::*;
-use crate::blobs::PgBlobStore;
 use crate::tasks::tests::seed_project_and_persona;
-use crate::transcript::{TranscriptWriter, lock_run_and_task, prepare};
+use crate::transcript::testing;
 
 /// A project `DF` with persona Linus, one task with one run.
 struct Env {
@@ -51,10 +50,6 @@ impl Env {
         run: RunId,
         events: Vec<(u64, event::Kind)>,
     ) -> Vec<Option<i64>> {
-        let blobs = PgBlobStore::new(self.pool.clone());
-        let mut tx = self.pool.begin().await.unwrap();
-        let lock = lock_run_and_task(&mut tx, run, task).await.unwrap();
-        let mut writer = TranscriptWriter::new(&lock);
         let mut stored = Vec::new();
         for (seq, kind) in events {
             let event = Event {
@@ -62,11 +57,12 @@ impl Env {
                 kind: Some(kind),
                 ..Default::default()
             };
-            let prepared = prepare(&blobs, seq, event).await.unwrap();
-            stored.push(writer.append_runtime(&mut tx, &prepared).await.unwrap());
+            stored.push(
+                testing::store_event(&self.pool, task, run, seq, event)
+                    .await
+                    .unwrap(),
+            );
         }
-        writer.finish(&mut tx).await.unwrap();
-        tx.commit().await.unwrap();
         stored
     }
 
@@ -75,7 +71,7 @@ impl Env {
     }
 
     async fn message_texts(&self) -> Vec<String> {
-        sqlx::query_scalar("SELECT text FROM transcript_messages ORDER BY id")
+        sqlx::query_scalar("SELECT text FROM transcript_items WHERE text IS NOT NULL ORDER BY id")
             .fetch_all(&self.pool)
             .await
             .unwrap()
@@ -521,6 +517,42 @@ async fn messages_stored_before_the_migration_are_found_as_whole_messages() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn a_thought_is_not_indexed() {
+    let env = Env::new().await;
+
+    env.append(vec![(
+        1,
+        event::Kind::AgentThoughtChunk(df_proto::transcript::v1::AgentThoughtChunk {
+            message_id: "t1".into(),
+            content: Some(ContentBlock::text("flaky runner")),
+        }),
+    )])
+    .await;
+
+    assert!(env.search("runner").await.is_empty());
+}
+
+#[tokio::test]
+async fn an_interrupted_message_is_found() {
+    let env = Env::new().await;
+    env.append(vec![(1, chunk("m1", "the release train left"))])
+        .await;
+    let mut tx = env.pool.begin().await.unwrap();
+    let lock = crate::transcript::lock_run_and_task(&mut tx, env.run, env.task)
+        .await
+        .unwrap();
+    crate::transcript::interrupt_at_run_end(&mut tx, &lock, df_core::RunOutcome::SandboxLost, "")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let hits = env.search("release train").await;
+
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].text, "the release train left");
 }
 
 #[tokio::test]

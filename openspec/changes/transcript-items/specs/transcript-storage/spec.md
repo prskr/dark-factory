@@ -101,6 +101,17 @@ An agent message, thought or tool call that is still open SHALL become `interrup
 - **WHEN** a tool call was marked `interrupted` by a cancelled turn and the harness then reports it `completed` in the same run
 - **THEN** the tool call item shows `completed` and state `complete`
 
+### Requirement: Run-end notice
+When a run end marks at least one item `interrupted`, the same transaction SHALL write a control-plane notice item of the run with code `run.ended`, level `error` and the message "<outcome label>: <detail>", or only "<outcome label>" when the detail is empty.
+
+#### Scenario: Sandbox lost notice
+- **WHEN** the sandbox pod of run 3 is lost while a message streams and the run ends with detail "pod df-run-3 was evicted (node shutdown)"
+- **THEN** a notice item `run.ended` with the message "Sandbox lost: pod df-run-3 was evicted (node shutdown)" follows the interrupted message
+
+#### Scenario: Run ends without open items
+- **WHEN** run 3 is stopped after its last turn ended and no item of run 3 is open
+- **THEN** no item is marked `interrupted` and no `run.ended` notice is written
+
 ### Requirement: Items frozen at run end
 The items of a run SHALL NOT change after the run ended. Runtime events of an ended run SHALL be acknowledged and dropped, with a warning log and a dropped-events metric. Control-plane items of the run SHALL still be written.
 
@@ -113,15 +124,19 @@ The items of a run SHALL NOT change after the run ended. Runtime events of an en
 - **THEN** the message item stays `interrupted` and its text does not change
 
 #### Scenario: Other agent message after an outside run end
-- **WHEN** run 2 ended through a hard timeout while its runtime is still connected, and the runtime then sends a message that is not a transcript event and makes the control plane write a notice
-- **THEN** the message is applied and acknowledged once, and the notice is stored as a control-plane item of run 2
+- **WHEN** run 2 ended through a hard timeout while its runtime is still connected, and the runtime then sends a push report or a factory tool call
+- **THEN** the push report is applied and acknowledged once, and the tool call is refused (the run has ended) and acknowledged once
+
+#### Scenario: Control-plane item after an outside run end
+- **WHEN** the control plane writes a control-plane item for run 2 after run 2 ended
+- **THEN** the item is stored for run 2
 
 #### Scenario: Pull request after run end
 - **WHEN** the control plane records a pull request opened for run 2 after run 2 ended
 - **THEN** the forge activity item is stored for run 2
 
 ### Requirement: Item text cap
-The text of one agent message or thought item SHALL be at most 1 MiB. Beyond that the text SHALL be cut at a character boundary, the item SHALL be marked truncated, and later chunks of it SHALL be acknowledged and dropped. User messages SHALL NOT be cut.
+The text of one agent message or thought item SHALL be at most 1 MiB. Beyond that the text SHALL be cut at a character boundary, the item SHALL be marked truncated, and later chunks of it SHALL be acknowledged and dropped. User messages SHALL NOT be cut. The cap applies to text written after the migration to items; the migration keeps the text it folds, so a migrated message may be longer.
 
 #### Scenario: Runaway message
 - **WHEN** the agent streams a 3 MiB message

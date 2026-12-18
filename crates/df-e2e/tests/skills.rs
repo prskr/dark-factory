@@ -65,7 +65,7 @@ async fn a_skill_given_to_a_persona_is_delivered_next_to_the_basics() -> Result<
                 )
                 .await?;
             eventually("the skills.delivered notice", RUN_TIMEOUT, || async {
-                let events = db::transcript_events_containing_both(
+                let events = db::transcript_items_containing_both(
                     &world.pool,
                     &key,
                     "skills.delivered",
@@ -75,7 +75,7 @@ async fn a_skill_given_to_a_persona_is_delivered_next_to_the_basics() -> Result<
                 Ok((events >= 1).then_some(()))
             })
             .await?;
-            let with_basics = db::transcript_events_containing_both(
+            let with_basics = db::transcript_items_containing_both(
                 &world.pool,
                 &key,
                 "skills.delivered",

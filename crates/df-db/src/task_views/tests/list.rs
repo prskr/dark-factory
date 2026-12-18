@@ -34,6 +34,7 @@ async fn lists_tasks_details_runs_usage_and_transcript() {
     );
 
     let ended = || serde_json::json!({"turnEnded": {}});
+    // `insert_event` stores the payload of an item.
     let first = insert_event(&pool, task, run, 1, "turn_ended", ended()).await;
     insert_event(&pool, task, run, 2, "turn_ended", ended()).await;
     insert_event(&pool, task, run, 3, "turn_ended", ended()).await;
@@ -42,7 +43,15 @@ async fn lists_tasks_details_runs_usage_and_transcript() {
     }
     insert_usage(&pool, run, None, 0, 0, 0).await;
     insert_usage(&pool, run, None, 0, 0, 0).await;
-    let last = insert_event(&pool, task, run, 4, "bogus", serde_json::json!({"nope": 1})).await;
+    let last = insert_event(
+        &pool,
+        task,
+        run,
+        4,
+        "notice",
+        serde_json::json!({"nope": 1}),
+    )
+    .await;
 
     let runs = list_runs(&pool, task).await.unwrap();
     assert_eq!(runs.len(), 1);
@@ -59,43 +68,30 @@ async fn lists_tasks_details_runs_usage_and_transcript() {
     assert_eq!(runs[0].usage.len(), 2);
     assert_eq!(runs[0].unknown_usage_requests, 2);
 
-    let all = transcript_after(&pool, task, 0, 100).await.unwrap();
+    let all = transcript_items_after_id(&pool, task, 0, 100)
+        .await
+        .unwrap();
     assert_eq!(all.len(), 4);
-    assert!(all[0].event.is_some());
-    assert!(all[3].event.is_none());
-    let tail = transcript_after(&pool, task, first, 100).await.unwrap();
+    assert!(all[0].item.is_some());
+    assert!(all[3].item.is_none());
+    let tail = transcript_items_after_id(&pool, task, first, 100)
+        .await
+        .unwrap();
     assert_eq!(tail.first().map(|e| e.id), Some(first + 1));
     assert_eq!(tail.last().map(|e| e.id), Some(last));
-    assert_eq!(transcript_after(&pool, task, 0, 2).await.unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn turn_ends_stored_with_the_removed_usage_fields_still_decode() {
-    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
-    let (task, run) = seed(&pool).await;
-    let old = serde_json::json!({
-        "schemaVersion": 1,
-        "turnEnded": {
-            "stopReason": "STOP_REASON_END_TURN",
-            "usage": [{"modelId": "opus", "inputTokens": "10"}],
-            "usageSource": 1
-        }
-    });
-    insert_event(&pool, task, run, 1, "turn_ended", old).await;
-
-    let rows = transcript_after(&pool, task, 0, 10).await.unwrap();
-
-    let Some(Event {
-        kind: Some(df_proto::transcript::v1::event::Kind::TurnEnded(ended)),
-        ..
-    }) = &rows[0].event
-    else {
-        panic!("the old turn end does not decode: {:?}", rows[0].event);
-    };
     assert_eq!(
-        ended.stop_reason(),
-        df_proto::transcript::v1::StopReason::EndTurn
+        transcript_items_after_id(&pool, task, 0, 2)
+            .await
+            .unwrap()
+            .len(),
+        2
     );
+    let newest = transcript_revision(&pool, task).await.unwrap();
+    let after_second = transcript_items_after_revision(&pool, task, all[1].revision, 100)
+        .await
+        .unwrap();
+    assert_eq!(newest, all[3].revision);
+    assert_eq!(after_second.len(), 2);
 }
 
 #[tokio::test]

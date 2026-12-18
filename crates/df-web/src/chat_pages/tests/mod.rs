@@ -52,7 +52,7 @@ async fn agent_says(app: &TestApp, chat: &df_db::TaskRow, text: &str) {
             .await
             .unwrap();
     let seq: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(max(seq), 0) + 1 FROM transcript_events WHERE run_id = $1",
+        "SELECT COALESCE(max(last_seq), 0) + 1 FROM transcript_items WHERE run_id = $1",
     )
     .bind(run)
     .fetch_one(&app.pool)

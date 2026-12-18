@@ -66,7 +66,7 @@ async fn a_chat_loads_its_session_in_a_new_pod_without_a_volume() -> Result<()> 
             // The text of the turn is on the page already.
             world.session.expect_text("notes:no", UI_TIMEOUT).await?;
             assert_eq!(
-                db::transcript_events_containing(&world.pool, &chat, "notes:yes").await?,
+                db::transcript_items_containing(&world.pool, &chat, "notes:yes").await?,
                 0,
                 "a file outside the session directories reached the next pod"
             );
@@ -84,7 +84,7 @@ async fn a_chat_loads_its_session_in_a_new_pod_without_a_volume() -> Result<()> 
             );
             for notice in ["context_compacted", "harness.session_resume_failed"] {
                 assert_eq!(
-                    db::transcript_events_containing(&world.pool, &chat, notice).await?,
+                    db::transcript_items_containing(&world.pool, &chat, notice).await?,
                     0,
                     "no `{notice}` notice in the transcript"
                 );

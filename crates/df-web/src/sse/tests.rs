@@ -64,8 +64,29 @@ impl Fixture {
             .collect()
     }
 
+    /// Stores the event and returns the id of the item it created or changed.
     async fn add(&self, seq: i64, turn: &str, body: serde_json::Value) -> i64 {
         add_event(&self.app.pool, self.task, self.run, seq, turn, body).await
+    }
+
+    /// The revision of the item `id` now.
+    async fn revision(&self, id: i64) -> i64 {
+        sqlx::query_scalar("SELECT revision FROM transcript_items WHERE id = $1")
+            .bind(id)
+            .fetch_one(&self.app.pool)
+            .await
+            .unwrap()
+    }
+
+    /// The SSE id of the newest change of the task's transcript.
+    async fn newest(&self) -> String {
+        let revision: i64 =
+            sqlx::query_scalar("SELECT max(revision) FROM transcript_items WHERE task_id = $1")
+                .bind(self.task.as_uuid())
+                .fetch_one(&self.app.pool)
+                .await
+                .unwrap();
+        format!("r{revision}")
     }
 }
 
@@ -117,6 +138,7 @@ async fn replay_after_an_id_has_no_gaps_and_no_duplicates() {
         )
         .await;
     let e2 = f.add(2, "t1", chunk("m1", "A")).await;
+    let seen = format!("r{}", f.revision(e2).await);
     f.add(3, "t1", chunk("m1", "B")).await;
     let e4 = f
         .add(
@@ -127,37 +149,247 @@ async fn replay_after_an_id_has_no_gaps_and_no_duplicates() {
         .await;
     let e5 = f.add(5, "t1", ended()).await;
 
-    let mut sse = f.events(&format!("/tasks/DF-1/events?after={e2}")).await;
+    let mut sse = f.events(&format!("/tasks/DF-1/events?after={seen}")).await;
     let frame = sse.next().await;
-    assert_eq!(frame.id.as_deref(), Some(e5.to_string().as_str()));
-    // Events 3 to 5 arrive once. The message that grew is morphed in place, already as Markdown.
+    assert_eq!(frame.id, Some(f.newest().await));
+    // What changed after the cursor arrives once. The message that grew is morphed in place,
+    // already as Markdown.
     assert!(
         frame
             .data
-            .contains(r##"hx-target="#msg-r1-m1" hx-swap="outerMorph""##),
+            .contains(&format!("hx-target=\"#item-{e2}\" hx-swap=\"outerMorph\"")),
         "{}",
         frame.data
     );
     assert!(frame.data.contains("<p>AB</p>"), "{}", frame.data);
-    assert_eq!(frame.data.matches(&format!("id=\"ev-{e4}\"")).count(), 1);
-    // The turn end is no item.
-    assert_eq!(frame.data.matches(&format!("id=\"ev-{e5}\"")).count(), 0);
+    assert_eq!(frame.data.matches(&format!("id=\"item-{e4}\"")).count(), 1);
+    // The turn end is no row.
+    assert_eq!(frame.data.matches(&format!("id=\"item-{e5}\"")).count(), 0);
     assert!(
         frame
             .data
             .contains(r##"hx-target="#transcript" hx-swap="beforeend""##)
     );
-    // Nothing from before the id is sent again.
-    assert!(!frame.data.contains(&format!("id=\"ev-{e1}\"")));
+    // Nothing from before the cursor is sent again.
+    assert!(!frame.data.contains(&format!("id=\"item-{e1}\"")));
 
-    // A new event is delivered next, once.
+    // A new item is delivered next, once.
     let e6 = f.add(6, "t2", chunk("m2", "C")).await;
     let next = sse.next().await;
-    assert_eq!(next.id.as_deref(), Some(e6.to_string().as_str()));
-    assert_eq!(next.data.matches("id=\"msg-r1-m2\"").count(), 1);
+    assert_eq!(next.id, Some(f.newest().await));
+    assert_eq!(next.data.matches(&format!("id=\"item-{e6}\"")).count(), 1);
     assert!(
-        !next.data.contains("id=\"msg-r1-m1\"") && !next.data.contains(&format!("id=\"ev-{e4}\""))
+        !next.data.contains(&format!("id=\"item-{e2}\""))
+            && !next.data.contains(&format!("id=\"item-{e4}\""))
     );
+}
+
+#[tokio::test]
+async fn a_phone_that_reconnects_gets_the_items_of_its_minute_once_and_in_order() {
+    let f = fixture().await;
+    let e1 = f.add(1, "t1", chunk("m1", "before")).await;
+    f.add(2, "t1", ended()).await;
+    let seen = f.newest().await;
+    // The minute the phone was away.
+    let e3 = f.add(3, "t2", chunk("m2", "first away")).await;
+    f.add(4, "t2", ended()).await;
+    let e5 = f.add(5, "t3", chunk("m3", "second away")).await;
+
+    let request = Request::get("/tasks/DF-1/events")
+        .header(header::COOKIE, &f.cookie)
+        .header("Last-Event-ID", seen)
+        .body(Body::empty())
+        .unwrap();
+    let frame = SseReader::new(f.app.send(request).await).next().await;
+
+    let at = |id: i64| frame.data.find(&format!("id=\"item-{id}\""));
+    assert_eq!(frame.data.matches(&format!("id=\"item-{e3}\"")).count(), 1);
+    assert_eq!(frame.data.matches(&format!("id=\"item-{e5}\"")).count(), 1);
+    assert!(at(e3) < at(e5), "{}", frame.data);
+    assert_eq!(at(e1), None, "{}", frame.data);
+    assert_eq!(frame.id, Some(f.newest().await));
+}
+
+#[tokio::test]
+async fn a_tool_call_finished_while_the_page_was_away_shows_completed_after_the_reconnect() {
+    let f = fixture().await;
+    let call = f
+        .add(
+            1,
+            "t1",
+            json!({"toolCall": {"toolCallId": "c1", "title": "Run tests", "status": "TOOL_CALL_STATUS_IN_PROGRESS"}}),
+        )
+        .await;
+    let seen = f.newest().await;
+    f.add(
+        2,
+        "t1",
+        json!({"toolCallUpdate": {"toolCallId": "c1", "status": "TOOL_CALL_STATUS_COMPLETED"}}),
+    )
+    .await;
+
+    let frame = f
+        .events(&format!("/tasks/DF-1/events?after={seen}"))
+        .await
+        .next()
+        .await;
+
+    assert!(
+        frame.data.contains(&format!(
+            "hx-target=\"#item-{call}\" hx-swap=\"outerMorph\""
+        )),
+        "{}",
+        frame.data
+    );
+    assert!(frame.data.contains("completed"), "{}", frame.data);
+    assert!(!frame.data.contains("in progress"), "{}", frame.data);
+}
+
+#[tokio::test]
+async fn a_page_from_before_the_upgrade_gets_the_whole_transcript_once_and_then_follows_live() {
+    let f = fixture().await;
+    let e1 = f.add(1, "t1", chunk("m1", "old one")).await;
+    f.add(2, "t1", ended()).await;
+    // The id of an event of the former `transcript_events`: no `r` in front.
+    let mut sse = f.events("/tasks/DF-1/events?after=7").await;
+
+    let first = sse.next().await;
+    assert!(
+        first
+            .data
+            .contains(r##"hx-target="#transcript" hx-swap="outerMorph""##),
+        "{}",
+        first.data
+    );
+    assert_eq!(first.data.matches(&format!("id=\"item-{e1}\"")).count(), 1);
+    assert_eq!(first.id, Some(f.newest().await));
+
+    let e3 = f.add(3, "t2", chunk("m2", "new one")).await;
+    let next = sse.next_within(LIVE).await;
+    assert!(
+        next.data
+            .contains(r##"hx-target="#transcript" hx-swap="beforeend""##)
+            && next.data.contains(&format!("id=\"item-{e3}\""))
+            && !next.data.contains(&format!("id=\"item-{e1}\"")),
+        "{}",
+        next.data
+    );
+}
+
+/// Publishes the live text `delta` of item `id` that follows the first `offset` bytes.
+async fn publish_delta(f: &Fixture, id: i64, offset: usize, delta: &str) {
+    df_db::notify::publish_delta(
+        &f.app.pool,
+        &df_db::notify::TranscriptDelta {
+            task_id: f.task,
+            item_id: id,
+            offset,
+            delta: delta.to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_streaming_message_grows_from_live_text_before_its_draft_is_written() {
+    let f = fixture().await;
+    let message = f.add(1, "t1", chunk("m1", "Hello")).await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
+    assert!(sse.next().await.data.contains("Hello"));
+
+    publish_delta(&f, message, "Hello".len(), ", world").await;
+    let frame = sse.next_within(LIVE).await;
+
+    assert!(frame.data.contains("Hello, world"), "{}", frame.data);
+    assert_eq!(frame.id, Some(f.newest().await), "a delta moves no cursor");
+}
+
+#[tokio::test]
+async fn a_viewer_on_another_replica_sees_the_live_text_grow() {
+    let f = fixture().await;
+    // The second replica shares the database and the sessions and has its own listeners.
+    let other = TestApp::replica_of(&f.app).await;
+    let message = f.add(1, "t1", chunk("m1", "Hello")).await;
+    let mut here = f.events("/tasks/DF-1/events?after=r0").await;
+    let mut there = SseReader::new(other.get("/tasks/DF-1/events?after=r0", &f.cookie).await);
+    assert!(here.next().await.data.contains("Hello"));
+    assert!(there.next().await.data.contains("Hello"));
+
+    // What the session does: the live text first, then the draft write that contains it.
+    publish_delta(&f, message, "Hello".len(), ", world").await;
+    f.add(2, "t1", chunk("m1", ", world")).await;
+
+    for stream in [&mut here, &mut there] {
+        let frame = stream.next_within(LIVE).await;
+        assert!(frame.data.contains("Hello, world"), "{}", frame.data);
+        assert_eq!(frame.data.matches("Hello, world").count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn text_missed_on_this_replica_shows_within_a_second_without_a_repeat() {
+    let f = fixture().await;
+    let message = f.add(1, "t1", chunk("m1", "AB")).await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
+    assert!(sse.next().await.data.contains("AB"));
+
+    // The delta of "C" got lost; the one of "D" skips it. The draft does not contain either yet.
+    publish_delta(&f, message, 3, "D").await;
+    assert!(tokio::time::timeout(LIVE, sse.next()).await.is_err());
+
+    // The draft write that contains both arrives.
+    f.add(2, "t1", chunk("m1", "CD")).await;
+    let frame = sse.next_within(LIVE).await;
+    assert!(frame.data.contains("ABCD"), "{}", frame.data);
+    assert_eq!(frame.data.matches("ABCD").count(), 1, "{}", frame.data);
+}
+
+#[tokio::test]
+async fn a_draft_write_behind_the_shown_text_does_not_move_the_text_back() {
+    let f = fixture().await;
+    let message = f.add(1, "t1", chunk("m1", "AB")).await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
+    assert!(sse.next().await.data.contains("AB"));
+    publish_delta(&f, message, 2, "CD").await;
+    assert!(sse.next_within(LIVE).await.data.contains("ABCD"));
+
+    // A draft write that holds only "AB": a new revision, nothing else changed.
+    sqlx::query(
+        "UPDATE transcript_items SET revision = nextval('transcript_item_revisions') WHERE id = $1",
+    )
+    .bind(message)
+    .execute(&f.app.pool)
+    .await
+    .unwrap();
+    df_db::publish(
+        &f.app.pool,
+        &df_db::Notification::TranscriptItem {
+            task_id: f.task,
+            revision: f.newest().await.trim_start_matches('r').parse().unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    // The text on the page is not sent again.
+    assert!(
+        tokio::time::timeout(LIVE, async {
+            loop {
+                let frame = sse.next().await;
+                if frame.data.contains(&format!("id=\"item-{message}\"")) {
+                    return frame;
+                }
+            }
+        })
+        .await
+        .is_err()
+    );
+
+    // The text goes on from what the page shows.
+    publish_delta(&f, message, 4, "E").await;
+    let frame = sse.next_within(LIVE).await;
+    assert!(frame.data.contains("ABCDE"), "{}", frame.data);
+    assert_eq!(frame.data.matches("ABCDE").count(), 1);
 }
 
 fn tool(call: &str) -> serde_json::Value {
@@ -176,7 +408,7 @@ async fn consecutive_tool_calls_grow_one_group_by_appending_and_morphing_its_hea
         first
             .data
             .contains(r##"hx-target="#transcript" hx-swap="beforeend""##)
-            && first.data.contains(&format!("id=\"grp-ev-{e1}\""))
+            && first.data.contains(&format!("id=\"grp-item-{e1}\""))
             && first.data.contains("data-single"),
         "{}",
         first.data
@@ -187,21 +419,23 @@ async fn consecutive_tool_calls_grow_one_group_by_appending_and_morphing_its_hea
     let second = sse.next_within(LIVE).await;
     assert!(
         second.data.contains(&format!(
-            "hx-target=\"#grp-ev-{e1}-items\" hx-swap=\"beforeend\""
-        )) && second.data.contains(&format!("id=\"ev-{e2}\"")),
+            "hx-target=\"#grp-item-{e1}-items\" hx-swap=\"beforeend\""
+        )) && second.data.contains(&format!("id=\"item-{e2}\"")),
         "{}",
         second.data
     );
     assert!(
         second.data.contains(&format!(
-            "hx-target=\"#grp-ev-{e1}-head\" hx-swap=\"outerMorph\""
+            "hx-target=\"#grp-item-{e1}-head\" hx-swap=\"outerMorph\""
         )) && second.data.contains("2 tool calls")
             && !second.data.contains("data-single"),
         "{}",
         second.data
     );
     assert!(
-        !second.data.contains(&format!("hx-target=\"#grp-ev-{e1}\"")),
+        !second
+            .data
+            .contains(&format!("hx-target=\"#grp-item-{e1}\"")),
         "the wrapper is never targeted: {}",
         second.data
     );
@@ -232,7 +466,7 @@ async fn a_failed_call_updates_the_group_head() {
     assert!(
         frame
             .data
-            .contains(&format!("hx-target=\"#ev-{e2}\" hx-swap=\"outerMorph\"")),
+            .contains(&format!("hx-target=\"#item-{e2}\" hx-swap=\"outerMorph\"")),
         "{}",
         frame.data
     );
@@ -250,10 +484,10 @@ async fn a_streak_stored_before_the_stream_starts_arrives_as_one_group() {
     f.add(2, "t1", tool("c2")).await;
     f.add(3, "t1", tool("c3")).await;
 
-    let frame = f.events("/tasks/DF-1/events?after=0").await.next().await;
+    let frame = f.events("/tasks/DF-1/events?after=r0").await.next().await;
 
     assert_eq!(
-        frame.data.matches(&format!("id=\"grp-ev-{e1}\"")).count(),
+        frame.data.matches(&format!("id=\"grp-item-{e1}\"")).count(),
         1,
         "{}",
         frame.data
@@ -282,7 +516,7 @@ async fn a_call_after_a_message_starts_a_new_group() {
         frame
             .data
             .contains(r##"hx-target="#transcript" hx-swap="beforeend""##)
-            && frame.data.contains(&format!("id=\"grp-ev-{e3}\"")),
+            && frame.data.contains(&format!("id=\"grp-item-{e3}\"")),
         "{}",
         frame.data
     );
@@ -309,7 +543,7 @@ async fn forge_activity_written_by_the_control_plane_reaches_the_stream_in_order
         df_db::transcript::lock_run_and_task(&mut tx, df_core::RunId::from_uuid(f.run), f.task)
             .await
             .unwrap();
-    let mut writer = df_db::transcript::TranscriptWriter::new(&lock);
+    let mut writer = df_db::transcript::ItemWriter::new(&lock);
     let id = writer
         .append_control(&mut tx, "pr-opened:12", &opened)
         .await
@@ -320,9 +554,12 @@ async fn forge_activity_written_by_the_control_plane_reaches_the_stream_in_order
     let frame = tokio::time::timeout(LIVE, sse.next())
         .await
         .expect("the forge activity reaches the stream without waiting for the poll");
-    assert_eq!(frame.id.as_deref(), Some(id.to_string().as_str()));
+    assert_eq!(
+        frame.id.as_deref(),
+        Some(format!("r{}", f.revision(id).await).as_str())
+    );
     assert!(
-        frame.data.contains(&format!("id=\"ev-{id}\"")),
+        frame.data.contains(&format!("id=\"item-{id}\"")),
         "{}",
         frame.data
     );
@@ -331,7 +568,10 @@ async fn forge_activity_written_by_the_control_plane_reaches_the_stream_in_order
     let after = f.add(2, "t1", chunk("m2", "B")).await;
     let next = sse.next().await;
     assert!(after > id);
-    assert_eq!(next.id.as_deref(), Some(after.to_string().as_str()));
+    assert_eq!(
+        next.id.as_deref(),
+        Some(format!("r{}", f.revision(after).await).as_str())
+    );
 }
 
 #[tokio::test]
@@ -357,7 +597,7 @@ async fn an_artifact_written_event_reaches_the_stream_as_a_row_in_order_with_the
         df_db::transcript::lock_run_and_task(&mut tx, df_core::RunId::from_uuid(f.run), f.task)
             .await
             .unwrap();
-    let mut writer = df_db::transcript::TranscriptWriter::new(&lock);
+    let mut writer = df_db::transcript::ItemWriter::new(&lock);
     let id = writer
         .append_control(&mut tx, "artifact:c1", &written)
         .await
@@ -371,7 +611,10 @@ async fn an_artifact_written_event_reaches_the_stream_as_a_row_in_order_with_the
         .expect("the event reaches the stream without waiting for the poll");
 
     assert!(before < id);
-    assert_eq!(frame.id.as_deref(), Some(id.to_string().as_str()));
+    assert_eq!(
+        frame.id.as_deref(),
+        Some(format!("r{}", f.revision(id).await).as_str())
+    );
     assert!(
         frame.data.contains("data-artifact-written=\"findings.md\""),
         "{}",
@@ -381,7 +624,10 @@ async fn an_artifact_written_event_reaches_the_stream_as_a_row_in_order_with_the
     let after = f.add(2, "t1", chunk("m2", "B")).await;
     let next = sse.next().await;
     assert!(after > id);
-    assert_eq!(next.id.as_deref(), Some(after.to_string().as_str()));
+    assert_eq!(
+        next.id.as_deref(),
+        Some(format!("r{}", f.revision(after).await).as_str())
+    );
 }
 
 #[tokio::test]
@@ -395,23 +641,28 @@ async fn last_event_id_header_takes_precedence_over_the_query() {
             json!({"toolCall": {"toolCallId": "c1", "title": "tool"}}),
         )
         .await;
-    let request = Request::get("/tasks/DF-1/events?after=0")
+    let request = Request::get("/tasks/DF-1/events?after=r0")
         .header(header::COOKIE, &f.cookie)
-        .header("Last-Event-ID", e1.to_string())
+        .header("Last-Event-ID", format!("r{}", f.revision(e1).await))
         .body(Body::empty())
         .unwrap();
     let mut sse = SseReader::new(f.app.send(request).await);
     let frame = sse.next().await;
-    assert_eq!(frame.id.as_deref(), Some(e2.to_string().as_str()));
-    assert!(frame.data.contains(&format!("id=\"ev-{e2}\"")));
-    assert!(!frame.data.contains("id=\"msg-r1-m1\""), "{}", frame.data);
+    assert_eq!(frame.id, Some(f.newest().await));
+    assert!(frame.data.contains(&format!("id=\"item-{e2}\"")));
+    assert!(
+        !frame.data.contains(&format!("id=\"item-{e1}\"")),
+        "{}",
+        frame.data
+    );
 }
 
 #[tokio::test]
 async fn reconnect_without_new_events_only_refreshes_the_regions() {
     let f = fixture().await;
-    let e1 = f.add(1, "t1", chunk("m1", "one")).await;
-    let mut sse = f.events(&format!("/tasks/DF-1/events?after={e1}")).await;
+    f.add(1, "t1", chunk("m1", "one")).await;
+    let after = f.newest().await;
+    let mut sse = f.events(&format!("/tasks/DF-1/events?after={after}")).await;
     let frame = sse.next().await;
     assert_eq!(frame.id, None);
     for region in ["#task-head", "#task-details", "#runs", "#pending"] {
@@ -427,12 +678,19 @@ async fn reconnect_without_new_events_only_refreshes_the_regions() {
 async fn chunks_of_one_message_are_coalesced_into_few_updates() {
     let f = fixture().await;
     // Already stored chunks arrive as one element with the full text.
+    let mut message = 0;
     for seq in 1..=30 {
-        f.add(seq, "t1", chunk("m1", &format!("w{seq} "))).await;
+        message = f.add(seq, "t1", chunk("m1", &format!("w{seq} "))).await;
     }
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let frame = sse.next().await;
-    assert_eq!(frame.data.matches("id=\"msg-r1-m1\"").count(), 1);
+    assert_eq!(
+        frame
+            .data
+            .matches(&format!("id=\"item-{message}\""))
+            .count(),
+        1
+    );
     assert!(frame.data.contains("w1 w2 w3") && frame.data.contains("w30 "));
 
     // Chunks that arrive while connected are merged into few morphs of the same element.
@@ -444,9 +702,9 @@ async fn chunks_of_one_message_are_coalesced_into_few_updates() {
     loop {
         let frame = sse.next().await;
         assert!(
-            frame
-                .data
-                .contains(r##"hx-target="#msg-r1-m1" hx-swap="outerMorph""##),
+            frame.data.contains(&format!(
+                "hx-target=\"#item-{message}\" hx-swap=\"outerMorph\""
+            )),
             "{}",
             frame.data
         );
@@ -464,18 +722,16 @@ async fn chunks_of_one_message_are_coalesced_into_few_updates() {
 #[tokio::test]
 async fn message_is_rerendered_as_markdown_when_the_turn_ends() {
     let f = fixture().await;
-    f.add(1, "t1", chunk("m1", "**bold**")).await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let message = f.add(1, "t1", chunk("m1", "**bold**")).await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let first = sse.next().await;
     assert!(first.data.contains("**bold**") && !first.data.contains("<strong>"));
 
     f.add(2, "t1", ended()).await;
     let second = sse.next().await;
-    assert!(
-        second
-            .data
-            .contains(r##"hx-target="#msg-r1-m1" hx-swap="outerMorph""##)
-    );
+    assert!(second.data.contains(&format!(
+        "hx-target=\"#item-{message}\" hx-swap=\"outerMorph\""
+    )));
     assert!(
         second.data.contains("<strong>bold</strong>"),
         "{}",
@@ -487,7 +743,7 @@ async fn message_is_rerendered_as_markdown_when_the_turn_ends() {
 async fn pull_request_link_and_pending_messages_update_live() {
     let f = fixture().await;
     f.queue("go on").await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let first = sse.next().await;
     assert!(!first.data.contains("PR #"));
     assert!(first.data.contains("go on"), "{}", first.data);
@@ -519,7 +775,7 @@ async fn pull_request_link_and_pending_messages_update_live() {
     f.add(1, "t1", json!({"userMessage": {"promptId": queued[0].id.to_string(), "content": [{"text": {"text": "go on"}}]}})).await;
     let frame = sse.next().await;
     // The message is in the transcript now and left the stack.
-    assert!(frame.data.contains("id=\"ev-"), "{}", frame.data);
+    assert!(frame.data.contains("id=\"item-"), "{}", frame.data);
     let stack = &frame.data[frame.data.find(r##"hx-target="#pending""##).expect("stack")..];
     assert!(!stack.contains("Queued"), "{stack}");
 }
@@ -529,7 +785,7 @@ async fn pull_request_link_and_pending_messages_update_live() {
 #[tokio::test]
 async fn a_message_queued_on_an_open_stream_shows_in_the_stack() {
     let f = fixture().await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     assert!(!sse.next().await.data.contains("queued while open"));
 
     f.queue("queued while open").await;
@@ -542,7 +798,7 @@ async fn a_message_queued_on_an_open_stream_shows_in_the_stack() {
 async fn editing_and_removing_a_queued_message_rerenders_the_stack() {
     let f = fixture().await;
     let message = f.queue("first").await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     assert!(sse.next().await.data.contains("first"));
 
     let (actor, _) = crate::testkit::actor();
@@ -574,7 +830,7 @@ async fn the_live_stack_follows_the_task_status_for_forwarded_messages() {
     df_db::claim_held_back_messages(&f.app.pool, f.task)
         .await
         .unwrap();
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let first = sse.next().await;
     assert!(
         first.data.contains("waiting for delivery"),
@@ -597,7 +853,7 @@ async fn the_live_stack_follows_the_task_status_for_forwarded_messages() {
 #[tokio::test]
 async fn run_changes_rerender_the_runs_region() {
     let f = fixture().await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let first = sse.next().await;
     assert!(first.data.contains(">running<"), "{}", first.data);
 
@@ -635,7 +891,7 @@ async fn stopping_the_run_shows_it_finalizing_and_turns_interrupt_back_into_send
         .execute(&f.app.pool)
         .await
         .unwrap();
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let first = sse.next().await;
     assert!(
         first.data.contains("aria-label=\"Interrupt\""),
@@ -663,7 +919,7 @@ async fn stopping_the_run_shows_it_finalizing_and_turns_interrupt_back_into_send
 #[tokio::test]
 async fn the_end_of_a_turn_turns_interrupt_back_into_send_without_a_reload() {
     let f = fixture().await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let first = sse.next().await;
     assert!(
         first.data.contains("aria-label=\"Interrupt\""),
@@ -698,7 +954,7 @@ async fn the_end_of_a_turn_turns_interrupt_back_into_send_without_a_reload() {
 #[tokio::test]
 async fn a_turn_end_refreshes_the_runs_and_details_regions_without_adding_an_item() {
     let f = fixture().await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let first = sse.next().await;
     assert!(!first.data.contains("182k"), "{}", first.data);
 
@@ -724,7 +980,7 @@ async fn a_turn_end_refreshes_the_runs_and_details_regions_without_adding_an_ite
 #[tokio::test]
 async fn a_lost_notification_is_caught_by_the_poll() {
     let f = fixture().await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     sse.next().await;
 
     // No notification is published: only the poll can notice the change.
@@ -959,7 +1215,7 @@ async fn streams_require_login() {
 #[tokio::test]
 async fn streams_end_when_the_session_token_is_due_for_refresh() {
     let f = fixture().await;
-    for uri in ["/tasks/DF-1/events?after=0", "/tasks/events"] {
+    for uri in ["/tasks/DF-1/events?after=r0", "/tasks/events"] {
         // The middleware's clock stops before seeding, so the token (due one second after
         // seeding, REFRESH_SKEW is 30 s) is not yet due when the stream opens, however slow the
         // request is, and the stream ends one or two seconds later.
@@ -982,7 +1238,7 @@ async fn streams_end_when_the_session_token_is_due_for_refresh() {
         );
     }
     // A fresh session keeps its stream open.
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     sse.next().await;
     assert!(!sse.ends_within(Duration::from_secs(2)).await);
 }

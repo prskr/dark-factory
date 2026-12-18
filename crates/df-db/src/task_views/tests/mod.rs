@@ -56,8 +56,11 @@ async fn insert_event(
     payload: serde_json::Value,
 ) -> i64 {
     sqlx::query_scalar(
-        "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-         VALUES ($1, $2, $3, now(), $4, $5) RETURNING id",
+        "INSERT INTO transcript_items (task_id, run_id, revision, first_seq, last_seq,
+             schema_version, occurred_at, updated_at, kind, state, payload)
+         VALUES ($1, $2, nextval('transcript_item_revisions'), $3, $3, 1, now(), now(), $4,
+                 'complete', $5)
+         RETURNING id",
     )
     .bind(task.as_uuid())
     .bind(run)

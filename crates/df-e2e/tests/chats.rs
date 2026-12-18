@@ -83,7 +83,7 @@ async fn a_chat_delegates_is_archived_while_a_task_runs_and_wakes_when_unarchive
             // `list_issues` answered with a page (the newest 30 of a shared repository, so the
             // seeded issue may be beyond it) and its paging fields.
             assert!(
-                db::transcript_events_containing(&world.pool, &chat, "next_cursor: ").await? > 0,
+                db::transcript_items_containing(&world.pool, &chat, "next_cursor: ").await? > 0,
                 "the list_issues result in the transcript"
             );
 

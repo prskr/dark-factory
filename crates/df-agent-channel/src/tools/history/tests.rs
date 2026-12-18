@@ -1,8 +1,7 @@
 //! Tests of `search_history` (`specs/factory-tools/spec.md`, `specs/history-search/spec.md`).
 
 use df_core::{RunId, TaskId};
-use df_db::PgBlobStore;
-use df_db::transcript::{TranscriptWriter, lock_run_and_task, prepare};
+use df_db::transcript::testing::store_event;
 use df_proto::agent::v1::ToolCallResult;
 use df_proto::transcript::v1::{AgentMessageChunk, ContentBlock, Event, event::Kind};
 use serde_json::{Value, json};
@@ -15,10 +14,6 @@ use crate::tools::tests::{call, message, setup};
 
 /// Stores `text` as one agent message of `run`.
 async fn say(env: &Env, task: TaskId, run: RunId, text: &str) {
-    let blobs = PgBlobStore::new(env.ctx.pool.clone());
-    let mut tx = env.ctx.pool.begin().await.unwrap();
-    let lock = lock_run_and_task(&mut tx, run, task).await.unwrap();
-    let mut writer = TranscriptWriter::new(&lock);
     let event = Event {
         schema_version: 1,
         kind: Some(Kind::AgentMessageChunk(AgentMessageChunk {
@@ -27,10 +22,9 @@ async fn say(env: &Env, task: TaskId, run: RunId, text: &str) {
         })),
         ..Default::default()
     };
-    let prepared = prepare(&blobs, 1, event).await.unwrap();
-    writer.append_runtime(&mut tx, &prepared).await.unwrap();
-    writer.finish(&mut tx).await.unwrap();
-    tx.commit().await.unwrap();
+    store_event(&env.ctx.pool, task, run, 1, event)
+        .await
+        .unwrap();
 }
 
 /// The hits of a successful `search_history` result.

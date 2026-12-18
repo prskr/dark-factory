@@ -5,7 +5,9 @@ use df_core::{Principal, QuestionSpec, RequestId, TaskId};
 use df_db::requests::{Addressee, Raised, raise_approval, raise_question};
 use serde_json::json;
 
-use crate::testkit::{SseReader, TestApp, add_event, form, insert_run, new_task, seed, text};
+use crate::testkit::{
+    SseReader, TestApp, add_event, cursor_of, form, insert_run, new_task, seed, text,
+};
 
 mod addressee;
 mod create_issue;
@@ -459,7 +461,7 @@ async fn answered_question_hides_its_decision_message_unless_hidden_blocks_are_s
             page.contains("Postgres?") && page.contains("Answered by Peter"),
             "{page}"
         );
-        assert_eq!(page.contains(&format!("id=\"ev-{event}\"")), show_hidden);
+        assert_eq!(page.contains(&format!("id=\"item-{event}\"")), show_hidden);
         assert_eq!(page.contains("Instruction for the agent"), show_hidden);
         assert_eq!(page.contains("Request decision"), show_hidden);
         assert_eq!(
@@ -489,7 +491,11 @@ async fn a_new_card_is_appended_after_the_events_streamed_before_it() {
     )
     .await;
     let item = sse.next_within(LIVE).await;
-    assert!(item.data.contains(&format!("ev-{event}")), "{}", item.data);
+    assert!(
+        item.data.contains(&format!("item-{event}")),
+        "{}",
+        item.data
+    );
     let id = f.ask("Postgres?", &["16"]).await;
     let mut card = sse.next_within(LIVE).await;
     while !card.data.contains(&format!("request-{id}")) {
@@ -571,7 +577,7 @@ async fn assert_card_placed_before(sse: &mut SseReader, id: RequestId, next_even
     assert!(
         frame
             .data
-            .contains(&format!("data-before=\"ev-{next_event}\"")),
+            .contains(&format!("data-before=\"item-{next_event}\"")),
         "{}",
         frame.data
     );
@@ -581,7 +587,10 @@ async fn assert_card_placed_before(sse: &mut SseReader, id: RequestId, next_even
 async fn a_card_is_placed_by_time_in_a_transcript_longer_than_one_batch() {
     let f = fixture().await;
     let (id, first_after_card, last) = long_transcript_with_a_card(&f).await;
-    let mut sse = f.events(&format!("/tasks/DF-1/events?after={last}")).await;
+    let cursor = cursor_of(&f.app.pool, last).await;
+    let mut sse = f
+        .events(&format!("/tasks/DF-1/events?after={cursor}"))
+        .await;
     assert_card_placed_before(&mut sse, id, first_after_card).await;
 }
 
@@ -589,7 +598,7 @@ async fn a_card_is_placed_by_time_in_a_transcript_longer_than_one_batch() {
 async fn a_first_connect_places_a_card_in_a_transcript_longer_than_one_batch() {
     let f = fixture().await;
     let (id, first_after_card, _) = long_transcript_with_a_card(&f).await;
-    let mut sse = f.events("/tasks/DF-1/events?after=0").await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     assert_card_placed_before(&mut sse, id, first_after_card).await;
 }
 
@@ -612,18 +621,23 @@ async fn a_card_is_placed_by_time_among_the_items_when_the_stream_starts() {
     let after = say(2).await;
     // A connection that resumes after both events (a reconnect, or a page rendered right after
     // the raise) puts the card back between them.
-    let mut sse = f.events(&format!("/tasks/DF-1/events?after={after}")).await;
+    let cursor = cursor_of(&f.app.pool, after).await;
+    let mut sse = f
+        .events(&format!("/tasks/DF-1/events?after={cursor}"))
+        .await;
     let mut frame = sse.next().await;
     while !frame.data.contains(&format!("request-{id}")) {
         frame = sse.next().await;
     }
     assert!(
-        frame.data.contains(&format!("data-before=\"ev-{after}\"")),
+        frame
+            .data
+            .contains(&format!("data-before=\"item-{after}\"")),
         "{}",
         frame.data
     );
     assert!(
-        !frame.data.contains(&format!("ev-{before}")),
+        !frame.data.contains(&format!("item-{before}")),
         "{}",
         frame.data
     );
@@ -656,7 +670,10 @@ async fn a_card_raised_inside_a_tool_call_streak_is_placed_after_its_group() {
     )
     .await;
 
-    let mut sse = f.events(&format!("/tasks/DF-1/events?after={after}")).await;
+    let cursor = cursor_of(&f.app.pool, after).await;
+    let mut sse = f
+        .events(&format!("/tasks/DF-1/events?after={cursor}"))
+        .await;
     let mut frame = sse.next().await;
     while !frame.data.contains(&format!("request-{id}")) {
         frame = sse.next().await;
@@ -664,7 +681,9 @@ async fn a_card_raised_inside_a_tool_call_streak_is_placed_after_its_group() {
 
     // Not before the second call, which is a member of the group above: before the message.
     assert!(
-        frame.data.contains(&format!("data-before=\"ev-{after}\"")),
+        frame
+            .data
+            .contains(&format!("data-before=\"item-{after}\"")),
         "{}",
         frame.data
     );

@@ -28,7 +28,7 @@ async fn demo_counts(pool: &df_db::PgPool) -> Result<Vec<i64>> {
         "personas",
         "tasks",
         "runs",
-        "transcript_events",
+        "transcript_items",
         "model_usage",
         "task_artifacts",
         "agent_requests",
@@ -159,7 +159,7 @@ async fn demo_profile_writes_projects_personas_and_tasks_in_every_state() -> Res
         0
     );
     assert_eq!(scalar(&pool, "SELECT count(*) FROM runs").await?, 14);
-    assert!(scalar(&pool, "SELECT count(*) FROM transcript_events").await? > 50);
+    assert!(scalar(&pool, "SELECT count(*) FROM transcript_items").await? > 50);
     assert!(scalar(&pool, "SELECT count(*) FROM model_usage").await? > 100);
     Ok(())
 }
@@ -291,7 +291,7 @@ async fn demo_profile_writes_the_artifacts_of_the_report_task() -> Result<()> {
     assert_eq!(
         scalar(
             &pool,
-            "SELECT count(*) FROM transcript_events WHERE source_key LIKE 'artifact:%'"
+            "SELECT count(*) FROM transcript_items WHERE source_key LIKE 'artifact:%'"
         )
         .await?,
         4
@@ -307,7 +307,7 @@ async fn demo_edit_tool_calls_carry_a_diff_of_a_changed_and_of_a_new_file() -> R
 
     let diff_where = |title: &str, condition: &str| {
         format!(
-            "SELECT count(*) FROM transcript_events
+            "SELECT count(*) FROM transcript_items
               WHERE kind = 'tool_call' AND payload #>> '{{toolCall,title}}' = '{title}'
                 AND payload #>> '{{toolCall,content,0,diff,path}}' = '{}' AND {condition}",
             title.trim_start_matches("Edit ")
@@ -327,6 +327,42 @@ async fn demo_edit_tool_calls_carry_a_diff_of_a_changed_and_of_a_new_file() -> R
         let sql = sqlx::AssertSqlSafe(sql);
         assert_eq!(sqlx::query_scalar::<_, i64>(sql).fetch_one(&pool).await?, 1);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn demo_transcript_is_one_complete_item_per_agent_message_with_tool_calls_between()
+-> Result<()> {
+    let pool = df_test_postgres::migrated_pool(&MIGRATOR).await;
+
+    demo::run(&pool).await?;
+
+    let in_review = "SELECT i.id, i.kind, i.state, i.payload #>> '{agentMessage,messageId}'
+         FROM transcript_items i JOIN tasks t ON t.id = i.task_id
+         WHERE t.status = 'in_review' ORDER BY i.run_id, i.id";
+    let rows: Vec<(i64, String, String, Option<String>)> =
+        sqlx::query_as(in_review).fetch_all(&pool).await?;
+    let messages: Vec<_> = rows.iter().filter(|row| row.1 == "agent_message").collect();
+    assert!(
+        !messages.is_empty(),
+        "the in-review demo tasks have agent messages"
+    );
+    assert!(
+        messages.iter().all(|row| row.2 == "complete"),
+        "every agent message is complete"
+    );
+    let mut ids: Vec<_> = messages.iter().map(|row| row.3.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), messages.len(), "one item per message id");
+    // The demo runs interleave tool calls and messages: a call is not folded into a message.
+    let kinds: Vec<&str> = rows.iter().map(|row| row.1.as_str()).collect();
+    assert!(
+        kinds
+            .windows(3)
+            .any(|w| w == ["tool_call", "agent_message", "tool_call"]),
+        "a tool call precedes and follows an agent message: {kinds:?}"
+    );
     Ok(())
 }
 

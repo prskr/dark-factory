@@ -114,7 +114,7 @@ impl Fixture {
     async fn forge_events(&self) -> Vec<(Uuid, String, Value)> {
         sqlx::query_as(
             "SELECT run_id, source_key, payload -> 'forgeActivity'
-             FROM transcript_events WHERE kind = 'forge_activity' ORDER BY id",
+             FROM transcript_items WHERE kind = 'forge_activity' ORDER BY id",
         )
         .fetch_all(&self.env.ctx.pool)
         .await

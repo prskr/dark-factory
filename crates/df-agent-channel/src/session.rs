@@ -12,14 +12,16 @@ use std::time::Duration;
 use df_core::run_transition::{FinalizeReason, RunCommand, RunEnd, cancel_deadline};
 use df_core::stop::stop_requested;
 use df_core::{RunOutcome, RunState};
+use df_db::notify::{TranscriptDelta, publish_delta};
 use df_db::runs::{
-    EndedRun, RunRow, get_run, mark_connected, persist_state, set_idle_tx, set_last_persisted_seq,
-    start_finalizing,
+    EndedRun, PersistState, RunRow, get_run, mark_connected, persist_state, set_idle_tx,
+    set_last_persisted_seq, start_finalizing,
 };
 use df_db::task_updates::mark_diverged;
+use df_db::transcript::items::{BuiltItem, is_text_chunk};
 use df_db::transcript::{
-    KIND_TURN_ENDED, KIND_TURN_STARTED, RunTaskLock, TranscriptWriter, last_turn_end,
-    lock_run_and_task, turn_open,
+    Draft, ItemWriter, KIND_TURN_ENDED, KIND_TURN_STARTED, RunTaskLock, is_chunk, last_turn_end,
+    lock_run_and_task, open_draft, turn_open,
 };
 use df_db::{Notification, PgBlobStore, transcript};
 use df_proto::agent::v1::RunOutcome as WireOutcome;
@@ -38,10 +40,12 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tonic::Status;
 
+#[cfg(test)]
+use df_orchestrator::OrchestratorConfig;
+use df_orchestrator::OrchestratorError;
 use df_orchestrator::pr;
 use df_orchestrator::run_context::{RunContext, load_run_context};
 use df_orchestrator::runs::end_run_tx;
-use df_orchestrator::{OrchestratorConfig, OrchestratorError};
 
 use crate::ChannelContext;
 use crate::assign::{build_assign, pending_prompts};
@@ -49,6 +53,7 @@ use crate::error::ChannelError;
 use crate::metrics::Observation;
 use crate::server::SESSION_DRAIN;
 use crate::tools;
+use drafts::{Flush, LiveText, OpenDraft, StreamState};
 
 /// Time the runtime has to send `Hello` after the stream was accepted.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -124,7 +129,13 @@ where
         capabilities: CAPABILITIES.iter().map(ToString::to_string).collect(),
     };
     let busy = busy_on_connect(&ctx.pool, rc.run.id, rc.task.id).await?;
+    // A stream that takes over from a failed replica continues its open message (design D3).
+    let draft = open_draft(&ctx.pool, rc.run.id)
+        .await
+        .map_err(ChannelError::from)?;
+    let stream = StreamState::new(rc.run.last_persisted_seq, draft);
     let mut session = Session {
+        stream,
         ctx,
         rc: Arc::new(rc),
         out,
@@ -144,6 +155,8 @@ where
 struct Session {
     ctx: ChannelContext,
     rc: Arc<RunContext>,
+    /// Sequence numbers taken and stored, the open message and its live text (design D3, D4).
+    stream: StreamState,
     out: Outbound,
     sent_prompts: HashSet<String>,
     /// The runtime is in a turn: persisted `TurnStarted` without a later `TurnEnded`. Queued
@@ -173,7 +186,10 @@ struct Effects {
     run_end: Option<EndedRun>,
 }
 
+#[derive(Default)]
 struct Persisted {
+    /// Another session has written for the run since this one did: this stream must close.
+    fenced: bool,
     ack: Option<u64>,
     effects: Effects,
     /// Turn state after the batch if it persisted a turn event.
@@ -186,6 +202,15 @@ struct Persisted {
     gap: Option<(u64, u64)>,
     /// What the committed messages say happened; recorded as metrics by the session.
     observations: Vec<Observation>,
+}
+
+impl Persisted {
+    fn fenced() -> Self {
+        Self {
+            fenced: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl Session {
@@ -228,18 +253,16 @@ impl Session {
         let mut budget = self.budget_timer();
 
         loop {
-            let idle = async {
-                match self.idle_at {
-                    Some(at) => tokio::time::sleep_until(at).await,
-                    None => std::future::pending().await,
-                }
-            };
+            let idle = sleep_until_or_pending(self.idle_at);
             let budget_due = async {
                 match budget.as_mut() {
                     Some(timer) => timer.await,
                     None => std::future::pending().await,
                 }
             };
+            let draft = self.stream.draft.as_ref();
+            let draft_due = sleep_until_or_pending(draft.and_then(OpenDraft::write_deadline));
+            let delta_due = sleep_until_or_pending(draft.and_then(OpenDraft::delta_deadline));
             tokio::select! {
                 // The control plane is shutting down: stop reading; `run` lets in-flight
                 // handlers finish before the stream ends.
@@ -247,8 +270,14 @@ impl Session {
                 msg = inbound.next() => {
                     let first = match msg {
                         Some(Ok(first)) => first,
-                        Some(Err(status)) => return Err(wire_status(status)),
-                        None => return Ok(()),
+                        Some(Err(status)) => {
+                            self.write_draft_on_close().await;
+                            return Err(wire_status(status));
+                        }
+                        None => {
+                            self.write_draft_on_close().await;
+                            return Ok(());
+                        }
                     };
                     let mut batch = vec![first];
                     let mut stream_error = None;
@@ -291,6 +320,12 @@ impl Session {
                         return Ok(());
                     }
                 }
+                () = draft_due => {
+                    if !self.write_due_draft().await? {
+                        return Ok(());
+                    }
+                }
+                () = delta_due => self.publish_deltas().await,
                 Some(_) = self.tasks.join_next() => {}
             }
         }
@@ -575,8 +610,13 @@ impl Session {
             .await
             .map_err(ChannelError::from)?;
         let active = !self.ended && run.is_some_and(|run| !run.state.is_terminal());
-        let already_persisted = run.map_or(0, |run| run.last_persisted_seq);
-        let persisted = persist_batch(&self.ctx, &self.rc, batch, already_persisted).await?;
+        let persisted = persist_batch(&self.ctx, &self.rc, batch, &mut self.stream).await?;
+        if persisted.fenced {
+            // Another replica took over the stream of the run: the runtime reconnects there.
+            return Err(Status::aborted(
+                "another session stores the transcript of this run",
+            ));
+        }
         // The batch is committed; replayed messages produced no observation.
         self.ctx
             .metrics
@@ -603,6 +643,31 @@ impl Session {
             )));
         }
         Ok(true)
+    }
+
+    /// The draft timer fired: writes the held chunks and acks what that stores. Returns `false`
+    /// once the peer is gone.
+    async fn write_due_draft(&mut self) -> Result<bool, Status> {
+        let Some(ack) = write_held_draft(&self.ctx, &self.rc, &mut self.stream).await? else {
+            return Ok(true);
+        };
+        Ok(self.send(ControlMessage { ack, body: None }).await)
+    }
+
+    /// Publishes the live text the draft holds (design D6), outside any transaction. A failure
+    /// only costs viewers the live text: the next draft write carries it.
+    async fn publish_deltas(&mut self) {
+        if let Some(live) = self.stream.draft.as_mut().and_then(OpenDraft::take_live) {
+            publish_live_text(&self.ctx, &self.rc, &live).await;
+        }
+    }
+
+    /// The stream ends: stores the held chunks so a replay finds them in the draft. Best effort:
+    /// a failure leaves them to the replay.
+    async fn write_draft_on_close(&mut self) {
+        if let Err(status) = write_held_draft(&self.ctx, &self.rc, &mut self.stream).await {
+            tracing::warn!(%status, run_id = %self.rc.run.id, "held chunks were not stored at the end of the stream");
+        }
     }
 
     /// Answers a sign request off the stream loop. Nothing is stored or sent again: the runtime
@@ -679,26 +744,118 @@ fn control(body: control_message::Body) -> ControlMessage {
     }
 }
 
-/// Stores a batch in one transaction: drops already persisted messages, stops at a gap, applies
-/// the rest in order and advances `last_persisted_seq`. `already_persisted` is the value the
-/// caller read before the batch; the authoritative read happens under the row lock.
+/// Publishes live text over `NOTIFY` (design D6), outside any transaction and split below the
+/// payload limit. A failure only costs viewers the live text: the draft write carries it.
+async fn publish_live_text(ctx: &ChannelContext, rc: &RunContext, live: &LiveText) {
+    let deltas = TranscriptDelta::split(rc.task.id, live.item, live.offset, &live.text);
+    let count = deltas.len() as u64;
+    for delta in &deltas {
+        if let Err(error) = publish_delta(&ctx.pool, delta).await {
+            tracing::warn!(%error, run_id = %rc.run.id, "live text was not published");
+            return;
+        }
+    }
+    ctx.metrics.record_deltas(count, live.text.len() as u64);
+}
+
+/// Writes the draft of `open`: its live text goes out first (design D6), then the row is
+/// written and holds everything.
+async fn write_draft_after_live_text(
+    ctx: &ChannelContext,
+    rc: &RunContext,
+    writer: &mut ItemWriter<'_>,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    open: &mut OpenDraft,
+) -> Result<(), ChannelError> {
+    if let Some(live) = open.take_live() {
+        publish_live_text(ctx, rc, &live).await;
+    }
+    writer
+        .write_draft(tx, &mut open.draft, transcript::SCHEMA_VERSION)
+        .await?;
+    open.written();
+    Ok(())
+}
+
+/// What the run row says about a stream, read under the lock (design D3, D8).
+enum Gate {
+    Open,
+    /// Another session wrote for the run since this one did.
+    Fenced,
+    /// The run ended: its items are frozen.
+    Frozen,
+}
+
+/// Locks the run and then its task and checks `stream` against the run row.
+async fn lock_for_stream(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    rc: &RunContext,
+    stream: &StreamState,
+) -> Result<(RunTaskLock, PersistState, Gate), ChannelError> {
+    // Run row, then task row: item revisions must become visible in order (`lock_run_and_task`).
+    let lock = lock_run_and_task(tx, rc.run.id, rc.task.id).await?;
+    let state = persist_state(&mut **tx, rc.run.id)
+        .await?
+        .ok_or_else(|| OrchestratorError::InvalidData("run is missing".into()))?;
+    let gate = if state.last_persisted_seq != stream.stored {
+        Gate::Fenced
+    } else if state.state.is_terminal() {
+        Gate::Frozen
+    } else {
+        Gate::Open
+    };
+    Ok((lock, state, gate))
+}
+
+/// Counts runtime events of an ended run that were acknowledged and not stored (design D8).
+fn record_dropped(ctx: &ChannelContext, rc: &RunContext, count: u64) {
+    tracing::warn!(run_id = %rc.run.id, count, "dropping transcript events of an ended run");
+    ctx.metrics
+        .record_dropped_events(&rc.project.key, "run_ended", count);
+}
+
+/// The run ended: the chunks the draft holds belong to an ended run. They are dropped, counted
+/// and count as persisted (their sequence numbers are acknowledged).
+fn drop_held_chunks(ctx: &ChannelContext, rc: &RunContext, stream: &mut StreamState) {
+    let Some(open) = stream.draft.take() else {
+        return;
+    };
+    let held = open.held_chunks();
+    if held > 0 {
+        record_dropped(ctx, rc, held);
+    }
+}
+
+/// Stores a batch in one transaction: drops messages this stream delivered already, stops at a
+/// gap, applies the rest in order and advances `last_persisted_seq` to what is stored: chunks
+/// held in the draft are not (design D4).
+///
+/// Under the row lock it checks that nobody else wrote for the run since this session did (a
+/// takeover or a stream that was not noticed to be broken, design D3), and whether the run has
+/// ended (its items are frozen, D8).
 #[tracing::instrument(name = "agent.persist_batch", skip_all, fields(messages = batch.len()))]
 async fn persist_batch(
     ctx: &ChannelContext,
     rc: &RunContext,
     batch: Vec<AgentMessage>,
-    already_persisted: u64,
+    stream: &mut StreamState,
 ) -> Result<Persisted, ChannelError> {
-    let prepared = prepare_transcript_events(ctx, rc, &batch, already_persisted).await?;
+    let prepared = prepare_transcript_events(ctx, rc, &batch, stream.received).await?;
 
     let mut tx = ctx.pool.begin().await?;
-    // Run row, then task row: event ids must become visible in order (`lock_run_and_task`).
-    let lock = lock_run_and_task(&mut tx, rc.run.id, rc.task.id).await?;
-    let start = persist_state(&mut *tx, rc.run.id)
-        .await?
-        .ok_or_else(|| OrchestratorError::InvalidData("run is missing".into()))?
-        .last_persisted_seq;
-    let mut applied = BatchApply::new(&lock, start, Arc::clone(&ctx.orch.config));
+    let (lock, state, gate) = lock_for_stream(&mut tx, rc, stream).await?;
+    let frozen = match gate {
+        Gate::Fenced => {
+            stream.draft = None;
+            return Ok(Persisted::fenced());
+        }
+        Gate::Frozen => {
+            drop_held_chunks(ctx, rc, stream);
+            true
+        }
+        Gate::Open => false,
+    };
+    let mut applied = BatchApply::new(&lock, stream, ctx, rc, frozen);
 
     for msg in batch {
         if matches!(msg.body, Some(agent_message::Body::Hello(_))) || msg.seq <= applied.last {
@@ -711,7 +868,9 @@ async fn persist_batch(
         // A body this version does not know (an additive change within v1) still takes its
         // place in the sequence; skipping it would make the next message look like a gap.
         match msg.body {
-            Some(body) => applied.apply(&mut tx, rc, &prepared, msg.seq, body).await?,
+            Some(body) => {
+                applied.apply(&mut tx, &prepared, msg.seq, body).await?;
+            }
             None => {
                 tracing::warn!(run_id = %rc.run.id, seq = msg.seq, "ignoring message without a known body");
             }
@@ -719,13 +878,18 @@ async fn persist_batch(
         applied.last = msg.seq;
     }
 
-    if applied.last > start {
-        set_last_persisted_seq(&mut *tx, rc.run.id, applied.last).await?;
+    let received = applied.last;
+    let persisted = applied.stream.persisted_seq(received);
+    if persisted > state.last_persisted_seq {
+        set_last_persisted_seq(&mut *tx, rc.run.id, persisted).await?;
     }
     applied.writer.finish(&mut tx).await?;
     tx.commit().await?;
+    applied.stream.received = received;
+    applied.stream.stored = persisted.max(state.last_persisted_seq);
     Ok(Persisted {
-        ack: (applied.last > start).then_some(applied.last),
+        fenced: false,
+        ack: (persisted > state.last_persisted_seq).then_some(persisted),
         effects: applied.effects,
         busy: applied.busy,
         turn_ended: applied.turn_ended,
@@ -733,6 +897,50 @@ async fn persist_batch(
         gap: applied.gap,
         observations: applied.observations,
     })
+}
+
+/// Writes the chunks the draft holds in a transaction of its own (design D3) and advances
+/// `last_persisted_seq` over them. Returns the sequence number to acknowledge, `None` if nothing
+/// was held. A stream that was fenced out (another session wrote for the run) is closed; a run
+/// that ended drops the draft: its items are frozen (design D8).
+async fn write_held_draft(
+    ctx: &ChannelContext,
+    rc: &RunContext,
+    stream: &mut StreamState,
+) -> Result<Option<u64>, Status> {
+    if stream
+        .draft
+        .as_ref()
+        .is_none_or(|open| open.unwritten.is_none())
+    {
+        return Ok(None);
+    }
+    let mut tx = ctx.pool.begin().await.map_err(ChannelError::from)?;
+    let (lock, _, gate) = lock_for_stream(&mut tx, rc, stream).await?;
+    let mut writer = ItemWriter::new(&lock);
+    match gate {
+        Gate::Fenced => {
+            stream.draft = None;
+            return Err(Status::aborted(
+                "another session stores the transcript of this run",
+            ));
+        }
+        // The run ended outside this session: the held chunks are dropped and acknowledged.
+        Gate::Frozen => drop_held_chunks(ctx, rc, stream),
+        Gate::Open => {
+            if let Some(open) = stream.draft.as_mut() {
+                write_draft_after_live_text(ctx, rc, &mut writer, &mut tx, open).await?;
+            }
+        }
+    }
+    let persisted = stream.persisted_seq(stream.received);
+    set_last_persisted_seq(&mut *tx, rc.run.id, persisted)
+        .await
+        .map_err(ChannelError::from)?;
+    writer.finish(&mut tx).await.map_err(ChannelError::from)?;
+    tx.commit().await.map_err(ChannelError::from)?;
+    stream.stored = persisted;
+    Ok(Some(persisted))
 }
 
 /// Prepares the transcript events of the batch that a replay has not persisted yet (blobs moved
@@ -766,12 +974,16 @@ async fn prepare_transcript_events(
 }
 
 /// What applying the messages of a batch has produced so far.
-struct BatchApply<'l> {
-    /// The orchestration configuration, for the run end.
-    config: Arc<OrchestratorConfig>,
-    /// Writes the transcript events of the batch and publishes the notification once.
-    writer: TranscriptWriter<'l>,
-    /// Sequence number of the last message applied (or already persisted).
+struct BatchApply<'l, 's> {
+    ctx: &'l ChannelContext,
+    rc: &'l RunContext,
+    /// Writes the transcript items of the batch and publishes the notification once.
+    writer: ItemWriter<'l>,
+    /// The stream's draft and sequence numbers.
+    stream: &'s mut StreamState,
+    /// The run has ended: runtime events are dropped, its items never change again (design D8).
+    frozen: bool,
+    /// Sequence number of the last message applied or held (taken from the stream).
     last: u64,
     effects: Effects,
     observations: Vec<Observation>,
@@ -781,12 +993,21 @@ struct BatchApply<'l> {
     idle_changed: bool,
 }
 
-impl<'l> BatchApply<'l> {
-    fn new(lock: &'l RunTaskLock, last: u64, config: Arc<OrchestratorConfig>) -> Self {
+impl<'l, 's> BatchApply<'l, 's> {
+    fn new(
+        lock: &'l RunTaskLock,
+        stream: &'s mut StreamState,
+        ctx: &'l ChannelContext,
+        rc: &'l RunContext,
+        frozen: bool,
+    ) -> Self {
         Self {
-            config,
-            writer: TranscriptWriter::new(lock),
-            last,
+            ctx,
+            rc,
+            writer: ItemWriter::new(lock),
+            last: stream.received,
+            stream,
+            frozen,
             effects: Effects::default(),
             observations: Vec::new(),
             gap: None,
@@ -796,15 +1017,113 @@ impl<'l> BatchApply<'l> {
         }
     }
 
+    /// Writes the draft's held chunks before the next message is applied, so no message is
+    /// applied while older chunks are unstored (design D4); `how` closes or interrupts it.
+    async fn flush(
+        &mut self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        how: Flush,
+    ) -> Result<(), ChannelError> {
+        let Some(open) = self.stream.draft.as_mut() else {
+            return Ok(());
+        };
+        let before = open.draft.built.state;
+        match how {
+            Flush::Keep => {}
+            Flush::Close => open.draft.built.close(),
+            Flush::Interrupt => open.draft.built.interrupt(),
+        }
+        if open.unwritten.is_some() || open.draft.built.state != before {
+            write_draft_after_live_text(self.ctx, self.rc, &mut self.writer, tx, open).await?;
+        }
+        if !open.is_open() {
+            self.stream.draft = None;
+        }
+        Ok(())
+    }
+
+    /// Folds a chunk into the open message or thought, or starts the next one. The row is
+    /// inserted with the first chunk, so the item has an id before its first live text; a block
+    /// that is not text is written at once.
+    async fn chunk(
+        &mut self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        event: &transcript::PreparedEvent,
+    ) -> Result<(), ChannelError> {
+        if let Some(open) = self.stream.draft.as_mut()
+            && open.draft.built.accepts_chunk(&event.event)
+        {
+            let added = open
+                .draft
+                .built
+                .push_chunk(event.seq, event.occurred_at, &event.event);
+            open.held(event.seq, added);
+            if !is_text_chunk(&event.event) {
+                self.flush(tx, Flush::Keep).await?;
+            }
+            return Ok(());
+        }
+        self.flush(tx, Flush::Close).await?;
+        let Some(built) = BuiltItem::from_event(event.seq, event.occurred_at, &event.event) else {
+            return Ok(());
+        };
+        let mut draft = Draft { id: None, built };
+        self.writer
+            .write_draft(tx, &mut draft, event.schema_version)
+            .await?;
+        self.stream.draft = Some(OpenDraft::new(draft));
+        Ok(())
+    }
+
+    /// Stores one runtime event: a chunk joins the open draft, anything else is appended.
+    async fn apply_event(
+        &mut self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        raw: &Event,
+        event: &transcript::PreparedEvent,
+    ) -> Result<(), ChannelError> {
+        if is_chunk(event.kind) {
+            return self.chunk(tx, event).await;
+        }
+        if self.writer.append_runtime(tx, event).await?.is_none() {
+            return Ok(());
+        }
+        self.observations
+            .extend(observe_event(tx, self.rc, raw).await?);
+        match event.kind {
+            KIND_TURN_STARTED => {
+                self.busy = Some(true);
+                self.idle_changed = true;
+            }
+            KIND_TURN_ENDED => {
+                self.busy = Some(false);
+                self.turn_ended = true;
+                self.idle_changed = true;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Applies one message body in the transaction and records its effects and observations.
     async fn apply(
         &mut self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        rc: &RunContext,
         prepared: &std::collections::HashMap<u64, transcript::PreparedEvent>,
         seq: u64,
         body: agent_message::Body,
     ) -> Result<(), ChannelError> {
+        let (rc, ctx) = (self.rc, self.ctx);
+        // Every message but a chunk writes the held chunks first (design D4).
+        match &body {
+            agent_message::Body::Hello(_) | agent_message::Body::SignRequest(_) => {}
+            agent_message::Body::TranscriptEvent(raw) => {
+                if !prepared.get(&seq).is_some_and(|event| is_chunk(event.kind)) {
+                    self.flush(tx, Flush::of_event(raw)).await?;
+                }
+            }
+            _ => self.flush(tx, Flush::Keep).await?,
+        }
         match body {
             // Answered before the batch is persisted (`handle_batch`).
             agent_message::Body::Hello(_) | agent_message::Body::SignRequest(_) => {}
@@ -812,22 +1131,10 @@ impl<'l> BatchApply<'l> {
                 self.idle_changed |= apply_phase(tx, rc, change.phase()).await?;
             }
             agent_message::Body::TranscriptEvent(raw) => {
-                if let Some(event) = prepared.get(&seq)
-                    && self.writer.append_runtime(tx, event).await?.is_some()
-                {
-                    self.observations.extend(observe_event(tx, rc, &raw).await?);
-                    match event.kind {
-                        KIND_TURN_STARTED => {
-                            self.busy = Some(true);
-                            self.idle_changed = true;
-                        }
-                        KIND_TURN_ENDED => {
-                            self.busy = Some(false);
-                            self.turn_ended = true;
-                            self.idle_changed = true;
-                        }
-                        _ => {}
-                    }
+                if self.frozen {
+                    record_dropped(ctx, rc, 1);
+                } else if let Some(event) = prepared.get(&seq) {
+                    self.apply_event(tx, &raw, event).await?;
                 }
             }
             agent_message::Body::ToolCallRequest(call) => self.effects.tool_calls.push(call),
@@ -847,13 +1154,16 @@ impl<'l> BatchApply<'l> {
                 });
             }
             agent_message::Body::RunReport(report) => {
-                if let Some(ended) = end_run_tx(tx, &run_end(rc, &report), &self.config).await? {
+                if let Some(ended) = end_run_tx(tx, &run_end(rc, &report), &ctx.orch.config).await?
+                {
                     self.observations.push(Observation::RunEnded {
                         outcome: report.outcome(),
                         duration: Duration::try_from(Timestamp::now() - rc.run.started_at)
                             .unwrap_or_default(),
                     });
                     self.effects.run_end = Some(ended);
+                    // The run end marked what was open `interrupted`: the draft is final.
+                    self.stream.draft = None;
                 }
             }
         }
@@ -908,6 +1218,14 @@ async fn apply_phase(
     Ok(false)
 }
 
+/// Sleeps until `at`; never wakes without a deadline.
+async fn sleep_until_or_pending(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// The observations a newly stored transcript event stands for: ended turns and tool calls that
 /// reached a terminal status.
 async fn observe_event(
@@ -952,14 +1270,8 @@ async fn stored_tool_call(
     rc: &RunContext,
     tool_call_id: &str,
 ) -> Result<Option<(ToolKind, ToolOrigin)>, ChannelError> {
-    let payload = transcript::stored_tool_call(&mut **tx, rc.run.id, tool_call_id).await?;
-    let Some(event) = payload.and_then(|p| serde_json::from_value::<Event>(p).ok()) else {
-        return Ok(None);
-    };
-    Ok(match event.kind {
-        Some(event::Kind::ToolCall(call)) => Some((call.kind(), call.origin())),
-        _ => None,
-    })
+    let call = transcript::stored_tool_call(&mut **tx, rc.run.id, tool_call_id).await?;
+    Ok(call.map(|call| (call.kind(), call.origin())))
 }
 
 /// Whether a new stream starts busy: a turn is open, or a prompt was forwarded but not confirmed
@@ -1014,8 +1326,12 @@ fn run_end(rc: &RunContext, report: &RunReport) -> RunEnd {
     }
 }
 
+mod drafts;
+
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod draft_tests;
 #[cfg(test)]
 mod drain_tests;
 #[cfg(test)]

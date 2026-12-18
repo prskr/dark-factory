@@ -1,6 +1,6 @@
 # ADR-0012: PostgreSQL plus a blob store abstraction
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR-0079](0079-the-transcript-stores-items-chunks-are-only-live.md))
 - **Date:** 2026-10-16
 - **Related:** [ADR-0003](0003-control-plane-stack.md)
 

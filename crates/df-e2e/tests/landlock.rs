@@ -44,7 +44,7 @@ async fn the_harness_is_denied_the_private_key_and_the_system_but_keeps_its_fact
                     RUN_TIMEOUT,
                     || async {
                         let events =
-                            db::transcript_events_containing(&world.pool, &key, text).await?;
+                            db::transcript_items_containing(&world.pool, &key, text).await?;
                         Ok((events >= 1).then_some(()))
                     },
                 )

@@ -1,7 +1,6 @@
 //! Tests of the chat read models (container-backed).
 
 use df_core::{PersonaId, Principal, ProjectId, ProjectKey, QuestionSpec, TaskId, UserId};
-use serde_json::json;
 use sqlx::PgPool;
 
 use super::*;
@@ -46,7 +45,7 @@ impl Fixture {
         chat.id
     }
 
-    async fn event(&self, chat: TaskId, kind: &str, payload: serde_json::Value) {
+    async fn event(&self, chat: TaskId, kind: df_proto::transcript::v1::event::Kind) {
         let run: Option<Uuid> = sqlx::query_scalar("SELECT id FROM runs WHERE task_id = $1")
             .bind(chat.as_uuid())
             .fetch_optional(&self.pool)
@@ -66,16 +65,25 @@ impl Fixture {
             .unwrap();
             run
         };
-        sqlx::query(
-            "INSERT INTO transcript_events (task_id, run_id, seq, occurred_at, kind, payload)
-             VALUES ($1, $2, (SELECT COALESCE(max(seq), 0) + 1 FROM transcript_events
-                              WHERE run_id = $2), now(), $3, $4)",
+        let seq: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(max(last_seq), 0) + 1 FROM transcript_items WHERE run_id = $1",
         )
-        .bind(chat.as_uuid())
         .bind(run)
-        .bind(kind)
-        .bind(payload)
-        .execute(&self.pool)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        let event = df_proto::transcript::v1::Event {
+            schema_version: 1,
+            kind: Some(kind),
+            ..Default::default()
+        };
+        crate::transcript::testing::store_event(
+            &self.pool,
+            chat,
+            df_core::RunId::from_uuid(run),
+            u64::try_from(seq).unwrap(),
+            event,
+        )
         .await
         .unwrap();
     }
@@ -84,21 +92,29 @@ impl Fixture {
         for chunk in chunks {
             self.event(
                 chat,
-                KIND_AGENT_MESSAGE_CHUNK,
-                json!({"agentMessageChunk": {"messageId": message_id,
-                    "content": {"text": {"text": chunk}}}}),
+                df_proto::transcript::v1::event::Kind::AgentMessageChunk(
+                    df_proto::transcript::v1::AgentMessageChunk {
+                        message_id: message_id.into(),
+                        content: Some(df_proto::transcript::v1::ContentBlock::text(*chunk)),
+                    },
+                ),
             )
             .await;
         }
     }
 
     async fn user_says(&self, chat: TaskId, text: &str) {
+        use df_proto::transcript::v1::{ContentBlock, UserMessage, event::Kind};
         self.event(
             chat,
-            KIND_USER_MESSAGE,
-            json!({"userMessage": {"content": [
-                {"text": {"text": text}, "hidden": false},
-                {"text": {"text": "call set_task_title"}, "hidden": true}]}}),
+            Kind::UserMessage(UserMessage {
+                prompt_id: String::new(),
+                author: None,
+                content: vec![
+                    ContentBlock::text(text),
+                    ContentBlock::hidden_text("call set_task_title"),
+                ],
+            }),
         )
         .await;
     }
@@ -180,6 +196,85 @@ async fn chat_views_show_the_last_visible_message_of_the_board_member_or_the_age
     };
     assert_eq!(message("DF-1-CHAT"), "Plan the release");
     assert_eq!(message("DF-2-CHAT"), "Second message.");
+}
+
+async fn last_message_and_activity(f: &Fixture, key: &str) -> (String, Timestamp) {
+    list_chats(&f.pool, "DF", false, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.key == key)
+        .map(|c| (c.last_message, c.last_activity_at))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn chat_views_show_the_start_of_a_reply_that_is_still_streaming() {
+    let f = Fixture::new().await;
+    let chat = f.chat("Streaming").await;
+    f.user_says(chat, "Plan the release").await;
+
+    // The reply has no end yet: its row is a draft.
+    f.agent_says(chat, "m1", &["The plan ", "starts with"])
+        .await;
+
+    let (message, _) = last_message_and_activity(&f, "DF-1-CHAT").await;
+    assert_eq!(message, "The plan starts with");
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM transcript_items WHERE kind = 'agent_message' AND task_id = $1",
+    )
+    .bind(chat.as_uuid())
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "streaming");
+}
+
+#[tokio::test]
+async fn chat_views_count_the_write_of_a_long_reply_as_last_activity() {
+    let f = Fixture::new().await;
+    let chat = f.chat("Long reply").await;
+    // The chat and the start of the reply are 5 minutes old; its draft was written just now.
+    f.agent_says(chat, "m1", &["Still ", "going"]).await;
+    sqlx::query("UPDATE tasks SET created_at = now() - interval '1 hour' WHERE id = $1")
+        .bind(chat.as_uuid())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE transcript_items SET occurred_at = now() - interval '5 minutes' WHERE task_id = $1",
+    )
+    .bind(chat.as_uuid())
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    let (_, activity) = last_message_and_activity(&f, "DF-1-CHAT").await;
+
+    assert!(
+        Timestamp::now().duration_since(activity) < jiff::SignedDuration::from_secs(10),
+        "{activity}"
+    );
+}
+
+#[tokio::test]
+async fn chat_views_do_not_show_a_thought_as_the_last_message() {
+    use df_proto::transcript::v1::{AgentThoughtChunk, ContentBlock, event::Kind};
+    let f = Fixture::new().await;
+    let chat = f.chat("Thinking").await;
+    f.agent_says(chat, "m1", &["The reply"]).await;
+    f.event(
+        chat,
+        Kind::AgentThoughtChunk(AgentThoughtChunk {
+            message_id: "th1".into(),
+            content: Some(ContentBlock::text("maybe the cache is stale")),
+        }),
+    )
+    .await;
+
+    let (message, _) = last_message_and_activity(&f, "DF-1-CHAT").await;
+
+    assert_eq!(message, "The reply");
 }
 
 #[tokio::test]

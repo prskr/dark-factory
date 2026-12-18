@@ -102,6 +102,15 @@ yours in view; everything the agent does in between is collapsed into rows.
 - **Thinking**: the agent's reasoning is a row with a brain icon, "Thinking" and the first line as
   a preview. Opening it shows the whole thought, as plain text while it streams and as Markdown
   (with highlighted code) once its turn ended.
+- **Interrupted and truncated items**: a message, thought or tool call that was unfinished when
+  its turn was interrupted or its run ended (a lost sandbox, a stop, a failure) stays in the
+  transcript with the note "interrupted" in the color of a waiting status: at the end of the line
+  under a message (`Linus · 10:53 · interrupted`), in place of the status of a tool call, and
+  before the chevron of a thought. The head of a tool call group counts them, "· 1 interrupted",
+  and shows no running spinner for them. Its text so far is shown, rendered as Markdown. A
+  message or thought that was cut at the limit of 1 MiB shows "truncated" in the same place. The
+  row "Interrupted by *name*" (or the reason the run ended, such as "Sandbox lost: *detail*")
+  follows the interrupted items.
 - **Tool call details**: an opened tool call shows labelled sections. **Input** is the call's JSON,
   indented and highlighted; when it has a `command`, the command comes first as a highlighted shell
   line. **Output** is rendered as Markdown (highlighted code, tables, lists) once the call is

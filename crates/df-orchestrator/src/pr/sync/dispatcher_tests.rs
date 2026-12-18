@@ -150,7 +150,7 @@ async fn a_forge_that_fails_creating_the_pr_once_still_ends_with_one_draft_pr() 
     assert_eq!(recorded_pr(&env).await, Some(1));
     assert!(recorded_pr_is_a_draft(&env).await);
     let opened = sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM transcript_events WHERE source_key = 'pr-opened:1'",
+        "SELECT count(*) FROM transcript_items WHERE source_key = 'pr-opened:1'",
     )
     .fetch_one(&env.ctx.pool)
     .await

@@ -118,6 +118,10 @@ When a job end reaches the control plane while its run is `finalizing` or ended,
 - **WHEN** `job-1` of `DF-7` exits on its own, and a board member marks `DF-7` done before the control plane persisted the job end
 - **THEN** no `job.ended` message is queued, `DF-7` stays `completed` and no new run starts
 
+#### Scenario: Job end after an outside run end
+- **WHEN** run 2 of `DF-7` ended through a hard timeout while its runtime is still connected, and the runtime then sends the end of `job-1`
+- **THEN** the message is applied and acknowledged once, and the `job.ended` notice is stored as a control-plane item of run 2
+
 #### Scenario: Job ends right after the budget Cancel
 - **WHEN** `job-1` exits after the control plane sent the budget `Cancel` and before the run ended
 - **THEN** no `job.ended` message is queued and no new run starts for it

@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kind, turn_id FROM transcript_items\n         WHERE run_id = $1 AND kind IN ('turn_started', 'turn_ended')\n         ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "turn_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "turn_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "601d3b1d4644a6a25208b4d5135c6e6eb2b3136630da030dd1d9c5085644cc1a"
+}
