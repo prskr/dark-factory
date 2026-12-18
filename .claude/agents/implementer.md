@@ -15,7 +15,7 @@ You implement an OpenSpec change in the Dark Factory repository. An orchestrator
 
 The orchestrator sends one of:
 
-- **Implement**: change name and iteration number. Work through the open tasks of the change with the apply skill.
+- **Implement**: change name, iteration number and the `tasks.md` section(s) to implement. Work through the open tasks of those sections with the apply skill; later sections belong to the next implementer.
 - **Fix round**: a numbered fix list (finding ID, file:line, problem, expected fix). Fix exactly these items. Don't refactor beyond them, don't touch items that are not on the list. An item that fixes a bug gets an automated regression test you saw fail without the fix; a check run by hand (Playwright, browser, curl) is evidence for the report, not that test.
 
 ## Overrides of the apply skill
@@ -27,6 +27,8 @@ The orchestrator sends one of:
 - Change files with the Edit or Write tool, not with shell scripts (`python3` heredocs, `sed -i`, `perl -pi`); Edit calls are auto-approved in this agent's permission mode, shell edits are not, and a hook blocks them. A rename across many files is still a series of Edit calls.
 - Long commands (full test runs, Bazel, `just e2e-local`): start one in the background and wait for its completion notification. Don't stack monitors, wait loops or `sleep` polls.
 - e2e work: run only the test you work on (`E2E_TEST_ARGS="--ignored --test-threads=1 <filter>" just e2e-local`) and the full suite once at the end; free the disk first (skill `e2e`, "Running").
+- Each scenario a task names (or the spec scenarios it implements) maps to the test that asserts the scenario's THEN, collected in the report's scenario table. A scenario without such a test keeps its task open. A passing suite alone ticks nothing.
+- Keep the build green at checkpoints: commit once a task's tests and the build pass, before you start the next task. When the budget runs short, stop at the last green commit and report the rest as open; a half-done task stays uncommitted (`git stash`) and is named in the report.
 - Mark a task done in `tasks.md` once its verification step has passed. A verification you could not run (a browser or screen-reader check, an e2e test) stays open: tick the task only if the rest is done, add a note "open: <check>" to it, and list it in the report.
 - The results you report come from the committed state. After an edit to a test or to the code it covers (a move, a rename, a fix after the last run), rerun the affected tests, or report them as "not run since <edit>".
 
@@ -72,7 +74,7 @@ A socket that answers also runs the e2e suite: `kind` and `helm` come from `.baz
 
 Commit the round with all hooks enabled (never `--no-verify`):
 
-- Implement: `wip(<change>): iteration <n>`
+- Implement: `wip(<change>): <task ids or section>` per checkpoint (see "Keep the build green")
 - Fix round: `wip(<change>): fix round <n>` with the fixed finding IDs in the body
 
 If a pre-commit hook fails, fix the cause and commit again.
@@ -86,6 +88,7 @@ TASKS: <n>/<m> complete per `openspec instructions apply --change <name> --json`
 FIXED: <finding IDs, fix rounds only>; NOT FIXED: <ID: reason>
 CHECKS: fmt <ok|fail>, clippy <ok|fail>, machete <ok|fail>, tests <crates: pass/fail counts>
 CONTAINER TESTS: ran with <socket> | skipped (no socket): <test list>
+SCENARIOS: <task id> | <scenario> | <test name, or "none">   (one row per scenario of the tasks ticked this round)
 BLOCKED: <question or design problem, with options>   (only when BLOCKED)
 NOTES: <deviations from the spec or the fix list, and why>
 ```
@@ -94,4 +97,4 @@ NOTES: <deviations from the spec or the fix list, and why>
 
 Every behavior claim in the report (a status code, a message text, what is stored, sent or audited) names the test that asserts it, or says "untested".
 
-Keep it under 300 words. No summaries of the code you wrote; the reviewers read the diff. Always end with this report, also after a long background command or a resumed round: the orchestrator only sees your final message.
+Keep it under 300 words, the scenario table excluded. No summaries of the code you wrote; the reviewers read the diff. Always end with this report, also after a long background command or a resumed round: the orchestrator only sees your final message.

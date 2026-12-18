@@ -24,7 +24,8 @@ Change: `$ARGUMENTS`
    - If it exists, this is a resumed run. Read it and take `BASE`, the round number and the open findings from it. Continue at the step the ledger records.
    - Otherwise create it with the template below. `BASE` is the parent of the oldest `wip(<name>)` commit on the branch (the design commits of `/prepare-change`): `git rev-parse "$(git log --reverse --format=%H --grep='^wip(<name>)' origin/main..HEAD | head -1)^"`, or `HEAD` if there is no such commit.
 8. Container socket: probe for one, as described in `AGENTS.md` ("Containers and integration tests in a sandbox"): `$XDG_RUNTIME_DIR/podman/podman.sock` and `/var/run/docker.sock`, each with `curl -sf --max-time 3 --unix-socket <socket> http://d/_ping`. Remember the answering socket as `DOCKER_HOST=unix://<socket>` (`DOCKER_HOST` is none if nothing answers). Never start or install Docker or Podman.
-9. Announce: change, store, BASE, progress (`n/m tasks`), `DESIGN` (number of boards, or none), `DOCKER_HOST` (or none), resumed or fresh.
+9. Disk: `df -h .`. Below 20 GB free, an implementation with e2e runs fills it (`target/` alone grows by tens of GB): free it as in skill `rust`, "Disk full", and name the commands you ran in the announce line.
+10. Announce: change, store, BASE, progress (`n/m tasks`), `DESIGN` (number of boards, or none), `DOCKER_HOST` (or none), free disk, resumed or fresh.
 
 ## 1. Design
 
@@ -32,14 +33,15 @@ Done before this skill by `/prepare-change` (step 0.6 checks it).
 
 ## 2. Implement
 
-Spawn `subagent_type: implementer` with: change name, store id (or none), iteration number, and "implement the open tasks". With a `DESIGN`, pass its path: its boards and its section "Decisions the specs don't carry" are the UI reference, and the implementer must not edit PenPot. With a `DOCKER_HOST`, pass it so it runs the container-backed tests and the browser check instead of skipping them (`AGENTS.md` allows using a socket that answers; the announce line shows it). Without one, pass "no container socket": it runs only the tests it has identified as needing no containers and reports the container-backed ones it skipped. Before every fix round, probe the socket again and pass the current status: a socket can stop answering, or come back, during a run. Remember its agent ID so later rounds can reach it with `SendMessage`. Tell it in every case to update the published docs (`docs/content/` and the crate references mounted from `crates/*/docs/`) for everything the change builds, even if `tasks.md` has no docs task, to describe only what is built, and to run `just docs-build`.
+Implement section by section: one `subagent_type: implementer` per numbered section of `tasks.md` with open tasks, in order. A single implementer for a whole large change runs out of budget halfway and leaves a broken build. Fold a section of one or two small tasks (docs, ADR status) into the one before it. Each implementer starts from the commit of the previous one. Spawn it with: change name, store id (or none), iteration number, and "implement the open tasks of section <n>". With a `DESIGN`, pass its path: its boards and its section "Decisions the specs don't carry" are the UI reference, and the implementer must not edit PenPot. With a `DOCKER_HOST`, pass it so it runs the container-backed tests and the browser check instead of skipping them (`AGENTS.md` allows using a socket that answers; the announce line shows it). Without one, pass "no container socket": it runs only the tests it has identified as needing no containers and reports the container-backed ones it skipped. Before every fix round, probe the socket again and pass the current status: a socket can stop answering, or come back, during a run. Remember the agent ID of the last implementer so the fix rounds can reach it with `SendMessage`. Tell it in every case to update the published docs (`docs/content/` and the crate references mounted from `crates/*/docs/`) for everything the change builds, even if `tasks.md` has no docs task, to describe only what is built, and to run `just docs-build`.
 
 When it reports:
 - `BLOCKED`: ask the user the question with `AskUserQuestion`, then send the answer to the same implementer with `SendMessage`. If the implementer proposes an artifact change, suggest `/openspec-update-change` and stop.
 - Any check failed or `COMMIT: none`: send it back once to fix. If it fails again, show the failure to the user and stop.
 - Take the task count from `openspec instructions apply --change <name> --json` (with `--store`), not from the report. A task the report calls done but `tasks.md` leaves open is a blocking finding (step 4).
 - A behavior claim in the report without a named test is unverified: pass it to the reviewers as a claim to check, never into the ledger as a fact.
-- Record the commit SHA as `HEAD_n` in the ledger.
+- A report without a scenario table (scenario → test) for its ticked tasks: send it back once to add the missing rows.
+- Record each section's commit in the ledger; after the last section, record the commit SHA as `HEAD_n` and continue with step 3.
 
 ## 3. Review
 
