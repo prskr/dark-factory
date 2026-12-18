@@ -16,6 +16,9 @@ use crate::markdown;
 /// Unchanged lines shown around a change.
 const CONTEXT_LINES: usize = 3;
 
+/// Extensions whose diffs are shown without syntax highlighting (too slow to highlight).
+const PLAIN_EXTENSIONS: [&str; 2] = ["md", "markdown"];
+
 /// One stored diff.
 pub(super) struct Part<'a> {
     pub path: &'a str,
@@ -127,9 +130,12 @@ fn part_rows(part: &Part<'_>) -> (Vec<DiffRow>, usize, usize) {
     if part.too_large() {
         return (Vec::new(), 0, 0);
     }
+    // Markdown stays plain: syntect's Markdown grammar highlights about 85 kB/s, so a dozen
+    // OpenSpec diffs took seconds per page view, and a diff reads fine without it.
     let extension = Path::new(part.path)
         .extension()
         .and_then(OsStr::to_str)
+        .filter(|ext| !PLAIN_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
         .unwrap_or_default();
     let old_text = part.old.unwrap_or_default();
     let (old_lines, new_lines): (Vec<&str>, Vec<&str>) =
