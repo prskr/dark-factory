@@ -39,4 +39,4 @@
 - [x] 5.1 Published docs, verified with `just docs-build`: `docs/content/operations/upgrades.md` (one-release migration, rollout window errors, backup needed for rollback), `docs/content/observability/telemetry.md` (new metrics), `docs/content/architecture/agent-runs.md` (items, acks after draft writes, live deltas), `docs/content/using/tasks.md` (interrupted and truncated markers).
 - [x] 5.2 Set ADR-0079 to Accepted and ADR-0012 to "Accepted (amended by ADR-0079)" in the files and in `docs/adr/README.md`.
 - [x] 5.3 Update `docs/architecture.md`: the `df-db` row ("full-text index of tasks and transcript messages" becomes transcript items) and rule 3 ("transcript events as canonical protobuf JSON" becomes transcript items).
-- [ ] 5.4 At archive: update the Purpose of `openspec/specs/transcript-storage/spec.md` (items, not events) and the wording "factory activity event" in `openspec/specs/factory-activity/spec.md` to "factory activity item".
+- [x] 5.4 At archive: update the Purpose of `openspec/specs/transcript-storage/spec.md` (items, not events) and the wording "factory activity event" in `openspec/specs/factory-activity/spec.md` to "factory activity item".

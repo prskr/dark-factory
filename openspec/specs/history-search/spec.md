@@ -6,7 +6,7 @@ Full-text index over the text of a project's tasks and transcripts (ADR-0040 pha
 ## Requirements
 
 ### Requirement: Indexed text
-The control plane SHALL keep a full-text index over the title and description of every task and chat, and over whole transcript messages: the visible text of each `user_message` event, and the text of all `agent_message_chunk` events of one agent message (same run and message id) joined in order. Hidden user content blocks, thoughts, tool calls, tool results, notices and activity events SHALL NOT be indexed. The index SHALL be updated in the transaction that stores the events.
+The control plane SHALL keep a full-text index over the title and description of every task and chat, and over the text of transcript items: the visible text of each user message item and the text of each agent message item, including interrupted ones and drafts as stored so far. Hidden user content blocks, thoughts, tool calls, tool results, notices and activity items SHALL NOT be indexed. The index SHALL be updated in the transaction that stores the item.
 
 #### Scenario: Agent message indexed
 - **WHEN** the agent of `DF-31` writes "Retrying `foo` fixed the RBE failure"
@@ -32,6 +32,14 @@ The control plane SHALL keep a full-text index over the title and description of
 - **WHEN** chunks `seq` 7 and `seq` 8 of one message both hold "ha"
 - **THEN** the indexed message holds "haha"
 
+#### Scenario: Thought not indexed
+- **WHEN** a thought of `DF-31` contains "flaky runner" and no message does
+- **THEN** a history search in `DF` for "flaky runner" finds nothing in `DF-31`
+
+#### Scenario: Interrupted message indexed
+- **WHEN** an agent message of `DF-31` containing "release train" was interrupted
+- **THEN** a history search in `DF` for "release train" finds it
+
 ### Requirement: Oversized messages
 A message of any size and any characters SHALL be stored complete and SHALL NOT fail the transaction that stores its events or the migration. Only its first 32,768 characters SHALL be indexed.
 
@@ -44,7 +52,7 @@ A message of any size and any characters SHALL be stored complete and SHALL NOT 
 - **THEN** the events are stored and the message is found by a word from its beginning
 
 ### Requirement: Index backfill
-The migration that adds the index SHALL index the messages of transcripts stored before it, under the same rules.
+The migration that converts stored transcript events into transcript items SHALL index the user and agent message items it creates, under the same rules.
 
 #### Scenario: Existing transcripts
 - **WHEN** the migration runs on an instance with existing transcripts whose agent messages are split into chunks
