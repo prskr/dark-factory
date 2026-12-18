@@ -10,7 +10,7 @@ This guide covers setting up a local development environment for Dark Factory, r
 - **Cargo subcommands**:
   - `cargo-deny` (`cargo deny check`)
   - `cargo-nextest` (`cargo nextest run`, `just test`; pinned in `.bazel_env/bin`, see "Pinned linters")
-  - `sqlx-cli` (`cargo sqlx migrate`, `cargo sqlx prepare`)
+  - `sqlx-cli` (`cargo sqlx migrate`, `cargo sqlx prepare`): `just sqlx-cli` installs the version of the `sqlx` pin in `Cargo.toml`
   - `cargo-llvm-cov` (`cargo llvm-cov --workspace`)
 - **Docker / OrbStack or Podman** with compose (`docker compose`, or `podman compose` with `podman-compose`): for the local services in [`compose.yml`](../compose.yml).
 - **OpenSSL**: `just serve-local` generates a throwaway agent certificate and lifecycle event signing key with it.
@@ -107,6 +107,8 @@ Verify that offline compilation succeeds without `DATABASE_URL`:
 ```bash
 SQLX_OFFLINE=true cargo build --workspace
 ```
+
+`just sqlx-prepare` runs both steps and installs the pinned `sqlx-cli` first. The pre-commit hook `sqlx-offline` checks `df-db` and `df-e2e` offline whenever their Rust files, migrations or `.sqlx/` are staged, so a commit with stale metadata fails.
 
 ## 5. Local Configuration File and Running `dark-factory migrate`
 

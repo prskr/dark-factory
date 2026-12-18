@@ -51,6 +51,15 @@ pre-commit:
       glob: ['Cargo.toml', '**/Cargo.toml', '**/BUILD.bazel', 'MODULE.bazel', '**/tests/*.rs']
       run: build/with_tools.sh cargo xtask check-crates
 
+    # The query! macros of df-db and df-e2e compile against the checked-in .sqlx/ metadata, as in CI.
+    # Forced offline: a DATABASE_URL in the shell would hide stale metadata (just sqlx-prepare).
+    # Cargo does not track .sqlx/ as an input: the touch makes the macros read it again.
+    sqlx-offline:
+      glob: ['crates/df-db/**/*.rs', 'crates/df-db/migrations/*', 'crates/df-e2e/src/**/*.rs', '.sqlx/*.json']
+      run: |
+        touch crates/df-db/src/lib.rs crates/df-e2e/src/lib.rs
+        SQLX_OFFLINE=true build/with_tools.sh cargo check -p df-db -p df-e2e --all-targets --all-features
+
     check-file-length:
       run: build/with_tools.sh cargo xtask check-file-length {staged_files}
 
