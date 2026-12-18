@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Context usage bar in the run card
-A run card SHALL show, below the token table, a "Context" bar with the text "used / size, percent" when the run has a stored context usage: `used` and `size` in the compact k and M format (exact values as tooltip) and the percent of `used` in `size`, rounded and capped at 100. The bar SHALL expose its values as a meter for assistive technology. A run without a stored value SHALL show no bar. The bar SHALL update on a run change without a reload. No compaction event or marker SHALL be shown.
+A run card SHALL show, below the token table, a "Context" bar with the text "used / size, percent" when the run has a stored context usage: `used` and `size` in the compact k and M format (exact values as tooltip) and the percent of `used` in `size`, rounded and capped at 100. A run without a stored value SHALL show no bar.
 
 #### Scenario: Value shown
 - **WHEN** the run has 142000 used of 200000
@@ -15,10 +15,32 @@ A run card SHALL show, below the token table, a "Context" bar with the text "use
 - **WHEN** the run has 210000 used of 200000
 - **THEN** the bar is full and the text shows "210k / 200k, 100%"
 
+#### Scenario: Ended run
+- **WHEN** a run ended with 90% context usage
+- **THEN** its card still shows the bar at 90%
+
+### Requirement: Context bar accessibility and refresh
+The context bar SHALL expose its values as a meter for assistive technology and SHALL update without a reload when the stored value changes.
+
+#### Scenario: Meter for assistive technology
+- **WHEN** the run has 142000 used of 200000
+- **THEN** the bar has role `meter` with minimum 0, maximum 200000 and current value 142000
+
 #### Scenario: Live update
 - **WHEN** the harness of a running run reports a new value while the page is open
 - **THEN** the bar shows it without a reload
 
-#### Scenario: Ended run
-- **WHEN** a run ended with 90% context usage
-- **THEN** its card still shows the bar at 90%
+### Requirement: Bar colour
+The context bar SHALL be in the neutral colour below 80%, in the warning colour from 80% and in the danger colour from 95%.
+
+#### Scenario: Below 80%
+- **WHEN** the run is at 79%
+- **THEN** the bar is neutral
+
+#### Scenario: From 80%
+- **WHEN** the run is at 80%
+- **THEN** the bar is in the warning colour
+
+#### Scenario: From 95%
+- **WHEN** the run is at 95%
+- **THEN** the bar is in the danger colour

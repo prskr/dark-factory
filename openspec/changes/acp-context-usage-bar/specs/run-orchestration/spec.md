@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Context usage of a run
-The control plane SHALL store the latest `ContextUsage` (`used`, `size`) of a run on the run, replacing the previous value, and publish a run change only when the stored value changed. A message with `size` 0 SHALL be ignored. The value SHALL stay after the run ends. A run without a message SHALL have no value, and a continuation run SHALL start without one.
+The control plane SHALL store the latest `ContextUsage` (`used`, `size`) of a run on the run, replacing the previous value, and publish a task change (`TaskChanged`, not `RunChanged`) only when the stored value changed. A message with `size` 0 SHALL be ignored. The value SHALL stay after the run ends. A run without a message SHALL have no value, and a continuation run SHALL start without one.
 
 #### Scenario: Latest value wins
 - **WHEN** run R reports 100000 / 200000 and later 142000 / 200000
@@ -13,7 +13,11 @@ The control plane SHALL store the latest `ContextUsage` (`used`, `size`) of a ru
 
 #### Scenario: Unchanged value
 - **WHEN** run R reports the value it already has
-- **THEN** no run change is published
+- **THEN** no notification is published
+
+#### Scenario: Changed value
+- **WHEN** run R of task T reports a new value
+- **THEN** `TaskChanged` for T is published and no `RunChanged` is published
 
 #### Scenario: Zero window
 - **WHEN** run R reports `used` 100 and `size` 0
