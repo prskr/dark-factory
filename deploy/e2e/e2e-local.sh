@@ -34,7 +34,7 @@ cert_manager_version=v1.21.3
 # renovate: datasource=github-releases depName=cert-manager/csi-driver
 csi_driver_version=v0.16.1
 # renovate: datasource=docker depName=code.forgejo.org/forgejo-helm/forgejo
-forgejo_chart_version=17.3.2
+forgejo_chart_version=17.3.4
 
 # Host ports of the NodePort Services (`extraPortMappings` of kind.yaml, `nodePort` in the manifests).
 pg_port=15432
