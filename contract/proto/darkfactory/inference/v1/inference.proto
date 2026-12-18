@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Dark Factory inference API, v1 (factory-minion design D1, ADR-0064).
 //
 // Model calls of the control plane's features (the factory minion). Served by every gateway pod on

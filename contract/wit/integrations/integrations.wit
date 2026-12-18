@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 /// Dark Factory integration plugins (D2, D18).
 ///
 /// Plugins are WebAssembly components executed by the control plane. Each

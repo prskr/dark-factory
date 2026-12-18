@@ -13,6 +13,10 @@ Contracts for iteration 1 (milestone 2 in [`product/archive/iteration-1.md`](../
 
 `wit/integrations/deps/` holds vendored WASI WIT: `wasi:*@0.2.12` and `wasi:config@0.2.0-rc.1`, copied from the Wasmtime 46.0.0 source release. `wit/secret-store/deps/` is a byte-equal copy of it (a `df-plugins` test keeps them equal).
 
+## License
+
+Everything in this directory is licensed under the Apache License 2.0 (`Apache-2.0`, see [`LICENSE`](LICENSE)), unlike the rest of the repository (`AGPL-3.0-only`). The `.wit` and `.proto` files carry an `SPDX-License-Identifier: Apache-2.0` header, because they are copied one at a time. The vendored WASI files in `wit/*/deps/` keep the license of their origin (Wasmtime, Apache-2.0 WITH LLVM-exception) and have no header. See [ADR-0084](../docs/adr/0084-agpl-for-the-application-apache-for-contracts-and-plugin-sdk.md).
+
 ## Validation
 
 ```sh

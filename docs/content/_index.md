@@ -8,7 +8,8 @@ cascade:
 
 Dark Factory is a Kubernetes-native control plane for AI coding agents. It is pre-MVP: releases may
 change configuration, the database schema and the web UI incompatibly. Pick the docs of the release
-you run in the version menu.
+you run in the version menu. Dark Factory is licensed under the AGPL-3.0-only; the plugin contracts
+(`contract/`) and the shared plugin crate (`plugins/forge-common`) are Apache-2.0.
 
 <!-- Card links are relative (no leading `/`): Hextra passes `/…` through relURL, which drops the /docs/<slot>/ prefix. -->
 {{< cards >}}
