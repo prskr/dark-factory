@@ -290,7 +290,7 @@ plugins:
 
 ### Upgrade a plugin
 
-Set the new `plugins.forgejo.image.tag` (or `digest`) and run `helm upgrade`. The image reference is part of the pod template, so the control plane Deployment performs a rolling update; no checksum annotation and no storage are involved. A plugin that cannot be pulled keeps the new pod in `ContainerCreating` and the old pods keep serving.
+Set the new `plugins.forgejo.image.tag` (or `digest`) and run `helm upgrade`. When a digest is set (the release pins one), it wins over the tag: to move to a different tag, also clear the digest (`digest: ''`) or set the new digest. The image reference is part of the pod template, so the control plane Deployment performs a rolling update; no checksum annotation and no storage are involved. A plugin that cannot be pulled keeps the new pod in `ContainerCreating` and the old pods keep serving.
 
 ### Cluster without image volumes
 
@@ -305,6 +305,8 @@ COPY plugin.wasm /custom/forgejo.wasm
 image:
   controlPlane:
     repository: registry.example.org/control-plane-with-plugin
+    # Clear the digest the release pinned: it refers to the upstream image, not this custom build.
+    digest: ''
 plugins:
   forgejo:
     image: null
