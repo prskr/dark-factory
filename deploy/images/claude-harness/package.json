@@ -3,6 +3,6 @@
   "private": true,
   "packageManager": "pnpm@12.29.0",
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.115.1"
+    "@agentclientprotocol/claude-agent-acp": "0.118.0"
   }
 }
