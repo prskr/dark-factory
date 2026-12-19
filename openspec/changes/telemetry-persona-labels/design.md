@@ -57,6 +57,8 @@ WHERE r.id = $1
 
 This query lives in `df-db` (per the database access rule: every query lives in the `df-db` module of the table it touches — here `model_usage.rs` since it serves the usage recording path). It runs once per newly stored usage record (only on `Inserted::New`), not per scrape and not per duplicate.
 
+Token counting stays best-effort, like run metrics: if the query finds no run (the run was deleted after the insert) or fails, the control plane logs a warning and does not count the tokens. The usage record stays stored and the report still succeeds, so the gateway does not resend it. Counting the tokens without `project` and `persona` instead would mix two label sets in one series family.
+
 The `TokenCounter` trait gains `project` and `persona` parameters:
 
 ```rust
