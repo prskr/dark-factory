@@ -623,7 +623,7 @@ fn run_orchestration_sections_have_defaults_and_can_be_overridden() {
     );
     assert_eq!(
         cfg.harness.claude_code.image,
-        "ghcr.io/prskr/dark-factory/claude-harness:0.115.1"
+        "ghcr.io/prskr/dark-factory/claude-harness:0.118.0"
     );
 
     let custom = format!(
