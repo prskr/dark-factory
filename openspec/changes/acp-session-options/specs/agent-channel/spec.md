@@ -1,17 +1,21 @@
 ## ADDED Requirements
 
-### Requirement: Session options report
-The runtime SHALL send `SessionOptions` as a sequenced agent message, persisted, acknowledged and replayed like `RuntimeTiming`. The control plane SHALL keep only the first option of category `thought_level` and the first of category `mode`, and store them as the run's session options, publishing `RunChanged` only when they changed.
+### Requirement: Session options offer stored per project and persona
+The runtime SHALL send `SessionOptions` as a sequenced agent message, persisted, acknowledged and replayed like `RuntimeTiming`. The control plane SHALL keep only the first option of category `thought_level` and the first of category `mode`, and store them as the latest offer of the run's persona in the run's project, replacing the previous one and writing nothing when it is unchanged.
 
 #### Scenario: Model option dropped
-- **WHEN** a run reports options `model`, `effort` (category `thought_level`), `fast` (category `speed`) and `mode`
-- **THEN** the run's stored session options hold `effort` and `mode` only
+- **WHEN** a run of persona `ada` in project `DF` reports options `model`, `effort` (category `thought_level`), `fast` (category `speed`) and `mode`
+- **THEN** the stored offer of `ada` in `DF` holds `effort` and `mode` only
 
-#### Scenario: Same report again
-- **WHEN** a run reports the same options as its stored ones
-- **THEN** nothing is written and no `RunChanged` is published
+#### Scenario: Offer of the next run
+- **WHEN** a later run of `ada` in `DF` reports `effort` with other choices
+- **THEN** the stored offer holds the new choices
 
-### Requirement: Session options report bounded
+#### Scenario: Same offer again
+- **WHEN** a run reports the same options as the stored offer
+- **THEN** nothing is written
+
+### Requirement: Session options offer bounded
 Before storing, the control plane SHALL bound each kept option as agent-controlled input: at most 50 choices; ids, values and categories at most 64 characters, names 100, descriptions 300; control characters removed.
 
 #### Scenario: Oversized report
@@ -27,4 +31,4 @@ The control plane SHALL send `SetSessionOption` with the category, the value and
 
 #### Scenario: Runtime reconnecting
 - **WHEN** a board member sets Effort while the run's runtime is reconnecting
-- **THEN** no `SetSessionOption` reaches the runtime later in this run
+- **THEN** no `SetSessionOption` reaches the runtime later in this run, and the task's next run starts with the new value

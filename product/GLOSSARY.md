@@ -253,8 +253,8 @@ A role an agent takes on in every project: its instructions, harness, model, def
 _Avoid_: Agent profile, bot, role
 
 **Reasoning effort**:
-How hard a run's model thinks before it answers, for the models and harnesses that support it: a session option with the persona's value as default, which a board member can change for a task. It is empty when the harness decides, and one harness may offer other values than another. The factory minion has its own (see Models).
-_Avoid_: Thinking budget, effort level, thinking effort
+How hard a model thinks before it answers, for the models that support it. For a run it is a session option: the persona's value as default, which a board member can change for a task, and the harness offers the values. For the factory minion it is an optional value of the minion setting that the gateway sends unchanged to the model. Empty means the harness or model decides.
+_Avoid_: Thinking budget, thinking level, effort level, thinking effort
 
 **Persona identity**:
 Who a persona appears as: its handle, display name, commit email and avatar. Every commit an agent makes carries its persona's identity, and no two personas share a commit email.
@@ -357,10 +357,6 @@ _Avoid_: Assistant, helper agent, summarizer
 **Minion job**:
 One kind of work the factory minion does (`task-title`, `persona-description`, `skill-description`, `continuation-summary`), with a fixed prompt, input cap and output rule. The usage records name the job.
 _Avoid_: Minion task, minion request
-
-**Reasoning effort**:
-The optional value of the minion setting that the gateway sends unchanged to the model to limit its thinking (`low`, `minimal`, ...). The accepted values depend on the model.
-_Avoid_: Thinking level, effort level
 
 ### Secrets
 

@@ -23,26 +23,22 @@ For a value whose category the agent does not report, which the agent rejects, o
 - **THEN** the transcript has one `harness.session_option_ignored` notice naming `thought_level` and `high`, and the run's first turn starts
 
 #### Scenario: Rejected value
-- **WHEN** the agent rejects `effort` `xhigh` with `-32602`
+- **WHEN** the agent rejects `effort` `bogus` with `-32602`
 - **THEN** one `harness.session_option_ignored` notice names the value and the agent's message
 
 #### Scenario: Adapter without the method
 - **WHEN** the adapter answers `-32601` to `session/set_config_option`
 - **THEN** one `harness.session_option_ignored` notice names the value and the missing method, and the run's first turn starts
 
-### Requirement: Session options reported to the control plane
-The runtime SHALL send a `SessionOptions` message with every `select` option the agent reports (id, name, category, current value, choices) after session setup and its start values, and again after every change of a value, whether the runtime or the agent made it.
+### Requirement: Session options offer reported
+Once per run, after session setup, the runtime SHALL send a `SessionOptions` message with every `select` option the agent reports: id, name, category and choices.
 
 #### Scenario: After setup
-- **WHEN** an `opencode` session is set up and its start values are applied
-- **THEN** one `SessionOptions` message lists `model`, `effort` and `mode` with their current values and choices
-
-#### Scenario: After a change
-- **WHEN** the runtime sets `effort` to `high`
-- **THEN** a new `SessionOptions` message carries `high` as the current value of `effort`
+- **WHEN** an `opencode` session is set up
+- **THEN** one `SessionOptions` message lists `model`, `effort` and `mode` with their choices
 
 ### Requirement: Session option changed during a run
-On `SetSessionOption` the runtime SHALL set the value while no turn runs, and otherwise right after the running turn ends and before the next prompt, keeping only the latest value per category received during the turn. On success it SHALL emit a `harness.session_option_set` notice (level `INFO`) naming the option, the value and the board member; on failure the ignored notice.
+The runtime SHALL accept `SetSessionOption` at any time after `Assign` and keep the latest value per category until the session is idle: after the start values are applied, after a running turn ends, or at once while the run awaits input. Then it SHALL set the value before the next prompt and emit a `harness.session_option_set` notice (level `INFO`) naming the option, the value and the board member, or the ignored notice on failure.
 
 #### Scenario: Change while awaiting input
 - **WHEN** the run awaits input and `SetSessionOption` with `thought_level` `high` by Ada arrives
@@ -52,8 +48,12 @@ On `SetSessionOption` the runtime SHALL set the value while no turn runs, and ot
 - **WHEN** `SetSessionOption` with `mode` `plan` and then with `mode` `build` arrive during a turn
 - **THEN** after the turn ends one `session/set_config_option` sets `build`, before the next prompt is sent
 
+#### Scenario: Change during setup
+- **WHEN** `SetSessionOption` with `thought_level` `low` arrives before the start value `thought_level` `high` is applied
+- **THEN** `high` is set first and `low` right after it, before the first prompt
+
 ### Requirement: Agent-changed session options reported
-On `current_mode_update` or `config_option_update` the runtime SHALL emit one `harness.session_options_changed` notice naming only the options whose value differs from the latest known list, and SHALL NOT fail a turn because of an update.
+On `current_mode_update` or `config_option_update` the runtime SHALL emit one `harness.session_options_changed` notice naming only the options whose value differs from the latest known list, SHALL treat an update that sets an option to the value of its own in-flight `set_config_option` as its own change without that notice, and SHALL NOT fail a turn because of an update.
 
 #### Scenario: Plan to build
 - **WHEN** the agent sends `current_mode_update` with `build` after the session reported `plan`
@@ -62,6 +62,10 @@ On `current_mode_update` or `config_option_update` the runtime SHALL emit one `h
 #### Scenario: Same change reported twice
 - **WHEN** the agent sends `current_mode_update` with `build` and then a `config_option_update` whose `mode` is `build`
 - **THEN** only one notice appears
+
+#### Scenario: Update before the result of the runtime's own change
+- **WHEN** the runtime sets `mode` to `plan` and the agent sends `current_mode_update` with `plan` before answering the call
+- **THEN** no `harness.session_options_changed` notice appears
 
 #### Scenario: Fallback model
 - **WHEN** a `config_option_update` names `model` `other` after the session reported `model` `first`

@@ -14,10 +14,11 @@ Both pinned harnesses report ACP session config options in `session/new` (model,
 
 - Dark Factory sets a run's **session options** through ACP `session/set_config_option`: start values after `session/new` or `session/load` and before the first prompt, and a board member's change during a run between turns.
 - Values are addressed by **category** (`thought_level`, `mode`), not by the harness's option id; the runtime resolves the category against the list the agent reports.
-- The **agent's own report** is the source of the allowed values: the runtime forwards the reported options, the control plane keeps the effort and mode options of the run's latest report, and the pickers offer exactly those. The control plane checks a board member's choice against that report, not against a list of its own.
+- The **agent's own report** is the source of the allowed values: the runtime forwards the reported options once per run, the control plane keeps the effort and mode options as the latest offer of the persona in the project, and the pickers offer exactly those. The control plane checks a board member's choice against that offer, not against a list of its own.
 - The **persona** owns the default values; a board member's choice is stored on the **task** and wins for the task's later runs. Both are shape-checked only.
+- The **stored setting wins over the live state**: every run starts with the task's choice or the persona's value, and the pickers show that setting. A change the agent makes itself (leaving plan mode, a fallback model) is reported but not stored.
 - A value the harness refuses is a warning notice; a value the agent changes itself and a board member's change are notices too. The run never fails because of an option.
-- Only the **stable v1** subset is used: no `unstable_*` feature of `agent-client-protocol`, no `session/options`, no boolean options, no `session/set_mode`.
+- Only the **stable v1** subset is used: no `unstable_*` feature of `agent-client-protocol`, no `session/options`, no `session/set_mode`.
 - The **model** option is not offered until the harnesses are configured with an allowed model list and the gateway checks a request's model against it (TD-153); that is a follow-up change.
 
 ## Consequences
