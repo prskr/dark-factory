@@ -91,24 +91,24 @@
         "file": "editorconfig-checker",
         "kind": "archive",
         "os": "linux",
-        "sha256": "44efaef3ed14c6ab52eb87481d78e5e5c204796dccf26e2f4598a61ba17f8003",
-        "url": "https://github.com/editorconfig-checker/editorconfig-checker/releases/download/v4.0.2/editorconfig-checker-linux-amd64.tar.gz"
+        "sha256": "2f83e123eaa339172d06548ed726a969d774965b4ddc76cad314959080c2337e",
+        "url": "https://github.com/editorconfig-checker/editorconfig-checker/releases/download/v4.1.0/editorconfig-checker-linux-amd64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "editorconfig-checker",
         "kind": "archive",
         "os": "linux",
-        "sha256": "abad76da8c9950fdc2a314bcd66969172aa823e9c595fa7e3a389a91e34d025e",
-        "url": "https://github.com/editorconfig-checker/editorconfig-checker/releases/download/v4.0.2/editorconfig-checker-linux-arm64.tar.gz"
+        "sha256": "ed84e86445d4880cc6098626b70c70e74348a9ce6831842fdc56f0cf16cd28e9",
+        "url": "https://github.com/editorconfig-checker/editorconfig-checker/releases/download/v4.1.0/editorconfig-checker-linux-arm64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "editorconfig-checker",
         "kind": "archive",
         "os": "macos",
-        "sha256": "ff59f57717d95fc62b8e372c8051dbbb766f7d660942409a85d027b0feb2422c",
-        "url": "https://github.com/editorconfig-checker/editorconfig-checker/releases/download/v4.0.2/editorconfig-checker-darwin-all.tar.gz"
+        "sha256": "b3546685561e12478214289300ff6be7b84991c32026540f416ada8f62f98a32",
+        "url": "https://github.com/editorconfig-checker/editorconfig-checker/releases/download/v4.1.0/editorconfig-checker-darwin-all.tar.gz"
       }
     ]
   },
@@ -174,22 +174,22 @@
         "cpu": "x86_64",
         "kind": "file",
         "os": "linux",
-        "sha256": "a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244",
-        "url": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64"
+        "sha256": "f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3",
+        "url": "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-x86_64"
       },
       {
         "cpu": "arm64",
         "kind": "file",
         "os": "linux",
-        "sha256": "1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e",
-        "url": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-arm64"
+        "sha256": "10253e832d05a2a0abeae267260d2b046517b7e6249340f55672b6eb300f6ecf",
+        "url": "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-arm64"
       },
       {
         "cpu": "arm64",
         "kind": "file",
         "os": "macos",
-        "sha256": "9c04539bd0eb6306b07bb42431013ddc2099f3d3e2363449df11709008d61712",
-        "url": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-arm64"
+        "sha256": "bb33421eb8104943f62039656aeb8396a2fbc129a3f83f658217c54ca10c04f2",
+        "url": "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-macos-arm64"
       }
     ]
   },
@@ -256,24 +256,24 @@
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "b05a8b1bb32e36b4e87e83b9f3ea26ccb1376c52385b9e9b919ddcf4832ad57f",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.172.3/hugo_0.172.3_linux-amd64.tar.gz"
+        "sha256": "e7a5c3373338eea0dad89f13a612ea2885cf60b25d72f33ce772f4a6f9a82a14",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.172.4/hugo_0.172.4_linux-amd64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "a8b0618de7db91fddc5f865ad85a45e50722452a09b988a6b74c569ac6b5b931",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.172.3/hugo_0.172.3_linux-arm64.tar.gz"
+        "sha256": "71d0878bd8bc87d4e7ea287286cba5d2d12bb54a81f58a630323fe425eb8c0a6",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.172.4/hugo_0.172.4_linux-arm64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "Payload/hugo",
         "kind": "pkg",
         "os": "macos",
-        "sha256": "c6134da911965a3c6dbddb12be0cc49c8ed778a8768744336a7d693d7d15e10b",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.172.3/hugo_0.172.3_darwin-universal.pkg"
+        "sha256": "d32965a69a149b006b2ae404092cf992e02f37e00e7aa1b01f889dda4e90cd22",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.172.4/hugo_0.172.4_darwin-universal.pkg"
       }
     ]
   },
