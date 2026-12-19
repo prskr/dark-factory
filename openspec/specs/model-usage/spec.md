@@ -32,11 +32,15 @@ The usage of a run SHALL be the sum of its known records per model, plus the num
 - **THEN** R's usage does not contain the minion record
 
 ### Requirement: No usage from the runtime
-The control plane SHALL take usage only from gateway records; turn ends carry no usage.
+The control plane SHALL take token usage only from gateway records; turn ends carry no usage. The context usage of the harness (`ContextUsage`, see `run-orchestration`) is a display value, not usage: it SHALL NOT be added to, or compared with, the usage of a run.
 
 #### Scenario: Harness reports usage over ACP
 - **WHEN** the harness reports usage for a turn
-- **THEN** the runtime does not forward it and the run's usage only contains gateway records
+- **THEN** the runtime does not forward it as usage and the run's usage only contains gateway records
+
+#### Scenario: Context usage is not token usage
+- **WHEN** the harness reports a context usage of 142000 tokens while the gateway recorded 300000 input tokens for the run
+- **THEN** the run's usage still shows the gateway's tokens only
 
 ### Requirement: Usage record caller
 The caller of a usage record SHALL be either a run, or the minion with its job kind and the project, task and persona the job belongs to (each optional). A minion record whose project, task or persona no longer exists SHALL be stored without that reference.
