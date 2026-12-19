@@ -8,7 +8,7 @@
 # Rust toolchain source. Keep the version in sync with `channel` in rust-toolchain.toml (Renovate updates both).
 FROM rust:1.100.1-trixie@sha256:a3425cc9e3be1e8aca3742fa9d3e149779c8c53f444da067f6747d5d0d6af882 AS rust
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
 
 ARG TARGETARCH
 ARG OPENSPEC_VERSION=2.1.1
