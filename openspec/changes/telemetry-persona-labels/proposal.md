@@ -15,7 +15,7 @@ With several personas per project (for example a coordinator, an implementer and
 
 ### Modified Capabilities
 
-- `telemetry`: the run and turn instruments gain `persona`; `df.agent.tokens` gains `project` and `persona`; the requirement texts and the attribute tables are updated.
+- `telemetry`: new requirement "Run attribution attributes" (every run-scoped instrument carries `project` and `persona`; gateway and minion instruments do not carry `persona`); new requirement "Token attribution" (`df.agent.tokens` carries `project` and `persona`, resolved by the control plane from the run of the usage record); "Best-effort run metrics" refers to the new requirement instead of defining `project` itself. The instrument tables keep their instrument-specific attributes.
 
 ## Impact
 
