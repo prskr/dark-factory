@@ -188,6 +188,12 @@ _Avoid_: Cancel, interrupt, kill
 Ending a task for good on a human's request: its run stops and undelivered messages are discarded.
 _Avoid_: Stop, abort, delete
 
+### Messages
+
+**Message image**:
+An image a board member attaches to a message on a task or a chat. It is stored once by its content, shown in the transcript and reaches the run's agent as an image block in its prompt.
+_Avoid_: Attachment
+
 ### Transcript
 
 **Transcript**:
