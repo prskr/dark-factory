@@ -313,6 +313,8 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
     let driver_result =
         drive_session(&ctx, &shared, cancel_rx, &prepare_res, transport, session).await;
     stop_harness(&mut child, ctx.timeouts.harness_exit_grace).await;
+    // A value held between turns (a run ended by release or cancel) goes out before the report.
+    ctx.context_usage.flush().await;
 
     let loop_outcome = loop_outcome_of(&ctx, driver_result).await;
 
@@ -378,7 +380,17 @@ async fn send_timing(
     started: Instant,
     ok: bool,
 ) {
-    let duration_ms = u64::try_from(started.elapsed().as_millis())
+    send_duration(outbound_tx, operation, started.elapsed(), ok).await;
+}
+
+/// Reports that `operation` took `elapsed` (`RuntimeTiming`), like [`send_timing`].
+async fn send_duration(
+    outbound_tx: &mpsc::Sender<AgentMessage>,
+    operation: RuntimeOperation,
+    elapsed: Duration,
+    ok: bool,
+) {
+    let duration_ms = u64::try_from(elapsed.as_millis())
         .unwrap_or(u64::MAX)
         .max(1);
     let timing = RuntimeTiming {

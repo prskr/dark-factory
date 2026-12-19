@@ -682,6 +682,9 @@ fn a_context_above_the_window_fills_the_bar_and_reads_100_percent() {
     let html = context_card(210_000, 200_000);
     assert!(html.contains("210k / 200k, 100%"), "{html}");
     assert!(html.contains("width: 100%"), "{html}");
+    // The meter value stays inside its range; the text keeps the raw counts.
+    assert!(html.contains(r#"aria-valuenow="200000""#), "{html}");
+    assert!(html.contains(r#"title="210000 / 200000""#), "{html}");
 }
 
 // Scenario "Ended run".

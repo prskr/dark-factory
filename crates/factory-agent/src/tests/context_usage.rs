@@ -211,6 +211,65 @@ async fn a_harness_without_usage_updates_causes_no_context_usage() {
     assert_eq!(drain(&mut rx), [None], "the turn timing only");
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_run_end_flush_sends_the_held_value_before_the_timer() {
+    let (forwarder, mut rx) = forwarder();
+    report(&forwarder, 1, 100).await;
+    report(&forwarder, 2, 100).await;
+    assert_eq!(drain(&mut rx), [Some((1, 100))]);
+
+    // Release or cancel ends an idle run: no turn end, the forwarder is dropped next.
+    forwarder.flush().await;
+
+    assert_eq!(drain(&mut rx), [Some((2, 100))]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_turn_timing_does_not_count_the_wait_for_a_full_channel() {
+    let (tx, mut rx) = mpsc::channel(2);
+    let forwarder = ContextUsageForwarder::new(tx.clone());
+    report(&forwarder, 1, 100).await;
+    report(&forwarder, 2, 100).await;
+    // The channel is full: the held value waits for capacity.
+    tx.send(AgentMessage::default()).await.expect("send");
+    let turn_started = Instant::now().into_std();
+
+    let drain_later = async {
+        advance(Duration::from_secs(10)).await;
+        std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>()
+    };
+    let ((), mut first) = tokio::join!(forwarder.end_turn(turn_started, true), drain_later);
+    first.extend(std::iter::from_fn(|| rx.try_recv().ok()));
+
+    let timing = first
+        .iter()
+        .find_map(|m| match &m.body {
+            Some(agent_message::Body::RuntimeTiming(t)) => Some(t.duration_ms),
+            _ => None,
+        })
+        .expect("the turn timing");
+    assert!(timing < 1_000, "{timing} ms");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_interval_starts_when_the_value_enters_the_channel() {
+    let (tx, mut rx) = mpsc::channel(1);
+    let forwarder = ContextUsageForwarder::new(tx.clone());
+    // The channel is full for ten seconds.
+    tx.send(AgentMessage::default()).await.expect("send");
+    let free_later = async {
+        advance(Duration::from_secs(10)).await;
+        rx.recv().await.expect("the filler")
+    };
+    tokio::join!(report(&forwarder, 1, 100), free_later);
+    assert_eq!(drain(&mut rx), [Some((1, 100))]);
+
+    // Inside the interval since the send completed: held, not sent.
+    report(&forwarder, 2, 100).await;
+
+    assert!(drain(&mut rx).is_empty(), "sent inside the interval");
+}
+
 #[tokio::test]
 async fn a_context_usage_written_to_the_outbox_is_replayed_after_a_reconnect() {
     let dir = tempfile::tempdir().expect("tempdir");

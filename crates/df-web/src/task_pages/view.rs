@@ -1120,7 +1120,7 @@ fn context_bar(context: ContextUsage) -> Markup {
                     (count(used)) " / " (count(size)) ", " (percent) "%"
                 }
             }
-            div role="meter" aria-label="Context usage" aria-valuemin="0" aria-valuemax=(size) aria-valuenow=(used)
+            div role="meter" aria-label="Context usage" aria-valuemin="0" aria-valuemax=(size) aria-valuenow=(used.min(size))
                 class="h-1.5 rounded-full bg-border" {
                 div class={"h-full rounded-full " (fill)} style={"width: " (percent) "%"} {}
             }
