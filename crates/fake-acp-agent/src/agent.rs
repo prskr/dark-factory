@@ -12,7 +12,7 @@ use agent_client_protocol::v1::schema::{
     NewSessionRequest, NewSessionResponse, Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus,
     PromptRequest, PromptResponse, SessionId, SessionNotification, SessionUpdate, StopReason,
     TextContent, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate,
-    ToolCallUpdateFields,
+    ToolCallUpdateFields, UsageUpdate,
 };
 use agent_client_protocol::v1::{Builder, ConnectionTo, Responder};
 use agent_client_protocol::{Agent, Client, Error, HandleDispatchFrom, Stdio};
@@ -362,6 +362,11 @@ async fn play_step(step: Step, ctx: &mut TurnContext, cx: &ConnectionTo<Client>)
         Step::Think(thought) => send_update(cx, &ctx.session_id, text_chunk_update(thought, true)),
         Step::ToolCall(tool_step) => play_tool_call(tool_step, ctx, cx),
         Step::Plan(plan_step) => play_plan(plan_step, ctx, cx),
+        Step::UsageUpdate(usage) => send_update(
+            cx,
+            &ctx.session_id,
+            SessionUpdate::UsageUpdate(UsageUpdate::new(usage.used, usage.size)),
+        ),
         Step::Shell(cmd) => {
             run_shell(&cmd, &ctx.cwd).await;
         }

@@ -62,75 +62,7 @@ sessions:
       - end: end_turn
 "#;
 
-    let script = Script::from_yaml_str(yaml).expect("script should parse");
-    let temp_dir = tempfile::tempdir().expect("tempdir");
-    let state = Arc::new(Mutex::new(AgentState::new(
-        script,
-        temp_dir.path().to_path_buf(),
-    )));
-
-    let agent = build_agent(state);
-    let (transport, peer) = Channel::duplex();
-
-    let updates = Arc::new(Mutex::new(Vec::new()));
-    let updates_cb = Arc::clone(&updates);
-
-    let client = Client.v1().on_receive_notification(
-        async move |notification: SessionNotification,
-                    _cx: ConnectionTo<agent_client_protocol::role::acp::Agent>| {
-            updates_cb.lock().await.push(notification.update);
-            Ok(())
-        },
-        agent_client_protocol::on_receive_notification!(),
-    );
-
-    // Run client and agent connected over duplex in-memory channel
-    let client_task = tokio::spawn(async move {
-        client
-            .connect_with(transport, async move |cx| {
-                // 1. Initialize
-                let init_res = cx
-                    .send_request(InitializeRequest::new(ProtocolVersion::V1))
-                    .block_task()
-                    .await
-                    .expect("initialize failed");
-                assert_eq!(init_res.protocol_version, ProtocolVersion::V1);
-
-                // 2. New session
-                let new_session_res = cx
-                    .send_request(NewSessionRequest::new(temp_dir.path().to_path_buf()))
-                    .block_task()
-                    .await
-                    .expect("new session failed");
-                let session_id = new_session_res.session_id;
-
-                // 3. Prompt turn
-                let prompt_res = cx
-                    .send_request(PromptRequest::new(
-                        session_id.clone(),
-                        vec![ContentBlock::Text(TextContent::new("Hello agent"))],
-                    ))
-                    .block_task()
-                    .await
-                    .expect("prompt turn failed");
-
-                assert_eq!(prompt_res.stop_reason, StopReason::EndTurn);
-
-                Ok(())
-            })
-            .await
-    });
-
-    let agent_task = tokio::spawn(async move {
-        agent.connect_to(peer).await.ok();
-    });
-
-    let (client_res, _) = tokio::join!(client_task, agent_task);
-    client_res
-        .expect("client task panicked")
-        .expect("client run failed");
-
-    let received = updates.lock().await.clone();
+    let received = play_first_turn(yaml).await;
     assert_eq!(received.len(), 5, "Expected 5 updates emitted during turn");
 
     // 1. Agent text chunk
@@ -184,6 +116,25 @@ sessions:
             assert_eq!(plan.entries[0].status, PlanEntryStatus::Completed);
         }
         other => panic!("Expected Plan, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_usage_update_step_sends_used_and_size_to_the_client() {
+    let received = play_first_turn(
+        r"
+sessions:
+  new:
+    - - usage_update: { used: 142000, size: 200000 }
+      - end: end_turn
+",
+    )
+    .await;
+    match received.as_slice() {
+        [SessionUpdate::UsageUpdate(usage)] => {
+            assert_eq!((usage.used, usage.size), (142_000, 200_000));
+        }
+        other => panic!("Expected one UsageUpdate, got: {other:?}"),
     }
 }
 
@@ -1037,6 +988,22 @@ sessions:
 
 /// Plays the first turn of `yaml` in a new session and returns the agent's message chunks.
 async fn messages_of_first_turn(yaml: &str) -> Vec<String> {
+    play_first_turn(yaml)
+        .await
+        .iter()
+        .filter_map(|update| match update {
+            SessionUpdate::AgentMessageChunk(ContentChunk {
+                content: ContentBlock::Text(TextContent { text, .. }),
+                ..
+            }) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Plays the first turn of `yaml` in a new session, which must end with `end_turn`, and returns
+/// the session updates of the turn.
+async fn play_first_turn(yaml: &str) -> Vec<SessionUpdate> {
     let script = Script::from_yaml_str(yaml).expect("script should parse");
     let temp_session = tempfile::tempdir().expect("tempdir");
     let state = Arc::new(Mutex::new(AgentState::new(
@@ -1058,10 +1025,12 @@ async fn messages_of_first_turn(yaml: &str) -> Vec<String> {
     let client_task = tokio::spawn(async move {
         client
             .connect_with(transport, async move |cx| {
-                cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                let init_res = cx
+                    .send_request(InitializeRequest::new(ProtocolVersion::V1))
                     .block_task()
                     .await
                     .expect("init");
+                assert_eq!(init_res.protocol_version, ProtocolVersion::V1);
                 let new_session = cx
                     .send_request(NewSessionRequest::new(temp_session.path().to_path_buf()))
                     .block_task()
@@ -1086,18 +1055,7 @@ async fn messages_of_first_turn(yaml: &str) -> Vec<String> {
     let (client_res, _) = tokio::join!(client_task, agent_task);
     client_res.expect("client panic").expect("client error");
 
-    updates
-        .lock()
-        .await
-        .iter()
-        .filter_map(|update| match update {
-            SessionUpdate::AgentMessageChunk(ContentChunk {
-                content: ContentBlock::Text(TextContent { text, .. }),
-                ..
-            }) => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
+    updates.lock().await.clone()
 }
 
 /// An HTTP server that answers 403 to the first `denials` requests and 200 afterwards. Returns

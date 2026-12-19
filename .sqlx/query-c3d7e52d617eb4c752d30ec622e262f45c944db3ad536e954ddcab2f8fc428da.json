@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET context_used = $2, context_size = $3\n         WHERE id = $1 AND (context_used, context_size) IS DISTINCT FROM ($2, $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c3d7e52d617eb4c752d30ec622e262f45c944db3ad536e954ddcab2f8fc428da"
+}

@@ -6,11 +6,46 @@
 use anyhow::Result;
 use df_core::TaskStatus;
 use df_e2e::fixture;
-use df_e2e::wait::RUN_TIMEOUT;
+use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT};
 use df_e2e::{data, db};
 
 /// The display name of the e2e login.
 const BOARD_MEMBER: &str = "E2E Admin";
+
+/// Spec `task-ui`, run card: the `usage_update` of the harness (script `interrupt.yaml`: 142000 of
+/// 200000) shows as the context bar while the run is open.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn the_run_card_shows_the_context_usage_of_the_harness() -> Result<()> {
+    fixture::run(
+        "the_run_card_shows_the_context_usage_of_the_harness",
+        |world| async move {
+            world
+                .session
+                .create_task(
+                    &world.env,
+                    data::INTERRUPT_PROJECT_KEY,
+                    "Context task",
+                    None,
+                )
+                .await?;
+            world
+                .session
+                .expect_text(data::INTERRUPT_STARTED, RUN_TIMEOUT)
+                .await?;
+            world.session.open_runs().await?;
+            world
+                .session
+                .expect_region_text("#runs", "142k / 200k, 71%", UI_TIMEOUT)
+                .await?;
+            world
+                .session
+                .expect_region_text("#runs", "Context", UI_TIMEOUT)
+                .await
+        },
+    )
+    .await
+}
 
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]

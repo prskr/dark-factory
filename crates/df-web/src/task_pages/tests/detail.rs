@@ -66,6 +66,28 @@ async fn add_minion_usage(app: &TestApp, task: Uuid, known: bool) {
     .unwrap();
 }
 
+// Scenario "Value shown" of the task details, from the stored value.
+#[tokio::test]
+async fn the_task_details_show_the_stored_context_usage_of_a_run() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let task = new_task(&app.pool, &seed, "t").await;
+    let run = insert_run(&app.pool, task.id, 1, "running").await;
+    let usage = df_db::runs::ContextUsage {
+        used: 142_000,
+        size: 200_000,
+    };
+    df_db::runs::set_context_usage(&app.pool, df_core::RunId::from_uuid(run), usage)
+        .await
+        .unwrap();
+
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+
+    let runs = &html[html.find("id=\"runs\"").unwrap()..];
+    assert!(runs.contains("142k / 200k, 71%"), "{runs}");
+}
+
 #[tokio::test]
 async fn the_minions_usage_is_a_card_after_the_run_cards_and_not_part_of_a_run() {
     let app = TestApp::new().await;

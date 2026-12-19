@@ -8,6 +8,7 @@ use df_db::TaskMessageRow;
 use df_db::mcp_servers::McpCallRecord;
 use df_db::memories::ChangeLabel;
 use df_db::model_usage::MinionTaskUsage;
+use df_db::runs::ContextUsage;
 use df_db::task_views::{ModelUsage, ProjectFilterItem, RunView, TaskDetail};
 use jiff::Timestamp;
 use maud::{Markup, html};
@@ -1013,6 +1014,7 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Marku
             p class="text-xs text-muted" { (persona_model.unwrap_or("default model")) " · no token usage recorded" }
         }
         (usage_blocks(&run.usage, run.unknown_usage_requests))
+        @if let Some(context) = run.context { (context_bar(context)) }
         @if !run.mcp_calls.is_empty() { (mcp_calls(&run.mcp_calls)) }
         (memory_section(task_key, run))
     }
@@ -1092,6 +1094,35 @@ fn usage_blocks(usage: &[ModelUsage], unknown_usage_requests: i64) -> Markup {
             p class="pt-1 text-xs text-muted" {
                 (unknown_usage_requests)
                 @if unknown_usage_requests == 1 { " request without usage" } @else { " requests without usage" }
+            }
+        }
+    }
+}
+
+/// The fill of the harness's context window: label and "used / size, percent", then the bar.
+/// Neutral below 50 %, warning from 50 %, danger from 95 %; the text takes the colour from 50 %.
+fn context_bar(context: ContextUsage) -> Markup {
+    let ContextUsage { used, size } = context;
+    // `size` is never 0 (the storage ignores such a value); the cap keeps a full window at 100.
+    let percent = (u128::from(used) * 100 + u128::from(size) / 2) / u128::from(size.max(1));
+    let percent = percent.min(100);
+    let (fill, text) = match percent {
+        95.. => ("bg-failed", "text-failed"),
+        50.. => ("bg-status-limited-fg", "text-status-limited-fg"),
+        _ => ("bg-faint", "text-muted"),
+    };
+    let count = |n: u64| compact_count(i64::try_from(n).unwrap_or(i64::MAX));
+    html! {
+        div class="space-y-1" {
+            div class="flex items-center justify-between gap-2 text-xs" {
+                span class="font-medium text-muted" { "Context" }
+                span class={"font-mono " (text)} title={(used) " / " (size)} {
+                    (count(used)) " / " (count(size)) ", " (percent) "%"
+                }
+            }
+            div role="meter" aria-label="Context usage" aria-valuemin="0" aria-valuemax=(size) aria-valuenow=(used)
+                class="h-1.5 rounded-full bg-border" {
+                div class={"h-full rounded-full " (fill)} style={"width: " (percent) "%"} {}
             }
         }
     }

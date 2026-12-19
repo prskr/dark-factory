@@ -72,6 +72,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Tasks - Phone | Phone task list, sort, tasks of one project, new task, details sheet, profile menu (main component `Profile menu`) |
 | Tasks - Phone, run control | Phone transcript, tool groups, stop from composer, stop and cancel; rate limited, reset workspace (partial boards: details sheet only); confirmations (dialog only) |
 | Tasks - Memory | Memory part of a run card and its phone sheet, stored memory block (modal only), memory-loaded indicator (transcript only) |
+| Tasks - Context usage | Context bar of a run card: running and ended run, colour thresholds (bars only), phone details sheet (partial boards: Runs section only) |
 | Tasks - Artifacts | Artifacts of a task: details tab with cards, task list collapsed (full screen); split view Preview, Source, image (partial boards: transcript and collapsed details); bookmarkable artifact page; phone details sheet (sheet only) and artifact page |
 | Tasks - Subtasks | Task tree: Subtasks tab with progress and per-subtask chips, done/total chip on task rows |
 | Tasks - Filter and new task | New task (full screen); project filter, sort tooltip and menu (partial boards: task list and menu); new task options and branch held (dialog only) |
@@ -228,6 +229,9 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Tasks - Memory / Run details · memory block | `/tasks/<key>`, `/chats/<key>` | as Run details · memory section (block of DF-31 run 2); "Show block" clicked. Partial board: modal only | 1440 |
 | Tasks - Memory / Transcript · memory loaded | `/tasks/<key>` | run 2 with a memory-loaded event (1 pinned, 37 in index). Partial board: transcript only | 1440 |
 | Tasks - Memory / Phone · details sheet, memory | `/tasks/<key>` | as Run details · memory section; details sheet open. Partial board: Runs section only | 390 |
+| Tasks - Context usage / Run details · context bar | `/tasks/<key>`, `/chats/<key>` | run #8 `running`, 142000 of 200000 (71%); run #7 `completed`, 180000 of 200000 (90%); factory minion without bar. Partial board: Runs section only | 1440 |
+| Tasks - Context usage / Run details · context bar colours | `/tasks/<key>` | four runs at 98k/200k (49%), 100k/200k (50%), 190k/200k (95%), 210k/200k (100%, window exceeded). Partial board: context block only | 1440 |
+| Tasks - Context usage / Phone · details sheet, context bar | `/tasks/<key>` | as Tasks - Memory / Run details · memory section, run #8 at 142000 of 200000; details sheet open. Partial board: Runs section only | 390 |
 | Tasks - Phone / Phone · task list | `/tasks` | fixture tasks (not built) | 390 |
 | Tasks - Phone, run control / Phone · stop and cancel | `/tasks/<id>` | as Desktop · stop and cancel; details sheet and Status menu open | 390 |
 | Tasks - Phone, run control / Phone · cancel task confirmation | `/tasks/<id>` | as Desktop · stop and cancel; "Cancel task…" chosen. Partial board: dialog only | 390 |

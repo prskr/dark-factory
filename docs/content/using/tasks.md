@@ -52,7 +52,12 @@ counts hold tasks only; [chats](chats.md) have their own pages under **Chats**.
   branch, who created the task and its parent (for a task an agent created), the
   [dependencies](delegation.md#in-the-task-view) and the list of runs with model and token usage. The tokens are summed per model from the
   [gateway's usage records](../security/inference-endpoint.md#usage); requests whose response carried
-  no usage are counted separately ("2 requests without usage") instead of as zero. The task
+  no usage are counted separately ("2 requests without usage") instead of as zero. Below them a
+  run card shows **Context**, how full the harness's context window was at its last report
+  ("142k / 200k, 71%", exact values as tooltip) with a bar: neutral below 50%, orange from 50%,
+  red from 95%, full at 100% when the window is exceeded. It is the harness's own figure, not the
+  gateway's token sum; a run whose harness never reported one shows no bar. It updates while the page is
+  open and stays on an ended run. Chat runs show it as well. The task
   description is a collapsible section: **Description** with a chevron shows only its header while
   closed, and the first three lines of the text when opened.
   A task that builds on another task's branch shows it as **Base task** below the parent, as a link

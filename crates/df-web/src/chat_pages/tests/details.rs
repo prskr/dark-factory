@@ -66,6 +66,31 @@ async fn the_header_of_the_center_has_only_the_action_new_chat() {
     );
 }
 
+// Scenario "Bar in a chat run".
+#[tokio::test]
+async fn the_overview_of_the_chat_details_shows_the_context_bar_of_a_run() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let (_, chat) = idle_chat(&app).await;
+    let run: uuid::Uuid = sqlx::query_scalar("SELECT id FROM runs WHERE task_id = $1")
+        .bind(chat.id.as_uuid())
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let usage = df_db::runs::ContextUsage {
+        used: 142_000,
+        size: 200_000,
+    };
+    df_db::runs::set_context_usage(&app.pool, df_core::RunId::from_uuid(run), usage)
+        .await
+        .unwrap();
+
+    let html = text(app.get("/chats/DF-1-CHAT", &cookie).await).await;
+
+    let runs = &html[html.find("id=\"runs\"").unwrap()..];
+    assert!(runs.contains("142k / 200k, 71%"), "{runs}");
+}
+
 // Scenario "Delegation in the transcript".
 #[tokio::test]
 async fn a_create_task_call_shows_the_key_title_and_persona_of_the_task() {

@@ -45,7 +45,7 @@ This document captures the behavior, constraints, and integration specifics of `
 
 ## 4. Token Usage
 
-The runtime reports no token usage. Claude Code gets the gateway's inference endpoint as `ANTHROPIC_BASE_URL`, the persona's model as `ANTHROPIC_MODEL`, a placeholder key, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (no telemetry or update checks) and, with the harness image mounted, `CLAUDE_CODE_EXECUTABLE`; the gateway reads the usage of every `/v1/messages` response and reports it to the control plane. Usage updates that the adapter sends over ACP are ignored, and the session log is not read.
+The runtime reports no token usage. Claude Code gets the gateway's inference endpoint as `ANTHROPIC_BASE_URL`, the persona's model as `ANTHROPIC_MODEL`, a placeholder key, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (no telemetry or update checks) and, with the harness image mounted, `CLAUDE_CODE_EXECUTABLE`; the gateway reads the usage of every `/v1/messages` response and reports it to the control plane. The adapter's ACP `usage_update` is not usage: the runtime forwards only its `used` and `size` (the context usage, cost dropped) as a `ContextUsage` message, at most one every 5 seconds, and the latest value of a turn when the turn ends, before that turn's `RuntimeTiming`. A value equal to the last one sent is not sent again. A harness that sends no `usage_update` causes no message and no notice. The session log is not read.
 
 ## 5. Rate Limiting & Stop Reasons
 

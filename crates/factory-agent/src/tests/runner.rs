@@ -697,22 +697,3 @@ async fn test_unreachable_repository_fails_the_run_in_workspace_preparation() {
         result.run_report.detail
     );
 }
-
-#[tokio::test]
-async fn a_usage_update_of_the_harness_is_not_forwarded() {
-    use agent_client_protocol::v1::schema::{SessionUpdate, UsageUpdate};
-
-    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-    let translator = tokio::sync::Mutex::new(crate::transcript::TranscriptTranslator::new("t1"));
-
-    crate::runner::forward_session_update(
-        &tx,
-        &translator,
-        SessionUpdate::UsageUpdate(UsageUpdate::new(350, 200_000)),
-    )
-    .await;
-    drop(tx);
-
-    // Usage comes from the gateway's records only: nothing reaches the control plane.
-    assert!(rx.recv().await.is_none());
-}

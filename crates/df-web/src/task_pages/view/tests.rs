@@ -427,6 +427,7 @@ fn run(number: i64) -> RunView {
         unknown_usage_requests: 0,
         mcp_calls: vec![],
         memory: None,
+        context: None,
     }
 }
 
@@ -640,6 +641,94 @@ fn queued_stack_skips_messages_with_only_hidden_blocks_unless_the_option_is_on()
         !only.contains("queued") && !only.contains("data-queued-id"),
         "{only}"
     );
+}
+
+fn context_card(used: u64, size: u64) -> String {
+    let mut r = run(3);
+    r.context = Some(ContextUsage { used, size });
+    run_card("DF-1", &r, None).into_string()
+}
+
+// Scenarios "Value shown" and "Meter for assistive technology".
+#[test]
+fn the_run_card_shows_the_context_text_bar_width_tooltip_and_meter_values() {
+    let html = context_card(142_000, 200_000);
+    assert!(html.contains("Context"), "{html}");
+    assert!(html.contains("142k / 200k, 71%"), "{html}");
+    assert!(html.contains("title=\"142000 / 200000\""), "{html}");
+    assert!(html.contains("width: 71%"), "{html}");
+    assert!(
+        html.contains("role=\"meter\"")
+            && html.contains("aria-valuemin=\"0\"")
+            && html.contains("aria-valuemax=\"200000\"")
+            && html.contains("aria-valuenow=\"142000\""),
+        "{html}"
+    );
+}
+
+// Scenario "No value".
+#[test]
+fn a_run_card_without_a_context_value_shows_no_bar() {
+    let html = run_card("DF-1", &run(3), None).into_string();
+    assert!(
+        !html.contains("Context") && !html.contains("meter"),
+        "{html}"
+    );
+}
+
+// Scenario "Window exceeded".
+#[test]
+fn a_context_above_the_window_fills_the_bar_and_reads_100_percent() {
+    let html = context_card(210_000, 200_000);
+    assert!(html.contains("210k / 200k, 100%"), "{html}");
+    assert!(html.contains("width: 100%"), "{html}");
+}
+
+// Scenario "Ended run".
+#[test]
+fn an_ended_run_keeps_its_context_bar() {
+    let mut r = run(3);
+    r.state = RunState::Failed;
+    r.context = Some(ContextUsage {
+        used: 180_000,
+        size: 200_000,
+    });
+    let html = run_card("DF-1", &r, None).into_string();
+    assert!(html.contains("180k / 200k, 90%"), "{html}");
+}
+
+// Scenarios "Below 50%", "From 50%" and "From 95%".
+#[test]
+fn the_context_bar_is_neutral_below_half_warning_from_half_and_danger_from_95_percent() {
+    // The class of the value text ("142k / 200k, 71%"); the "Context" label is muted in any case.
+    let value_class = |card: &str| {
+        let after = card
+            .split_once("<span class=\"font-mono ")
+            .unwrap_or_else(|| panic!("no value text: {card}"))
+            .1;
+        after.split('"').next().unwrap_or_default().to_owned()
+    };
+
+    let below = context_card(98_000, 200_000);
+    assert!(
+        below.contains("bg-faint") && !below.contains("status-limited-fg"),
+        "{below}"
+    );
+    assert_eq!(value_class(&below), "text-muted", "{below}");
+
+    let half = context_card(100_000, 200_000);
+    assert!(
+        half.contains("bg-status-limited-fg") && !half.contains("bg-faint"),
+        "{half}"
+    );
+    assert_eq!(value_class(&half), "text-status-limited-fg", "{half}");
+
+    let high = context_card(190_000, 200_000);
+    assert!(
+        high.contains("bg-failed") && !high.contains("status-limited-fg"),
+        "{high}"
+    );
+    assert_eq!(value_class(&high), "text-failed", "{high}");
 }
 
 #[test]

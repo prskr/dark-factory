@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Context usage message
-The runtime SHALL send an `AgentMessage` with a `ContextUsage` body (`used`, `size`, in tokens) when the harness reports the fill of its context window. It SHALL NOT be a transcript event.
+The runtime SHALL send an `AgentMessage` with a `ContextUsage` body (`used`, `size`, in tokens) when the harness reports its context usage. It SHALL NOT be a transcript event.
 
 #### Scenario: Message sent
 - **WHEN** the harness reports 142000 of 200000
