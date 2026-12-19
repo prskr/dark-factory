@@ -37,3 +37,7 @@ A board member's message that carries images SHALL show them in its bubble, scal
 #### Scenario: Image in the queued stack
 - **WHEN** a message with an image waits in the queued message stack
 - **THEN** its row shows a thumbnail
+
+#### Scenario: Editing keeps the images
+- **WHEN** a board member edits the text of a queued message that carries an image
+- **THEN** the message keeps its image and its text changes

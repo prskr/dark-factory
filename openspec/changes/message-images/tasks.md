@@ -12,6 +12,8 @@
 
 - [ ] 2.1 `message_create` (task and chat, `df-web/src/task_pages.rs` and `df-web/src/chat_pages.rs`) parses a multipart body (text plus image files), validates each image with 1.1 and the `messages` limits, stores the bytes in the blob store, queues the message with the text block then the image blocks, and keeps the draft with an inline error for a rejection. Router-test every scenario of "Attaching images to a message" (text and image, image only, SVG, 4 MiB, 9000 px, five images, empty) and "Image next to text" of `task-management`.
 - [ ] 2.2 Add the task-scoped image route `/tasks/{key}/messages/{id}/images/{index}` (and `/chats/{key}/...` through the same handler) that serves the stored image with its MIME type, `X-Content-Type-Options: nosniff`, an inline disposition and an ETag, and answers 404 for another task's message, a missing blob or a non-image index. Router-test the "Rendered image" and "Image of another task" scenarios of `message-images`.
+- [ ] 2.3 Make `edit_queued_message` (`df-db/src/tasks.rs`) replace only the text blocks and keep the image blocks of a queued message. Unit-test the task-ui scenario "Editing keeps the images".
+- [ ] 2.4 Show "Image" as the chat list's last-message preview when the last item carries an image and no text (`df-db/src/chat_views.rs`). Unit-test the chat-ui scenario "Image-only last message".
 
 ## 3. Prompt delivery
 
@@ -28,14 +30,14 @@
 
 ## 6. Web UI
 
-- [ ] 6.1 Add an Alpine component for image attachments (paste on the textarea, dragover/drop on the box, a hidden file input behind a paperclip button, thumbnails with a remove action, an inline error for a rejection) and use it in the task message box, the chat message box and the new-chat dialog (`crates/df-web/scripts/`, `df-web/src/task_pages/view.rs`, `df-web/src/components/transcript.rs`, `df-web/src/chat_pages.rs`). Component tests cover the paste thumbnail, the remove before sending and the rejected-image error; e2e covers "Start with an image" and "Image in the chat message box".
+- [ ] 6.1 Add an Alpine component for image attachments (paste on the textarea, dragover/drop on the box, a hidden file input behind a paperclip button, thumbnails with a remove action, an inline error for a rejection) and use it in the task message box, the chat message box and the new-chat dialog (`crates/df-web/scripts/`, `df-web/src/task_pages/view.rs`, `df-web/src/components/transcript.rs`, `df-web/src/chat_pages.rs`). Component tests cover the paste thumbnail, the remove before sending and the rejected-image error; e2e covers "Start with a screenshot" and "Image in the chat message box".
 - [ ] 6.2 Render a message's images in the transcript bubble and in the queued stack (thumbnail, opening the full image) in `df-web/src/transcript/mod.rs` and `df-web/src/components/transcript.rs`. Component test the two-image bubble and the queued thumbnail; e2e covers "Open the full image" with a Playwright assertion on the opened image's size.
 - [ ] 6.3 Update `docs/content/using/tasks.md` and `docs/content/using/chats.md` (attaching images, the supported formats and limits, what the agent sees); `just docs-build` passes.
 
 ## 7. End-to-end and external verification
 
 - [ ] 7.1 e2e: a task message with an image reaches a `fake-acp-agent` harness that advertises image support, the agent records the image block and the transcript shows it (scenarios "Text and image", "Harness with image support").
-- [ ] 7.2 e2e: a chat message with an image, including a chat started with an image (scenarios "Chat message", "Image in the new chat").
+- [ ] 7.2 e2e: a chat message with an image, including a chat started with text and an image (scenarios "Chat message", "Start with a screenshot", "Image-only last message").
 - [ ] 7.3 e2e: a harness that advertises no image support receives the placeholder and the run emits `harness.image_unsupported` (scenario "Harness without image support").
 - [ ] 7.4 **(unverified)** Verify the full path with the real harnesses: an image prompt through the gateway's inference endpoint to a vision model reaches `claude-agent-acp` and `opencode`, and record Mistral Vibe's behavior. Deliver the result as an artifact; a harness that cannot take images stays on the placeholder path.
 

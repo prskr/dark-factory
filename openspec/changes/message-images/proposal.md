@@ -38,7 +38,8 @@ A board member reporting a UI bug works best with a screenshot, and the ACP harn
 
 ## Out of Scope
 
-- Normalizing or re-encoding uploaded images to strip EXIF/metadata or defeat polyglot files: the first iteration validates by content sniffing and stores the bytes as uploaded; re-encoding is backlog (proposed at archive).
+- Normalizing or re-encoding uploaded images to strip EXIF/metadata or defeat polyglot files: the first iteration validates by content sniffing and stores the bytes as uploaded (the board confirmed this posture); re-encoding is backlog (proposed at archive).
+- Starting a chat with an image-only first message: backlog (proposed at archive); the chat's description, topic and `task-title` job are seeded from the first message's text, so the new-chat dialog keeps requiring text.
 - Downscaling an image that is over a limit instead of rejecting it: covered by the existing idea DF-50.
 - Audio (`audio`) prompt blocks: rejected.
 - Images in continuation summaries, history search and memory: rejected (they belong to the transcript and are never text).
