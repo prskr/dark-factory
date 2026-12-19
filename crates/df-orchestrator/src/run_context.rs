@@ -48,6 +48,7 @@ impl ProjectInfo {
 #[derive(Debug, Clone)]
 pub struct PersonaInfo {
     pub id: PersonaId,
+    pub handle: String,
     pub display_name: String,
     pub system_prompt: String,
     pub harness: String,
@@ -152,6 +153,7 @@ pub async fn load_run_context(pool: &PgPool, run: RunRow) -> Result<RunContext, 
         })?;
     let persona = PersonaInfo {
         id: task.persona_id,
+        handle: persona.handle,
         display_name: persona.display_name,
         system_prompt: persona.system_prompt,
         harness: persona.harness,
@@ -296,6 +298,18 @@ mod tests {
             assert_eq!(rc.diff_base_branch(), "", "{}", task.key);
             assert!(rc.base_task.is_none(), "{}", task.key);
         }
+    }
+
+    #[tokio::test]
+    async fn the_persona_handle_is_loaded_from_the_catalog() {
+        use crate::testing::Env;
+
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let env = Env::new(pool.clone()).await;
+
+        let rc = context_of(&env, &env.task, 1).await;
+        assert_eq!(rc.persona.handle, "linus");
+        assert_eq!(rc.persona.display_name, "Linus");
     }
 
     #[test]

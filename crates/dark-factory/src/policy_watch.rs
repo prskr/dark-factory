@@ -27,8 +27,14 @@ struct UsageTokens {
 }
 
 impl df_gateway_control::TokenCounter for UsageTokens {
-    fn record_tokens(&self, model: &str, counts: [(&'static str, u64); 4]) {
-        self.agent.record_tokens(model, counts);
+    fn record_tokens(
+        &self,
+        project: &str,
+        persona: &str,
+        model: &str,
+        counts: [(&'static str, u64); 4],
+    ) {
+        self.agent.record_tokens(project, persona, model, counts);
     }
 
     fn record_minion_tokens(&self, job: &str, model: &str, counts: [(&'static str, u64); 4]) {

@@ -37,7 +37,14 @@ pub(crate) use sources::{build_snapshot, policy_sources};
 struct NoTokens;
 
 impl super::TokenCounter for NoTokens {
-    fn record_tokens(&self, _model: &str, _counts: [(&'static str, u64); 4]) {}
+    fn record_tokens(
+        &self,
+        _project: &str,
+        _persona: &str,
+        _model: &str,
+        _counts: [(&'static str, u64); 4],
+    ) {
+    }
 
     fn record_minion_tokens(&self, _job: &str, _model: &str, _counts: [(&'static str, u64); 4]) {}
 }

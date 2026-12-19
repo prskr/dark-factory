@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use df_db::PgPool;
-use df_db::model_usage::{Inserted, MinionCaller, UsageCaller, UsageRecord, insert_usage};
+use df_db::model_usage::{
+    Inserted, MinionCaller, UsageCaller, UsageRecord, insert_usage, run_metric_labels,
+};
 use df_proto::gateway::v1 as pb;
 use df_proto::gateway::v1::gateway_usage_server::GatewayUsage;
 use df_proto::time;
@@ -16,7 +18,13 @@ use df_gateway::convert;
 /// the factory minion). A trait, so the binary decides which metrics registry it records into.
 pub trait TokenCounter: Send + Sync {
     /// `counts` pair a token type (`input`, `output`, `cache_read`, `cache_write`) with its count.
-    fn record_tokens(&self, model: &str, counts: [(&'static str, u64); 4]);
+    fn record_tokens(
+        &self,
+        project: &str,
+        persona: &str,
+        model: &str,
+        counts: [(&'static str, u64); 4],
+    );
 
     /// Like [`Self::record_tokens`] for a request of the minion `job`.
     fn record_minion_tokens(&self, job: &str, model: &str, counts: [(&'static str, u64); 4]);
@@ -41,6 +49,7 @@ impl GatewayUsage for UsageRecords {
         request: Request<pb::UsageBatch>,
     ) -> Result<Response<pb::ReportUsageResponse>, Status> {
         let batch = request.into_inner();
+        let mut to_count = Vec::new();
         for message in batch.records {
             let Some(record) = stored(&message) else {
                 tracing::warn!(gateway = %batch.gateway_pod, request_id = %message.request_id, "usage record dropped: invalid");
@@ -50,7 +59,7 @@ impl GatewayUsage for UsageRecords {
                 Ok(Inserted::New) => {
                     // Only new rows count: a retried report must not count twice.
                     if record.usage_known {
-                        self.count(&record);
+                        to_count.push(record);
                     }
                 }
                 Ok(Inserted::Duplicate) => {}
@@ -63,12 +72,17 @@ impl GatewayUsage for UsageRecords {
                 }
             }
         }
+        // Count after all inserts: a slow label lookup must not delay the persistence of
+        // further records in the batch (design D3, review finding).
+        for record in &to_count {
+            self.count(record).await;
+        }
         Ok(Response::new(pb::ReportUsageResponse {}))
     }
 }
 
 impl UsageRecords {
-    fn count(&self, record: &UsageRecord) {
+    async fn count(&self, record: &UsageRecord) {
         let model = record.model.as_deref().unwrap_or_default();
         let counts = [
             ("input", record.input_tokens),
@@ -78,7 +92,26 @@ impl UsageRecords {
         ]
         .map(|(kind, count)| (kind, u64::try_from(count).unwrap_or(0)));
         match &record.caller {
-            UsageCaller::Run(_) => self.tokens.record_tokens(model, counts),
+            UsageCaller::Run(run_id) => match run_metric_labels(&self.pool, *run_id).await {
+                Ok(Some((project, persona))) => {
+                    self.tokens.record_tokens(&project, &persona, model, counts);
+                }
+                Ok(None) => {
+                    tracing::warn!(
+                        request_id = %record.request_id,
+                        run_id = %run_id,
+                        "tokens not counted: run deleted before label resolution"
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        request_id = %record.request_id,
+                        run_id = %run_id,
+                        "tokens not counted: label resolution failed"
+                    );
+                }
+            },
             UsageCaller::Minion(minion) => {
                 self.tokens.record_minion_tokens(&minion.job, model, counts);
             }
