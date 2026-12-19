@@ -1,6 +1,6 @@
 ---
 name: implement-change
-description: Orchestrate the implementation of an OpenSpec change. A Sonnet implementer writes the code, three Opus reviewers (Standards, Spec, Security) review it, the orchestrator classifies the findings and the user confirms the fix list every round, until no blocking finding is open.
+description: Orchestrate the implementation of an OpenSpec change. An implementer (a Sonnet sub-agent or a `vibe` run) writes the code, three Opus reviewers (Standards, Spec, Security) review it, the orchestrator classifies the findings and the user confirms the fix list every round, until no blocking finding is open.
 argument-hint: <change-name>
 disable-model-invocation: true
 ---
@@ -25,7 +25,8 @@ Change: `$ARGUMENTS`
    - Otherwise create it with the template below. `BASE` is the parent of the oldest `wip(<name>)` commit on the branch (the design commits of `/prepare-change`): `git rev-parse "$(git log --reverse --format=%H --grep='^wip(<name>)' origin/main..HEAD | head -1)^"`, or `HEAD` if there is no such commit.
 8. Container socket: probe for one, as described in `AGENTS.md` ("Containers and integration tests in a sandbox"): `$XDG_RUNTIME_DIR/podman/podman.sock` and `/var/run/docker.sock`, each with `curl -sf --max-time 3 --unix-socket <socket> http://d/_ping`. Remember the answering socket as `DOCKER_HOST=unix://<socket>` (`DOCKER_HOST` is none if nothing answers). Never start or install Docker or Podman.
 9. Disk: `df -h .`. Below 20 GB free, an implementation with e2e runs fills it (`target/` alone grows by tens of GB): free it as in skill `rust`, "Disk full", and name the commands you ran in the announce line.
-10. Announce: change, store, BASE, progress (`n/m tasks`), `DESIGN` (number of boards, or none), `DOCKER_HOST` (or none), free disk, resumed or fresh.
+10. Implementer: on a resumed run take `IMPLEMENTER` from the ledger. Otherwise ask with `AskUserQuestion`: "Local sub-agent (Recommended)" (`IMPLEMENTER` = `subagent`) / "Forward to `vibe`" (`IMPLEMENTER` = `vibe`, only if `command -v vibe` finds it) and write the answer to the ledger. With `vibe`, read [`vibe.md`](vibe.md): it replaces every spawn of an implementer and every `SendMessage` to it below.
+11. Announce: change, store, BASE, progress (`n/m tasks`), `DESIGN` (number of boards, or none), `DOCKER_HOST` (or none), free disk, `IMPLEMENTER`, resumed or fresh.
 
 ## 1. Design
 
@@ -130,6 +131,7 @@ When no blocking finding is open, or the user chose "Stop here" (or the fix-roun
 
 - BASE: <sha>
 - Store: <id or none>
+- Implementer: subagent | vibe
 - Status: in-progress | stopped | untested | done
 
 ## Round 1 (<date>)
