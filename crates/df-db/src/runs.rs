@@ -385,7 +385,14 @@ pub async fn start_queued_runs(
         .fetch_one(&mut *tx)
         .await?;
         let run = RunRow::try_from(record)?;
-        notify_run(&mut tx, run.id, run.task_id).await?;
+        publish(
+            &mut *tx,
+            &Notification::RunChanged {
+                run_id: run.id,
+                task_id: run.task_id,
+            },
+        )
+        .await?;
         // The task row is locked by the `SELECT` above.
         apply_task_event(&mut tx, run.task_id, TaskEvent::RunStarted, &actor).await?;
         started.push(run);
@@ -794,12 +801,37 @@ pub async fn previous_harness_session_id(
     .await?)
 }
 
-async fn notify_run(
-    tx: &mut Transaction<'_, Postgres>,
+/// The fill of the harness's context window, as the harness last reported it (`used` tokens of a
+/// window of `size`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextUsage {
+    pub used: u64,
+    pub size: u64,
+}
+
+/// Stores the latest context usage of the run, replacing the previous one. Returns whether the
+/// stored value changed; a `size` of 0 cannot form a bar and is ignored. Values above `i64::MAX`
+/// are capped to it. No notification: the caller publishes `TaskChanged` when this returns `true`.
+pub async fn set_context_usage(
+    executor: impl PgExecutor<'_>,
     run_id: RunId,
-    task_id: TaskId,
-) -> Result<(), DbError> {
-    publish(&mut **tx, &Notification::RunChanged { run_id, task_id }).await
+    usage: ContextUsage,
+) -> Result<bool, DbError> {
+    if usage.size == 0 {
+        return Ok(false);
+    }
+    let cap = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    Ok(sqlx::query!(
+        "UPDATE runs SET context_used = $2, context_size = $3
+         WHERE id = $1 AND (context_used, context_size) IS DISTINCT FROM ($2, $3)",
+        run_id.as_uuid(),
+        cap(usage.used),
+        cap(usage.size)
+    )
+    .execute(executor)
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 #[cfg(test)]

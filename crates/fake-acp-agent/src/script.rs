@@ -96,6 +96,8 @@ pub enum Step {
     Fetch(FetchStep),
     Mcp(McpStep),
     Plan(PlanStep),
+    /// Sends an ACP `usage_update`: the context window's fill, not per-turn tokens.
+    UsageUpdate(UsageUpdateStep),
     Model(crate::model::ModelStep),
     End(EndStep),
     /// Plays its steps only if the text of the turn's prompt contains `prompt_contains`, so one
@@ -206,6 +208,14 @@ pub struct RetryStep {
     pub attempts: u32,
     /// Seconds between two calls.
     pub delay_seconds: u64,
+}
+
+/// Context window fill of a `usage_update` step.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UsageUpdateStep {
+    pub used: u64,
+    pub size: u64,
 }
 
 /// Scripted plan details.

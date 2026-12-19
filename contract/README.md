@@ -105,6 +105,8 @@ Recorded as ADR-0028 (*Accepted*). ADR-0018 named the package `darkfactory:forge
 - Transcript: a hook execution event (phase, name, exit code, duration, output tail) for lifecycle hooks (DF-33).
 - Artifacts, agent-side WASI tools (DF-140), `Assign.harness` for the built-in loop (inference endpoint URL, model), the gateway MCP endpoint for the harness configuration (ADR-0032).
 
+- Context usage (acp-context-usage-bar): `AgentMessage.context_usage` (19), `ContextUsage { used, size }` in tokens, is how much of the harness's context window is in use, as its ACP `usage_update` reports it. It is a display value, not usage (usage comes from gateway records), and not a transcript event. It is sequenced, persisted and replayed like every other message; the control plane stores the latest pair in `runs.context_used` / `runs.context_size` and ignores `size` 0.
+
 Not planned: inference messages. Inference goes through the gateway's OpenAI-compatible endpoint, not the agent protocol (ADR-0007, ADR-0029). The gateway's own link to the control plane is a separate contract, `darkfactory.gateway.v1` (see below).
 
 ## Open points

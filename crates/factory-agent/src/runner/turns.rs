@@ -155,13 +155,11 @@ impl Turns {
         let turn_started = Instant::now();
         let (prompt_res, wall_clock_exceeded) = self.await_prompt(cx, blocks, interrupt_rx).await;
         self.shared.pending_tool_calls.lock().await.end_interrupt();
-        send_timing(
-            &self.ctx.outbound_tx,
-            RuntimeOperation::Turn,
-            turn_started,
-            prompt_res.is_ok(),
-        )
-        .await;
+        // The held context usage of the turn goes out before the turn's timing.
+        self.ctx
+            .context_usage
+            .end_turn(turn_started, prompt_res.is_ok())
+            .await;
         let mut turn = self.record_turn_end(prompt_res).await;
         turn.wall_clock_exceeded = wall_clock_exceeded;
         self.push_new_commits().await;

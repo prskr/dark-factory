@@ -10,6 +10,7 @@ use crate::tasks::tests::seed_project_and_persona;
 use crate::{NewTask, TaskRow, create_task};
 
 mod chat_start;
+mod context_usage;
 mod continuation_summary;
 mod image_gate;
 mod read_only_subtask;

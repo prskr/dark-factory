@@ -386,6 +386,8 @@ pub struct RunView {
     /// What the run got from memory at its start and what it changed; `None` for a run without
     /// either.
     pub memory: Option<crate::memories::RunMemory>,
+    /// The harness's last report of its context window fill; `None` if it sent none.
+    pub context: Option<crate::runs::ContextUsage>,
 }
 
 struct RunRow {
@@ -397,6 +399,8 @@ struct RunRow {
     retry_after: Option<jiff_sqlx::Timestamp>,
     started_at: Timestamp,
     ended_at: Option<jiff_sqlx::Timestamp>,
+    context_used: Option<i64>,
+    context_size: Option<i64>,
 }
 
 struct RunUsageRow {
@@ -807,7 +811,8 @@ pub async fn list_dependencies(pool: &PgPool, task_id: TaskId) -> Result<Depende
 pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, DbError> {
     let runs = sqlx::query_as!(
         RunRow,
-        "SELECT id, number, state, outcome, detail, retry_after, started_at, ended_at
+        "SELECT id, number, state, outcome, detail, retry_after, started_at, ended_at,
+                context_used, context_size
          FROM runs WHERE task_id = $1 ORDER BY number DESC",
         task_id.as_uuid()
     )
@@ -877,6 +882,12 @@ pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, D
                 retry_after: r.retry_after.map(Into::into),
                 started_at: r.started_at,
                 ended_at: r.ended_at.map(Into::into),
+                context: r.context_used.zip(r.context_size).map(|(used, size)| {
+                    crate::runs::ContextUsage {
+                        used: used.cast_unsigned(),
+                        size: size.cast_unsigned(),
+                    }
+                }),
             })
         })
         .collect()

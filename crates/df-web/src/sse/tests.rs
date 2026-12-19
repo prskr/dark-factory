@@ -977,6 +977,39 @@ async fn a_turn_end_refreshes_the_runs_and_details_regions_without_adding_an_ite
     assert!(!frame.data.contains(&format!("id=\"ev-{id}\"")));
 }
 
+// Scenario "Live update".
+#[tokio::test]
+async fn a_changed_context_usage_refreshes_the_runs_region_without_a_reload() {
+    let f = fixture().await;
+    let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
+    let first = sse.next().await;
+    assert!(!first.data.contains("142k / 200k"), "{}", first.data);
+
+    let usage = df_db::runs::ContextUsage {
+        used: 142_000,
+        size: 200_000,
+    };
+    let run = df_core::RunId::from_uuid(f.run);
+    assert!(
+        df_db::runs::set_context_usage(&f.app.pool, run, usage)
+            .await
+            .unwrap()
+    );
+    df_db::publish(
+        &f.app.pool,
+        &df_db::Notification::TaskChanged { task_id: f.task },
+    )
+    .await
+    .unwrap();
+
+    let frame = sse.next_within(LIVE).await;
+    assert!(
+        frame.data.contains(r##"hx-target="#runs""##) && frame.data.contains("142k / 200k, 71%"),
+        "{}",
+        frame.data
+    );
+}
+
 #[tokio::test]
 async fn a_lost_notification_is_caught_by_the_poll() {
     let f = fixture().await;

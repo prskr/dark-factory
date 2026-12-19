@@ -626,6 +626,43 @@ async fn a_message_with_an_unknown_body_keeps_its_place_in_the_sequence() -> any
 }
 
 #[tokio::test]
+async fn a_context_usage_sent_while_the_stream_was_down_is_replayed_and_stored_once()
+-> anyhow::Result<()> {
+    let usage = |used| {
+        agent_message::Body::ContextUsage(df_proto::agent::v1::ContextUsage {
+            used,
+            size: 200_000,
+        })
+    };
+    let stored = |pool: PgPool| async move { count(&pool, "SELECT context_used FROM runs").await };
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let h = Harness::start(pool.clone()).await?;
+    let (mut first, _) = h.handshake().await?;
+    first.send(usage(1_000)).await;
+    first.send(usage(2_000)).await;
+    first.recv_until(|m| m.ack == 2).await?;
+    drop(first);
+
+    let mut second = h.connect().await?;
+    second.hello().await?;
+    second
+        .recv_until(|m| matches!(m.body, Some(control_message::Body::Prompts(_))))
+        .await?;
+    // The runtime replays seq 1, which is stored already: it must not replace the newer value.
+    for (seq, body) in [(1, usage(1_000)), (3, agent_text("after"))] {
+        second
+            .send_raw(AgentMessage {
+                seq,
+                body: Some(body),
+            })
+            .await;
+    }
+    second.recv_until(|m| m.ack == 3).await?;
+    assert_eq!(stored(pool).await, 2_000);
+    Ok(())
+}
+
+#[tokio::test]
 async fn replayed_events_do_not_move_their_blobs_again() -> anyhow::Result<()> {
     use df_proto::transcript::v1::{BlobData, ImageContent, blob_data};
 

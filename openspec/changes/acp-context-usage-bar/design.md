@@ -9,7 +9,7 @@ See proposal.md - Why. State today:
 
 ## Verified: what the harnesses send
 
-Read from source of the pinned versions (`claude-agent-acp` 0.115.1 from `deploy/images/claude-harness/package.json`, OpenCode 2.5.1 from `MODULE.bazel`). Not run against a live harness; the implementation verifies it with the e2e/fake agent and a manual run (tasks 5.x).
+Read from source of the pinned versions (`claude-agent-acp` 0.115.1 from `deploy/images/claude-harness/package.json`, OpenCode 2.5.1 from `MODULE.bazel`). Checked by hand in the dev environment on 2026-12-19 (task 5.2): the reporting works for claude-code and opencode. The exact `used`/`size` values (including claude's `size` before its first result) were not recorded.
 
 | | `claude-agent-acp` 0.115.1 | `opencode acp` 2.5.1 |
 |---|---|---|
@@ -25,11 +25,11 @@ Mistral Vibe (third harness, change `mistral-vibe-harness`): its ACP `usage_upda
 ## Goals / Non-Goals
 
 **Goals:**
-- Show the latest context fill of a run for every harness that sends `usage_update` (claude-code and opencode today), with no new dependency.
+- Show the latest context usage of a run for every harness that sends `usage_update` (claude-code and opencode today), with no new dependency.
 - Keep the wire and the storage minimal: one message, two columns.
 
 **Non-Goals:**
-- A history of fill values, a chart, a compaction marker.
+- A history of context usage values, a chart, a compaction marker.
 - Reconciling the value with gateway usage records (different quantities).
 
 ## Decisions
@@ -44,7 +44,7 @@ Alternative: extend `RuntimeTiming` or `RunReport` - rejected, different lifecyc
 
 `claude-agent-acp` can send an update on every streamed usage change. The runtime keeps the latest `(used, size)` of the turn and sends a message when at least 5 s passed since the last one, and always the latest value when the turn ends (before `RuntimeTiming{turn}`), so the final value of a turn is never lost and the outbox does not fill with one message per token delta. A value equal to the last one sent is not sent again. A held value (one that arrived inside the 5 s) goes out when the interval is over, from a timer, also if no further update arrives. Updates between turns (claude sends one after a compaction or an autonomous result) follow the same rule; there is no turn-end flush for them, the timer sends them. `size == 0` or `used > size` is forwarded as is by the runtime and judged by the control plane (D3).
 
-Alternative: send only at turn end - simpler, but a long turn (one hour of tool calls, many model calls) shows nothing. Rejected because following the fill during a run is the goal. The 5 s constant is a runtime constant, not configuration.
+Alternative: send only at turn end - simpler, but a long turn (one hour of tool calls, many model calls) shows nothing. Rejected because following the context usage during a run is the goal. The 5 s constant is a runtime constant, not configuration.
 
 ### D3: Two nullable columns on `runs`
 
@@ -60,11 +60,11 @@ For `claude-agent-acp` the first updates of a session may carry the 1M default b
 
 ### D5: Rendering
 
-In the run card below the usage table: a label "Context", a bar (`<progress>`-like element styled with the existing tokens, `role="meter"`, `aria-valuenow/min/max`) and text "142k / 200k, 71%" using the existing compact k/M formatter, exact numbers as tooltip. Percent is `round(used / size * 100)` capped at 100. Bar color follows the usual thresholds of the design tokens (neutral below 80%, warning from 80%, danger from 95%); no other behaviour. Same rendering function for task details and chat details (both use `RunView`). `RunView` gets `context: Option<ContextUsage>` read in the existing runs query. Live refresh uses `TaskChanged` (D3). The colour thresholds are part of the spec (task-ui, "Bar colour").
+In the run card below the usage table: a label "Context", a bar (`<progress>`-like element styled with the existing tokens, `role="meter"`, `aria-valuenow/min/max`) and text "142k / 200k, 71%" using the existing compact k/M formatter, exact numbers as tooltip. Percent is `round(used / size * 100)` capped at 100. Bar color: neutral below 50%, warning from 50%, danger from 95% (set with the board review: a run should look worth watching from half the window); from 50% the value text takes the bar's colour; no other behaviour. Layout and tokens: `design-boards.md`. Same rendering function for task details and chat details (both use `RunView`). `RunView` gets `context: Option<ContextUsage>` read in the existing runs query. Live refresh uses `TaskChanged` (D3). The colour thresholds are part of the spec (task-ui, "Bar colour").
 
 ### D6: ADR
 
-A short ADR records that context fill comes from the harness (display only) while usage stays gateway-only; it relates to ADR-0050. Number: the next free one after checking all `origin` branches (open changes claim numbers).
+A short ADR records that context usage comes from the harness (display only) while usage stays gateway-only; it relates to ADR-0050. Number: the next free one after checking all `origin` branches (open changes claim numbers).
 
 ## Risks / Trade-offs
 

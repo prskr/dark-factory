@@ -326,6 +326,10 @@ an `awaiting_input` run sets the task `running`, starts no run and is forwarded 
   `DATA_LOSS`, and the cumulative `ack` is sent after commit. Effects of the messages before a gap
   (teardown, pull request) still run. A message with an unknown body keeps its sequence number and is
   ignored.
+- `ContextUsage` (`used`, `size` in tokens, how much of the harness's context window is in use)
+  replaces the run's stored value (`runs.context_used`, `runs.context_size`) in the batch
+  transaction and publishes `TaskChanged` (not `RunChanged`) only when the value changed. A `size`
+  of 0 is ignored. The value stays after the run ends. It is a display value and never counts as model usage.
 - Tool calls and credential requests that arrive after the run ended (for example after a hard
   stop) are refused: an error result and `DeniedReason`, nothing is executed or granted.
 - The session does not call the forge. A task-branch `PushReport` ahead of base (task without a

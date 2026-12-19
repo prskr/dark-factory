@@ -12,10 +12,10 @@ use std::time::Duration;
 use df_core::run_transition::{FinalizeReason, RunCommand, RunEnd, cancel_deadline};
 use df_core::stop::stop_requested;
 use df_core::{RunOutcome, RunState};
-use df_db::notify::{TranscriptDelta, publish_delta};
+use df_db::notify::{TranscriptDelta, publish, publish_delta};
 use df_db::runs::{
-    EndedRun, PersistState, RunRow, get_run, mark_connected, persist_state, set_idle_tx,
-    set_last_persisted_seq, start_finalizing,
+    ContextUsage, EndedRun, PersistState, RunRow, get_run, mark_connected, persist_state,
+    set_context_usage, set_idle_tx, set_last_persisted_seq, start_finalizing,
 };
 use df_db::task_updates::mark_diverged;
 use df_db::transcript::items::{BuiltItem, is_text_chunk};
@@ -1125,8 +1125,25 @@ impl<'l, 's> BatchApply<'l, 's> {
             _ => self.flush(tx, Flush::Keep).await?,
         }
         match body {
-            // Answered before the batch is persisted (`handle_batch`).
+            // `Hello` and `SignRequest` are answered before the batch is persisted
+            // (`handle_batch`).
             agent_message::Body::Hello(_) | agent_message::Body::SignRequest(_) => {}
+            agent_message::Body::ContextUsage(usage) => {
+                let usage = ContextUsage {
+                    used: usage.used,
+                    size: usage.size,
+                };
+                // The notification is delivered with the commit of the batch.
+                if set_context_usage(&mut **tx, rc.run.id, usage).await? {
+                    publish(
+                        &mut **tx,
+                        &Notification::TaskChanged {
+                            task_id: rc.task.id,
+                        },
+                    )
+                    .await?;
+                }
+            }
             agent_message::Body::PhaseChanged(change) => {
                 self.idle_changed |= apply_phase(tx, rc, change.phase()).await?;
             }
@@ -1330,6 +1347,8 @@ mod drafts;
 
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod context_usage_tests;
 #[cfg(test)]
 mod draft_tests;
 #[cfg(test)]

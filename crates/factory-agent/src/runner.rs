@@ -39,8 +39,10 @@ use crate::sandbox::probe::{KernelProbe, LandlockProbe};
 use crate::transcript::{TranscriptTranslator, notice_event, truncate_utf8};
 use crate::workspace::{FinalizeParams, PrepareResult, finalize_workspace};
 
+mod context_usage;
 mod session_files;
 mod turns;
+pub(crate) use context_usage::ContextUsageForwarder;
 use turns::Turns;
 
 /// Maximum bytes of a variable-size field in the log: a tool call's raw input or a chunk's text.
@@ -245,6 +247,7 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
         runtime_sock_path: params.runtime_sock_path,
         git,
         outbox: params.outbox,
+        context_usage: Arc::new(ContextUsageForwarder::new(params.outbound_tx.clone())),
         outbound_tx: params.outbound_tx,
         timeouts: params.timeouts,
     });
@@ -566,6 +569,8 @@ struct RunContext {
     git: Git,
     outbox: Arc<Mutex<Outbox>>,
     outbound_tx: mpsc::Sender<AgentMessage>,
+    /// The harness's `usage_update`s as rate limited `ContextUsage` messages.
+    context_usage: Arc<ContextUsageForwarder>,
     timeouts: Timeouts,
 }
 
@@ -921,12 +926,19 @@ async fn drive_session(
     let notif_translator = Arc::clone(&translator);
     let notif_ready = Arc::clone(&session_ready);
     let notif_tx = ctx.outbound_tx.clone();
+    let notif_context_usage = Arc::clone(&ctx.context_usage);
     let client = Client
         .v1()
         .on_receive_notification(
             async move |notification: SessionNotification, _cx: ConnectionTo<AcpAgent>| {
                 if notif_ready.load(Ordering::SeqCst) {
-                    forward_session_update(&notif_tx, &notif_translator, notification.update).await;
+                    forward_session_update(
+                        &notif_tx,
+                        &notif_translator,
+                        &notif_context_usage,
+                        notification.update,
+                    )
+                    .await;
                 }
                 Ok(())
             },
@@ -974,10 +986,15 @@ async fn drive_session(
 pub(crate) async fn forward_session_update(
     outbound_tx: &mpsc::Sender<AgentMessage>,
     translator: &Mutex<TranscriptTranslator>,
+    context_usage: &ContextUsageForwarder,
     update: SessionUpdate,
 ) {
-    // `UsageUpdate` is context-window occupancy, not per-turn tokens, so it is ignored; usage
-    // comes from the gateway's inference endpoint.
+    // `UsageUpdate` is context-window occupancy, not per-turn tokens: it becomes `ContextUsage`
+    // (rate limited, no cost); usage and cost come from the gateway's inference endpoint.
+    if let SessionUpdate::UsageUpdate(usage) = update {
+        context_usage.report(usage.used, usage.size).await;
+        return;
+    }
     let mut translator = translator.lock().await;
     let event = match update {
         SessionUpdate::AgentMessageChunk(chunk) => translator.translate_agent_message_chunk(&chunk),

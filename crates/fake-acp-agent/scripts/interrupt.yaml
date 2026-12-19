@@ -4,6 +4,8 @@
 sessions:
   new:
     - - say: "Starting a long task."
+      # The context usage of the run card (`the_run_card_shows_the_context_usage_of_the_harness`).
+      - usage_update: { used: 142000, size: 200000 }
       - end: hang
     - - when:
           prompt_contains: "Your previous turn was interrupted by"

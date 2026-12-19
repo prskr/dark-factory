@@ -75,6 +75,7 @@ message AgentMessage {
     RuntimeTiming runtime_timing = 17;
     // Not persisted, acknowledged or replayed: `seq` is 0 (see SignRequest).
     SignRequest sign_request = 18;
+    ContextUsage context_usage = 19;
   }
 }
 
@@ -513,6 +514,17 @@ message RuntimeTiming {
   uint64 duration_ms = 2;
   // False if the operation failed.
   bool ok = 3;
+}
+
+// Context usage of the harness (how much of its context window is in use), as its ACP
+// `usage_update` reports it. A display value, not usage (usage comes from gateway records).
+// Sequenced and replayed like every other message; the control plane stores the latest pair on
+// the run and ignores `size` 0. Not a transcript event.
+message ContextUsage {
+  // Tokens in the context.
+  uint64 used = 1;
+  // Size of the context window in tokens.
+  uint64 size = 2;
 }
 
 enum RuntimeOperation {
