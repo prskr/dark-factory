@@ -1,9 +1,37 @@
 # Spec Delta
 
+## ADDED Requirements
+
+### Requirement: Run attribution attributes
+Every run-scoped instrument of the control plane SHALL carry `project` (the project key) and `persona` (the persona handle, not the display name or the persona id), both read from the database. Run-scoped are the instruments of "Run and turn instruments", "Tool, push and runtime instruments" and "Connection instruments", plus `df.agent.runtime.rejected` and `df.transcript.dropped_events`. Gateway and minion instruments SHALL NOT carry `persona`.
+
+#### Scenario: Run ended with persona
+- **WHEN** a run of persona `implementer` in project `DF` ends with outcome `completed`
+- **THEN** `df.runs.ended{project="DF",persona="implementer",outcome="completed"}` increases by one
+
+#### Scenario: Reconnect with persona
+- **WHEN** a runtime of a run of persona `reviewer` in project `DF` reconnects
+- **THEN** `df.agent.reconnects{project="DF",persona="reviewer"}` increases by one and `df.agent.connections{project="DF",persona="reviewer"}` returns to its previous value
+
+#### Scenario: Renamed handle
+- **WHEN** an operator changes the handle of persona `reviewer` to `critic` and a new run of that persona ends
+- **THEN** the new sample carries `persona="critic"` and earlier samples keep `persona="reviewer"`
+
+### Requirement: Token attribution
+`df.agent.tokens` SHALL carry `project` and `persona` as defined in "Run attribution attributes". The control plane SHALL resolve them from the run of a usage record when it stores the record; the gateway SHALL NOT send them. If the run no longer exists when the attributes are resolved, the tokens SHALL NOT be recorded.
+
+#### Scenario: Token usage with persona
+- **WHEN** a gateway usage record `{model: "claude-sonnet-5-5", input: 100}` for a run of persona `reviewer` in project `DF` is stored
+- **THEN** `df.agent.tokens{project="DF",persona="reviewer",model="claude-sonnet-5-5",token_type="input"}` increases by 100
+
+#### Scenario: Run deleted before resolution
+- **WHEN** a usage record is stored and its run is deleted before the control plane resolves project and persona
+- **THEN** `df.agent.tokens` does not change and the control plane logs that the tokens were not counted
+
 ## MODIFIED Requirements
 
 ### Requirement: Best-effort run metrics
-The control plane SHALL record run metrics from agent messages at most once per message: only after the transaction that persists the message commits, and never for a message dropped as already persisted. Recording is best-effort: observations not yet recorded when a control plane process stops are lost and SHALL NOT be requested again from the runtime. All run metric instruments SHALL carry `project` (the project key from the database) and `persona` (the persona handle from the database).
+The control plane SHALL record run metrics from agent messages at most once per message: only after the transaction that persists the message commits, and never for a message dropped as already persisted. Recording is best-effort: observations not yet recorded when a control plane process stops are lost and SHALL NOT be requested again from the runtime. The attributes every run metric carries are defined in "Run attribution attributes".
 
 #### Scenario: Replayed batch
 - **WHEN** a runtime reconnects and replays a `TurnEnded` event that was already persisted
@@ -16,49 +44,3 @@ The control plane SHALL record run metrics from agent messages at most once per 
 #### Scenario: Control plane stops after commit
 - **WHEN** a control plane process stops after committing a batch with a `RuntimeTiming` but before recording it
 - **THEN** the sequence stays acknowledged, the runtime does not resend the message and the sample is missing from `df.agent.runtime.duration`
-
-### Requirement: Run and turn instruments
-The control plane SHALL record:
-
-| Instrument | Type | Attributes | Source |
-|------------|------|------------|--------|
-| `df.runs.ended` | counter | `project`, `persona`, `outcome` | `RunReport` |
-| `df.run.duration` | histogram (s) | `project`, `persona`, `outcome` | run start to `RunReport` |
-| `df.agent.turns` | counter | `project`, `persona`, `stop_reason` | `TurnEnded` |
-| `df.agent.tokens` | counter | `project`, `persona`, `model`, `token_type` | stored gateway usage records |
-
-`token_type` is one of `input`, `output`, `cache_read`, `cache_write`. `persona` is the persona handle (the short, unique, lowercase name), not the display name or the UUID.
-
-#### Scenario: Token usage
-- **WHEN** a gateway usage record `{model: "claude-sonnet-5-5", input: 100, output: 20}` for a run of persona `reviewer` in project `DF` is stored
-- **THEN** `df.agent.tokens` increases by 100 for `token_type=input` and by 20 for `token_type=output` with `model=claude-sonnet-5-5`, `project=DF`, `persona=reviewer`
-
-#### Scenario: Duplicate record
-- **WHEN** a usage record with an already stored request ID arrives again
-- **THEN** `df.agent.tokens` does not change
-
-#### Scenario: Run ended with persona
-- **WHEN** a run of persona `implementer` in project `DF` ends with outcome `completed`
-- **THEN** `df.runs.ended{project="DF",persona="implementer",outcome="completed"}` increases by one
-
-### Requirement: Tool, push and runtime instruments
-The control plane SHALL record:
-
-| Instrument | Type | Attributes | Source |
-|------------|------|------------|--------|
-| `df.agent.tool_calls` | counter | `project`, `persona`, `kind`, `origin`, `status` | each terminal status update of a tool call |
-| `df.agent.pushes` | counter | `project`, `persona`, `target`, `status` | `PushReport` |
-| `df.agent.runtime.duration` | histogram (s) | `project`, `persona`, `operation`, `result` | `RuntimeTiming` |
-
-A terminal status is `completed` or `failed`.
-
-#### Scenario: Tool call counted once
-- **WHEN** a tool call reports `in_progress` and then `completed`
-- **THEN** `df.agent.tool_calls{status="completed"}` increases by one and nothing is recorded for `in_progress`
-
-### Requirement: Connection instruments
-The control plane SHALL record `df.agent.connections` (up-down counter of open agent channel streams; attributes `project`, `persona`) and `df.agent.reconnects` (counter of `Hello` messages for a run that already had a stream; attributes `project`, `persona`).
-
-#### Scenario: Reconnect
-- **WHEN** a runtime's stream drops and it reconnects for the same run
-- **THEN** `df.agent.reconnects` increases by one and `df.agent.connections` returns to its previous value
