@@ -180,8 +180,12 @@ _Avoid_: Background task, background process (a minion job and a forge's CI job 
 Ending the current turn early on a human's request. The run stays alive and the next message continues it.
 _Avoid_: Stop, cancel, abort
 
+**Session mode**:
+How a harness lets the agent work in a session, for example `plan` (propose, do not edit) or `build`. It is an instruction to the agent, not a guarantee: a plan-mode run can still change files.
+_Avoid_: Agent mode, permission mode
+
 **Session option**:
-A setting a harness reports for one run's session, such as its reasoning effort or its mode. Dark Factory sets the values a run starts with and reports a value the harness changes itself; what each value means is the harness's.
+A setting a harness reports for one run's session, such as its reasoning effort or its session mode, with the values it allows. A run starts with its persona's values, replaced by those a board member chose for the task; a board member can change one during a run, between turns. What each value means is the harness's.
 _Avoid_: Config option, setting, parameter
 
 **Stop**:
@@ -245,11 +249,11 @@ _Avoid_: Conversation, discussion
 ### Personas
 
 **Persona**:
-A role an agent takes on in every project: its instructions, harness, model, reasoning effort and persona identity. Every task, chat and routine has exactly one.
+A role an agent takes on in every project: its instructions, harness, model, default session options (reasoning effort, session mode) and persona identity. Every task, chat and routine has exactly one.
 _Avoid_: Agent profile, bot, role
 
 **Reasoning effort**:
-How hard a persona's model thinks before it answers, for the models and harnesses that support it. It is empty when the harness decides, and the harness may offer other values than another one does.
+How hard a run's model thinks before it answers, for the models and harnesses that support it: a session option with the persona's value as default, which a board member can change for a task. It is empty when the harness decides, and one harness may offer other values than another. The factory minion has its own (see Models).
 _Avoid_: Thinking budget, effort level, thinking effort
 
 **Persona identity**:

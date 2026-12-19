@@ -1,15 +1,15 @@
 ## ADDED Requirements
 
-### Requirement: Persona reasoning effort
-A persona MAY have a reasoning effort: empty, or a lowercase word of `[a-z0-9_-]` starting with a letter and at most 32 characters. The persona form SHALL offer it as an optional text field, SHALL NOT check it against the model, and a run of the persona SHALL get it as the session option `effort`.
+### Requirement: Persona reasoning effort and session mode
+A persona MAY have a reasoning effort and a session mode: each empty, or a lowercase word of `[a-z0-9_-]` starting with a letter and at most 32 characters. The persona form SHALL offer both as optional text fields and SHALL NOT check them against the model or the harness; a run of the persona SHALL get them as start values of the categories `thought_level` and `mode`.
 
 #### Scenario: Saved
-- **WHEN** a board member saves persona `ada` with reasoning effort `high`
-- **THEN** the persona is stored with `high` and the form shows it on the next edit
+- **WHEN** a board member saves persona `ada` with reasoning effort `high` and session mode `plan`
+- **THEN** the persona is stored with both and the form shows them on the next edit
 
 #### Scenario: Empty
-- **WHEN** a board member leaves the effort field empty
-- **THEN** the persona is stored without a reasoning effort
+- **WHEN** a board member leaves both fields empty
+- **THEN** the persona is stored without a reasoning effort and without a session mode
 
 #### Scenario: Invalid shape
 - **WHEN** a board member enters `High!` as the reasoning effort
