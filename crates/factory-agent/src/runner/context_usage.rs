@@ -2,8 +2,8 @@
 //!
 //! A harness can report on every streamed token delta, so the runtime sends at most one message
 //! per [`INTERVAL`]. The latest value inside the interval is held; a timer sends it when the
-//! interval is over, and the turn end sends it before the turn's timing. A value equal to the
-//! last one sent is not sent again.
+//! interval is over, the turn end sends it before the turn's timing and the run end before the
+//! `RunReport`. A value equal to the last one sent is not sent again.
 //!
 //! One task owns the state and sends every message, so no lock is held across a send and the
 //! messages keep the order of the calls.
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use df_proto::agent::v1::{AgentMessage, ContextUsage, RuntimeOperation, agent_message};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{AbortOnDrop, send_body, send_timing};
+use super::{AbortOnDrop, send_body, send_duration};
 
 /// Minimum time between two `ContextUsage` messages (not configurable).
 const INTERVAL: Duration = Duration::from_secs(5);
@@ -21,10 +21,12 @@ const INTERVAL: Duration = Duration::from_secs(5);
 enum Command {
     Report(ContextUsage, oneshot::Sender<()>),
     EndTurn {
-        started: Instant,
+        /// Measured when the turn ended, so a wait for the channel does not count.
+        elapsed: Duration,
         ok: bool,
         done: oneshot::Sender<()>,
     },
+    Flush(oneshot::Sender<()>),
 }
 
 /// Turns the `usage_update`s of one harness session into rate limited `ContextUsage` messages.
@@ -59,12 +61,19 @@ impl ContextUsageForwarder {
 
     /// The turn ended: sends the held value, then the turn's `RuntimeTiming`.
     pub(crate) async fn end_turn(&self, started: Instant, ok: bool) {
+        let elapsed = started.elapsed();
+        self.command(|done| Command::EndTurn { elapsed, ok, done })
+            .await;
+    }
+
+    /// The run ends: sends the held value now. Returns when it is in the channel.
+    pub(crate) async fn flush(&self) {
+        self.command(Command::Flush).await;
+    }
+
+    async fn command(&self, command: impl FnOnce(oneshot::Sender<()>) -> Command) {
         let (done, wait) = oneshot::channel();
-        if self
-            .commands
-            .send(Command::EndTurn { started, ok, done })
-            .is_ok()
-        {
+        if self.commands.send(command(done)).is_ok() {
             wait.await.ok();
         }
     }
@@ -100,9 +109,13 @@ impl UsageSender {
                         self.report(value, &tx).await;
                         ack.send(()).ok();
                     }
-                    Some(Command::EndTurn { started, ok, done }) => {
+                    Some(Command::EndTurn { elapsed, ok, done }) => {
                         self.send_held(&tx).await;
-                        send_timing(&tx, RuntimeOperation::Turn, started, ok).await;
+                        send_duration(&tx, RuntimeOperation::Turn, elapsed, ok).await;
+                        done.send(()).ok();
+                    }
+                    Some(Command::Flush(done)) => {
+                        self.send_held(&tx).await;
                         done.send(()).ok();
                     }
                     None => return,
@@ -126,7 +139,8 @@ impl UsageSender {
             return;
         };
         self.last_sent = Some(value);
-        self.last_sent_at = Some(tokio::time::Instant::now());
         send_body(tx, agent_message::Body::ContextUsage(value)).await;
+        // After the send: a wait for a full channel does not shorten the next interval.
+        self.last_sent_at = Some(tokio::time::Instant::now());
     }
 }
