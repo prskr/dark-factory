@@ -47,31 +47,31 @@ listeners did not use is left for the flush.
 
 Recording is best-effort: the control plane records after the transaction that persists a message committed,
 never for replayed messages, so a crash between commit and recording loses the sample. Run instruments carry
-`project` (project key). Prometheus renders `df.agent.turns` as `df_agent_turns_total` and appends the unit
+`project` (project key) and `persona` (persona handle). Prometheus renders `df.agent.turns` as `df_agent_turns_total` and appends the unit
 (`df_run_duration_seconds`).
 
 ### Control plane
 
 | Instrument | Type | Unit | Attributes | Source |
 |------------|------|------|------------|--------|
-| `df.runs.ended` | counter | | `project`, `outcome` | `RunReport` |
-| `df.run.duration` | histogram | s | `project`, `outcome` | run start to `RunReport` |
-| `df.agent.turns` | counter | | `project`, `stop_reason` | `TurnEnded` |
-| `df.agent.tokens` | counter | | `model`, `token_type` (`input`, `output`, `cache_read`, `cache_write`) | stored gateway usage records (a record that is stored twice counts once) |
+| `df.runs.ended` | counter | | `project`, `persona`, `outcome` | `RunReport` |
+| `df.run.duration` | histogram | s | `project`, `persona`, `outcome` | run start to `RunReport` |
+| `df.agent.turns` | counter | | `project`, `persona`, `stop_reason` | `TurnEnded` |
+| `df.agent.tokens` | counter | | `project`, `persona`, `model`, `token_type` (`input`, `output`, `cache_read`, `cache_write`) | stored gateway usage records (a record that is stored twice counts once) |
 | `df.minion.tokens` | counter | | `job` (`task-title`, `persona-description`, `skill-description`, `continuation-summary`), `model`, `token_type` (as `df.agent.tokens`) | stored gateway usage records of the factory minion; these tokens are not counted in `df.agent.tokens` |
 | `df.minion.jobs` | counter | | `job`, `outcome` (`ok`, `failed`, `rejected_output`, `skipped`) | every factory minion job: `skipped` when the minion was off, `rejected_output` when the model's answer was empty or malformed |
 | `df.continuation.summaries` | counter | | `strategy` (`mechanical`, `minion`), `source` (`stored`, `mechanical`) | continuation summaries sent in an `Assign`; `minion` with source `mechanical` means no summary was stored yet |
 | `df.continuation.summary_bytes` | histogram | By | `strategy` | size of each continuation summary sent in an `Assign` (cap 64 KiB) |
 | `df.continuation.dropped_entries` | histogram | | `strategy` | entries a continuation summary left out to fit the cap (0 when none) |
-| `df.agent.tool_calls` | counter | | `project`, `kind`, `origin`, `status` (`completed`, `failed`) | terminal status of a tool call |
-| `df.agent.pushes` | counter | | `project`, `target`, `status` | `PushReport` |
-| `df.agent.runtime.duration` | histogram | s | `project`, `operation`, `result` (`ok`, `error`) | `RuntimeTiming` |
-| `df.agent.runtime.rejected` | counter | | `project`, `operation` | `RuntimeTiming` with a duration of zero or more than 7 days |
-| `df.agent.connections` | up-down counter | | `project` | open agent channel streams |
-| `df.agent.reconnects` | counter | | `project` | streams of runs that had one before |
+| `df.agent.tool_calls` | counter | | `project`, `persona`, `kind`, `origin`, `status` (`completed`, `failed`) | terminal status of a tool call |
+| `df.agent.pushes` | counter | | `project`, `persona`, `target`, `status` | `PushReport` |
+| `df.agent.runtime.duration` | histogram | s | `project`, `persona`, `operation`, `result` (`ok`, `error`) | `RuntimeTiming` |
+| `df.agent.runtime.rejected` | counter | | `project`, `persona`, `operation` | `RuntimeTiming` with a duration of zero or more than 7 days |
+| `df.agent.connections` | up-down counter | | `project`, `persona` | open agent channel streams |
+| `df.agent.reconnects` | counter | | `project`, `persona` | streams of runs that had one before |
 | `df.transcript.deltas` | counter | | | live text notifications published for streaming items (at most one per item every 150 ms, split below the 8,000-byte `NOTIFY` limit) |
 | `df.transcript.delta_bytes` | counter | By | | text bytes in those notifications |
-| `df.transcript.dropped_events` | counter | | `project`, `reason` (`run_ended`) | runtime transcript events of an ended run that were acknowledged and not stored |
+| `df.transcript.dropped_events` | counter | | `project`, `persona`, `reason` (`run_ended`) | runtime transcript events of an ended run that were acknowledged and not stored |
 | `df.outbox.jobs` | counter | | `kind` (`pr.mark_draft`, `pr.sync`, `lifecycle_event.deliver`), `result` (`done`, `retry`, `gave_up`) | every outbox job attempt, on the leader |
 | `df.lifecycle_event.deliveries` | counter | | `result` (`delivered`, `failed`, `refused`) | every lifecycle event delivery attempt; given-up deliveries are counted by `df.outbox.jobs{kind="lifecycle_event.deliver",result="gave_up"}` |
 | `df.webhook.requests` | counter | | `plugin`, `outcome` (`accepted`, `unauthorized`, `not_found`, `too_large`, `invalid`, `error`) | every request to `POST /webhooks/{plugin}`; Prometheus: `df_webhook_requests_total` |
@@ -84,8 +84,9 @@ outbox job kind instead. `refused` means the project subscription's host is not 
 for any other name.
 
 Attributes that originate from the sandbox are bounded: `model` is cut to 64 bytes and after 32 distinct
-values per process further ones are `other`. Run ids, task keys, tool titles, repository URLs and hosts are
-never attributes.
+values per process further ones are `other`. `persona` is the operator-defined persona handle, read from the
+database; it is not sandbox-originated and not bounded. Run ids, task keys, tool titles, repository URLs and
+hosts are never attributes.
 
 ### Gateway
 

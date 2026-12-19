@@ -3,8 +3,8 @@ use opentelemetry::KeyValue;
 
 use super::*;
 
-/// Counts into `df.agent.tokens` and `df.minion.tokens` like the binary does (model and token
-/// type as attributes), or nowhere.
+/// Counts into `df.agent.tokens` and `df.minion.tokens` like the binary does (project, persona,
+/// model and token type as attributes), or nowhere.
 struct Counter(
     Option<(
         opentelemetry::metrics::Counter<u64>,
@@ -23,6 +23,26 @@ impl Counter {
 
 fn add(
     tokens: &opentelemetry::metrics::Counter<u64>,
+    project: &str,
+    persona: &str,
+    model: &str,
+    counts: [(&'static str, u64); 4],
+) {
+    for (token_type, count) in counts.into_iter().filter(|(_, count)| *count > 0) {
+        tokens.add(
+            count,
+            &[
+                KeyValue::new("project", project.to_owned()),
+                KeyValue::new("persona", persona.to_owned()),
+                KeyValue::new("model", model.to_owned()),
+                KeyValue::new("token_type", token_type),
+            ],
+        );
+    }
+}
+
+fn add_minion(
+    tokens: &opentelemetry::metrics::Counter<u64>,
     model: &str,
     counts: [(&'static str, u64); 4],
 ) {
@@ -38,15 +58,21 @@ fn add(
 }
 
 impl TokenCounter for Counter {
-    fn record_tokens(&self, model: &str, counts: [(&'static str, u64); 4]) {
+    fn record_tokens(
+        &self,
+        project: &str,
+        persona: &str,
+        model: &str,
+        counts: [(&'static str, u64); 4],
+    ) {
         if let Some((agent, _)) = &self.0 {
-            add(agent, model, counts);
+            add(agent, project, persona, model, counts);
         }
     }
 
     fn record_minion_tokens(&self, _job: &str, model: &str, counts: [(&'static str, u64); 4]) {
         if let Some((_, minion)) = &self.0 {
-            add(minion, model, counts);
+            add_minion(minion, model, counts);
         }
     }
 }
@@ -166,13 +192,23 @@ async fn a_report_twice_stores_each_request_once_and_counts_its_tokens_once() {
     report(&service, batch).await;
 
     assert_eq!(stored(&pool).await, 1);
-    let model = ("model", "claude-sonnet-5-5");
+    let base = [
+        ("project", "DF"),
+        ("persona", "p"),
+        ("model", "claude-sonnet-5-5"),
+    ];
     assert_eq!(
-        probe.total("df.agent.tokens", &[model, ("token_type", "input")]),
+        probe.total(
+            "df.agent.tokens",
+            &[base[0], base[1], base[2], ("token_type", "input")]
+        ),
         100.0
     );
     assert_eq!(
-        probe.total("df.agent.tokens", &[model, ("token_type", "output")]),
+        probe.total(
+            "df.agent.tokens",
+            &[base[0], base[1], base[2], ("token_type", "output")]
+        ),
         20.0
     );
 }
@@ -298,4 +334,24 @@ async fn minion_tokens_are_counted_as_minion_tokens_and_not_as_agent_tokens() {
     let input = [("model", "claude-haiku-5-5"), ("token_type", "input")];
     assert_eq!(probe.total("df.minion.tokens", &input), 300.0);
     assert_eq!(probe.total("df.agent.tokens", &[]), 0.0);
+}
+
+#[tokio::test]
+async fn tokens_are_not_counted_when_the_run_is_deleted_before_label_resolution() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let run = run(&pool).await;
+
+    // The labels query returns the project key and persona handle while the run exists.
+    let labels = run_metric_labels(&pool, run).await.unwrap();
+    assert!(labels.is_some());
+
+    // After the run is deleted, the query returns None and count() skips recording.
+    sqlx::query("DELETE FROM runs WHERE id = $1")
+        .bind(run)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let labels = run_metric_labels(&pool, run).await.unwrap();
+    assert!(labels.is_none());
 }

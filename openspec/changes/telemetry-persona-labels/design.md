@@ -67,6 +67,8 @@ fn record_tokens(&self, project: &str, persona: &str, model: &str, counts: [(&'s
 
 `record_minion_tokens` is unchanged — the minion is not a persona and its metrics keep their existing attributes.
 
+**Two-phase processing (review finding):** `UsageRecords::report()` inserts all records of a batch first, then resolves labels and counts tokens in a second pass. A slow label lookup must not delay the persistence of further records in the same batch: if the extra wait consumed the gateway's attempt budget, the gateway would retry the whole batch and records not yet inserted could be lost when the buffer fills. Counting is best-effort and happens after every insert has committed.
+
 Alternative: extend the gateway's usage record proto to carry project and persona. Rejected: the gateway only knows the persona UUID (not the handle), the proto change touches the wire contract for no benefit, and the control plane already has all the data.
 
 Alternative: JOIN in the `insert_run_usage` SQL itself. Rejected: `INSERT ... RETURNING` can only return inserted columns; a CTE that also selects the project/persona would complicate the query significantly for no gain over a simple follow-up SELECT.

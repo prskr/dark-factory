@@ -257,3 +257,22 @@ async fn minion_usage_of_a_task_is_summed_per_model() {
     assert_eq!(usage.usage[0].input_tokens, 600);
     assert_eq!(usage.usage[0].output_tokens, 24);
 }
+
+#[tokio::test]
+async fn run_metric_labels_returns_project_key_and_persona_handle() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (_, _, _, run) = seed(&pool).await;
+
+    let labels = run_metric_labels(&pool, run).await.unwrap();
+
+    assert_eq!(labels, Some(("DF".to_string(), "p".to_string())));
+}
+
+#[tokio::test]
+async fn run_metric_labels_returns_none_for_an_unknown_run() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+
+    let labels = run_metric_labels(&pool, Uuid::now_v7()).await.unwrap();
+
+    assert!(labels.is_none());
+}

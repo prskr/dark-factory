@@ -202,20 +202,27 @@ impl Metrics {
             .record(to_u64(dropped), std::slice::from_ref(&strategy_attr));
     }
 
-    /// Records `observations` of a run of `project`.
-    pub(crate) fn record(&self, project: &str, observations: &[Observation]) {
+    /// Records `observations` of a run of `project` and `persona`.
+    pub(crate) fn record(&self, project: &str, persona: &str, observations: &[Observation]) {
         let project = KeyValue::new("project", project.to_string());
+        let persona = KeyValue::new("persona", persona.to_string());
         for observation in observations {
             match observation {
                 Observation::RunEnded { outcome, duration } => {
-                    let attrs = [project.clone(), outcome_attr(*outcome)];
+                    let attrs = [project.clone(), persona.clone(), outcome_attr(*outcome)];
                     self.runs_ended.add(1, &attrs);
                     self.run_duration.record(duration.as_secs_f64(), &attrs);
                 }
                 Observation::Turn { stop_reason } => {
                     let reason = label(stop_reason.as_str_name(), "STOP_REASON_");
-                    self.turns
-                        .add(1, &[project.clone(), KeyValue::new("stop_reason", reason)]);
+                    self.turns.add(
+                        1,
+                        &[
+                            project.clone(),
+                            persona.clone(),
+                            KeyValue::new("stop_reason", reason),
+                        ],
+                    );
                 }
                 Observation::ToolCall {
                     kind,
@@ -225,6 +232,7 @@ impl Metrics {
                     1,
                     &[
                         project.clone(),
+                        persona.clone(),
                         KeyValue::new("kind", label(kind.as_str_name(), "TOOL_KIND_")),
                         KeyValue::new("origin", label(origin.as_str_name(), "TOOL_ORIGIN_")),
                         KeyValue::new("status", label(status.as_str_name(), "TOOL_CALL_STATUS_")),
@@ -234,6 +242,7 @@ impl Metrics {
                     1,
                     &[
                         project.clone(),
+                        persona.clone(),
                         KeyValue::new("target", label(target.as_str_name(), "PUSH_TARGET_")),
                         KeyValue::new("status", label(status.as_str_name(), "PUSH_STATUS_")),
                     ],
@@ -242,7 +251,7 @@ impl Metrics {
                     operation,
                     duration,
                     ok,
-                } => self.record_runtime(&project, *operation, *duration, *ok),
+                } => self.record_runtime(&project, &persona, *operation, *duration, *ok),
             }
         }
     }
@@ -256,11 +265,18 @@ impl Metrics {
 
     /// Counts `count` runtime events of an ended run that were dropped
     /// (`df.transcript.dropped_events`).
-    pub(crate) fn record_dropped_events(&self, project: &str, reason: &'static str, count: u64) {
+    pub(crate) fn record_dropped_events(
+        &self,
+        project: &str,
+        persona: &str,
+        reason: &'static str,
+        count: u64,
+    ) {
         self.dropped_events.add(
             count,
             &[
                 KeyValue::new("project", project.to_string()),
+                KeyValue::new("persona", persona.to_string()),
                 KeyValue::new("reason", reason),
             ],
         );
@@ -271,15 +287,24 @@ impl Metrics {
     /// `cache_write`) with its count.
     pub fn record_tokens(
         &self,
+        project: &str,
+        persona: &str,
         model: &str,
         counts: impl IntoIterator<Item = (&'static str, u64)>,
     ) {
+        let project = KeyValue::new("project", project.to_string());
+        let persona = KeyValue::new("persona", persona.to_string());
         let model = KeyValue::new("model", self.models.map(model));
         for (token_type, count) in counts {
             if count > 0 {
                 self.tokens.add(
                     count,
-                    &[model.clone(), KeyValue::new("token_type", token_type)],
+                    &[
+                        project.clone(),
+                        persona.clone(),
+                        model.clone(),
+                        KeyValue::new("token_type", token_type),
+                    ],
                 );
             }
         }
@@ -288,6 +313,7 @@ impl Metrics {
     fn record_runtime(
         &self,
         project: &KeyValue,
+        persona: &KeyValue,
         operation: RuntimeOperation,
         duration: Duration,
         ok: bool,
@@ -297,20 +323,34 @@ impl Metrics {
             label(operation.as_str_name(), "RUNTIME_OPERATION_"),
         );
         if duration.is_zero() || duration > MAX_RUNTIME_DURATION {
-            self.runtime_rejected.add(1, &[project.clone(), operation]);
+            self.runtime_rejected
+                .add(1, &[project.clone(), persona.clone(), operation]);
             return;
         }
         let result = if ok { "ok" } else { "error" };
         self.runtime_duration.record(
             duration.as_secs_f64(),
-            &[project.clone(), operation, KeyValue::new("result", result)],
+            &[
+                project.clone(),
+                persona.clone(),
+                operation,
+                KeyValue::new("result", result),
+            ],
         );
     }
 
-    /// Counts an open stream of a run of `project` until the guard is dropped; `reconnect` if
-    /// the run had a stream before.
-    pub(crate) fn connection(&self, project: &str, reconnect: bool) -> ConnectionGuard {
-        let attrs = vec![KeyValue::new("project", project.to_string())];
+    /// Counts an open stream of a run of `project` and `persona` until the guard is dropped;
+    /// `reconnect` if the run had a stream before.
+    pub(crate) fn connection(
+        &self,
+        project: &str,
+        persona: &str,
+        reconnect: bool,
+    ) -> ConnectionGuard {
+        let attrs = vec![
+            KeyValue::new("project", project.to_string()),
+            KeyValue::new("persona", persona.to_string()),
+        ];
         self.connections.add(1, &attrs);
         if reconnect {
             self.reconnects.add(1, &attrs);
@@ -412,26 +452,37 @@ mod tests {
     }
 
     #[test]
-    fn stored_usage_records_count_tokens_per_type_without_a_project() {
+    fn stored_usage_records_count_tokens_per_type_with_project_and_persona() {
         let probe = Probe::new();
         Metrics::new(&probe.meter()).record_tokens(
+            "DF",
+            "reviewer",
             "claude-sonnet-5-5",
             [("input", 100), ("output", 20), ("cache_read", 0)],
         );
-        let model = ("model", "claude-sonnet-5-5");
+        let base = [
+            ("project", "DF"),
+            ("persona", "reviewer"),
+            ("model", "claude-sonnet-5-5"),
+        ];
         assert_eq!(
-            probe.total("df.agent.tokens", &[model, ("token_type", "input")]),
+            probe.total(
+                "df.agent.tokens",
+                &[base[0], base[1], base[2], ("token_type", "input")]
+            ),
             100.0
         );
         assert_eq!(
-            probe.total("df.agent.tokens", &[model, ("token_type", "output")]),
+            probe.total(
+                "df.agent.tokens",
+                &[base[0], base[1], base[2], ("token_type", "output")]
+            ),
             20.0
         );
         assert_eq!(
             probe.total("df.agent.tokens", &[("token_type", "cache_read")]),
             0.0
         );
-        assert!(probe.values("df.agent.tokens", "project").is_empty());
     }
 
     #[test]
@@ -439,7 +490,7 @@ mod tests {
         let probe = Probe::new();
         let metrics = Metrics::new(&probe.meter());
         for i in 0..100 {
-            metrics.record_tokens(&format!("model-{i}"), [("input", 1)]);
+            metrics.record_tokens("DF", "reviewer", &format!("model-{i}"), [("input", 1)]);
         }
         assert_eq!(
             probe.values("df.agent.tokens", "model").len(),
@@ -448,25 +499,31 @@ mod tests {
     }
 
     #[test]
-    fn run_end_counts_outcome_and_duration() {
+    fn run_end_counts_outcome_and_duration_with_persona() {
         let probe = Probe::new();
         Metrics::new(&probe.meter()).record(
             "DF",
+            "implementer",
             &[Observation::RunEnded {
                 outcome: RunOutcome::Completed,
                 duration: Duration::from_secs(90),
             }],
         );
-        let attrs = [("outcome", "completed"), ("project", "DF")];
+        let attrs = [
+            ("project", "DF"),
+            ("persona", "implementer"),
+            ("outcome", "completed"),
+        ];
         assert_eq!(probe.total("df.runs.ended", &attrs), 1.0);
         assert_eq!(probe.total("df.run.duration", &attrs), 1.0);
     }
 
     #[test]
-    fn tool_calls_and_pushes_use_enum_names() {
+    fn tool_calls_and_pushes_use_enum_names_with_persona() {
         let probe = Probe::new();
         Metrics::new(&probe.meter()).record(
             "DF",
+            "implementer",
             &[
                 Observation::ToolCall {
                     kind: ToolKind::Execute,
@@ -480,12 +537,16 @@ mod tests {
             ],
         );
         let call = [
+            ("project", "DF"),
+            ("persona", "implementer"),
             ("kind", "execute"),
             ("origin", "harness"),
             ("status", "completed"),
         ];
         assert_eq!(probe.total("df.agent.tool_calls", &call), 1.0);
         let push = [
+            ("project", "DF"),
+            ("persona", "implementer"),
             ("target", "task_branch"),
             ("status", "rejected_non_fast_forward"),
         ];
@@ -502,6 +563,7 @@ mod tests {
         };
         Metrics::new(&probe.meter()).record(
             "DF",
+            "implementer",
             &[
                 timing(1500),
                 timing(0),
@@ -513,28 +575,55 @@ mod tests {
                 },
             ],
         );
-        let turn = [("operation", "turn")];
+        let turn = [
+            ("project", "DF"),
+            ("persona", "implementer"),
+            ("operation", "turn"),
+        ];
         assert_eq!(probe.total("df.agent.runtime.duration", &turn), 1.0);
         assert_eq!(probe.total("df.agent.runtime.rejected", &turn), 2.0);
         assert_eq!(
             probe.total(
                 "df.agent.runtime.duration",
-                &[("operation", "push"), ("result", "error")]
+                &[
+                    ("project", "DF"),
+                    ("persona", "implementer"),
+                    ("operation", "push"),
+                    ("result", "error")
+                ]
             ),
             1.0
         );
     }
 
     #[test]
-    fn connections_are_balanced_and_reconnects_counted() {
+    fn connections_are_balanced_and_reconnects_counted_with_persona() {
         let probe = Probe::new();
         let metrics = Metrics::new(&probe.meter());
-        let first = metrics.connection("DF", false);
+        let attrs = [("project", "DF"), ("persona", "reviewer")];
+        let first = metrics.connection("DF", "reviewer", false);
         drop(first);
-        let second = metrics.connection("DF", true);
-        assert_eq!(probe.total("df.agent.connections", &[]), 1.0);
+        let second = metrics.connection("DF", "reviewer", true);
+        assert_eq!(probe.total("df.agent.connections", &attrs), 1.0);
         drop(second);
-        assert_eq!(probe.total("df.agent.connections", &[]), 0.0);
-        assert_eq!(probe.total("df.agent.reconnects", &[]), 1.0);
+        assert_eq!(probe.total("df.agent.connections", &attrs), 0.0);
+        assert_eq!(probe.total("df.agent.reconnects", &attrs), 1.0);
+    }
+
+    #[test]
+    fn dropped_events_carry_project_and_persona() {
+        let probe = Probe::new();
+        Metrics::new(&probe.meter()).record_dropped_events("DF", "reviewer", "run_ended", 3);
+        assert_eq!(
+            probe.total(
+                "df.transcript.dropped_events",
+                &[
+                    ("project", "DF"),
+                    ("persona", "reviewer"),
+                    ("reason", "run_ended")
+                ]
+            ),
+            3.0
+        );
     }
 }

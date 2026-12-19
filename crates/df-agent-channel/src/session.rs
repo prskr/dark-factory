@@ -112,9 +112,11 @@ where
         .await
         .map_err(ChannelError::from)?;
     // A run that connected before has had a stream.
-    let _connection = ctx
-        .metrics
-        .connection(&rc.project.key, rc.run.connected_at.is_some());
+    let _connection = ctx.metrics.connection(
+        &rc.project.key,
+        &rc.persona.handle,
+        rc.run.connected_at.is_some(),
+    );
 
     // The runtime is up: stop the connect timeout clock and start the wall-clock budget.
     rc.run = mark_connected(&ctx.pool, rc.run.id)
@@ -618,9 +620,11 @@ impl Session {
             ));
         }
         // The batch is committed; replayed messages produced no observation.
-        self.ctx
-            .metrics
-            .record(&self.rc.project.key, &persisted.observations);
+        self.ctx.metrics.record(
+            &self.rc.project.key,
+            &self.rc.persona.handle,
+            &persisted.observations,
+        );
         if let Some(ack) = persisted.ack
             && !self.send(ControlMessage { ack, body: None }).await
         {
@@ -811,7 +815,7 @@ async fn lock_for_stream(
 fn record_dropped(ctx: &ChannelContext, rc: &RunContext, count: u64) {
     tracing::warn!(run_id = %rc.run.id, count, "dropping transcript events of an ended run");
     ctx.metrics
-        .record_dropped_events(&rc.project.key, "run_ended", count);
+        .record_dropped_events(&rc.project.key, &rc.persona.handle, "run_ended", count);
 }
 
 /// The run ended: the chunks the draft holds belong to an ended run. They are dropped, counted

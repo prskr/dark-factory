@@ -87,6 +87,26 @@ pub async fn insert_usage(pool: &PgPool, record: &UsageRecord) -> Result<Inserte
     })
 }
 
+/// The project key and persona handle of a run, for metric attributes. `None` when the run does
+/// not exist (it was deleted between the usage insert and this lookup).
+pub async fn run_metric_labels(
+    pool: &PgPool,
+    run_id: Uuid,
+) -> Result<Option<(String, String)>, DbError> {
+    let row = sqlx::query!(
+        r#"SELECT p.key AS "project_key!", pe.handle AS "persona_handle!"
+           FROM runs r
+           JOIN tasks t ON t.id = r.task_id
+           JOIN projects p ON p.id = t.project_id
+           JOIN personas pe ON pe.id = t.persona_id
+           WHERE r.id = $1"#,
+        run_id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| (row.project_key, row.persona_handle)))
+}
+
 async fn insert_run_usage(
     pool: &PgPool,
     record: &UsageRecord,
