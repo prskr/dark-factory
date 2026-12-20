@@ -12,7 +12,7 @@ use tonic::Code;
 mod mtls;
 
 use super::*;
-use crate::inference::testing::{Collector, FakeUpstream, Reply};
+use crate::inference::testing::{Collector, FakeUpstream, LogCapture, Reply};
 use crate::policy::Policy;
 
 const CREDENTIAL: &str = "sk-provider-secret";
@@ -310,6 +310,47 @@ async fn upstream_statuses_map_to_grpc_codes_without_the_upstream_body() {
         let status = failing_with(upstream).await;
         assert_eq!(status.code(), code, "{upstream}");
         assert!(!status.message().contains("secret-body"), "{upstream}");
+    }
+}
+
+#[tokio::test]
+async fn a_provider_error_answer_is_logged_with_its_fields() {
+    let logs = LogCapture::default();
+    let _guard = logs.install();
+    let upstream = FakeUpstream::start().await;
+    upstream.reply_with(Reply::Fixed(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        vec![("mistral-correlation-id", "corr-7")],
+        r#"{"error":"bad request"}"#,
+    ));
+    let setup = setup(
+        Some(Route::new(pb::WireApi::AnthropicMessages).into_proto(upstream.url())),
+        true,
+    );
+
+    let status = setup.service.complete(request("x")).await.unwrap_err();
+
+    // The gRPC status keeps its shape: the upstream body stays out of it.
+    assert_eq!(status.code(), Code::InvalidArgument);
+    assert!(!status.message().contains("bad request"));
+    let captured = logs.text();
+    assert_eq!(
+        captured
+            .matches("minion model provider answered with an error")
+            .count(),
+        1,
+        "{captured}"
+    );
+    for field in [
+        "WARN",
+        "status=422",
+        "host=127.0.0.1",
+        "provider_request_id=corr-7",
+        "minion_job=task-title",
+        "minion_task_id=22222222-2222-7222-8222-222222222222",
+        "bad request",
+    ] {
+        assert!(captured.contains(field), "{field} in {captured}");
     }
 }
 

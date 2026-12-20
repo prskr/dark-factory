@@ -9,7 +9,7 @@ use http_body_util::BodyExt;
 use hyper::{Method, StatusCode};
 
 use super::Inference;
-use super::testing::{Collector, FakeUpstream, Front, Reply};
+use super::testing::{Collector, FakeUpstream, Front, LogCapture, Reply};
 use crate::metrics::Metrics;
 use crate::policy::{Policy, Sandbox};
 use crate::upstream::UpstreamConnector;
@@ -579,32 +579,10 @@ async fn a_harness_that_goes_away_mid_stream_still_gets_its_request_recorded() {
     assert!(records[0].usage_known, "message_start was seen");
 }
 
-/// Collects what the `tracing` macros emit.
-#[derive(Clone, Default)]
-struct LogCapture(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogCapture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
 async fn no_log_line_contains_the_provider_credential() {
     let logs = LogCapture::default();
-    let writer = logs.clone();
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish(),
-    );
+    let _guard = logs.install();
     let upstream = FakeUpstream::start().await;
     let (setup, _) = anthropic(&upstream, pb::CredentialScheme::XApiKey).await;
     let down = Setup {
@@ -637,9 +615,198 @@ async fn no_log_line_contains_the_provider_credential() {
             .await;
     }
 
-    let captured = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let captured = logs.text();
     assert!(!captured.is_empty(), "the test must capture something");
     assert!(!captured.contains(CREDENTIAL), "{captured}");
+}
+
+#[tokio::test]
+async fn a_provider_error_answer_is_logged_with_status_host_request_id_and_excerpt() {
+    let logs = LogCapture::default();
+    let _guard = logs.install();
+    let upstream = FakeUpstream::start().await;
+    upstream.reply_with(Reply::Fixed(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        vec![("x-request-id", "req-123")],
+        r#"{"error":{"message":"model does not exist"}}"#,
+    ));
+    let (setup, _) = anthropic(&upstream, pb::CredentialScheme::XApiKey).await;
+
+    let (status, _, body) = setup
+        .front
+        .send(Method::POST, "/inference/v1/messages", &[], "{}")
+        .await;
+
+    // The sandbox still receives the provider's status and the complete body unchanged.
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body, r#"{"error":{"message":"model does not exist"}}"#);
+    let captured = logs.text();
+    assert_eq!(
+        captured
+            .matches("model provider answered with an error")
+            .count(),
+        1,
+        "{captured}"
+    );
+    for field in [
+        "WARN",
+        "run_id=run-1",
+        "status=422",
+        "host=127.0.0.1",
+        "provider_request_id=req-123",
+        "model does not exist",
+    ] {
+        assert!(captured.contains(field), "{field} in {captured}");
+    }
+}
+
+#[tokio::test]
+async fn a_provider_server_error_is_logged_too() {
+    let logs = LogCapture::default();
+    let _guard = logs.install();
+    let upstream = FakeUpstream::start().await;
+    upstream.reply_with(Reply::Fixed(
+        StatusCode::BAD_GATEWAY,
+        vec![("mistral-correlation-id", "corr-7")],
+        r#"{"error":"upstream broke"}"#,
+    ));
+    let (setup, _) = anthropic(&upstream, pb::CredentialScheme::XApiKey).await;
+
+    let (status, _, body) = setup
+        .front
+        .send(Method::POST, "/inference/v1/messages", &[], "{}")
+        .await;
+
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(body, r#"{"error":"upstream broke"}"#);
+    let captured = logs.text();
+    assert_eq!(
+        captured
+            .matches("model provider answered with an error")
+            .count(),
+        1,
+        "{captured}"
+    );
+    for field in [
+        "status=502",
+        "host=127.0.0.1",
+        "provider_request_id=corr-7",
+        "upstream broke",
+    ] {
+        assert!(captured.contains(field), "{field} in {captured}");
+    }
+}
+
+#[tokio::test]
+async fn a_successful_answer_logs_no_provider_error_and_is_not_buffered() {
+    let logs = LogCapture::default();
+    let _guard = logs.install();
+    let upstream = FakeUpstream::start().await;
+    let (setup, _) = anthropic(&upstream, pb::CredentialScheme::XApiKey).await;
+
+    // A plain 2xx answer.
+    upstream.reply_with(Reply::Fixed(
+        StatusCode::OK,
+        vec![],
+        r#"{"model":"claude-haiku-5-5","content":[],"usage":{"input_tokens":10,"output_tokens":3}}"#,
+    ));
+    let (status, _, _) = setup
+        .front
+        .send(Method::POST, "/inference/v1/messages", &[], "{}")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A streaming 2xx answer whose body stalls after the first chunk: the head and the first
+    // frame must arrive without waiting for the rest, so nothing is buffered or delayed.
+    let gate = Arc::new(tokio::sync::Notify::new());
+    upstream.reply_with(Reply::Events(
+        super::testing::ANTHROPIC_STREAM.to_vec(),
+        Some(gate.clone()),
+    ));
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        setup
+            .front
+            .open(Method::POST, "/inference/v1/messages", &[], STREAM_REQUEST),
+    )
+    .await
+    .expect("the response head is delayed until the body ends");
+    let mut body = response.into_body();
+    tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
+        .await
+        .expect("the first frame is buffered behind the stalled rest")
+        .unwrap()
+        .unwrap();
+    gate.notify_one();
+    while body.frame().await.is_some() {}
+
+    let captured = logs.text();
+    assert!(
+        !captured.contains("model provider answered with an error"),
+        "{captured}"
+    );
+}
+
+#[tokio::test]
+async fn a_large_error_body_is_logged_as_a_capped_excerpt_and_relayed_whole() {
+    let logs = LogCapture::default();
+    let _guard = logs.install();
+    let upstream = FakeUpstream::start().await;
+    // 1023 bytes of 'a', then a two-byte character straddling the 1 KiB cap, then a tail that
+    // must never reach the log.
+    let body: &'static str =
+        Box::leak(format!("{}é{}TAIL-MARKER", "a".repeat(1023), "b".repeat(2000)).into_boxed_str());
+    upstream.reply_with(Reply::Fixed(StatusCode::UNPROCESSABLE_ENTITY, vec![], body));
+    let (setup, _) = anthropic(&upstream, pb::CredentialScheme::XApiKey).await;
+
+    let (status, _, relayed) = setup
+        .front
+        .send(Method::POST, "/inference/v1/messages", &[], "{}")
+        .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(relayed, body, "the sandbox gets the whole body");
+    let captured = logs.text();
+    assert!(captured.contains("excerpt="), "{captured}");
+    assert!(captured.contains(&"a".repeat(512)), "{captured}");
+    assert!(!captured.contains("TAIL-MARKER"), "{captured}");
+    assert!(
+        !captured.contains('\u{FFFD}'),
+        "the excerpt is cut on a char boundary: {captured}"
+    );
+}
+
+#[tokio::test]
+async fn an_unserved_path_and_an_unoffered_wire_api_are_logged_as_warnings() {
+    let logs = LogCapture::default();
+    let _guard = logs.install();
+    let upstream = FakeUpstream::start().await;
+    let (setup, _) = anthropic(&upstream, pb::CredentialScheme::XApiKey).await;
+
+    let (status, ..) = setup
+        .front
+        .send(Method::POST, "/inference/v1/nope", &[], "{}")
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The route offers only AnthropicMessages; chat completions resolve to OpenAiChat.
+    let (status, ..) = setup
+        .front
+        .send(Method::POST, "/inference/v1/chat/completions", &[], "{}")
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let captured = logs.text();
+    for message in [
+        "inference path not served",
+        "wire API not offered by the provider",
+    ] {
+        assert!(
+            captured
+                .lines()
+                .any(|line| line.contains("WARN") && line.contains(message)),
+            "{message} not logged as a warning: {captured}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

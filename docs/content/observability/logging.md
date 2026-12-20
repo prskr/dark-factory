@@ -35,3 +35,17 @@ call (`title`, `kind`, `origin`, `input`), tool call status changed, plan update
   cannot accept tool input in logs set `sandbox.logLevel: warn`.
 - Agent message and thought chunks are logged at DEBUG only.
 - Tool output, tool content, prompt content and credentials are never logged.
+
+## Gateway inference logs
+
+When a model provider answers with an error status (4xx or 5xx), the gateway logs one WARN per
+request — `model provider answered with an error` for a sandbox run, `minion model provider
+answered with an error` for a minion call — with the fields `status`, `host` (the upstream host),
+`provider_request_id` (the provider's `x-request-id`, `mistral-correlation-id` or `request-id`
+header, when present) and `excerpt` (the error body, capped at 1 KiB and cut on a character
+boundary), plus `run_id` (run path) or `minion_job` and `minion_task_id` (minion path). The
+sandbox still receives the provider's status and complete body unchanged, and a minion call's
+gRPC status never carries the upstream body. Request headers and the provider credential are
+never logged. An unserved inference path and a wire API the provider does not offer are logged as
+WARN (`inference path not served`, `wire API not offered by the provider`) although the sandbox
+gets a 404.
