@@ -22,6 +22,46 @@ use crate::convert::wire_api_to_proto;
 use crate::metrics::Metrics;
 use crate::upstream::{Body, BoxError, ConnectionTask, Guarded, LimitedBody};
 
+/// Request-id headers a provider sets on its answers; the first present one is logged with an
+/// error answer, so the operator can correlate it with the provider's own logs.
+const PROVIDER_REQUEST_ID_HEADERS: [&str; 3] =
+    ["x-request-id", "mistral-correlation-id", "request-id"];
+
+/// Largest excerpt of an error answer body that is logged.
+const ERROR_EXCERPT_BYTES: usize = 1024;
+
+/// The provider's request id of `headers`: the first present of [`PROVIDER_REQUEST_ID_HEADERS`].
+pub(super) fn provider_request_id(headers: &HeaderMap) -> Option<String> {
+    PROVIDER_REQUEST_ID_HEADERS.iter().find_map(|name| {
+        headers
+            .get(*name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    })
+}
+
+/// The excerpt of an error answer body that is logged: at most [`ERROR_EXCERPT_BYTES`], cut on a
+/// char boundary. `CODING_STANDARDS.md` "Logging" forbids whole request/response bodies in logs;
+/// this capped excerpt of an error answer is the exception, so the operator sees why the provider
+/// rejected the request. Request headers and the provider credential are never logged.
+pub(super) fn error_excerpt(bytes: &[u8]) -> String {
+    let mut end = bytes.len().min(ERROR_EXCERPT_BYTES);
+    // Back off a multi-byte character the cap cut in half (error_len None = incomplete at the
+    // end); invalid bytes inside are replaced by from_utf8_lossy below.
+    while let Some(error) = bytes
+        .get(..end)
+        .and_then(|slice| std::str::from_utf8(slice).err())
+    {
+        match error.error_len() {
+            None => end = error.valid_up_to(),
+            Some(_) => break,
+        }
+    }
+    bytes.get(..end).map_or_else(String::new, |slice| {
+        String::from_utf8_lossy(slice).into_owned()
+    })
+}
+
 /// Who made a request: a run, by its ID, or the factory minion for a job.
 pub(super) enum Caller {
     Run(String),
@@ -84,14 +124,28 @@ pub(super) fn relay(
     upstream: Response<Incoming>,
     task: ConnectionTask,
     outcome: Outcome,
+    host: &str,
 ) -> Response<Body> {
     let (parts, incoming) = upstream.into_parts();
+    let status = parts.status.as_u16();
     let parser = outcome.measures_usage.then(|| {
         UsageParser::new(
             outcome.wire_api,
             header_str(&parts.headers, &CONTENT_TYPE),
             header_str(&parts.headers, &CONTENT_ENCODING),
         )
+    });
+    // Only an error answer is inspected for the operator log; a 2xx streams by untouched and is
+    // never buffered.
+    let error = (status >= 400).then(|| ErrorAnswer {
+        run_id: match &outcome.caller {
+            Caller::Run(run_id) => run_id.clone(),
+            Caller::Minion(_) => String::new(),
+        },
+        status,
+        host: host.to_string(),
+        provider_request_id: provider_request_id(&parts.headers),
+        excerpt: Vec::new(),
     });
     let streamed = LimitedBody::new(
         incoming.map_err(BoxError::from).boxed_unsync(),
@@ -100,9 +154,10 @@ pub(super) fn relay(
     );
     let body = UsageBody {
         inner: Guarded::new(streamed.boxed_unsync(), task).boxed_unsync(),
-        status: parts.status.as_u16(),
+        status,
         parser,
         outcome: Some(outcome),
+        error,
     };
     let mut response = Response::new(body.boxed_unsync());
     *response.status_mut() = parts.status;
@@ -128,6 +183,37 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &hyper::header::HeaderName) -> O
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
+/// The operator log of an error answer, emitted once when the relayed body ends: the fields are
+/// known from the response head, the excerpt is collected while the body streams by, so nothing
+/// is buffered or delayed.
+struct ErrorAnswer {
+    run_id: String,
+    status: u16,
+    host: String,
+    provider_request_id: Option<String>,
+    excerpt: Vec<u8>,
+}
+
+impl ErrorAnswer {
+    fn feed(&mut self, data: &[u8]) {
+        let take = (ERROR_EXCERPT_BYTES - self.excerpt.len()).min(data.len());
+        if let Some(chunk) = data.get(..take) {
+            self.excerpt.extend_from_slice(chunk);
+        }
+    }
+
+    fn log(self) {
+        tracing::warn!(
+            run_id = %self.run_id,
+            status = self.status,
+            host = %self.host,
+            provider_request_id = %self.provider_request_id.as_deref().unwrap_or_default(),
+            excerpt = %error_excerpt(&self.excerpt),
+            "model provider answered with an error"
+        );
+    }
+}
+
 /// A response body that passes every frame on unchanged and feeds a copy to the usage parser. The
 /// request is reported when the body ends, fails or is dropped (the harness went away).
 struct UsageBody {
@@ -137,10 +223,14 @@ struct UsageBody {
     status: u16,
     parser: Option<UsageParser>,
     outcome: Option<Outcome>,
+    error: Option<ErrorAnswer>,
 }
 
 impl UsageBody {
     fn finish(&mut self) {
+        if let Some(error) = self.error.take() {
+            error.log();
+        }
         let Some(outcome) = self.outcome.take() else {
             return;
         };
@@ -162,6 +252,9 @@ impl hyper::body::Body for UsageBody {
             Poll::Ready(Some(Ok(frame))) => {
                 if let (Some(data), Some(parser)) = (frame.data_ref(), self.parser.as_mut()) {
                     parser.feed(data);
+                }
+                if let (Some(data), Some(error)) = (frame.data_ref(), self.error.as_mut()) {
+                    error.feed(data);
                 }
                 Poll::Ready(Some(Ok(frame)))
             }
@@ -189,5 +282,48 @@ impl hyper::body::Body for UsageBody {
 impl Drop for UsageBody {
     fn drop(&mut self) {
         self.finish();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hyper::header::HeaderValue;
+
+    use super::*;
+
+    #[test]
+    fn the_error_excerpt_is_capped_at_a_kibibyte() {
+        let body = vec![b'a'; 4 * ERROR_EXCERPT_BYTES];
+        assert_eq!(error_excerpt(&body).len(), ERROR_EXCERPT_BYTES);
+    }
+
+    #[test]
+    fn the_error_excerpt_is_cut_on_a_char_boundary() {
+        // The two-byte character straddles the cap: the excerpt ends before it, whole.
+        let mut body = "a".repeat(ERROR_EXCERPT_BYTES - 1).into_bytes();
+        body.extend_from_slice("é".as_bytes());
+        body.extend_from_slice(b"tail");
+        let excerpt = error_excerpt(&body);
+        assert_eq!(excerpt, "a".repeat(ERROR_EXCERPT_BYTES - 1));
+        assert!(!excerpt.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn a_short_error_body_is_logged_whole() {
+        assert_eq!(error_excerpt(br#"{"error":"bad"}"#), r#"{"error":"bad"}"#);
+        assert_eq!(error_excerpt(b""), "");
+    }
+
+    #[test]
+    fn the_provider_request_id_is_the_first_present_common_header() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(provider_request_id(&headers), None);
+        headers.insert("request-id", HeaderValue::from_static("r1"));
+        headers.insert("x-request-id", HeaderValue::from_static("r2"));
+        assert_eq!(provider_request_id(&headers).as_deref(), Some("r2"));
+        headers.remove("x-request-id");
+        assert_eq!(provider_request_id(&headers).as_deref(), Some("r1"));
+        headers.insert("mistral-correlation-id", HeaderValue::from_static("r3"));
+        assert_eq!(provider_request_id(&headers).as_deref(), Some("r3"));
     }
 }

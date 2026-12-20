@@ -109,11 +109,11 @@ impl Inference {
         let chosen =
             convert::wire_api_from_proto(route.wire_api).unwrap_or(WireApi::AnthropicMessages);
         let Some(target) = route::resolve(&parts.method, path, chosen) else {
-            tracing::debug!(run_id = %sandbox.run_id, method = %parts.method, path, "inference path not served");
+            tracing::warn!(run_id = %sandbox.run_id, method = %parts.method, path, "inference path not served");
             return text(StatusCode::NOT_FOUND, NOT_FOUND);
         };
         let Some(base) = upstream_url(route, target.wire_api) else {
-            tracing::debug!(run_id = %sandbox.run_id, wire_api = %target.wire_api, "wire API not offered by the provider");
+            tracing::warn!(run_id = %sandbox.run_id, wire_api = %target.wire_api, "wire API not offered by the provider");
             return text(StatusCode::NOT_FOUND, NOT_FOUND);
         };
         let Some(credential) = policy.provider_credential(&route.credential_ref) else {
@@ -175,7 +175,7 @@ impl Inference {
             Err(error) => return unreachable(url, outcome, &error.to_string()),
         };
         match tokio::time::timeout(RESPONSE_HEAD_TIMEOUT, sender.send_request(request)).await {
-            Ok(Ok(response)) => relay(response, task, outcome),
+            Ok(Ok(response)) => relay(response, task, outcome, url.host()),
             Ok(Err(_)) if upload_limit.get() == Some(&BodyLimit::TimedOut) => {
                 // The sandbox's own upload stalled; the provider did nothing wrong.
                 tracing::info!(request_id = %outcome.request_id, "request body from the sandbox stalled; upload ended");

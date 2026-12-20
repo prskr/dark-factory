@@ -16,7 +16,7 @@ use df_core::header_template::{TemplateVars, render};
 use df_core::model_provider::WireApi;
 use df_proto::gateway::v1::{InferenceRoute, MinionRoute};
 use df_proto::inference::v1::inference_server::Inference as InferenceApi;
-use df_proto::inference::v1::{CompleteRequest, CompleteResponse};
+use df_proto::inference::v1::{CompleteRequest, CompleteResponse, MinionCaller};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{CONTENT_ENCODING, CONTENT_TYPE, HOST, HeaderMap, HeaderValue};
 use hyper::{Method, Request as HttpRequest};
@@ -134,6 +134,7 @@ impl InferenceApi for CompleteService {
             headers,
             call_body(route, wire_api, &call),
         )?;
+        let minion = call.caller.clone().unwrap_or_default();
         let mut reporting = Reporting(Some(Outcome {
             sink: self.usage.clone(),
             metrics: self.metrics.clone(),
@@ -184,6 +185,9 @@ impl InferenceApi for CompleteService {
             }
             Ok(Ok(collected)) => collected.to_bytes(),
         };
+        if status >= 400 {
+            log_provider_error(&minion, status, &upstream, &parts.headers, &bytes);
+        }
         let mut parser = UsageParser::new(
             wire_api,
             header_str(&parts.headers, CONTENT_TYPE.as_str()),
@@ -193,6 +197,28 @@ impl InferenceApi for CompleteService {
         reporting.finish(status, parser.finish());
         answer(status, wire_api, &bytes, route.reasoning_effort.is_empty())
     }
+}
+
+/// Logs the provider's error answer for the operator; the gRPC status keeps its shape — the
+/// upstream body never becomes part of one.
+fn log_provider_error(
+    minion: &MinionCaller,
+    status: u16,
+    upstream: &UpstreamUrl,
+    headers: &HeaderMap,
+    body: &[u8],
+) {
+    tracing::warn!(
+        minion_job = %minion.job,
+        minion_task_id = %minion.task_id,
+        status,
+        host = %upstream.host(),
+        provider_request_id = %super::forward::provider_request_id(headers)
+            .as_deref()
+            .unwrap_or_default(),
+        excerpt = %super::forward::error_excerpt(body),
+        "minion model provider answered with an error"
+    );
 }
 
 /// `POST <upstream>/<path of the wire API>` with `headers` and `body`.
