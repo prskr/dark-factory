@@ -241,8 +241,12 @@ _Avoid_: Conversation, discussion
 ### Personas
 
 **Persona**:
-A role an agent takes on in every project: its instructions, harness, model and persona identity. Every task, chat and routine has exactly one.
+A role an agent takes on: its instructions, harness, model and persona identity. A persona is available in every project, unless it is a project persona. Every task, chat and routine has exactly one.
 _Avoid_: Agent profile, bot, role
+
+**Project persona**:
+A persona that belongs to one project, typically with that project's guidelines in its instructions: only that project's tasks, chats and routines can have it, and only agents working in that project can hand work to it.
+_Avoid_: Local persona, private persona, scoped persona
 
 **Persona identity**:
 Who a persona appears as: its handle, display name, commit email and avatar. Every commit an agent makes carries its persona's identity, and no two personas share a commit email.
