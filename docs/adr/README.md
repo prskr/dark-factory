@@ -85,3 +85,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0083](0083-harness-images-bring-their-own-c-runtime.md) | Harness images bring their own C runtime | Proposed (change `mistral-vibe-harness`) |
 | [ADR-0084](0084-agpl-for-the-application-apache-for-contracts-and-plugin-sdk.md) | AGPL-3.0 for the application, Apache-2.0 for the contracts and the plugin SDK | Accepted |
 | [ADR-0085](0085-context-usage-comes-from-the-harness-usage-stays-gateway-only.md) | Context usage comes from the harness, usage stays gateway-only | Proposed (change `acp-context-usage-bar`) |
+| [ADR-0086](0086-sandbox-profiles-in-the-instance-configuration.md) | Sandbox profiles are defined in the instance configuration and chosen by name | Proposed (change `sandbox-placement`) |
