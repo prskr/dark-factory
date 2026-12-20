@@ -307,7 +307,7 @@ pull(
 
 pull(
     name = "debian_trixie_git",
-    digest = "sha256:40b03e77035a8b62870f02b375059fa0bedd10058b9154639d7358019a4d6eee",
+    digest = "sha256:9ee2912b56201d736f585ef31f2ded84cd003b072c500d771d754d02c7f66dcc",
     downloader = "bazel",
     platforms = [
         "linux/amd64",
