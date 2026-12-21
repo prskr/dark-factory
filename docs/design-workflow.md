@@ -76,6 +76,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Chat - Retention | Archived chats modal with the chat menu (Unarchive, Export, Delete) and the Archived/Deleted toggle (full screen); deleted chats list with the deleted chat page (full screen); delete confirmation (dialog only); chat header with the Export menu (header and menu only) |
 | Config - Project retention | Task retention group of the project settings General tab: admin with period and tasks due in 7 days, board member read-only, save confirmation (dialog only); phone (partial boards: main column only) |
 | Tasks - Context usage | Context bar of a run card: running and ended run, colour thresholds (bars only), phone details sheet (partial boards: Runs section only) |
+| Tasks - Sidecars | Sidecars section of the details Overview (details only), logs gone (section only), sidecar log modal (modal only) |
 | Tasks - Artifacts | Artifacts of a task: details tab with cards, task list collapsed (full screen); split view Preview, Source, image (partial boards: transcript and collapsed details); bookmarkable artifact page; phone details sheet (sheet only) and artifact page |
 | Tasks - Subtasks | Task tree: Subtasks tab with progress and per-subtask chips, done/total chip on task rows |
 | Tasks - Filter and new task | New task (full screen); project filter, sort tooltip and menu (partial boards: task list and menu); new task options and branch held (dialog only) |
@@ -85,6 +86,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Config - Project integrations | Integrations tab (full screen) and its subscription states (partial boards: main column only) |
 | Config - Project integrations off | Integrations tab without the feature, publicUrl, webhook support or forge integration, with unrestricted URLs (partial boards: main column only); phone |
 | Config - Project egress | Egress tab (full screen) and its states (partial boards: main column only); phone |
+| Config - Project sidecars | Sidecars tab (full screen), empty (main column only), delete confirmation (dialog only); sidecar page with the Playwright example (full screen) and with field errors (main column only); phone |
 | Config - Project image | General tab with image source and build list (full screen); image source states (Sandbox group only); no project image notice (header, notice and Sandbox group); phone |
 | Config - Image build page | Build page running with live log, details column, Wrap lines and Follow switches (full screen); failed and succeeded with dropped log (main and details columns); task waiting for an image build (details only); phone |
 | Config - Personas | Personas: cards (full screen), identity (main column only), edit modal and its states (modal only); phone edit sheet |
