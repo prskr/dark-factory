@@ -9,7 +9,7 @@ Users with the `admin` role SHALL create, edit, reorder and delete up to 5 sidec
 
 #### Scenario: Image without digest
 - **WHEN** an admin enters image `postgres:17` without a digest
-- **THEN** the form shows a hint to pin a digest and saving succeeds
+- **THEN** the form shows the hint "Pin a digest (postgres:17@sha256:…) so every run uses the same image." and saving succeeds
 
 #### Scenario: Sixth sidecar
 - **WHEN** project `DF` has 5 sidecars and an admin adds another
@@ -24,18 +24,18 @@ A sidecar name SHALL be a DNS label of 1–40 characters, unique in the project,
 
 #### Scenario: Reserved name
 - **WHEN** an admin saves a sidecar named `agent`
-- **THEN** the form shows a validation error at the name and nothing is stored
+- **THEN** the form shows the validation error "agent is reserved. Choose another name; agent, factory and ext name parts of every run." at the name and nothing is stored
 
 #### Scenario: Port used by another sidecar
 - **WHEN** project `DF` has sidecar `postgres` with port 5432 and an admin saves sidecar `pg2` with port 5432
-- **THEN** the form shows a validation error naming `postgres` and nothing is stored
+- **THEN** the form shows the validation error "Port 5432 is used by sidecar postgres." and nothing is stored
 
 #### Scenario: MCP port not among the ports
 - **WHEN** an admin sets the MCP endpoint port to 9000 on a sidecar whose ports are 8931
-- **THEN** the form shows a validation error at the MCP port
+- **THEN** the form shows the validation error "Use one of the sidecar's ports: 8931." at the MCP port
 
-### Requirement: Sidecar resources and env
-CPU, memory and ephemeral storage requests and limits of a sidecar SHALL be optional; each missing value SHALL come from `sandbox.sidecarDefaultResources`. Every request SHALL be at most its limit. Env names SHALL be C identifiers; `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `http_proxy`, `https_proxy` and `no_proxy` SHALL be rejected, because every sidecar gets the agent's proxy settings. The form SHALL say that env values are plain text, not for secrets.
+### Requirement: Sidecar resources
+CPU, memory and ephemeral storage requests and limits of a sidecar SHALL be optional; each missing value SHALL come from `sandbox.sidecarDefaultResources`, and the form SHALL show the instance defaults as placeholders of empty resource fields. Every request SHALL be at most its limit.
 
 #### Scenario: Sidecar without resources
 - **WHEN** an admin saves sidecar `postgres` without requests and limits and the chart defaults apply
@@ -47,18 +47,21 @@ CPU, memory and ephemeral storage requests and limits of a sidecar SHALL be opti
 
 #### Scenario: Request above limit
 - **WHEN** an admin saves a sidecar with memory request `4Gi` and limit `2Gi`
-- **THEN** the form shows a validation error at the memory request
+- **THEN** the form shows the validation error "The request is above the limit of 2Gi." at the memory request
+
+### Requirement: Sidecar env
+Env names SHALL be C identifiers; `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `http_proxy`, `https_proxy` and `no_proxy` SHALL be rejected, because every sidecar gets the agent's proxy settings. The form SHALL say that env values are plain text, not for secrets ("Values are stored and shown as plain text. Use development values only, never secrets.").
 
 #### Scenario: Proxy variable in env
 - **WHEN** an admin adds env `HTTPS_PROXY` to a sidecar
-- **THEN** the form shows a validation error that the proxy is set by Dark Factory
+- **THEN** the form shows the validation error "HTTPS_PROXY is set by Dark Factory: every sidecar gets the agent's proxy settings."
 
 ### Requirement: Sidecar start timeouts
 A start timeout SHALL be 10–300 s (default 120 s). For a run with sidecars, the connect timeout of `run-orchestration` ("Timeouts and lost sandboxes") SHALL be `runs.connectTimeoutSeconds` plus the sum of its sidecars' start timeouts plus 30 s, so that image pulls keep the whole connect timeout and a failing start probe ends the run with the sidecar's reason first.
 
 #### Scenario: Start timeout too long
 - **WHEN** an admin saves a sidecar with start timeout 400 s
-- **THEN** the form shows a validation error at the start timeout and nothing is stored
+- **THEN** the form shows the validation error "Use 10 to 300 seconds." at the start timeout and nothing is stored
 
 #### Scenario: Deadline with two sidecars
 - **WHEN** `runs.connectTimeoutSeconds` is 600 and run 1 of `DF-7` has sidecars with start timeouts 120 s and 60 s
@@ -117,7 +120,7 @@ A sidecar start failure reported by the provider (`sandbox-provisioning`, "Sidec
 Sidecar ports SHALL be reachable from the agent container at `localhost:<port>` without an allowlist entry and without passing the egress proxy, also for clients that honour the proxy variables, and SHALL NOT be reachable from outside the pod.
 
 #### Scenario: Agent connects to the database
-- **WHEN** the agent runs `psql postgres://dev:dev@localhost:5432/app` in a run with sidecar `postgres` on port 5432
+- **WHEN** the agent runs `PGPASSWORD=dev psql -h localhost -p 5432 -U dev app` in a run with sidecar `postgres` on port 5432
 - **THEN** the connection succeeds and no egress log entry is written
 
 #### Scenario: HTTP client with proxy variables
@@ -144,19 +147,23 @@ A sidecar SHALL have at most 10 file entries. Each entry SHALL name a repository
 
 #### Scenario: Path leaving the repository
 - **WHEN** an admin enters the repository path `../secrets.env`
-- **THEN** the form shows a validation error at the path and nothing is stored
+- **THEN** the form shows the validation error "Use a path inside the repository, without ., .. or empty parts." at the path and nothing is stored
 
 #### Scenario: Mount below the shared directory
 - **WHEN** an admin enters the mount path `/var/factory/shared/config.yaml`
-- **THEN** the form shows a validation error at the mount path and nothing is stored
+- **THEN** the form shows the validation error "The shared directory is mounted at /var/factory/shared. Choose a mount path outside it." at the mount path and nothing is stored
 
 #### Scenario: Scratch path on the shared directory
 - **WHEN** an admin saves a sidecar with the shared directory on and scratch path `/var/factory/shared`
-- **THEN** the form shows a validation error at the scratch path and nothing is stored
+- **THEN** the form shows the validation error "The shared directory is mounted there. Choose another path." at the scratch path and nothing is stored
 
 #### Scenario: Nested file mounts
 - **WHEN** an admin saves sidecar `dex` with file mounts `/etc/dex` and `/etc/dex/config.yaml`
-- **THEN** the form shows a validation error naming both mounts and nothing is stored
+- **THEN** the form shows the validation error "/etc/dex/config.yaml lies below /etc/dex. Mounts of a sidecar must not overlap." and nothing is stored
+
+#### Scenario: File entry on a hidden path
+- **WHEN** project `DF` hides `secrets/**` and an admin saves sidecar `postgres` with the file entry `secrets/seed.sql`
+- **THEN** the sidecar is stored and the form shows the warning "secrets/seed.sql matches the hidden path secrets/** of this project. Runs with this sidecar fail until one of them changes."
 
 #### Scenario: Executable init scripts
 - **WHEN** sidecar `postgres` has the file entry `db/init` at `/docker-entrypoint-initdb.d`, marked executable
@@ -241,27 +248,30 @@ A sidecar SHALL have no access to the runtime's files, the certificate or the ta
 The system prompt of a run with sidecars SHALL list each sidecar with name, ports, purpose, MCP server name (if it has an MCP endpoint) and `/var/factory/shared` (if it mounts the shared directory), and SHALL say that they are reachable at `localhost` and that their ports are taken. A run without sidecars SHALL have no such part.
 
 #### Scenario: Prompt with two sidecars
-- **WHEN** run 1 of `DF-7` starts with sidecars `playwright` (port 8931, MCP, shared directory) and `postgres` (port 5432, purpose `postgres://dev:dev@localhost:5432/app`)
+- **WHEN** run 1 of `DF-7` starts with sidecars `playwright` (port 8931, MCP, shared directory) and `postgres` (port 5432, purpose `postgres://localhost:5432/app, user and password dev`)
 - **THEN** the system prompt names both with their ports, `playwright` as MCP server `playwright` with `/var/factory/shared`, and `postgres` with its purpose
 
 ### Requirement: Sidecar logs for humans
-While a task's current run has a pod with sidecars, the task page SHALL list each sidecar with its state and restart count and a "Log" action, desktop only. The action SHALL open a modal with the last 500 lines (at most 256 KiB) of the sidecar's log, rendered like a build log (`image-builds`, "Build log view": monospace, escape codes removed, line numbers, long lines scrolling sideways), and a refresh button. After the pod is gone, the list SHALL say that the logs are gone with the sandbox.
+While a task's current run has a pod with sidecars, the Overview of the task page SHALL list each sidecar in a "Sidecars" section (after the properties) with its state, restart count and a "Log" action, desktop only. The action SHALL open a modal "Log of sidecar <name>" with the last 500 lines (at most 256 KiB) of the sidecar's log and a "Refresh" button. After the pod is gone, the section SHALL say "Logs are gone with the sandbox.".
 
 #### Scenario: Read a sidecar log
-- **WHEN** a board member opens the log of sidecar `postgres` on the page of `DF-7` while its run is active
-- **THEN** a modal shows the last lines of the `postgres` container log with line numbers, state `running` and the restart count
+- **WHEN** a board member opens the log of sidecar `postgres` on the page of `DF-7` while run 3 is active and `postgres` was restarted twice
+- **THEN** a modal "Log of sidecar postgres" shows "DF-7 run 3 · running · 2 restarts · last 500 lines" and the last lines of the `postgres` container log with line numbers
 
 #### Scenario: Refresh
-- **WHEN** `postgres` wrote new lines since the modal opened and the board member chooses refresh
+- **WHEN** `postgres` wrote new lines since the modal opened and the board member chooses "Refresh"
 - **THEN** the modal shows the new lines
+
+#### Scenario: Pod gone
+- **WHEN** the run of `DF-7` has ended and its pod is deleted
+- **THEN** the task page shows no log action and the "Sidecars" section says "Logs are gone with the sandbox."
+
+### Requirement: Sidecar log rendering
+The sidecar log modal SHALL render the log like a build log (`image-builds`, "Build log view"): monospace, escape codes removed, line numbers, long lines scrolling sideways, every line shown as text.
 
 #### Scenario: Escape codes
 - **WHEN** a sidecar log line contains ANSI color codes
 - **THEN** the line is shown without them
-
-#### Scenario: Pod gone
-- **WHEN** the run of `DF-7` has ended and its pod is deleted
-- **THEN** the task page shows no log action and says that the logs are gone with the sandbox
 
 #### Scenario: Markup in the log
 - **WHEN** a sidecar log line contains `<script>alert(1)</script>`

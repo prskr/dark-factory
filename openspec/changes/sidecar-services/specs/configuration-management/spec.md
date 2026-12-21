@@ -35,20 +35,35 @@ The open tab of the project settings page SHALL be part of the URL as `tab=secur
 ## ADDED Requirements
 
 ### Requirement: Sidecars tab
-For `admin`, the project settings page SHALL have a Sidecars tab after Egress, without the "Save project" button; other users SHALL NOT see it. It SHALL list the project's sidecars in their order with name, image, ports and an MCP marker, and SHALL show the sums of their CPU and memory requests and limits. Each add, edit (form modal), reorder or delete SHALL save on its own. Without sidecars the tab SHALL show an empty state with an "Add sidecar" action.
+For `admin`, the project settings page SHALL have a Sidecars tab after Egress, without the "Save project" button; other users SHALL NOT see it. It SHALL list the project's sidecars in their order with name, image, ports, an "MCP" badge for MCP sidecars and their effective requests and limits (defaults included), and the sums of their CPU and memory requests and limits. Without sidecars it SHALL show an empty state "No sidecars yet" with an "Add sidecar" action.
 
 #### Scenario: Two sidecars
-- **WHEN** an admin opens the Sidecars tab of `DF`, which has sidecars `playwright` and `postgres`
-- **THEN** both are listed with image and ports, `playwright` is marked as MCP server, the sums of their requests and limits are shown, and no "Save project" button
+- **WHEN** an admin opens the Sidecars tab of `DF`, which has sidecars `playwright` (requests `500m`/`1Gi`, limits `2`/`2Gi`) and `postgres` (no resources; chart defaults requests `100m`/`128Mi`, limits `1`/`1Gi`)
+- **THEN** both are listed with image and ports, `playwright` has the "MCP" badge, `postgres` shows its values with "instance defaults", the totals read "Total for 2 sidecars", "Requests 600m CPU · 1152Mi" and "Limits 3 CPU · 3Gi", and there is no "Save project" button
 
 #### Scenario: Empty state
 - **WHEN** an admin opens the Sidecars tab of a project without sidecars
-- **THEN** an empty state explains sidecars and offers "Add sidecar"
-
-#### Scenario: Reorder
-- **WHEN** an admin moves `postgres` before `playwright`
-- **THEN** the order is stored and later runs start `postgres` first
+- **THEN** an empty state "No sidecars yet" explains sidecars and offers "Add sidecar"
 
 #### Scenario: Board member without admin
 - **WHEN** a user with only `board-member` opens `/projects/DF?tab=sidecars`
 - **THEN** the page opens with the General tab open and shows no Sidecars tab
+
+### Requirement: Sidecar page and list actions
+For `admin`, "Add sidecar" SHALL open the sidecar page `/projects/<key>/sidecars/new`, and "Edit" or a sidecar's name SHALL open `/projects/<key>/sidecars/<name>`; the page SHALL have a "Sidecars" back link to the tab. Each add, edit, reorder ("Move up", "Move down") or delete ("Delete", confirmed) SHALL save on its own. Other users SHALL get `403` on these pages.
+
+#### Scenario: Edit from the list
+- **WHEN** an admin chooses "Edit" on `playwright` in the Sidecars tab of `DF`
+- **THEN** `/projects/DF/sidecars/playwright` opens with the stored values and a "Sidecars" back link
+
+#### Scenario: Sidecar page without admin
+- **WHEN** a user with only `board-member` opens `/projects/DF/sidecars/new`
+- **THEN** the request is refused with `403`
+
+#### Scenario: Reorder
+- **WHEN** an admin chooses "Move up" on `postgres`, listed after `playwright`
+- **THEN** the order is stored and later runs start `postgres` first
+
+#### Scenario: Delete a sidecar
+- **WHEN** an admin chooses "Delete" on `playwright` and confirms "Delete sidecar playwright?"
+- **THEN** `playwright` is removed from the list and task runs created afterwards start without it

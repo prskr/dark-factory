@@ -215,7 +215,7 @@ Sidecars keep no state across runs (Peter Kurfer: sidecars shouldn't have any st
 Sidecar services run next to you in this pod. Reach them at localhost; their ports are taken.
 - playwright: ports 8931. Headless browser for the app you run. MCP server "playwright".
   Shared directory: /var/factory/shared.
-- postgres: ports 5432. postgres://dev:dev@localhost:5432/app
+- postgres: ports 5432. postgres://localhost:5432/app, user and password dev
 ```
 
 Line: name, ports, purpose, MCP server name if any, shared directory if any. With Landlock, the writable list of the "Sandbox" section also names `/var/factory/shared` when the run has the shared directory.
@@ -232,7 +232,7 @@ UI (decided with Peter Kurfer):
 
 ### D14. Definition in the UI, for admins
 
-First step: the "Sidecars" tab of the project settings page (`tab=sidecars`), a list in the settings list row style and a form modal per sidecar. The tab is shown only to `admin`, like Integrations (decided with Peter Kurfer): sidecars choose images that run in every task's pod. The repository file (Kaneo DF-32) adds sidecars later with the same `SidecarSpec` and validation, resources included (D9). UI first, because the repository file needs its own machinery (parsing, approval, versions), which doesn't exist yet, and the UI stays a source after it: the database is the authoritative layer (ADR-0039).
+First step: the "Sidecars" tab of the project settings page (`tab=sidecars`), a list in the settings list row style, and a sidecar page per sidecar (`/projects/<key>/sidecars/<name>`, new ones at `/projects/<key>/sidecars/new`) instead of a form modal: the form has six groups and would make a modal scroll far, like the persona form that became the persona page. The tab is shown only to `admin`, like Integrations (decided with Peter Kurfer): sidecars choose images that run in every task's pod. The repository file (Kaneo DF-32) adds sidecars later with the same `SidecarSpec` and validation, resources included (D9). UI first, because the repository file needs its own machinery (parsing, approval, versions), which doesn't exist yet, and the UI stays a source after it: the database is the authoritative layer (ADR-0039).
 
 ### D15. Task runs only
 
