@@ -84,11 +84,15 @@ Binaries built by a release SHALL report the release version. Binaries built wit
 - **THEN** it reports the version `dev`
 
 ### Requirement: Release artifacts in the notes
-The notes of a release SHALL start with the `helm install` command of the release and a table of the Helm chart (`oci://` reference and version) and of every image the release pushed (control plane, runtime, each plugin, test project, reference project, both harness images), each as `<repository>:<tag>@<digest>` with the digest the release pushed.
+The notes of a release SHALL start with the `helm install` command of the release and a table of the Helm chart (`oci://` reference and version) and of every image the release pushed (control plane, runtime, each plugin, test project, reference project, each harness image), each as `<repository>:<tag>@<digest>` with the digest the release pushed.
 
 #### Scenario: Image references
 - **WHEN** release `2026.12.4` pushed `control-plane` with digest `sha256:ab12…`
 - **THEN** its notes list `ghcr.io/prskr/dark-factory/control-plane:2026.12.4@sha256:ab12…` and the chart `oci://ghcr.io/prskr/dark-factory/charts/dark-factory` version `2026.12.4`
+
+#### Scenario: Mistral Vibe harness image
+- **WHEN** release `2027.1.0` pushed `mistral-vibe-harness:3.2.4` with digest `sha256:cd34…`
+- **THEN** its notes list `ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.4@sha256:cd34…`
 
 ### Requirement: Release notes
 After the artifacts, the notes SHALL list, in this order and each only when not empty: `Breaking changes` (every `Breaking:` text with its commit's subject), `Features`, `Fixes`, `Security`, `Performance`, `Documentation` (by `Type:`) and a collapsed `Dependencies` section (`deps`), each commit with subject and short hash. Types `refactor`, `test`, `build`, `ci` and `chore` SHALL NOT be listed.
