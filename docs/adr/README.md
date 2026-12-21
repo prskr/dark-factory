@@ -14,7 +14,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0008](0008-configuration-split-provisioning-protocol.md) | Configuration split between provisioning and protocol | Accepted |
 | [ADR-0009](0009-agent-managed-workspaces-git-durable.md) | Agent-managed workspaces with Git as the only durable state | Accepted |
 | [ADR-0010](0010-credentials-in-the-sandbox.md) | Credentials in the sandbox | Accepted (amended by ADR-0050) |
-| [ADR-0011](0011-authentication-authorization-personas.md) | Authentication, authorization and agent personas | Accepted (amended on 2026-11-26: `project:context:write` dropped) |
+| [ADR-0011](0011-authentication-authorization-personas.md) | Authentication, authorization and agent personas | Accepted (amended on 2026-11-26: `project:context:write` dropped; amendment proposed by ADR-0087: personas can belong to one project) |
 | [ADR-0012](0012-postgresql-and-blob-store.md) | PostgreSQL plus a blob store abstraction | Accepted (amended by ADR-0079) |
 | [ADR-0013](0013-single-tenant-instances.md) | Single-tenant instances | Accepted |
 | [ADR-0014](0014-tasks-authoritative-issues-linked.md) | Tasks are authoritative; issues are linked | Accepted |
@@ -85,3 +85,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0083](0083-harness-images-bring-their-own-c-runtime.md) | Harness images bring their own C runtime | Accepted (change `mistral-vibe-harness`) |
 | [ADR-0084](0084-agpl-for-the-application-apache-for-contracts-and-plugin-sdk.md) | AGPL-3.0 for the application, Apache-2.0 for the contracts and the plugin SDK | Accepted |
 | [ADR-0085](0085-context-usage-comes-from-the-harness-usage-stays-gateway-only.md) | Context usage comes from the harness, usage stays gateway-only | Proposed (change `acp-context-usage-bar`) |
+| [ADR-0087](0087-personas-can-belong-to-one-project.md) | Personas can belong to one project | Proposed (change `project-personas`) |

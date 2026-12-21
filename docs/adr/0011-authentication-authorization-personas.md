@@ -1,6 +1,6 @@
 # ADR-0011: Authentication, authorization and agent personas
 
-- **Status:** Accepted (amended on 2026-11-26, #146: `project:context:write` dropped)
+- **Status:** Accepted (amended on 2026-11-26, #146: `project:context:write` dropped; amendment proposed by [ADR-0087](0087-personas-can-belong-to-one-project.md): personas can belong to one project)
 - **Date:** 2026-10-16
 - **Related:** [ADR-0006](0006-agent-dial-back-grpc-mtls.md), [ADR-0013](0013-single-tenant-instances.md)
 
