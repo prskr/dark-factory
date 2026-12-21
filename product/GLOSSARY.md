@@ -7,11 +7,11 @@ A single-tenant control plane that delegates tasks to coding agents running in K
 ### Tasks
 
 **Completion**:
-The agent's declaration that its work on a task is finished for now; the task then waits for review, except a read-only subtask, which is Done at once (or queued again when a message for it is waiting). A task can complete several times.
+The agent's declaration that its work on a task is finished for now; the task then waits for review, except a read-only subtask, or a subtask that is no top-level task, has no pull request and never pushed the branch created for it: these are Done at once (or queued again when a message for them is waiting). A task can complete several times.
 _Avoid_: Done, finished
 
 **Done**:
-The final state of a task whose pull request was merged, that a board member marked done, or of a read-only subtask that completed.
+The final state of a task whose pull request was merged, that a board member marked done, or of a subtask whose Completion makes it Done at once (see **Completion**) and that has no message waiting.
 _Avoid_: Completed, merged
 
 **Closed task**:
