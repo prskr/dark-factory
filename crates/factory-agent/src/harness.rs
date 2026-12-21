@@ -480,6 +480,13 @@ pub fn extract_retry_after(text: &str) -> Option<u64> {
 }
 
 /// Parses rate limit information from an ACP error if present.
+///
+/// Next to the structured `error: rate_limited` data and the anchored message phrases, this
+/// recognizes the error Vibe 3.2.4 synthesizes for a 429 of the inference endpoint (task 1.6 of
+/// `mistral-vibe-harness`, `spike/vibe-acp-429.json`): code -31001, the message `Rate limit
+/// exceeded for <provider> (model: <model>).` and data with only `provider` and `model`. The
+/// message matches the anchored phrases below; the data carries no rate-limit marker, so a
+/// Vibe-shaped error with another message is not a rate limit.
 pub fn parse_rate_limit(err: &agent_client_protocol::Error) -> Option<RateLimitInfo> {
     // 1. Check error data JSON payload
     if let Some(data) = err.data.as_ref() {

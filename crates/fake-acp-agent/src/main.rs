@@ -23,6 +23,16 @@ pub struct Cli {
     #[arg(long, env = "FAKE_ACP_SCRIPT")]
     pub script: Option<PathBuf>,
 
+    /// The directory that keeps the session files, relative to `HOME`. Default: the session state
+    /// directory of the `claude-code` profile; a run of another profile sets its own (for example
+    /// `.vibe/logs/session` for `mistral-vibe`), so `session/load` finds the restored files.
+    #[arg(
+        long,
+        env = "FAKE_ACP_SESSION_DIR",
+        default_value = ".claude/projects/fake-acp-agent"
+    )]
+    pub session_dir: PathBuf,
+
     /// Run as a mock stdio MCP server for testing tool forwarding.
     #[arg(long)]
     pub mock_mcp_server: bool,
@@ -99,7 +109,7 @@ async fn main() -> ExitCode {
         None => None,
     };
 
-    if let Err(err) = agent::run_stdio(script).await {
+    if let Err(err) = agent::run_stdio(script, &cli.session_dir).await {
         eprintln!("fake-acp-agent error: {err}");
         return ExitCode::FAILURE;
     }

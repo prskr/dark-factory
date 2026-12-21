@@ -48,4 +48,8 @@ sandbox still receives the provider's status and complete body unchanged, and a 
 gRPC status never carries the upstream body. Request headers and the provider credential are
 never logged. An unserved inference path and a wire API the provider does not offer are logged as
 WARN (`inference path not served`, `wire API not offered by the provider`) although the sandbox
-gets a 404.
+gets a 404. A `mistral-vibe` run on a provider of kind `mistral` makes two such requests at
+start — the managed-config fetch (`<inference endpoint>/api/v1/code/managed-config`) and the
+model-card fetch (`<inference endpoint>/v1/models/<model>`) — which the gateway answers with 404
+and logs as warnings; Vibe continues without them (see
+[Run a persona with Mistral Vibe](../using/mistral-vibe.md)).

@@ -35,12 +35,30 @@ A provider is edited on its **settings page** at `/model-providers/<id>` (click 
 | Field | Required | Meaning |
 | --- | --- | --- |
 | Name, Preset | yes, no | Name is unique and shown on the persona form. Preset (only when creating) prefills the form. |
+| Kind | yes | `generic` (the plain wire format) or `mistral` (Mistral's own chat dialect), see [Provider kind](#provider-kind). The Mistral preset sets `mistral`, the other presets `generic`. |
 | Wire APIs and upstream URLs | at least one | Each offered API with the base URL of the upstream. The URL uses `https` and has no user info, query or fragment. A base path is kept: `https://host/inference/go/openai` receives `/v1/chat/completions` as `https://host/inference/go/openai/v1/chat/completions`. |
 | Credential reference, Credential scheme | yes | The [credential reference](setup.md#credential-references) names the secret that holds the provider's key or token; the page and the picker show `<name> (<secret reference>)`, for example `claude (k8s://claude-token/token)`, never the value. The scheme says how the gateway presents the credential, see below. |
 | Header, Value | Header: scheme *Custom header*; prefix: no | A preview of what the gateway sends: the header name, then the prefix and an example token (`sk-…example…4f7a`, a fixed text, not your key). Both are disabled when the scheme fixes them: `x-api-key` for scheme `x-api-key`, `Authorization` with prefix `Bearer ` (with the space) for `bearer` and `claude-subscription`. With *Custom header* you set the header and an optional prefix, for example `api-key` without prefix or `Authorization` with `Token `. The name may be any valid header name except hop-by-hop headers, `Host` and `Content-Length`. |
 | Extra headers | no | One `Name: value` per line, see below. Disabled for the Claude subscription scheme, and a save with extra headers for it is rejected. |
 
 Changing the scheme updates the Header and Value preview; the form keeps its size and what you typed in Header, Value and Extra headers, also while the scheme disables them. A save stores only what the scheme uses.
+
+### Provider kind
+
+The kind says which dialect the provider speaks next to its wire API, and the generated harness
+configuration follows it (Vibe's provider backend, OpenCode's AI SDK package):
+
+- `generic` (the default): the plain wire format. Right for every OpenAI-compatible service.
+- `mistral`: Mistral's own chat dialect, which reasons in `thinking` content chunks. Pick it for
+  a provider at `https://api.mistral.ai`; the Mistral preset sets it. A provider of kind `mistral`
+  offers only OpenAI Chat Completions — a save that offers another wire API is refused.
+
+A `mistral-vibe` run on a Mistral provider with kind `generic` fails after the first tool call
+with `422`: the generic dialect sends the model's earlier reasoning back as `reasoning_content`,
+which Mistral rejects. The gateway logs the provider's answer
+([Logging](../observability/logging.md)); edit the provider and set the kind to `mistral`.
+Providers that existed before the kind was introduced keep `generic` until you edit them
+([Upgrades](../operations/upgrades.md#provider-kind)).
 
 ### Credential schemes
 
@@ -87,12 +105,13 @@ still uses is refused as well.
 
 ### Presets
 
-| Preset | Wire APIs and upstream | Scheme |
-| --- | --- | --- |
-| Anthropic | Anthropic Messages, `https://api.anthropic.com` | `x-api-key` |
-| Claude subscription | Anthropic Messages, `https://api.anthropic.com` | `claude-subscription` |
-| OpenAI | Chat Completions and Responses, `https://api.openai.com` | `bearer` |
-| OpenCode Go | Chat Completions and Responses, `https://opencode.ai/inference/go/openai`; Anthropic Messages, `https://opencode.ai/inference/go/anthropic`; header `x-opencode-session: {{ task_id | sha256 }}` | `bearer` |
+| Preset | Wire APIs and upstream | Scheme | Kind |
+| --- | --- | --- | --- |
+| Anthropic | Anthropic Messages, `https://api.anthropic.com` | `x-api-key` | `generic` |
+| Claude subscription | Anthropic Messages, `https://api.anthropic.com` | `claude-subscription` | `generic` |
+| OpenAI | Chat Completions and Responses, `https://api.openai.com` | `bearer` | `generic` |
+| OpenCode Go | Chat Completions and Responses, `https://opencode.ai/inference/go/openai`; Anthropic Messages, `https://opencode.ai/inference/go/anthropic`; header `x-opencode-session: {{ task_id | sha256 }}` | `bearer` | `generic` |
+| Mistral | Chat Completions, `https://api.mistral.ai` | `bearer` | `mistral` |
 
 Presets prefill models too (context window and max output as in OpenCode's catalog):
 
@@ -101,6 +120,11 @@ Presets prefill models too (context window and max output as in OpenCode's catal
 | Anthropic, Claude subscription | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` on Anthropic Messages (1000000 / 128000) |
 | OpenAI | `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra` on Responses (1050000 / 128000) |
 | OpenCode Go | Chat Completions: `glm-5.3` (1000000 / 131072), `kimi-k3` (1048576 / 131072), `deepseek-v4-pro` (1000000 / 384000); Anthropic Messages: `minimax-m3`, `qwen3.8-max` (1000000 / 131072), `claude-haiku-5-5` (1000000 / 128000); Responses: `gpt-6-luna` (1050000 / 128000) |
+| Mistral | Chat Completions: `mistral-5-flash` (1048576 / 262144), `mistral-5-nano` (1048576 / 262144), `mistral-large-4` (1048576 / 262144), `zai-glm-5` (1048576 / 131072), `zai-glm-5-3-flash` (1048576 / 131072), `zai-glm-5-3` (1048576 / 131072), `deepseek-v4-1-flash-1017` (1048576 / 1048576) |
+
+Both Mistral key types are `bearer` credentials: a Studio key (an API key from the Mistral
+console) and a Vibe CLI key (from chat.mistral.ai, Code › Extensions). A Vibe key is for Vibe and
+belongs only to `mistral-vibe` personas; Dark Factory does not enforce that.
 
 The lists age with the services; change them in the form before you save (remove a model, add
 `claude-opus-5-6`), and edit the provider later to add new ones.
@@ -144,16 +168,20 @@ A persona uses exactly one model provider and one model of it. Each harness can 
 | --- | --- |
 | `claude-code` | Anthropic Messages |
 | `opencode` | OpenAI Chat Completions, OpenAI Responses, Anthropic Messages |
+| `mistral-vibe` | OpenAI Chat Completions, OpenAI Responses, Anthropic Messages |
 
 The persona form lists only providers that offer a wire API of the harness, and below them the models
 of the chosen provider whose wire API the harness can use. The model is required. Changing the
 harness or the provider updates the lists and drops a choice that no longer fits. A `claude-subscription`
 provider is only offered to `claude-code`.
 
-A run uses the wire API of its persona's model. The control plane gives the harness the gateway URL,
-the placeholder key `df-placeholder` and the instance CA, in environment variables or, for
-`opencode`, in a generated configuration (see [Run a persona with OpenCode](opencode.md)). Claude Code
-gets the persona's model through `ANTHROPIC_MODEL`; its small and fast model is not set.
+A run uses the wire API of its persona's model. The control plane gives the harness the gateway
+URL, the placeholder key `df-placeholder` and the instance CA, in environment variables or, for
+`opencode` and `mistral-vibe`, in a generated configuration document that follows the provider's
+[kind](#provider-kind) (see [Run a persona with OpenCode](opencode.md) and
+[Run a persona with Mistral Vibe](mistral-vibe.md)).
+Claude Code gets the persona's model through `ANTHROPIC_MODEL`; its small and fast model is not
+set.
 
 A provider cannot be deleted while a persona uses it, a model cannot be removed while a persona
 uses it, and a change of scheme or of a model's wire API that a persona's harness cannot use is
@@ -185,14 +213,15 @@ Claude Code, so this traffic does not appear in the network graph.
 1. Create the credential reference for the API key.
 2. **New model provider**, preset *OpenAI* (or empty), set the URL of your service, scheme `bearer`.
 3. Add the models of the service on the **Models** tab (the preset has the usual ones). A persona with
-   the harness `opencode` can select any of them; `claude-code` only models on Anthropic Messages.
+   the harness `opencode` or `mistral-vibe` can select any of them; `claude-code` only models on
+   Anthropic Messages.
 
 ### Use OpenCode Go
 
 1. Create the credential reference for the OpenCode Go key.
 2. **New model provider**, preset *OpenCode Go*; the session header is already filled in.
 3. The preset has the models of Go with the API each is served over. `claude-code` personas can select
-   the ones on Anthropic Messages, `opencode` personas all of them: see
+   the ones on Anthropic Messages, `opencode` and `mistral-vibe` personas all of them: see
    [Run a persona with OpenCode](opencode.md).
 
 ## Troubleshooting
@@ -204,3 +233,4 @@ Claude Code, so this traffic does not appear in the network graph.
 | Requests answer `502 model provider credential unavailable` | The secret of the credential reference cannot be read: check the secret reference, the Secret and the key. The control plane log names the reference. Gateways pick up a rotated Secret within a minute. |
 | Requests answer `502 model provider unreachable` | The gateway cannot connect to the upstream URL. |
 | The run card shows "N requests without usage" | The provider's responses carried no usage (for example an OpenAI stream without `include_usage`). |
+| A `mistral-vibe` run fails after the first tool call with `422` | The provider's [kind](#provider-kind) is `generic` against Mistral: set it to `mistral`. The gateway log shows Mistral's `extra_forbidden` answer. |

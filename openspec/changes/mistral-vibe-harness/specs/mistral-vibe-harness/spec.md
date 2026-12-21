@@ -5,7 +5,7 @@ Running Mistral Vibe (`vibe-acp`) as an ACP harness: a configuration file render
 ## ADDED Requirements
 
 ### Requirement: Generated Vibe configuration
-For a `mistral-vibe` run the control plane SHALL pass `.vibe/config.toml` as a harness file. It SHALL define one provider `df` at `<inference endpoint>/v1` whose key is read from `MISTRAL_API_KEY`, its API style following the model's wire API, the persona's model as the only model and the active model, and `default_approval_policy = "auto-approve"`. The run SHALL get `MISTRAL_API_KEY` set to the placeholder key.
+For a `mistral-vibe` run the control plane SHALL pass `.vibe/config.toml` as a harness file. It SHALL define the provider `df` at `<inference endpoint>/v1` whose key is read from `MISTRAL_API_KEY`, its API style following the model's wire API, the persona's model as the only model and the active model, and `default_approval_policy = "auto-approve"`. The run SHALL get `MISTRAL_API_KEY` set to the placeholder key.
 
 #### Scenario: Chat Completions model
 - **WHEN** a run starts for a `mistral-vibe` persona with model `mistral-large-4` (OpenAI Chat Completions)
@@ -19,12 +19,34 @@ For a `mistral-vibe` run the control plane SHALL pass `.vibe/config.toml` as a h
 - **WHEN** Vibe runs a shell command in a `mistral-vibe` run
 - **THEN** it runs without waiting for a `session/request_permission` answer, because the approval policy is `auto-approve`
 
+### Requirement: Vibe backend follows the provider kind
+In the generated configuration, provider `df` SHALL have `backend = "mistral"` when the persona's provider has kind `mistral`, otherwise `backend = "generic"`. Every generated configuration SHALL set `vibe_base_url` to the inference endpoint.
+
+#### Scenario: Base URL for first-party requests
+- **WHEN** a run starts for a `mistral-vibe` persona
+- **THEN** `.vibe/config.toml` sets `vibe_base_url` to `https://<gateway>/inference`
+
+#### Scenario: Backend per provider kind
+- **WHEN** the persona's provider has kind `mistral`, or kind `generic`
+- **THEN** provider `df` has `backend = "mistral"`, or `backend = "generic"`
+
+#### Scenario: Tool call follow-up to a Mistral provider
+- **WHEN** a `mistral-vibe` run on a provider of kind `mistral` gets a model answer with reasoning and a tool call, runs the tool and sends the follow-up request
+- **THEN** the follow-up request's assistant message carries no `reasoning_content` field, and a provider that rejects unknown message fields like Mistral (422 `extra_forbidden`) accepts it
+
+### Requirement: Built-in provider replaced
+The generated configuration SHALL define a provider named `mistral` with `backend = "generic"` at the inference endpoint, replacing Vibe's built-in provider of that name (Vibe merges its default providers into the effective config by name), so Vibe's default provider does not point at `api.mistral.ai`. First-party requests of a `mistral` backend SHALL go to the inference endpoint: the managed-config fetch through `vibe_base_url`, the model card through the provider's `api_base`.
+
+#### Scenario: Built-in provider overridden
+- **WHEN** a run starts for a `mistral-vibe` persona
+- **THEN** `Assign` carries `.vibe/config.toml` with a provider named `mistral` at `https://<gateway>/inference/v1` with `backend = "generic"`, replacing Vibe's built-in provider
+
 ### Requirement: Vibe network features off
 A `mistral-vibe` run SHALL get `VIBE_DISABLE_EXTERNAL_MONITORING=1`, `DF_HARNESS_CA_FILE` set to the instance CA and no `SSL_CERT_FILE`, and a configuration with telemetry, the model catalogue, built-in models, update checks, connectors, PR monitoring, OpenTelemetry export and session title generation turned off. With no tool calls, Vibe SHALL contact no host other than the inference endpoint.
 
 #### Scenario: Start without egress
 - **WHEN** a `mistral-vibe` run starts and answers a prompt without tool calls
-- **THEN** the only host it resolves or connects to is the gateway, and the model request is the only request to the inference endpoint (no title request)
+- **THEN** the only host it resolves or connects to is the gateway, and the model request is the only request to the inference endpoint (no title request); on a provider of kind `mistral`, Vibe's managed-config request to `<inference endpoint>/api/v1/code/managed-config` and its model-card request to `<inference endpoint>/v1/models/<model>` are the only other requests; the gateway answers both with 404 and the run continues after them
 
 #### Scenario: Session start without a model catalogue
 - **WHEN** a `mistral-vibe` run starts in a sandbox where only the gateway is reachable
@@ -36,7 +58,7 @@ A `mistral-vibe` run SHALL get `VIBE_DISABLE_EXTERNAL_MONITORING=1`, `DF_HARNESS
 
 #### Scenario: Tools keep their CA store
 - **WHEN** Vibe runs a `bash` tool call in a project image whose system store holds a CA other than the instance CA, and the tool makes an HTTPS request with the project image's Python `urllib` to a host with a certificate of that CA
-- **THEN** the request succeeds, while the same request fails when `SSL_CERT_FILE` is set to the instance CA
+- **THEN** the request succeeds, while the same request fails when `SSL_CERT_FILE` is set to the instance CA together with `SSL_CERT_DIR` pointed away (on a hashed store `SSL_CERT_FILE` alone leaves the default CA directory in effect, spike task 1.5)
 
 ### Requirement: Instance CA hook fails loudly
 When `DF_HARNESS_CA_FILE` is set but the file is missing or unreadable, or `truststore` cannot be loaded, the harness image's interpreter SHALL stop at start with a message that names the variable and the path, and a non-zero exit code. Without the variable it SHALL start normally.
@@ -45,8 +67,8 @@ When `DF_HARNESS_CA_FILE` is set but the file is missing or unreadable, or `trus
 - **WHEN** `vibe-acp` starts with `DF_HARNESS_CA_FILE=/run/factory/ca/missing.crt`
 - **THEN** it exits non-zero before ACP `initialize`, and stderr names `DF_HARNESS_CA_FILE` and `/run/factory/ca/missing.crt`
 
-### Requirement: Web search denied
-The generated configuration SHALL deny Vibe's `web_search` tool, so it is not offered to the model. Vibe's `web_fetch` tool SHALL stay available and go through the egress proxy.
+### Requirement: Web search not offered
+Vibe's web search SHALL NOT be offered to the model: in Vibe 3.2 it is a built-in connector, removed by `enable_connectors = false`, so the generated configuration does not list it in `disabled_tools` (where Vibe warns that the name matches no tool). Vibe's `web_fetch` tool SHALL stay available and go through the egress proxy.
 
 #### Scenario: Tool list
 - **WHEN** Vibe sends a model request in a `mistral-vibe` run

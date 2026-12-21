@@ -75,6 +75,8 @@ data:
         image: {{ include "dark-factory.harness.claudeCode.image" . | quote }}
       opencode:
         image: {{ include "dark-factory.harness.opencode.image" . | quote }}
+      mistralVibe:
+        image: {{ include "dark-factory.harness.mistralVibe.image" . | quote }}
     {{- if and .Values.publicUrl .Values.oidc.issuerUrl }}
     auth:
       issuerUrl: {{ .Values.oidc.issuerUrl | quote }}

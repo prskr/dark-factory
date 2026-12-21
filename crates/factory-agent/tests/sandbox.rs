@@ -297,6 +297,34 @@ fn the_command_does_not_see_the_runtime_variables_but_keeps_the_others() {
 }
 
 #[test]
+fn the_harness_ca_file_reaches_the_command_while_the_runtime_variables_stay_hidden() {
+    // DF_HARNESS_CA_FILE is a harness variable the control plane sets in `Assign` (the instance
+    // CA file the Mistral Vibe image's interpreter reads), not one of the runtime's own: the
+    // wrapper must keep it while it removes the runtime's DF_* variables (fix round 8 — hidden
+    // as a DF_* runtime variable, the gateway certificate failed verification in the harness).
+    let fixture = Fixture::new();
+    require_landlock(&fixture);
+    let mut command = fixture.command("/", "env");
+    command.env("DF_HARNESS_CA_FILE", "/run/factory/ca/ca.crt");
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let env = stdout(&out);
+    assert!(
+        env.contains("DF_HARNESS_CA_FILE=/run/factory/ca/ca.crt"),
+        "{env}"
+    );
+    for name in [
+        "DF_CONTROL_PLANE_ADDR",
+        "DF_CONTROL_PLANE_SERVER_NAME",
+        "DF_TLS_DIR",
+        "DF_LANDLOCK",
+        "DF_DATA_DIR",
+    ] {
+        assert!(!env.contains(name), "{name} in {env}");
+    }
+}
+
+#[test]
 fn the_command_inherits_only_the_standard_descriptors() {
     let fixture = Fixture::new();
     require_landlock(&fixture);

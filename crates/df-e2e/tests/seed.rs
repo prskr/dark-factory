@@ -8,6 +8,7 @@
 )]
 
 use anyhow::{Context, Result};
+use df_core::model_provider::{CredentialScheme, ProviderKind, WireApi};
 use df_db::MIGRATOR;
 use df_db::catalog::{get_project_by_key, list_credential_refs, list_personas};
 use df_db::model_providers::list_model_providers;
@@ -63,8 +64,8 @@ async fn seed_writes_the_demo_data() -> Result<()> {
     let providers = list_model_providers(&pool).await?;
     assert_eq!(
         providers.len(),
-        2,
-        "the fake upstream and the settings provider"
+        3,
+        "the fake upstream, the settings provider and the Mistral provider"
     );
     let fake = providers
         .iter()
@@ -79,7 +80,23 @@ async fn seed_writes_the_demo_data() -> Result<()> {
         settings.input.apis[0].upstream_url,
         data::SETTINGS_PROVIDER_URL
     );
+    let mistral = providers
+        .iter()
+        .find(|p| p.input.name == data::MISTRAL_PROVIDER_NAME)
+        .context("Mistral provider")?;
+    assert_eq!(mistral.input.scheme, CredentialScheme::Bearer);
+    assert_eq!(mistral.input.kind, ProviderKind::Mistral);
+    assert_eq!(
+        mistral.input.apis[0].upstream_url,
+        data::MISTRAL_PROVIDER_URL
+    );
+    assert_eq!(mistral.input.apis[0].wire_api, WireApi::OpenAiChat);
     let personas = list_personas(&pool).await?;
+    assert_eq!(
+        personas.len(),
+        2,
+        "the e2e persona and the mistral-vibe persona"
+    );
     assert_eq!(
         (
             personas[0].handle.as_str(),
@@ -95,6 +112,15 @@ async fn seed_writes_the_demo_data() -> Result<()> {
     assert_eq!(personas[0].model_provider_id, fake.id);
     assert_eq!(personas[0].model, data::PERSONA_MODEL);
     assert_eq!(fake.input.models.len(), 1);
+    let vibe = personas
+        .iter()
+        .find(|p| p.handle == data::MISTRAL_PERSONA_HANDLE)
+        .context("mistral-vibe persona")?;
+    assert_eq!(vibe.display_name, data::MISTRAL_PERSONA_NAME);
+    assert_eq!(vibe.commit_email, data::MISTRAL_PERSONA_EMAIL);
+    assert_eq!(vibe.harness, df_core::config::MISTRAL_VIBE_HARNESS);
+    assert_eq!(vibe.model, data::MISTRAL_PERSONA_MODEL);
+    assert_eq!(vibe.model_provider_id, mistral.id);
     let project = get_project_by_key(&pool, data::PROJECT_KEY)
         .await?
         .context("project DF")?;

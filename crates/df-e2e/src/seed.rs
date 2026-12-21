@@ -361,6 +361,7 @@ async fn ensure_credentials_and_persona(pool: &PgPool, actor: Actor<'_>) -> Resu
         ),
     )
     .await?;
+    let mistral = ensure_model_provider(pool, actor, &mistral_provider(&model_credential)).await?;
     ensure_persona(
         pool,
         actor,
@@ -373,6 +374,21 @@ async fn ensure_credentials_and_persona(pool: &PgPool, actor: Actor<'_>) -> Resu
             harness: df_core::config::CLAUDE_CODE_HARNESS.into(),
             model: data::PERSONA_MODEL.into(),
             model_provider_id: provider,
+        },
+    )
+    .await?;
+    ensure_persona(
+        pool,
+        actor,
+        &PersonaInput {
+            handle: data::MISTRAL_PERSONA_HANDLE.into(),
+            display_name: data::MISTRAL_PERSONA_NAME.into(),
+            commit_email: data::MISTRAL_PERSONA_EMAIL.into(),
+            description: String::new(),
+            system_prompt: "You are the e2e Mistral Vibe persona.".into(),
+            harness: df_core::config::MISTRAL_VIBE_HARNESS.into(),
+            model: data::MISTRAL_PERSONA_MODEL.into(),
+            model_provider_id: mistral,
         },
     )
     .await?;
@@ -417,6 +433,7 @@ fn anthropic_provider(
 ) -> ModelProviderInput {
     ModelProviderInput {
         name: name.into(),
+        kind: df_core::model_provider::ProviderKind::Generic,
         credential_ref_id: credential.id.as_uuid(),
         scheme: CredentialScheme::XApiKey,
         credential_header: None,
@@ -429,6 +446,30 @@ fn anthropic_provider(
         models: vec![ProviderModel {
             model_id: data::PERSONA_MODEL.into(),
             wire_api: WireApi::AnthropicMessages,
+            limits: None,
+        }],
+    }
+}
+
+/// The Mistral provider of the seed: kind `mistral`, Chat Completions at `https://api.mistral.ai`,
+/// scheme `bearer`, with the mistral-vibe persona's model. Never called in the suite (the cluster
+/// has no route to api.mistral.ai); it shares the model credential reference.
+fn mistral_provider(credential: &CredentialRef) -> ModelProviderInput {
+    ModelProviderInput {
+        name: data::MISTRAL_PROVIDER_NAME.into(),
+        kind: df_core::model_provider::ProviderKind::Mistral,
+        credential_ref_id: credential.id.as_uuid(),
+        scheme: CredentialScheme::Bearer,
+        credential_header: None,
+        credential_prefix: None,
+        headers: Vec::new(),
+        apis: vec![ProviderApi {
+            wire_api: WireApi::OpenAiChat,
+            upstream_url: data::MISTRAL_PROVIDER_URL.into(),
+        }],
+        models: vec![ProviderModel {
+            model_id: data::MISTRAL_PERSONA_MODEL.into(),
+            wire_api: WireApi::OpenAiChat,
             limits: None,
         }],
     }

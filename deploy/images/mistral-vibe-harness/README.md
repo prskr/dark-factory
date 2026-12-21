@@ -1,50 +1,93 @@
-# Mistral Vibe harness image (spike prototype, DF-106)
+# Mistral Vibe harness image
 
-Not wired into Bazel, CI, Helm or release. Report: artifact `vibe-image-spike.md` of task DF-106.
+The agent harness of the `mistral-vibe` persona runs as `vibe-acp` from this image: one prefix
+whose content sits at the **image root** — python-build-standalone (gnu), the hash-locked
+`mistral-vibe` wheels (`requirements.lock`) and a glibc runtime in `lib/`, all brought by the
+image itself (ADR-0083). df-k8s mounts the image root read-only at `/opt/harness/mistral-vibe`
+(an image volume), so the prefix appears at that path in the sandbox and the absolute paths
+inside the files (the `vibe-acp` shebang, the interpreter and DT_RPATH of `bin/python3.13`,
+`pyvenv.cfg`) name it; the image holds no `opt/` directory. `bin/python3.13` has its interpreter
+set to `<prefix>/lib/ld-linux-*.so` and a
+**DT_RPATH** (not RUNPATH) of `<prefix>/lib`, as `deploy/images/musl.bzl` does for musl. No
+launcher, no `LD_LIBRARY_PATH`, no `PYTHONHOME`. The user site is off through the prefix's
+`pyvenv.cfg` (`include-system-site-packages = false`; `site` is a frozen module in
+python-build-standalone, so editing `site.py` would be inert), and `sitecustomize.py` in
+`site-packages` loads the instance CA from `DF_HARNESS_CA_FILE` into every SSL context
+(design D9 of change `mistral-vibe-harness`).
 
-The image is one prefix, `/opt/harness/mistral-vibe`: python-build-standalone (gnu), the hash-locked
-`mistral-vibe` wheels (`requirements.lock`) and a glibc runtime in `lib/`. `python3.13` has its
-interpreter set to `<prefix>/lib/ld-linux-*.so` and a **DT_RPATH** (not RUNPATH) of `<prefix>/lib`,
-as `deploy/images/musl.bzl` does for musl. No launcher, no `LD_LIBRARY_PATH`, no `PYTHONHOME`.
+All versions are pinned in `MODULE.bazel` (`VIBE_VERSION`, `PBS_RELEASE`, `PBS_PYTHON`, the
+python-build-standalone and Debian package sha256) and `requirements.lock`; this README
+deliberately names none — `deploy/images/check_versions.sh` tracks the copies.
 
-## Build and test
+## Targets
 
 ```bash
-# amd64; DOWNLOADS holds the pinned tarball (SHA256 in build.sh) and wheels-amd64/
-PREFIX=/opt/harness/mistral-vibe DOWNLOADS=... GLIBC_LIBDIR=... PATCHELF=... HOST_PYTHON=... \
-  deploy/images/mistral-vibe-harness/build.sh amd64 <out>
-deploy/images/mistral-vibe-harness/test.sh /opt/harness/mistral-vibe [<project image>]
+# the image index (amd64 + arm64), the OCI layout and the digest
+bazel --bazelrc=.bazelrc.agents build //deploy/images/mistral-vibe-harness:image
+bazel --bazelrc=.bazelrc.agents build //deploy/images/mistral-vibe-harness:oci_layout
+bazel --bazelrc=.bazelrc.agents build //deploy/images/mistral-vibe-harness:digest
+
+# push ghcr.io/prskr/dark-factory/mistral-vibe-harness:<tag> (default tag: dev)
+bazel --bazelrc=.bazelrc.agents run //deploy/images/mistral-vibe-harness:push \
+  --//deploy/images/mistral-vibe-harness:image_tag=<version>
+
+# structure checks of both architectures from the OCI layout (no container runtime needed)
+bazel --bazelrc=.bazelrc.agents test //deploy/images/mistral-vibe-harness:structure_test
+
+# the container matrix (native imports, worker/PTY re-exec, ACP initialize + session/new, NSS
+# lookups on Fedora, unreadable CA file) in debian:trixie-slim, debian:bookworm-slim,
+# fedora:latest and alpine:3; needs a container socket. Runs the host architecture's prefix;
+# HARNESS_ARCH=amd64|arm64 runs the other one under binfmt.
+DOCKER_HOST=unix:///var/run/docker.sock \
+  bazel --bazelrc=.bazelrc.agents test //deploy/images/mistral-vibe-harness:test \
+  --test_env=DOCKER_HOST
+
+# the live test (task 7.6): real prompt round trips against the Bazel-built fake model server
+# (//deploy/images/fake-model-server) in debian:trixie-slim, alpine:3 and the Bazel-built
+# project image //deploy/images/vibe-test-project, with the instance test CA only in
+# DF_HARNESS_CA_FILE and the files and env df-agent-channel renders for mistral-vibe. Each
+# named case is driven by acp_live.py (run with the prefix's own python) through live_test.sh;
+# the factory MCP server of the "Tool list" case is mcp_stub.py. Needs a container socket;
+# HARNESS_ARCH as above.
+DOCKER_HOST=unix:///var/run/docker.sock \
+  bazel --bazelrc=.bazelrc.agents test //deploy/images/mistral-vibe-harness:live_test \
+  --test_env=DOCKER_HOST
 ```
 
-`GLIBC_LIBDIR`: `dpkg-deb -x libc6_*.deb libgcc-s1_*.deb libstdc++6_*.deb <dir>` of the pinned Debian
-packages of the architecture, then the `lib/<triplet>` directory (and `usr/lib/<triplet>` for
-libstdc++).
+## How the prefix is built
+
+`:prefix_tar` (genrule, `assemble_prefix.sh`) copies the target architecture's
+python-build-standalone tree, trims what `vibe-acp` does not need (Tk, IDLE, tests, pip, ...),
+installs the wheels of the target architecture hash-locked (`pip install --require-hashes
+--no-deps --only-binary=:all: --target`, platform flags per architecture), writes the
+`vibe-acp` entry point, `sitecustomize.py` and `pyvenv.cfg`, checks that every installed
+distribution's dependencies are present, precompiles the byte code (`compileall`, the mount is
+read-only) and patches `bin/python3.13` (interpreter + `--force-rpath`). The tar holds the
+prefix content at the image root (the root is mounted at the prefix, which is where the patched
+absolute paths point). The glibc runtime is a separate layer (`:glibc_layer`) mapped from the
+pinned Debian packages by `deploy/images/glibc.bzl` into `lib/` at the image root.
+
+The genrule's exec python is the **host** architecture's python-build-standalone (both are in
+`tools`); the content tree is the target architecture's, so cross builds work. Two consequences:
+
+- the action's inputs are symlinks into the output base (the sandbox links every input file);
+  `assemble_prefix.sh` materializes every symlink that resolves outside the prefix before
+  `compileall`, which refuses to write next to a symlinked `__pycache__`;
+- the dependency check runs pip's `check_package_set` directly, not `pip check`: the latter
+  also tests the wheel platform tags against the **host** and would falsely flag every target
+  wheel on a cross build.
 
 ## Lock
 
+`requirements.lock` pins `name==version --hash=sha256:…` per wheel (pip-compatible) plus the
+wheel URLs as a trailing `#` comment (PyPI file URLs are not derivable from the sha256). Both
+architectures resolve to the same package set. Update it with:
+
 ```bash
-pip download --only-binary=:all: --python-version 3.13 --implementation cp --abi cp313 --abi abi3 \
-  --abi none --platform manylinux_2_28_<arch> --platform manylinux_2_17_<arch> \
-  --platform manylinux2014_<arch> -d wheels-<arch> mistral-vibe==<version>
+cargo xtask update-mistral-vibe-lock
 ```
 
-Run it for `x86_64` and `aarch64`, then write `name==version --hash=sha256:<amd64> --hash=sha256:<arm64>`
-per wheel (the hash of the pure-Python wheel is the same for both). Both architectures resolve to the
-same 97 pins.
-
-## Bazel sketch
-
-- `MODULE.bazel`: `VIBE_VERSION = "3.2.4"`, `PBS_RELEASE`, `PBS_PYTHON`; `http_archive` of the two
-  python-build-standalone tarballs and of the Debian `libc6`, `libgcc-s1`, `libstdc++6` packages
-  per architecture, each with `sha256` (like `musl_runtime_linux_*`). `check_versions.sh` reads
-  `VIBE_VERSION` like `OPENCODE_VERSION`, and compares it with `requirements.lock` and the harness
-  image tag.
-- `requirements.lock` with `--hash`: `rules_python` `pip.parse` with `experimental_index_url` off and
-  `requirements_lock` per platform, or a genrule that runs `pip install --require-hashes --target`
-  with the wheels as `http_file` inputs (hermetic, no index access).
-- `patched_binary` in `musl.bzl` generalizes with a `runtime` argument (`musl`/`glibc`: loader name,
-  `--force-rpath`). A `python_prefix` genrule runs `build.sh` steps and yields a tree artifact for
-  `image_layer`.
-- Renovate: a `customManagers` regex on `VIBE_VERSION` (datasource `pypi`, `mistral-vibe`) and one
-  on `PBS_RELEASE` (github-releases); the lock needs a post-upgrade command that reruns the lock
-  script, or Renovate's `pip_requirements` manager on `requirements.lock`.
+which runs `:update_lock` (pip download per platform with the exec python-build-standalone, no
+host Python needed), checks that both platforms resolve the same packages, hashes the wheels,
+resolves the URLs through the PyPI JSON API and rewrites only `requirements.lock`. Renovate
+bumps `VIBE_VERSION` and reruns this command (`renovate.json`).

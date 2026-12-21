@@ -1,6 +1,6 @@
 # ADR-0083: Harness images bring their own C runtime
 
-- **Status:** Proposed (change `mistral-vibe-harness`)
+- **Status:** Accepted (change `mistral-vibe-harness`)
 - **Date:** 2026-12-18
 - **Related:** [ADR-0022](0022-project-images-runtime-volume-no-warm-pools.md), [ADR-0058](0058-hermetic-c-toolchain.md)
 
@@ -33,6 +33,20 @@ Every harness image brings the complete C runtime of its programs under its own 
 - Images get bigger (Vibe: ~126 MB gzipped per architecture), and each glibc image carries its own copy of glibc. We must update the pinned glibc for security fixes, like the musl runtime.
 - The C runtime is fixed at build time, so the project image cannot break the harness. A locale or `iconv` charset that the image does not ship does not work (only `C.UTF-8` is built in).
 - The image path is compiled into the executables; the mount path cannot change without a rebuild.
+
+## The pinned glibc runtime (Mistral Vibe image)
+
+Debian 13 (trixie) packages from snapshot.debian.org, declared as `http_file` in `MODULE.bazel` and extracted by `deploy/images/glibc.bzl`; the sha256 of every file is verified at fetch. The NSS modules ship because Fedora's `nsswitch.conf` names them (spike task 1.2), libcap2 because all three need it.
+
+| Package | Version | Snapshot archive | sha256 amd64 | sha256 arm64 |
+|---|---|---|---|---|
+| libc6 | 2.41-12+deb13u5 | 20261114T144101Z | `b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf` | `0966fc3da1a26cc57647c68b5736f791b6e7eb498173a7993f63b6c89b4ed4f5` |
+| libgcc-s1 | 14.2.0-19 | 20250315T204837Z / 20250317T031857Z | `3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150` | `1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851` |
+| libstdc++6 | 14.2.0-19 | 20250315T204837Z / 20250317T031857Z | `ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0` | `6669b0c52a2e7c6af9adfdabce3ff6e286065cdfbc7b85280862b5f799daebee` |
+| libnss-myhostname | 257.13-1~deb13u1 | 20260503T204801Z | `5b7ac96d265e0645f2c550ee04567f3653aa4461af71fbe0fe661a96ebda5489` | `62c8f8210538c821ae96edd0b21325932441097575d1ffc408ddbe304ebeb95c` |
+| libnss-resolve | 257.13-1~deb13u1 | 20260503T204801Z | `1fa3ee1c0a6951aa2a8dec9f3cc5d2021e6ead9df8fcd15508f63d33a6d037b3` | `9c425b2e52d2dbeeca0c9896e698a0772ce75eb1413a17718b3ed57a36641149` |
+| libnss-systemd | 257.13-1~deb13u1 | 20260503T204801Z | `65ed2eef4be298827d7f0453b023241db0e0620f8b5581a46d97279d0d8d233b` | `13e8ced686b74b8b3017cdcc6c9f584c9e3b910f5399784b5de96e1e909d997b` |
+| libcap2 | 2.75-10+deb13u1+b3 | 20260713T143636Z | `89fc4d34fc7a28ad6f0fcd0c561ab253b9dedf6f77f5a000b47c276c8295bf67` | `863aa5b9cdf6f80010b48982d4639126b09a89eeef2c0c5c7be226297c811581` |
 
 ## Alternatives considered
 

@@ -58,6 +58,61 @@ fn persona(harness: &str, provider: &str, model: &str) -> String {
     ])
 }
 
+/// A provider "Mistral" (Chat Completions at `https://api.mistral.ai`, scheme `bearer`) with
+/// `mistral-large-4`; returns its id.
+async fn mistral_provider(app: &TestApp, cookie: &str) -> String {
+    let credential = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO credential_refs (id, name, secret_ref) VALUES ($1, 'mistral-key', 'k8s://s/k')",
+    )
+    .bind(credential)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let body = form(&[
+        ("name", "Mistral"),
+        ("credential_ref_id", &credential.to_string()),
+        ("scheme", "bearer"),
+        ("api_openai_chat", "on"),
+        ("url_openai_chat", "https://api.mistral.ai"),
+        ("model_id_0", "mistral-large-4"),
+        ("model_api_0", "openai-chat"),
+    ]);
+    let response = app.post("/model-providers", &body, cookie).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM model_providers WHERE name = 'Mistral'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_mistral_vibe_persona_with_a_mistral_model_is_stored() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let mistral = mistral_provider(&app, &cookie).await;
+
+    let response = app
+        .post(
+            "/personas",
+            &persona("mistral-vibe", &mistral, "mistral-large-4"),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let stored: (String, String) =
+        sqlx::query_as("SELECT harness, model FROM personas WHERE handle = 'ada'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        stored,
+        ("mistral-vibe".to_string(), "mistral-large-4".to_string())
+    );
+}
+
 #[tokio::test]
 async fn an_opencode_persona_with_a_chat_completions_model_is_stored() {
     let app = TestApp::new().await;
@@ -195,13 +250,27 @@ async fn changing_the_harness_drops_the_provider_and_model_it_cannot_use() {
 }
 
 #[tokio::test]
-async fn the_form_offers_both_harnesses_and_a_required_model_with_its_explanation() {
+async fn the_form_offers_every_harness_with_mistral_vibe_last_and_a_required_model() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
 
     let html = text(app.get_htmx("/personas/new", &cookie).await).await;
 
-    assert!(html.contains("value=\"claude-code\"") && html.contains("value=\"opencode\""));
+    let mut previous = 0;
+    for (value, label) in [
+        ("claude-code", "Claude Code"),
+        ("opencode", "OpenCode"),
+        ("mistral-vibe", "Mistral Vibe"),
+    ] {
+        let at = html
+            .find(&format!("<option value=\"{value}\""))
+            .unwrap_or_else(|| panic!("{value}: {html}"));
+        assert!(at > previous, "{value} is out of order: {html}");
+        previous = at;
+        let end = at + html[at..].find("</option>").unwrap() + "</option>".len();
+        let option = &html[at..end];
+        assert!(option.contains(&format!(">{label}<")), "{value}: {option}");
+    }
     assert!(
         html.contains("Required. Only models of the provider whose wire API the harness can use.")
     );

@@ -91,7 +91,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify images
-        run: bazel test $BAZEL_ARGS //deploy:images_structure_test //deploy/images/claude-harness:structure_test //deploy/images/opencode-harness:structure_test
+        run: bazel test $BAZEL_ARGS //deploy:images_structure_test //deploy/images/claude-harness:structure_test //deploy/images/opencode-harness:structure_test //deploy/images/mistral-vibe-harness:structure_test
 
       - name: Push images
         env:
@@ -113,7 +113,8 @@ jobs:
             echo "${name//_/-}=$digest" >> "$GITHUB_OUTPUT"
           done
 
-  # claude-project (Dockerfile), claude-harness and opencode-harness (Bazel); the harness digests go into the chart
+  # claude-project (Dockerfile), claude-harness, opencode-harness and mistral-vibe-harness (Bazel);
+  # the harness digests go into the chart
   reference-images:
     needs: version
     runs-on: ubuntu-latest
@@ -125,6 +126,8 @@ jobs:
       harness-tag: ${{ steps.harness.outputs.tag }}
       opencode-digest: ${{ steps.opencode.outputs.digest }}
       opencode-tag: ${{ steps.opencode.outputs.tag }}
+      mistral-vibe-digest: ${{ steps.mistral-vibe.outputs.digest }}
+      mistral-vibe-tag: ${{ steps.mistral-vibe.outputs.tag }}
       project-digest: ${{ steps.project.outputs.digest }}
     env:
       # Remote execution, see the `images` job.
@@ -193,6 +196,20 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "tag=$version" >> "$GITHUB_OUTPUT"
 
+      # Tagged with the Vibe version of VIBE_VERSION in MODULE.bazel (both architectures, no
+      # `latest`); the chart pins the digest.
+      - name: Push mistral-vibe-harness
+        id: mistral-vibe
+        run: |
+          version="$(sed -n 's/^VIBE_VERSION = "\(.*\)"/\1/p' MODULE.bazel)"
+          [[ -n "$version" ]] || { echo "::error::no VIBE_VERSION in MODULE.bazel"; exit 1; }
+          bazel run $BAZEL_ARGS --//deploy/images/mistral-vibe-harness:image_tag="$version" //deploy/images/mistral-vibe-harness:push
+          bazel build $BAZEL_ARGS //deploy/images/mistral-vibe-harness:digest
+          digest="$(cat "$(bazel cquery $BAZEL_ARGS --output=files //deploy/images/mistral-vibe-harness:digest)")"
+          [[ "$digest" == sha256:* ]] || { echo "::error::no digest for mistral-vibe-harness:$version"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
+
   # After all images: the chart pins the default chart images by digest, and it is installable
   # from the registry even without a GitHub Release.
   chart:
@@ -226,6 +243,7 @@ jobs:
           PLUGIN_GITHUB_DIGEST: ${{ needs.images.outputs.plugin-github-digest }}
           HARNESS_DIGEST: ${{ needs.reference-images.outputs.harness-digest }}
           OPENCODE_DIGEST: ${{ needs.reference-images.outputs.opencode-digest }}
+          MISTRAL_VIBE_DIGEST: ${{ needs.reference-images.outputs.mistral-vibe-digest }}
         run: |
           # bazel_env exits 1 when direnv is missing (runners), after it has written .bazel_env/bin
           bazel run $BAZEL_ARGS //:bazel_env || test -x .bazel_env/bin/helm
@@ -236,6 +254,7 @@ jobs:
             | .image.runtime.digest = strenv(RUNTIME_DIGEST)
             | .image.harness.claudeCode.digest = strenv(HARNESS_DIGEST)
             | .image.harness.opencode.digest = strenv(OPENCODE_DIGEST)
+            | .image.harness.mistralVibe.digest = strenv(MISTRAL_VIBE_DIGEST)
             | .plugins.forgejo.image.digest = strenv(PLUGIN_FORGEJO_DIGEST)
             | .plugins.github.image.digest = strenv(PLUGIN_GITHUB_DIGEST)
           ' "$RUNNER_TEMP/dark-factory/values.yaml"
@@ -289,6 +308,8 @@ jobs:
           RELEASE_TAG_CLAUDE_HARNESS: ${{ needs.reference-images.outputs.harness-tag }}
           RELEASE_DIGEST_OPENCODE_HARNESS: ${{ needs.reference-images.outputs.opencode-digest }}
           RELEASE_TAG_OPENCODE_HARNESS: ${{ needs.reference-images.outputs.opencode-tag }}
+          RELEASE_DIGEST_MISTRAL_VIBE_HARNESS: ${{ needs.reference-images.outputs.mistral-vibe-digest }}
+          RELEASE_TAG_MISTRAL_VIBE_HARNESS: ${{ needs.reference-images.outputs.mistral-vibe-tag }}
         run: |
           # bazel_env exits 1 when direnv is missing (runners), after it has written .bazel_env/bin
           bazel run $BAZEL_ARGS //:bazel_env || test -x .bazel_env/bin/git-cliff

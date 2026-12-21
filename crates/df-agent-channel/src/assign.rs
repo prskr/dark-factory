@@ -3,9 +3,12 @@
 
 use std::sync::LazyLock;
 
-use df_core::harness::{self, ConfigInput, HarnessProfile, INFERENCE_PATH, PLACEHOLDER_KEY};
+use df_core::harness::{
+    self, ConfigDelivery, ConfigDocument, ConfigInput, HarnessProfile, INFERENCE_PATH,
+    PLACEHOLDER_KEY,
+};
 use df_core::mcp::MCP_PATH;
-use df_core::model_provider::ProviderModel;
+use df_core::model_provider::{ProviderKind, ProviderModel};
 use df_core::run_transition::RunEnd;
 use df_core::skill::{
     BASICS_SKILL, DARK_FACTORY_VERSION, MAX_RUN_SKILLS_BYTES, SkillScope, always_builtin_skills,
@@ -340,7 +343,8 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
     let hidden_paths = push_policy(&ctx.pool, rc.project.id.as_uuid())
         .await?
         .hidden_globs;
-    env.extend(inference_env(ctx, profile, &provider, &model));
+    let base_url = inference_base_url(&ctx.config.git_proxy);
+    env.extend(inference_env(profile, &provider, &model, &base_url));
     let has_mcp_servers = !project_mcp_server_ids(&ctx.pool, rc.project.id.as_uuid())
         .await?
         .is_empty();
@@ -370,7 +374,15 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
                 command,
                 env,
                 model: Some(rc.persona.model.clone()),
-                files: harness_files(ctx, rc, profile, &hidden_paths, &skills, memory.memory_on),
+                files: harness_files(
+                    ctx,
+                    rc,
+                    profile,
+                    &hidden_paths,
+                    &skills,
+                    memory.memory_on,
+                    config_file(profile, &base_url, &model, provider.input.kind),
+                ),
                 mcp_endpoint: if has_mcp_servers {
                     mcp_endpoint_url(&config.git_proxy)
                 } else {
@@ -532,8 +544,8 @@ fn skills_section(profile: &HarnessProfile, skills: &[RunSkill]) -> Option<Strin
 }
 
 /// The files below `HOME` of the harness: the system prompt at the profile's path (persona
-/// prompt, skills section, chat instructions) and, for Claude Code, the configured
-/// `settings.json`.
+/// prompt, skills section, chat instructions), for Claude Code the configured `settings.json`,
+/// the configuration document when a file carries it, and the profile's fixed files.
 fn harness_files(
     ctx: &ChannelContext,
     rc: &RunContext,
@@ -541,6 +553,7 @@ fn harness_files(
     hidden_paths: &[String],
     skills: &[RunSkill],
     memory_on: bool,
+    document: Option<(&'static str, String)>,
 ) -> Vec<HarnessFile> {
     let mut files = Vec::new();
     let persona_prompt = [
@@ -568,6 +581,18 @@ fn harness_files(
         files.push(HarnessFile {
             path: path.to_string(),
             content: content.to_string(),
+        });
+    }
+    if let Some((path, content)) = document {
+        files.push(HarnessFile {
+            path: path.to_string(),
+            content,
+        });
+    }
+    for (path, content) in profile.fixed_files {
+        files.push(HarnessFile {
+            path: (*path).to_string(),
+            content: (*content).to_string(),
         });
     }
     files
@@ -630,18 +655,19 @@ async fn persona_model(
 
 /// The environment that points the persona's harness at the gateway's inference endpoint: the
 /// base URL, the model and the placeholder API key when the harness reads them from variables,
-/// the instance CA, the harness's fixed variables and its configuration document (design D1, D3).
-/// The wire API is the model's. No model credential is among it: the gateway adds it.
+/// the instance CA, the harness's fixed variables and a configuration document delivered as an
+/// environment variable (design D1, D3). A document delivered as a file becomes a harness file
+/// instead, see [`config_file`]. The wire API is the model's. No model credential is among it:
+/// the gateway adds it.
 fn inference_env(
-    ctx: &ChannelContext,
     profile: &HarnessProfile,
     provider: &ModelProviderRecord,
     model: &ProviderModel,
+    base_url: &str,
 ) -> Vec<(String, String)> {
-    let base_url = inference_base_url(&ctx.config.git_proxy);
     let mut env = Vec::new();
     if let Some(var) = profile.base_url_var {
-        env.push((var.to_string(), base_url.clone()));
+        env.push((var.to_string(), base_url.to_string()));
     }
     if let Some(var) = profile.model_var {
         env.push((var.to_string(), model.model_id.clone()));
@@ -661,16 +687,49 @@ fn inference_env(
             .iter()
             .map(|(name, value)| ((*name).to_string(), (*value).to_string())),
     );
-    if let Some(document) = &profile.config {
-        let rendered = (document.render)(&ConfigInput {
-            base_url: &base_url,
-            model_id: &model.model_id,
-            wire_api: model.wire_api,
-            limits: model.limits,
-        });
-        env.push((document.env_var.to_string(), rendered));
+    if let Some(document) = &profile.config
+        && let ConfigDelivery::Env(var) = document.delivery
+    {
+        env.push((
+            var.to_string(),
+            render_config_document(document, base_url, model, provider.input.kind),
+        ));
     }
     env
+}
+
+/// The profile's configuration document, rendered for the run's model, base URL and provider
+/// kind. Both deliveries (the environment variable of [`inference_env`] and the harness file of
+/// [`config_file`]) render the same document.
+fn render_config_document(
+    document: &ConfigDocument,
+    base_url: &str,
+    model: &ProviderModel,
+    kind: ProviderKind,
+) -> String {
+    (document.render)(&ConfigInput {
+        base_url,
+        model_id: &model.model_id,
+        wire_api: model.wire_api,
+        limits: model.limits,
+        provider_kind: kind,
+    })
+}
+
+/// The configuration document of the profile as a harness file, when a file below `HOME` carries
+/// it (Vibe's `.vibe/config.toml`); an environment document stays in [`inference_env`].
+fn config_file(
+    profile: &HarnessProfile,
+    base_url: &str,
+    model: &ProviderModel,
+    kind: ProviderKind,
+) -> Option<(&'static str, String)> {
+    let document = profile.config?;
+    let path = document.file_path()?;
+    Some((
+        path,
+        render_config_document(&document, base_url, model, kind),
+    ))
 }
 
 /// `https://<host>[:<port>]<path>` on the gateway's Git port; the default port 443 is left out.

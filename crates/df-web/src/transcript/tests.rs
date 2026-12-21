@@ -1016,6 +1016,74 @@ fn write_artifact_tool_calls_of_every_harness_keep_their_tool_row_above_the_arti
 
 const COMPLETED: &str = "TOOL_CALL_STATUS_COMPLETED";
 
+fn tool_call_with_origin(title: &str, origin: &str) -> StoredEvent {
+    stored(
+        1,
+        "t1",
+        json!({"toolCall": {"toolCallId": "c1", "title": title, "kind": "TOOL_KIND_OTHER",
+            "status": COMPLETED, "origin": origin}}),
+    )
+}
+
+#[test]
+fn a_factory_tool_titled_mcp_factory_ask_question_reads_factory_ask_question() {
+    let html = render_all(&fold(&[tool_call_with_origin(
+        "mcp_factory.ask_question",
+        "TOOL_ORIGIN_FACTORY",
+    )]));
+    assert!(html.contains("factory: ask_question"), "{html}");
+    assert!(!html.contains("mcp_factory.ask_question"), "{html}");
+}
+
+#[test]
+fn a_factory_tool_titled_factory_ask_question_keeps_that_title() {
+    let html = render_all(&fold(&[tool_call_with_origin(
+        "factory: ask_question",
+        "TOOL_ORIGIN_FACTORY",
+    )]));
+    assert!(html.contains("factory: ask_question"), "{html}");
+    assert!(!html.contains("factory: factory"), "{html}");
+}
+
+#[test]
+fn a_harness_tool_of_another_mcp_server_keeps_its_title() {
+    let html = render_all(&fold(&[tool_call_with_origin(
+        "mcp_ext.kaneo_search",
+        "TOOL_ORIGIN_HARNESS",
+    )]));
+    assert!(html.contains("mcp_ext.kaneo_search"), "{html}");
+    assert!(!html.contains("factory:"), "{html}");
+}
+
+/// A `create_task` call that arrives as a factory tool (origin `FACTORY`, Vibe's raw title)
+/// keeps the delegation row's own title: the normalized `factory: create_task` must not
+/// replace it (spec `task-ui`, "Factory tool call titles alike for every harness").
+#[test]
+fn a_factory_create_task_call_from_vibe_shows_the_delegation_title() {
+    let html = render_all(&fold(&[
+        stored(
+            1,
+            "t1",
+            json!({"toolCall": {"toolCallId": "c1", "title": "mcp_factory.create_task",
+                "kind": "TOOL_KIND_OTHER", "status": COMPLETED, "origin": "TOOL_ORIGIN_FACTORY",
+                "rawInputJson": json!({"persona": "Linus", "title": "Implement dependencies",
+                    "prompt": "Do it."}).to_string()}}),
+        ),
+        stored(
+            2,
+            "t1",
+            json!({"toolCallUpdate": {"toolCallId": "c1", "rawOutputJson":
+                json!("Created DF-20 with status queued. End your turn.").to_string()}}),
+        ),
+    ]));
+    assert!(
+        html.contains("Created DF-20 · Implement dependencies · Linus"),
+        "{html}"
+    );
+    assert!(!html.contains("factory: create_task"), "{html}");
+    assert!(!html.contains("mcp_factory.create_task"), "{html}");
+}
+
 mod groups;
 mod interrupted;
 mod tool_output;

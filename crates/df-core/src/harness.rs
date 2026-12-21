@@ -3,12 +3,13 @@
 //! it at the gateway's inference endpoint, its system prompt path and an optional configuration
 //! document. Constants in code, no configuration; a new harness adds a profile.
 
+mod mistral_vibe;
 mod opencode;
 
 use thiserror::Error;
 
-use crate::config::{CLAUDE_CODE_HARNESS, OPENCODE_HARNESS};
-use crate::model_provider::{CredentialScheme, ModelLimits, WireApi};
+use crate::config::{CLAUDE_CODE_HARNESS, MISTRAL_VIBE_HARNESS, OPENCODE_HARNESS};
+use crate::model_provider::{CredentialScheme, ModelLimits, ProviderKind, WireApi};
 #[cfg(test)]
 use df_sandbox_contract::skill_paths::{SkillPathError, check_skill_paths};
 
@@ -47,14 +48,34 @@ pub struct ConfigInput<'a> {
     pub model_id: &'a str,
     pub wire_api: WireApi,
     pub limits: Option<ModelLimits>,
+    /// The kind of the run's model provider; the document follows it (design D10).
+    pub provider_kind: ProviderKind,
 }
 
-/// A configuration document the control plane renders per run and passes as an environment
-/// variable.
+/// Where the control plane delivers a harness's configuration document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigDelivery {
+    /// As the value of an environment variable (for `OpenCode`, `OPENCODE_CONFIG_CONTENT`).
+    Env(&'static str),
+    /// As a file below `HOME`, rendered per run (for Vibe, `.vibe/config.toml`).
+    File(&'static str),
+}
+
+/// A configuration document the control plane renders per run and delivers to the harness.
 #[derive(Debug, Clone, Copy)]
 pub struct ConfigDocument {
-    pub env_var: &'static str,
+    pub delivery: ConfigDelivery,
     pub render: fn(&ConfigInput<'_>) -> String,
+}
+
+impl ConfigDocument {
+    /// The path below `HOME` the document is written to, when a file carries it.
+    pub fn file_path(&self) -> Option<&'static str> {
+        match self.delivery {
+            ConfigDelivery::Env(_) => None,
+            ConfigDelivery::File(path) => Some(path),
+        }
+    }
 }
 
 /// What a harness needs; see the module documentation.
@@ -84,6 +105,9 @@ pub struct HarnessProfile {
     /// Where the harness reads the configured settings file, relative to `HOME`.
     pub settings_path: Option<&'static str>,
     pub config: Option<ConfigDocument>,
+    /// Files with constant content the harness needs, as `(path below HOME, content)` (Vibe's
+    /// `trusted_folders.toml`).
+    pub fixed_files: &'static [(&'static str, &'static str)],
     /// The global skill directory the runtime writes, relative to `HOME`. `None`: the harness
     /// reads no skills (`iter4-skills` design D5).
     pub skills_dir: Option<&'static str>,
@@ -100,12 +124,15 @@ pub struct HarnessProfile {
 
 impl HarnessProfile {
     /// Checks the skill paths of the profile with the rules the runtime applies again
-    /// ([`check_skill_paths`]); the system prompt and settings paths are the harness files.
+    /// ([`check_skill_paths`]); the system prompt and settings paths, the configuration document
+    /// file and the fixed files are the harness files.
     #[cfg(test)]
     fn check_skill_paths(&self) -> Result<(), SkillPathError> {
         let files: Vec<&str> = [Some(self.system_prompt_path), self.settings_path]
             .into_iter()
             .flatten()
+            .chain(self.config.and_then(|document| document.file_path()))
+            .chain(self.fixed_files.iter().map(|(path, _)| *path))
             .collect();
         check_skill_paths(
             self.skills_dir,
@@ -153,6 +180,7 @@ const CLAUDE_CODE: HarnessProfile = HarnessProfile {
     system_prompt_path: ".claude/CLAUDE.md",
     settings_path: Some(".claude/settings.json"),
     config: None,
+    fixed_files: &[],
     skills_dir: Some(".claude/skills"),
     other_home_skill_dirs: &[],
     repository_skill_dirs: &[".claude/skills"],
@@ -180,9 +208,10 @@ const OPENCODE: HarnessProfile = HarnessProfile {
     system_prompt_path: ".config/opencode/AGENTS.md",
     settings_path: None,
     config: Some(ConfigDocument {
-        env_var: "OPENCODE_CONFIG_CONTENT",
+        delivery: ConfigDelivery::Env("OPENCODE_CONFIG_CONTENT"),
         render: opencode::render_config,
     }),
+    fixed_files: &[],
     // Observed with OpenCode 2.4.6 (`iter4-skills` design, spike 1.2).
     skills_dir: Some(".config/opencode/skills"),
     other_home_skill_dirs: &[".claude/skills", ".agents/skills"],
@@ -190,8 +219,38 @@ const OPENCODE: HarnessProfile = HarnessProfile {
     session_state: &[".local/share/opencode"],
 };
 
+const MISTRAL_VIBE: HarnessProfile = HarnessProfile {
+    name: MISTRAL_VIBE_HARNESS,
+    wire_apis: &[
+        WireApi::OpenAiChat,
+        WireApi::OpenAiResponses,
+        WireApi::AnthropicMessages,
+    ],
+    // Base URL and model live in the configuration document, not in variables.
+    base_url_var: None,
+    model_var: None,
+    key_var: Some("MISTRAL_API_KEY"),
+    subscription_key_var: None,
+    // Read only by the harness image's interpreter (design D9); not `SSL_CERT_FILE`, which would
+    // replace the CA store of the agent's tools.
+    ca_vars: &["DF_HARNESS_CA_FILE"],
+    fixed_vars: &[("VIBE_DISABLE_EXTERNAL_MONITORING", "1")],
+    mounted_vars: &[],
+    system_prompt_path: ".vibe/AGENTS.md",
+    settings_path: None,
+    config: Some(ConfigDocument {
+        delivery: ConfigDelivery::File(".vibe/config.toml"),
+        render: mistral_vibe::render_config,
+    }),
+    fixed_files: &[(".vibe/trusted_folders.toml", mistral_vibe::TRUSTED_FOLDERS)],
+    skills_dir: Some(".vibe/skills"),
+    other_home_skill_dirs: &[".agents/skills"],
+    repository_skill_dirs: &[".vibe/skills", ".agents/skills"],
+    session_state: &[".vibe/logs/session"],
+};
+
 /// Every known harness.
-pub const PROFILES: [HarnessProfile; 2] = [CLAUDE_CODE, OPENCODE];
+pub const PROFILES: [HarnessProfile; 3] = [CLAUDE_CODE, OPENCODE, MISTRAL_VIBE];
 
 /// The profile of `harness`; `None` for an unknown harness.
 pub fn profile(harness: &str) -> Option<&'static HarnessProfile> {
@@ -260,6 +319,10 @@ mod tests {
         profile(OPENCODE_HARNESS).unwrap()
     }
 
+    fn mistral_vibe() -> &'static HarnessProfile {
+        profile(MISTRAL_VIBE_HARNESS).unwrap()
+    }
+
     #[test]
     fn claude_code_reads_skills_from_claude_skills() {
         let profile = claude_code();
@@ -286,6 +349,7 @@ mod tests {
     fn every_harness_declares_the_directories_of_its_session_files() {
         assert_eq!(claude_code().session_state, [".claude/projects"]);
         assert_eq!(opencode().session_state, [".local/share/opencode"]);
+        assert_eq!(mistral_vibe().session_state, [".vibe/logs/session"]);
     }
 
     #[test]
@@ -325,6 +389,41 @@ mod tests {
             profile.check_skill_paths(),
             Err(SkillPathError::Overlap { .. })
         ));
+    }
+
+    #[test]
+    fn a_skill_directory_over_the_configuration_document_file_is_rejected() {
+        let profile = HarnessProfile {
+            skills_dir: Some(".vibe"),
+            config: Some(ConfigDocument {
+                delivery: ConfigDelivery::File(".vibe/config.toml"),
+                render: opencode::render_config,
+            }),
+            ..*opencode()
+        };
+        assert_eq!(
+            profile.check_skill_paths(),
+            Err(SkillPathError::Overlap {
+                skill_dir: ".vibe".to_string(),
+                other: ".vibe/config.toml".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_skill_directory_over_a_fixed_file_is_rejected() {
+        let profile = HarnessProfile {
+            skills_dir: Some(".vibe"),
+            fixed_files: &[(".vibe/trusted_folders.toml", "trusted = []\n")],
+            ..*opencode()
+        };
+        assert_eq!(
+            profile.check_skill_paths(),
+            Err(SkillPathError::Overlap {
+                skill_dir: ".vibe".to_string(),
+                other: ".vibe/trusted_folders.toml".to_string(),
+            })
+        );
     }
 
     #[test]
@@ -436,7 +535,11 @@ mod tests {
                 .contains(&("OPENCODE_DISABLE_AUTOUPDATE", "1"))
         );
         assert_eq!(profile.system_prompt_path, ".config/opencode/AGENTS.md");
-        assert_eq!(profile.config.unwrap().env_var, "OPENCODE_CONFIG_CONTENT");
+        assert_eq!(
+            profile.config.unwrap().delivery,
+            ConfigDelivery::Env("OPENCODE_CONFIG_CONTENT")
+        );
+        assert!(profile.fixed_files.is_empty());
     }
 
     #[test]
@@ -447,6 +550,90 @@ mod tests {
                 Ok(())
             );
         }
+    }
+
+    #[test]
+    fn profiles_are_claude_code_opencode_and_mistral_vibe() {
+        assert_eq!(PROFILES.len(), 3);
+        assert_eq!(
+            PROFILES.map(|profile| profile.name),
+            [CLAUDE_CODE_HARNESS, OPENCODE_HARNESS, MISTRAL_VIBE_HARNESS]
+        );
+    }
+
+    #[test]
+    fn mistral_vibe_takes_the_key_from_mistral_api_key_and_its_ca_from_the_harness_variable() {
+        let profile = mistral_vibe();
+        assert_eq!(
+            profile.wire_apis,
+            [
+                WireApi::OpenAiChat,
+                WireApi::OpenAiResponses,
+                WireApi::AnthropicMessages
+            ]
+        );
+        assert_eq!(profile.base_url_var, None);
+        assert_eq!(profile.model_var, None);
+        assert_eq!(profile.subscription_key_var, None);
+        for scheme in [
+            CredentialScheme::XApiKey,
+            CredentialScheme::Bearer,
+            CredentialScheme::Header,
+        ] {
+            assert_eq!(profile.key_var_for(scheme), Some("MISTRAL_API_KEY"));
+        }
+        assert_eq!(profile.ca_vars, ["DF_HARNESS_CA_FILE"]);
+        assert_eq!(
+            profile.fixed_vars,
+            [("VIBE_DISABLE_EXTERNAL_MONITORING", "1")]
+        );
+        assert!(profile.mounted_vars.is_empty());
+    }
+
+    #[test]
+    fn mistral_vibe_adds_no_python_or_loader_variable() {
+        let profile = mistral_vibe();
+        let vars = [
+            profile.base_url_var,
+            profile.model_var,
+            profile.key_var,
+            profile.subscription_key_var,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(profile.ca_vars.iter().copied())
+        .chain(profile.fixed_vars.iter().map(|(name, _)| *name))
+        .chain(profile.mounted_vars.iter().map(|(name, _)| *name));
+        for var in vars {
+            assert!(!var.starts_with("PYTHON"), "{var}");
+            assert_ne!(var, "LD_LIBRARY_PATH");
+        }
+    }
+
+    #[test]
+    fn mistral_vibe_reads_its_prompt_skills_and_session_from_vibe_directories() {
+        let profile = mistral_vibe();
+        assert_eq!(profile.system_prompt_path, ".vibe/AGENTS.md");
+        assert_eq!(profile.settings_path, None);
+        assert_eq!(profile.skills_dir, Some(".vibe/skills"));
+        assert_eq!(profile.other_home_skill_dirs, [".agents/skills"]);
+        assert_eq!(
+            profile.repository_skill_dirs,
+            [".vibe/skills", ".agents/skills"]
+        );
+    }
+
+    #[test]
+    fn mistral_vibe_gets_its_configuration_as_files_below_home() {
+        let profile = mistral_vibe();
+        assert_eq!(
+            profile.config.unwrap().delivery,
+            ConfigDelivery::File(".vibe/config.toml")
+        );
+        assert_eq!(
+            profile.fixed_files,
+            [(".vibe/trusted_folders.toml", mistral_vibe::TRUSTED_FOLDERS)]
+        );
     }
 
     #[test]
@@ -504,5 +691,51 @@ mod tests {
             ),
             Err(CompatibilityError::SubscriptionNeedsClaudeCode)
         );
+        assert_eq!(
+            check_compatible(
+                MISTRAL_VIBE_HARNESS,
+                WireApi::AnthropicMessages,
+                CredentialScheme::ClaudeSubscription
+            ),
+            Err(CompatibilityError::SubscriptionNeedsClaudeCode)
+        );
+        assert_eq!(
+            check_provider_compatible(
+                MISTRAL_VIBE_HARNESS,
+                &[WireApi::AnthropicMessages],
+                CredentialScheme::ClaudeSubscription
+            ),
+            Err(CompatibilityError::SubscriptionNeedsClaudeCode)
+        );
+    }
+
+    #[test]
+    fn mistral_vibe_with_a_mistral_model_is_compatible() {
+        assert_eq!(
+            check_compatible(
+                MISTRAL_VIBE_HARNESS,
+                WireApi::OpenAiChat,
+                CredentialScheme::Bearer
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            check_provider_compatible(
+                MISTRAL_VIBE_HARNESS,
+                &[WireApi::OpenAiChat],
+                CredentialScheme::Bearer
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn mistral_vibe_uses_all_three_wire_apis() {
+        for api in WireApi::ALL {
+            assert_eq!(
+                check_compatible(MISTRAL_VIBE_HARNESS, api, CredentialScheme::Bearer),
+                Ok(())
+            );
+        }
     }
 }

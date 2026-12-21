@@ -9,7 +9,8 @@ use axum::{Extension, Router};
 use df_core::CredentialRef;
 use df_core::harness;
 use df_core::model_provider::{
-    CredentialScheme, HeaderTemplate, ProviderApi, ProviderConfig, ProviderError, WireApi,
+    CredentialScheme, HeaderTemplate, ProviderApi, ProviderConfig, ProviderError, ProviderKind,
+    WireApi,
 };
 use df_db::DbError;
 use df_db::catalog::Actor;
@@ -30,6 +31,7 @@ use crate::components::TabsStyle;
 use crate::components::forms::invalid as invalid_attr;
 use crate::components::forms::{
     INPUT_CLASS, SELECT_CLASS, described_by, field, field_with_markup_hint, select_chevron,
+    select_field_with_hint,
 };
 use crate::components::{
     Cell, FormErrors, ICON_BUTTON_CLASS, Icon, actions_cell, data_table, empty_panel, entry_link,
@@ -80,6 +82,7 @@ pub(super) fn compatible_options(
 #[serde(default)]
 pub(super) struct ProviderForm {
     name: String,
+    kind: String,
     credential_ref_id: String,
     scheme: String,
     credential_header: String,
@@ -107,6 +110,7 @@ pub(super) struct ProviderForm {
 struct Preset {
     id: &'static str,
     label: &'static str,
+    kind: ProviderKind,
     apis: &'static [(WireApi, &'static str)],
     scheme: CredentialScheme,
     headers: &'static [(&'static str, &'static str)],
@@ -185,10 +189,29 @@ const OPENCODE_GO_MODELS: &[PresetModel] = &[
     model("gpt-6-luna", WireApi::OpenAiResponses, 1_050_000, 128_000),
 ];
 
-const PRESETS: [Preset; 4] = [
+/// The models of the Mistral preset (design D6, checked against the API in task 1.8): all on
+/// Chat Completions, context window 1048576 each; the max output tokens are set by hand because
+/// `/v1/models` lists none (task 1.8).
+const MISTRAL_MODELS: &[PresetModel] = &[
+    model("mistral-5-flash", WireApi::OpenAiChat, 1_048_576, 262_144),
+    model("mistral-5-nano", WireApi::OpenAiChat, 1_048_576, 262_144),
+    model("mistral-large-4", WireApi::OpenAiChat, 1_048_576, 262_144),
+    model("zai-glm-5", WireApi::OpenAiChat, 1_048_576, 131_072),
+    model("zai-glm-5-3-flash", WireApi::OpenAiChat, 1_048_576, 131_072),
+    model("zai-glm-5-3", WireApi::OpenAiChat, 1_048_576, 131_072),
+    model(
+        "deepseek-v4-1-flash-1017",
+        WireApi::OpenAiChat,
+        1_048_576,
+        1_048_576,
+    ),
+];
+
+const PRESETS: [Preset; 5] = [
     Preset {
         id: "anthropic",
         label: "Anthropic",
+        kind: ProviderKind::Generic,
         apis: &[(WireApi::AnthropicMessages, "https://api.anthropic.com")],
         scheme: CredentialScheme::XApiKey,
         headers: &[],
@@ -197,6 +220,7 @@ const PRESETS: [Preset; 4] = [
     Preset {
         id: "claude-subscription",
         label: "Claude subscription",
+        kind: ProviderKind::Generic,
         apis: &[(WireApi::AnthropicMessages, "https://api.anthropic.com")],
         scheme: CredentialScheme::ClaudeSubscription,
         headers: &[],
@@ -205,6 +229,7 @@ const PRESETS: [Preset; 4] = [
     Preset {
         id: "openai",
         label: "OpenAI",
+        kind: ProviderKind::Generic,
         apis: &[
             (WireApi::OpenAiChat, "https://api.openai.com"),
             (WireApi::OpenAiResponses, "https://api.openai.com"),
@@ -216,6 +241,7 @@ const PRESETS: [Preset; 4] = [
     Preset {
         id: "opencode-go",
         label: "OpenCode Go",
+        kind: ProviderKind::Generic,
         apis: &[
             (
                 WireApi::OpenAiChat,
@@ -233,6 +259,15 @@ const PRESETS: [Preset; 4] = [
         scheme: CredentialScheme::Bearer,
         headers: &[("x-opencode-session", "{{ task_id | sha256 }}")],
         models: OPENCODE_GO_MODELS,
+    },
+    Preset {
+        id: "mistral",
+        label: "Mistral",
+        kind: ProviderKind::Mistral,
+        apis: &[(WireApi::OpenAiChat, "https://api.mistral.ai")],
+        scheme: CredentialScheme::Bearer,
+        headers: &[],
+        models: MISTRAL_MODELS,
     },
 ];
 
@@ -284,6 +319,7 @@ impl ProviderForm {
     fn from_preset(preset: &Preset, name: &str) -> Self {
         let mut form = Self {
             name: name.to_string(),
+            kind: preset.kind.as_str().to_string(),
             scheme: preset.scheme.as_str().to_string(),
             headers: preset
                 .headers
@@ -304,6 +340,7 @@ impl ProviderForm {
         let input = &record.input;
         let mut form = Self {
             name: input.name.clone(),
+            kind: input.kind.as_str().to_string(),
             credential_ref_id: input.credential_ref_id.to_string(),
             scheme: input.scheme.as_str().to_string(),
             credential_header: input.credential_header.clone().unwrap_or_default(),
@@ -358,7 +395,9 @@ fn parse_headers(text: &str) -> Result<Vec<HeaderTemplate>, String> {
 /// The form field a provider error belongs to.
 fn error_field(error: &ProviderError) -> &'static str {
     match error {
-        ProviderError::NoApi | ProviderError::DuplicateApi(_) => "apis",
+        ProviderError::NoApi
+        | ProviderError::DuplicateApi(_)
+        | ProviderError::MistralKindWithAnotherApi { .. } => "apis",
         ProviderError::InvalidUrl(api) => api_fields(*api).1,
         ProviderError::SubscriptionNeedsAnthropic => "scheme",
         ProviderError::CredentialHeaderMissing | ProviderError::CredentialHeader(_) => {
@@ -392,6 +431,14 @@ fn validate(
         errors.add("scheme", "Choose a credential scheme.");
         CredentialScheme::Bearer
     });
+    // An unchosen kind (no select rendered, an old form) is `generic`, the column default.
+    let kind = match form.kind.as_str() {
+        "" => ProviderKind::Generic,
+        value => value.parse::<ProviderKind>().unwrap_or_else(|_| {
+            errors.add("kind", "Choose a kind.");
+            ProviderKind::Generic
+        }),
+    };
     let apis: Vec<ProviderApi> = WireApi::ALL
         .into_iter()
         .filter_map(|api| {
@@ -412,6 +459,7 @@ fn validate(
     };
     let model_list = models::parse(&form.models, &mut errors);
     let config = ProviderConfig {
+        kind,
         apis,
         scheme,
         credential_header: optional(&form.credential_header, uses_header),
@@ -427,6 +475,7 @@ fn validate(
     }
     errors.into_result(ModelProviderInput {
         name,
+        kind,
         credential_ref_id,
         scheme,
         credential_header: config.credential_header,
@@ -483,9 +532,16 @@ fn provider_form(
         div class="space-y-4" x-data=(scheme_state(values)) {
             (target.id_field())
             (form_grid(html! {
-                (text_field("Name", "name", &values.name, errors, None))
                 @if create {
+                    // The modal: Name full width, then Preset (left) and Kind (right)
+                    // (design-boards.md, "Config - Model provider kind").
+                    (full_row(text_field("Name", "name", &values.name, errors, None)))
                     (preset_select())
+                    (kind_select(values, errors))
+                } @else {
+                    // The settings page: Name (left) and Kind (right).
+                    (text_field("Name", "name", &values.name, errors, None))
+                    (kind_select(values, errors))
                 }
                 (full_row(html! {
                     fieldset class="space-y-1" {
@@ -564,6 +620,31 @@ fn scheme_select(values: &ProviderForm, errors: &FormErrors) -> Markup {
 /// The scheme of the form; the first choice while none is chosen yet (what a browser selects).
 fn effective_scheme(values: &ProviderForm) -> CredentialScheme {
     values.scheme.parse().unwrap_or(CredentialScheme::ALL[0])
+}
+
+/// The kind of the form; `generic` while none is chosen yet (what a browser selects).
+fn effective_kind(values: &ProviderForm) -> ProviderKind {
+    values.kind.parse().unwrap_or(ProviderKind::Generic)
+}
+
+/// The kind select. Picking a preset sets it; changing it by hand changes nothing else.
+fn kind_select(values: &ProviderForm, errors: &FormErrors) -> Markup {
+    let options: Vec<(String, String)> = ProviderKind::ALL
+        .iter()
+        .map(|kind| (kind.as_str().to_string(), kind.label().to_string()))
+        .collect();
+    select_field_with_hint(
+        "Kind",
+        "kind",
+        &options,
+        effective_kind(values).as_str(),
+        None,
+        Some(
+            "The API dialect clients speak to this provider. Mistral offers only OpenAI Chat \
+             Completions.",
+        ),
+        errors,
+    )
 }
 
 /// The Alpine state of the form (`x-data`, plain data): the chosen scheme, what was typed in

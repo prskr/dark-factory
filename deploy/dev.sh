@@ -14,9 +14,11 @@ HARNESS_PUSH="$5"
 HARNESS_DIGEST_FILE="$6"
 OPENCODE_PUSH="$7"
 OPENCODE_DIGEST_FILE="$8"
-CHART_FILE="$9"
-VALUES_DEV_FILE="${10}"
-shift 10
+MISTRAL_VIBE_PUSH="$9"
+MISTRAL_VIBE_DIGEST_FILE="${10}"
+CHART_FILE="${11}"
+VALUES_DEV_FILE="${12}"
+shift 12
 
 # then one name=helmkey=digestfile per plugin; everything after them goes to helm
 PLUGIN_SETS=()
@@ -47,6 +49,8 @@ HARNESS_REPO="${REGISTRY}/claude-harness"
 HARNESS_DIGEST="$(tr -d '[:space:]' < "$HARNESS_DIGEST_FILE")"
 OPENCODE_REPO="${REGISTRY}/opencode-harness"
 OPENCODE_DIGEST="$(tr -d '[:space:]' < "$OPENCODE_DIGEST_FILE")"
+MISTRAL_VIBE_REPO="${REGISTRY}/mistral-vibe-harness"
+MISTRAL_VIBE_DIGEST="$(tr -d '[:space:]' < "$MISTRAL_VIBE_DIGEST_FILE")"
 
 echo "=== Pushing multi-arch OCI images to ${REGISTRY} ==="
 # shellcheck disable=SC2086
@@ -55,6 +59,8 @@ echo "=== Pushing multi-arch OCI images to ${REGISTRY} ==="
 "$HARNESS_PUSH" ${DARK_FACTORY_PUSH_ARGS:-}
 # shellcheck disable=SC2086
 "$OPENCODE_PUSH" ${DARK_FACTORY_PUSH_ARGS:-}
+# shellcheck disable=SC2086
+"$MISTRAL_VIBE_PUSH" ${DARK_FACTORY_PUSH_ARGS:-}
 
 # Builds deploy/images/<name> (Dockerfile) for amd64 and arm64, pushes ${REGISTRY}/<name>:dev and prints the digest.
 push_dockerfile_image() {
@@ -119,5 +125,7 @@ helm upgrade --install "$RELEASE" "$CHART_DIR" \
   --set "image.harness.claudeCode.digest=${HARNESS_DIGEST}" \
   --set "image.harness.opencode.repository=${OPENCODE_REPO}" \
   --set "image.harness.opencode.digest=${OPENCODE_DIGEST}" \
+  --set "image.harness.mistralVibe.repository=${MISTRAL_VIBE_REPO}" \
+  --set "image.harness.mistralVibe.digest=${MISTRAL_VIBE_DIGEST}" \
   --wait \
   --timeout 3m "$@"

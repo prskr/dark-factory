@@ -1,0 +1,88 @@
+load("@rules_img//img:layer.bzl", "layer_from_tar")
+
+package(default_visibility = ["//visibility:public"])
+
+# The Debian packages of the rootfs, as http_file repositories in MODULE.bazel (pinned from
+# snapshot.debian.org with sha256). The arch-specific packages come in a per-cpu select; the
+# `_all` packages (ca-certificates, media-types, netbase, readline-common) serve both.
+_ARCH_DEBS = [
+    "libexpat1",
+    "libffi8",
+    "libncursesw6",
+    "libpython3_stdlib",
+    "libpython3_13_minimal",
+    "libpython3_13_stdlib",
+    "libreadline8t64",
+    "openssl",
+    "python3_minimal",
+    "python3_13_minimal",
+    "python3_13",
+    "python3",
+]
+
+_ALL_DEBS = [
+    "ca_certificates",
+    "media_types",
+    "netbase",
+    "readline_common",
+]
+
+_DEB_SRCS = {
+    arch: ["@trixie_python_%s_linux_%s//file:file" % (d, arch) for d in _ARCH_DEBS] +
+          ["@trixie_python_%s_all//file:file" % d for d in _ALL_DEBS]
+    for arch in [
+        "amd64",
+        "arm64",
+    ]
+}
+
+# The rootfs overlay of the live-test images: the pinned Debian packages extracted with `ar` +
+# `tar` (no maintainer scripts run — a genrule cannot run the target architecture's binaries,
+# and dpkg would need root). Two consequences, both handled:
+#
+# - /etc/ca-certificates.conf is created by the ca-certificates postinst in a real install, so
+#   the genrule writes it: one line per certificate below usr/share/ca-certificates, all
+#   enabled, like the postinst does. update-ca-certificates (run at container start, see the
+#   image packages) then builds the store from it.
+# - /etc/ssl/certs stays empty in the image; the entrypoint of vibe-test-project runs the real
+#   update-ca-certificates at container start, which needs the target architecture's openssl —
+#   impossible in a genrule that must also cross-build.
+#
+# The base debian:trixie-slim (@debian_trixie_slim) is the image manifest's base, not part of
+# this tar.
+genrule(
+    name = "rootfs_tar",
+    srcs = select({
+        "@platforms//cpu:aarch64": _DEB_SRCS["arm64"],
+        "@platforms//cpu:x86_64": _DEB_SRCS["amd64"],
+    }),
+    outs = ["rootfs.tar"],
+    cmd = """
+set -e
+W="$(@D)/.rootfs-work"
+rm -rf "$$W"
+mkdir -p "$$W"
+for deb in $(SRCS); do
+  member=$$(ar t "$$deb" | grep -m1 '^data\\.tar')
+  ar p "$$deb" "$$member" > "$$W/data.tar"
+  tar -xf "$$W/data.tar" -C "$$W"
+  rm -f "$$W/data.tar"
+done
+mkdir -p "$$W/etc"
+{
+  echo '# Enabled certificates of the pinned ca-certificates package, one per line,'
+  echo '# relative to /usr/share/ca-certificates — what the package postinst writes in a'
+  echo '# real install. Local CAs below /usr/local/share/ca-certificates are always added.'
+  ( cd "$$W/usr/share/ca-certificates" && find . -name '*.crt' | sed 's|^\\./||' | LC_ALL=C sort )
+} > "$$W/etc/ca-certificates.conf"
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -C "$$W" -cf "$@" .
+rm -rf "$$W"
+""",
+)
+
+# The rootfs overlay as an image layer, mapped at the image root. Both live-test images stack
+# it on the pinned debian:trixie-slim base.
+layer_from_tar(
+    name = "rootfs_layer",
+    src = ":rootfs.tar",
+)

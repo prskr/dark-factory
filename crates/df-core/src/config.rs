@@ -687,6 +687,9 @@ pub const CLAUDE_CODE_HARNESS: &str = "claude-code";
 /// Name of the `OpenCode` harness (persona `harness` value, key of the harness image map).
 pub const OPENCODE_HARNESS: &str = "opencode";
 
+/// Name of the Mistral Vibe harness (persona `harness` value, key of the harness image map).
+pub const MISTRAL_VIBE_HARNESS: &str = "mistral-vibe";
+
 /// Instance-wide harness defaults; persona fields override them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -695,6 +698,8 @@ pub struct HarnessConfig {
     pub claude_code: ClaudeCodeConfig,
     #[serde(default)]
     pub opencode: OpenCodeConfig,
+    #[serde(default)]
+    pub mistral_vibe: MistralVibeConfig,
 }
 
 impl HarnessConfig {
@@ -712,6 +717,12 @@ impl HarnessConfig {
                 image: &self.opencode.image,
                 adapter_command: &self.opencode.adapter_command,
                 env: &self.opencode.env,
+                settings_json: None,
+            }),
+            MISTRAL_VIBE_HARNESS => Some(HarnessEntry {
+                image: &self.mistral_vibe.image,
+                adapter_command: &self.mistral_vibe.adapter_command,
+                env: &self.mistral_vibe.env,
                 settings_json: None,
             }),
             _ => None,
@@ -808,6 +819,33 @@ impl Default for OpenCodeConfig {
         Self {
             image: default_opencode_image(),
             adapter_command: default_opencode_adapter_command(),
+            env: BTreeMap::new(),
+        }
+    }
+}
+
+/// Defaults for the `mistral-vibe` harness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MistralVibeConfig {
+    /// Image holding the harness (the Vibe prefix with its own Python and C runtime); the control
+    /// plane mounts it read-only at `/opt/harness/mistral-vibe` in the sandbox of every run whose
+    /// project has no adapter command of its own.
+    #[serde(default = "default_mistral_vibe_image")]
+    pub image: String,
+    /// Command that starts the adapter, unless the project sets its own.
+    #[serde(default = "default_mistral_vibe_adapter_command")]
+    pub adapter_command: Vec<String>,
+    /// Non-secret environment.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+impl Default for MistralVibeConfig {
+    fn default() -> Self {
+        Self {
+            image: default_mistral_vibe_image(),
+            adapter_command: default_mistral_vibe_adapter_command(),
             env: BTreeMap::new(),
         }
     }
@@ -1285,6 +1323,15 @@ fn default_opencode_adapter_command() -> Vec<String> {
         "/opt/harness/opencode/bin/opencode".to_string(),
         "acp".to_string(),
     ]
+}
+
+/// The Vibe version is the tag of the harness image (`deploy/images/mistral-vibe-harness`).
+fn default_mistral_vibe_image() -> String {
+    "ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.4".to_string()
+}
+
+fn default_mistral_vibe_adapter_command() -> Vec<String> {
+    vec!["/opt/harness/mistral-vibe/bin/vibe-acp".to_string()]
 }
 
 fn default_plugin_call_timeout() -> u64 {

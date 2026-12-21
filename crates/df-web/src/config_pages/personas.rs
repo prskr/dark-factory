@@ -302,7 +302,12 @@ pub(super) fn agent_fields(
     let harness_name = values.harness();
     let harnesses: Vec<(String, String)> = PROFILES
         .iter()
-        .map(|profile| (profile.name.to_string(), profile.name.to_string()))
+        .map(|profile| {
+            (
+                profile.name.to_string(),
+                harness_label(profile.name).to_string(),
+            )
+        })
         .collect();
     let models = model_options(values.provider(providers), harness_name);
     html! {

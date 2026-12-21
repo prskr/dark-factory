@@ -47,10 +47,11 @@
         "runtime": { "$ref": "#/$defs/imageRef" },
         "harness": {
           "type": "object",
-          "required": ["claudeCode", "opencode"],
+          "required": ["claudeCode", "opencode", "mistralVibe"],
           "properties": {
             "claudeCode": { "$ref": "#/$defs/imageRef" },
-            "opencode": { "$ref": "#/$defs/imageRef" }
+            "opencode": { "$ref": "#/$defs/imageRef" },
+            "mistralVibe": { "$ref": "#/$defs/imageRef" }
           }
         }
       }

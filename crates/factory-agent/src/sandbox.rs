@@ -31,9 +31,21 @@ fn apply_domain(_root: &Path, _layout: &Layout) -> anyhow::Result<()> {
 /// started.
 pub const SETUP_FAILED: u8 = 125;
 
+/// Harness variable the control plane sets in `Assign`: the instance CA file the Mistral Vibe
+/// image's interpreter reads for its TLS contexts. It carries the `DF_` prefix but is not one
+/// of the runtime's own variables, so it must reach the harness (hidden as a runtime variable,
+/// the gateway certificate failed verification in the harness).
+const ENV_HARNESS_CA_FILE: &str = "DF_HARNESS_CA_FILE";
+
 /// `DF_*` variables the harness keeps: the MCP server it starts needs the socket and the run
-/// directory, and its logs follow the runtime's format.
-const KEPT_ENV: [&str; 3] = [ENV_RUNTIME_SOCK, ENV_RUN_DIR, ENV_LOG_FORMAT];
+/// directory, its logs follow the runtime's format, and the harness CA file above is a harness
+/// variable, not a runtime one.
+const KEPT_ENV: [&str; 4] = [
+    ENV_RUNTIME_SOCK,
+    ENV_RUN_DIR,
+    ENV_LOG_FORMAT,
+    ENV_HARNESS_CA_FILE,
+];
 
 /// The command line that starts `command` through the `sandbox` subcommand of `runtime_exe`.
 pub fn wrap_command(runtime_exe: &Path, command: &str, args: &[String]) -> (PathBuf, Vec<String>) {
@@ -102,6 +114,7 @@ mod tests {
             "DF_TLS_DIR",
             "DF_LANDLOCK",
             "DF_DATA_DIR",
+            "DF_HARNESS_CA_FILE",
             "DF_RUNTIME_SOCK",
             "DF_RUN_DIR",
             "DF_LOG_FORMAT",

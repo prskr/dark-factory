@@ -1,5 +1,6 @@
 //! Status badges and chips.
 
+use df_core::config::{CLAUDE_CODE_HARNESS, MISTRAL_VIBE_HARNESS, OPENCODE_HARNESS};
 use df_core::{ImageBuildState, RunState, TaskStatus};
 use df_db::memories::ChangeLabel;
 use maud::{Markup, html};
@@ -248,7 +249,9 @@ pub fn needs_you_dot(name: Option<&str>) -> Markup {
 /// A harness by its product name, shown for a persona.
 pub fn harness_label(harness: &str) -> &str {
     match harness {
-        "claude-code" => "Claude Code",
+        CLAUDE_CODE_HARNESS => "Claude Code",
+        OPENCODE_HARNESS => "OpenCode",
+        MISTRAL_VIBE_HARNESS => "Mistral Vibe",
         other => other,
     }
 }
@@ -314,7 +317,9 @@ mod tests {
 
     #[test]
     fn the_harness_is_shown_by_its_product_name() {
-        assert_eq!(harness_label("claude-code"), "Claude Code");
+        assert_eq!(harness_label(CLAUDE_CODE_HARNESS), "Claude Code");
+        assert_eq!(harness_label(OPENCODE_HARNESS), "OpenCode");
+        assert_eq!(harness_label(MISTRAL_VIBE_HARNESS), "Mistral Vibe");
         assert_eq!(harness_label("other"), "other");
     }
 

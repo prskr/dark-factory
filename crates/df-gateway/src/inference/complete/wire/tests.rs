@@ -177,6 +177,53 @@ fn a_chat_answer_with_no_content_has_no_text() {
 }
 
 #[test]
+fn a_mistral_answer_with_thinking_chunks_yields_only_the_text() {
+    // The shape api.mistral.ai answers with (design D10): `content` is a list of chunks, the
+    // reasoning in a `thinking` chunk.
+    let answer = json!({"choices": [{
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": [{"type": "text", "text": "hmm"}]},
+                {"type": "text", "text": "Fix login"},
+            ],
+        },
+        "finish_reason": "stop",
+    }]});
+
+    let output = read_json(WireApi::OpenAiChat, &answer).unwrap();
+
+    assert_eq!(
+        output,
+        Output {
+            text: "Fix login".into(),
+            truncated: false
+        }
+    );
+}
+
+#[test]
+fn a_thinking_only_mistral_answer_at_the_limit_is_truncated_with_empty_text() {
+    let answer = json!({"choices": [{
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "thinking", "thinking": [{"type": "text", "text": "hmm"}]}],
+        },
+        "finish_reason": "length",
+    }]});
+
+    let output = read_json(WireApi::OpenAiChat, &answer).unwrap();
+
+    assert_eq!(
+        output,
+        Output {
+            text: String::new(),
+            truncated: true
+        }
+    );
+}
+
+#[test]
 fn output_text_items_of_a_responses_answer_are_joined_and_reasoning_items_are_ignored() {
     let answer = json!({
         "status": "completed",

@@ -242,6 +242,22 @@ pub const PERSONA_EMAIL: &str = "e2e@example.org";
 /// The model of the fake provider that the persona selects.
 pub const PERSONA_MODEL: &str = "claude-sonnet-5-5";
 
+/// The Mistral provider of the seed: a `bearer` provider of kind `mistral` at
+/// `https://api.mistral.ai` with the persona model on Chat Completions. No test calls it: the
+/// cluster has no route to api.mistral.ai, like the settings provider.
+pub const MISTRAL_PROVIDER_NAME: &str = "Mistral";
+pub const MISTRAL_PROVIDER_URL: &str = "https://api.mistral.ai";
+/// The model of the Mistral provider that the mistral-vibe persona selects.
+pub const MISTRAL_PERSONA_MODEL: &str = "mistral-large-4";
+
+/// Display name of the mistral-vibe persona of the seed; its card in the persona list shows the
+/// harness as "Mistral Vibe".
+pub const MISTRAL_PERSONA_NAME: &str = "e2e-vibe";
+/// Its handle; it sorts after `PERSONA_HANDLE`, so `list_personas` keeps the e2e persona first.
+pub const MISTRAL_PERSONA_HANDLE: &str = "e2e-vibe";
+/// Its commit email.
+pub const MISTRAL_PERSONA_EMAIL: &str = "e2e-vibe@example.org";
+
 /// The instance skill of the seed (`seed::ensure_skill`).
 pub const SKILL_NAME: &str = "release-notes";
 

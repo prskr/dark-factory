@@ -1,5 +1,10 @@
 //! Translation of ACP updates into transcript events.
 
+use agent_client_protocol::v1::schema::ToolCall as AcpToolCall;
+use df_proto::transcript::v1::{ToolOrigin, event::Kind as EventKind};
+
+use crate::transcript::TranscriptTranslator;
+
 #[test]
 fn test_scenario_text_after_a_tool_call() {
     use crate::transcript::TranscriptTranslator;
@@ -11,7 +16,7 @@ fn test_scenario_text_after_a_tool_call() {
         content_block::Kind as ContentBlockKind, event::Kind as EventKind,
     };
 
-    let mut translator = TranscriptTranslator::new("turn-1");
+    let mut translator = TranscriptTranslator::new("turn-1", &[]);
 
     // 1. Agent writes text chunk: "Hello"
     let c1 = ContentChunk::new(AcpContentBlock::Text(AcpTextContent::new("Hello")));
@@ -100,7 +105,7 @@ fn test_scenario_large_tool_output() {
         tool_call_content::Kind as ToolCallContentKind,
     };
 
-    let mut translator = TranscriptTranslator::new("turn-1");
+    let mut translator = TranscriptTranslator::new("turn-1", &[]);
 
     // Output of 200 KiB
     let large_output = "a".repeat(200 * 1024);
@@ -165,7 +170,7 @@ fn test_transcript_plan_and_tool_origin() {
         PlanEntryPriority, PlanEntryStatus, StopReason, ToolOrigin, event::Kind as EventKind,
     };
 
-    let mut translator = TranscriptTranslator::new("turn-1");
+    let mut translator = TranscriptTranslator::new("turn-1", &["complete_task"]);
 
     // 1. ToolOrigin determination
     let factory_call = AcpToolCall::new(ToolCallId::new("c1"), "mcp__factory__complete_task");
@@ -218,38 +223,138 @@ fn test_transcript_plan_and_tool_origin() {
     }
 }
 
+/// The origin of a tool call, translated with the given factory tool list (design D4 of
+/// `mistral-vibe-harness`): the tool name is ACP `_meta.tool_name` when present, otherwise the
+/// ACP name, otherwise the title; an optional `mcp__` or `mcp_` prefix is stripped, then
+/// `factory`, one separator of `__`, `.`, `_` or `/`, and a name from the factory tool list must
+/// follow. Anything else stays `HARNESS`.
+fn origin_of(call: &AcpToolCall, factory_tools: &[&str]) -> ToolOrigin {
+    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t", factory_tools)
+        .translate_tool_call(call)
+        .kind
+    else {
+        panic!("tool call expected");
+    };
+    ToolOrigin::try_from(tc.origin).expect("a known origin")
+}
+
+fn meta_tool_name(name: &str) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([(
+        "tool_name".to_string(),
+        serde_json::Value::String(name.to_string()),
+    )])
+}
+
 #[test]
-fn test_only_the_mcp_factory_prefix_marks_factory_origin() {
-    use crate::transcript::TranscriptTranslator;
-    use agent_client_protocol::v1::schema::{ToolCall as AcpToolCall, ToolCallId};
-    use df_proto::transcript::v1::ToolOrigin;
+fn a_claude_code_factory_tool_call_gets_factory_origin() {
+    use agent_client_protocol::v1::schema::ToolCallId;
 
-    let mut translator = TranscriptTranslator::new("turn_1");
+    // Scenario "Claude Code factory tool": Claude Code names the tools of the factory MCP server
+    // `mcp__factory__<tool>`.
+    let mut call = AcpToolCall::new(ToolCallId::new("c1"), "mcp__factory__read_artifact");
+    call.name = Some("mcp__factory__read_artifact".to_string());
 
-    // Tool call with "factory" in title but ordinary tool name must be Harness origin
-    let mut call1 = AcpToolCall::new(
+    assert_eq!(origin_of(&call, &["read_artifact"]), ToolOrigin::Factory);
+}
+
+#[test]
+fn a_mistral_vibe_factory_tool_call_gets_factory_origin() {
+    use agent_client_protocol::v1::schema::{
+        ToolCallId, ToolCallStatus as AcpToolCallStatus, ToolKind as AcpToolKind,
+    };
+
+    // Scenario "Mistral Vibe factory tool", as captured in task 1.3 of `mistral-vibe-harness`:
+    // Vibe 3.2.4 names ACP stdio MCP tools `mcp_<server>.<tool>` and carries the name in
+    // `_meta.tool_name`, here for a call made through `run_typescript`.
+    let mut captured = AcpToolCall::new(ToolCallId::new("c1"), "mcp_factory.recall");
+    captured.kind = AcpToolKind::Other;
+    captured.status = AcpToolCallStatus::Completed;
+    captured.meta = Some(meta_tool_name("mcp_factory.recall"));
+    assert_eq!(origin_of(&captured, &["recall"]), ToolOrigin::Factory);
+
+    // The same call named without the `mcp_` prefix also matches: the prefix is optional.
+    let mut plain = AcpToolCall::new(ToolCallId::new("c2"), "Reading artifact");
+    plain.meta = Some(meta_tool_name("factory.read_artifact"));
+    assert_eq!(origin_of(&plain, &["read_artifact"]), ToolOrigin::Factory);
+}
+
+#[test]
+fn a_tool_of_another_mcp_server_stays_harness_origin() {
+    use agent_client_protocol::v1::schema::ToolCallId;
+
+    // Scenario "Tool of another MCP server": the `ext` relay server is not the factory server.
+    let mut dotted = AcpToolCall::new(ToolCallId::new("c1"), "ext.kaneo_search");
+    dotted.name = Some("ext.kaneo_search".to_string());
+    assert_eq!(
+        origin_of(&dotted, &["recall", "read_artifact"]),
+        ToolOrigin::Harness
+    );
+
+    let mut claude_form = AcpToolCall::new(ToolCallId::new("c2"), "mcp__ext__kaneo_search");
+    claude_form.name = Some("mcp__ext__kaneo_search".to_string());
+    assert_eq!(
+        origin_of(&claude_form, &["recall", "read_artifact"]),
+        ToolOrigin::Harness
+    );
+}
+
+#[test]
+fn an_unknown_tool_behind_the_factory_name_stays_harness_origin() {
+    use agent_client_protocol::v1::schema::ToolCallId;
+
+    // Scenario "Unknown tool behind the factory name": `reset` is not a tool of the factory MCP
+    // server, so a harness tool such as `factory_reset` does not match.
+    let mut reset = AcpToolCall::new(ToolCallId::new("c1"), "factory_reset");
+    reset.name = Some("factory_reset".to_string());
+    assert_eq!(
+        origin_of(&reset, &["recall", "read_artifact"]),
+        ToolOrigin::Harness
+    );
+
+    let mut unknown = AcpToolCall::new(ToolCallId::new("c2"), "mcp__factory__delete_everything");
+    unknown.name = Some("mcp__factory__delete_everything".to_string());
+    assert_eq!(
+        origin_of(&unknown, &["recall", "read_artifact"]),
+        ToolOrigin::Harness
+    );
+}
+
+#[test]
+fn a_code_tool_call_that_calls_factory_tools_in_its_code_stays_harness_origin() {
+    use agent_client_protocol::v1::schema::ToolCallId;
+
+    // Scenario "OpenCode code mode": the model sends one code tool call whose code calls
+    // `tools.factory.recall(...)`; the ACP name is not a factory tool name.
+    let mut call = AcpToolCall::new(ToolCallId::new("c1"), "code");
+    call.name = Some("code".to_string());
+    call.raw_input = Some(serde_json::json!({
+        "code": "const r = await tools.factory.recall({ query: 'x' });"
+    }));
+
+    assert_eq!(origin_of(&call, &["recall"]), ToolOrigin::Harness);
+}
+
+#[test]
+fn only_a_name_of_a_factory_tool_marks_factory_origin() {
+    use agent_client_protocol::v1::schema::ToolCallId;
+
+    // "factory" in the title with an ordinary tool name stays Harness origin.
+    let mut titled = AcpToolCall::new(
         ToolCallId::new("call1"),
         "Read crates/factory-agent/src/lib.rs",
     );
-    call1.name = Some("read_file".to_string());
-    let ev1 = translator.translate_tool_call(&call1);
-    match ev1.kind {
-        Some(df_proto::transcript::v1::event::Kind::ToolCall(tc)) => {
-            assert_eq!(tc.origin, ToolOrigin::Harness as i32);
-        }
-        _ => panic!("Expected ToolCall event"),
-    }
+    titled.name = Some("read_file".to_string());
+    assert_eq!(origin_of(&titled, &["complete_task"]), ToolOrigin::Harness);
 
-    // Factory tool must start with mcp__factory__
-    let mut call2 = AcpToolCall::new(ToolCallId::new("call2"), "mcp__factory__complete_task");
-    call2.name = Some("mcp__factory__complete_task".to_string());
-    let ev2 = translator.translate_tool_call(&call2);
-    match ev2.kind {
-        Some(df_proto::transcript::v1::event::Kind::ToolCall(tc)) => {
-            assert_eq!(tc.origin, ToolOrigin::Factory as i32);
-        }
-        _ => panic!("Expected ToolCall event"),
-    }
+    // A factory tool name marks Factory origin, with or without the ACP name field set.
+    let mut named = AcpToolCall::new(ToolCallId::new("call2"), "mcp__factory__complete_task");
+    named.name = Some("mcp__factory__complete_task".to_string());
+    assert_eq!(origin_of(&named, &["complete_task"]), ToolOrigin::Factory);
+    let titled_only = AcpToolCall::new(ToolCallId::new("call3"), "mcp__factory__complete_task");
+    assert_eq!(
+        origin_of(&titled_only, &["complete_task"]),
+        ToolOrigin::Factory
+    );
 }
 
 #[test]
@@ -275,7 +380,7 @@ fn every_acp_tool_kind_maps_to_the_transcript_kind_of_the_same_name() {
     for (acp, expected) in cases {
         let mut call = AcpToolCall::new(ToolCallId::new("c"), "t");
         call.kind = acp;
-        let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t")
+        let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t", &[])
             .translate_tool_call(&call)
             .kind
         else {
@@ -296,7 +401,7 @@ fn a_tool_kind_unknown_to_acp_is_stored_as_other() {
 
     let call: AcpToolCall =
         serde_json::from_str(r#"{"toolCallId":"c","title":"t","kind":"foo"}"#).unwrap();
-    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t")
+    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t", &[])
         .translate_tool_call(&call)
         .kind
     else {
@@ -320,7 +425,7 @@ fn an_edit_tool_call_keeps_its_diff() {
     call.content = vec![AcpToolCallContent::Diff(
         AcpDiff::new("src/lib.rs", "a\nc").old_text("a\nb".to_owned()),
     )];
-    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t")
+    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t", &[])
         .translate_tool_call(&call)
         .kind
     else {
@@ -355,7 +460,7 @@ fn a_tool_call_update_keeps_a_new_file_diff_without_old_text() {
             "# New\n",
         ))]),
     );
-    let Some(EventKind::ToolCallUpdate(u)) = TranscriptTranslator::new("t")
+    let Some(EventKind::ToolCallUpdate(u)) = TranscriptTranslator::new("t", &[])
         .translate_tool_call_update(&update)
         .kind
     else {

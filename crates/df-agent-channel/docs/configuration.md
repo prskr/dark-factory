@@ -23,6 +23,9 @@ configuration file (`--config`, default `/etc/dark-factory/config.yaml`).
 | `harness.opencode.image` | no | `ghcr.io/prskr/dark-factory/opencode-harness:2.5.1` | Image of the `opencode` harness (patched OpenCode release binary and the musl runtime it needs), mounted read-only at `/opt/harness/opencode` in the sandbox of every `opencode` run whose project has no adapter command. The tag is the OpenCode version. The chart renders it from `image.harness.opencode.*`. A blank value counts as not configured: such a run fails provisioning with a message naming the harness. |
 | `harness.opencode.adapterCommand` | no | `["/opt/harness/opencode/bin/opencode", "acp"]` | ACP adapter command from the harness image; a project's own adapter command replaces it (and the harness image mount). |
 | `harness.opencode.env` | no | `{}` | Non-secret environment for the harness (`Assign.harness.acp.env`). The environment below wins over it. |
+| `harness.mistralVibe.image` | no | `ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.4` | Image of the `mistral-vibe` harness (the Vibe prefix with its own Python and C runtime), mounted read-only at `/opt/harness/mistral-vibe` in the sandbox of every `mistral-vibe` run whose project has no adapter command. The tag is the Vibe version. A blank value counts as not configured: such a run fails provisioning with a message naming the harness. |
+| `harness.mistralVibe.adapterCommand` | no | `["/opt/harness/mistral-vibe/bin/vibe-acp"]` | ACP adapter command from the harness image; a project's own adapter command replaces it (and the harness image mount). |
+| `harness.mistralVibe.env` | no | `{}` | Non-secret environment for the harness (`Assign.harness.acp.env`). The environment below wins over it. |
 | `runs.maxWallClockSeconds` | no | `7200` | `Assign.budgets.max_wall_clock`. Counts from the runtime's first `Hello`, not from run creation. A value too large to represent as a date means no limit. |
 | `runs.connectTimeoutSeconds` | no | `600` | Time from run creation until the runtime opens its stream; then the run fails with `connect_timeout`. |
 | `runs.cancelGraceSeconds` | no | `300` | Grace after the wall-clock budget. |
@@ -87,17 +90,19 @@ The control plane builds `Assign.harness.acp` per run from the persona's harness
 model. The wire API is the one of the model; the harness has no order of preference. Configured
 `harness.<name>.env` entries are added first, so the values below win.
 
-| | `claude-code` | `opencode` |
-|---|---|---|
-| Wire APIs the harness can use | Anthropic Messages | OpenAI Chat Completions, OpenAI Responses, Anthropic Messages |
-| Base URL | `ANTHROPIC_BASE_URL` = `<gateway>/inference` | none; in the configuration document |
-| Persona's model | `ANTHROPIC_MODEL` = the model ID (`ANTHROPIC_SMALL_FAST_MODEL` stays unset) | none; `model` and `small_model` in the configuration document |
-| Placeholder key `df-placeholder` | `CLAUDE_CODE_OAUTH_TOKEN` (provider scheme `claude-subscription`), otherwise `ANTHROPIC_API_KEY` | none; in the configuration document |
-| CA file `/run/factory/ca/ca.crt` | `NODE_EXTRA_CA_CERTS` | `NODE_EXTRA_CA_CERTS` |
-| Fixed variables | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`; `CLAUDE_CODE_EXECUTABLE=/opt/harness/claude-code/bin/claude` only when the run mounts the harness image | `OPENCODE_DISABLE_MODELS_FETCH=1`, `OPENCODE_DISABLE_AUTOUPDATE=1` |
-| Configuration document | none | `OPENCODE_CONFIG_CONTENT` (below) |
-| System prompt file (below `HOME`) | `.claude/CLAUDE.md` | `.config/opencode/AGENTS.md` |
-| Other files | `.claude/settings.json` when `harness.claudeCode.settingsJson` is not empty | none |
+| | `claude-code` | `opencode` | `mistral-vibe` |
+|---|---|---|---|
+| Wire APIs the harness can use | Anthropic Messages | OpenAI Chat Completions, OpenAI Responses, Anthropic Messages | OpenAI Chat Completions, OpenAI Responses, Anthropic Messages |
+| Base URL | `ANTHROPIC_BASE_URL` = `<gateway>/inference` | none; in the configuration document | none; `api_base` in the configuration document |
+| Persona's model | `ANTHROPIC_MODEL` = the model ID (`ANTHROPIC_SMALL_FAST_MODEL` stays unset) | none; `model` and `small_model` in the configuration document | none; `active_model` and the `[[models]]` entry in the configuration document |
+| Placeholder key `df-placeholder` | `CLAUDE_CODE_OAUTH_TOKEN` (provider scheme `claude-subscription`), otherwise `ANTHROPIC_API_KEY` | none; in the configuration document | `MISTRAL_API_KEY` |
+| CA file `/run/factory/ca/ca.crt` | `NODE_EXTRA_CA_CERTS` | `NODE_EXTRA_CA_CERTS` | `DF_HARNESS_CA_FILE`, read only by the `sitecustomize.py` of the harness image's Python; the agent's tools keep their own CA store |
+| Fixed variables | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`; `CLAUDE_CODE_EXECUTABLE=/opt/harness/claude-code/bin/claude` only when the run mounts the harness image | `OPENCODE_DISABLE_MODELS_FETCH=1`, `OPENCODE_DISABLE_AUTOUPDATE=1` | `VIBE_DISABLE_EXTERNAL_MONITORING=1` |
+| Configuration document | none | `OPENCODE_CONFIG_CONTENT` (below) | the file `.vibe/config.toml` (below) |
+| System prompt file (below `HOME`) | `.claude/CLAUDE.md` | `.config/opencode/AGENTS.md` | `.vibe/AGENTS.md` |
+| Other files | `.claude/settings.json` when `harness.claudeCode.settingsJson` is not empty | none | `.vibe/trusted_folders.toml`, which trusts `/data/repo` |
+| Skill directories | global `.claude/skills`; repository `.claude/skills` | global `.config/opencode/skills`, further home directories `.claude/skills` and `.agents/skills`; repository `.opencode/skills`, `.claude/skills`, `.agents/skills` | global `.vibe/skills`, further home directory `.agents/skills`; repository `.vibe/skills`, `.agents/skills` |
+| Session state directories (in `Assign.harness.acp.session_state_dirs` for a read-only workspace) | `.claude/projects` | `.local/share/opencode` | `.vibe/logs/session` |
 
 The file list of `Assign.harness.acp.files` holds the system prompt (when the persona has one) and
 the other files of the table. The runtime writes them below `/data/home` and knows no harness
@@ -108,13 +113,37 @@ project configuration, so a repository's `opencode.json` cannot redirect the mod
 
 | Part | Value |
 |---|---|
-| `provider.df` | package by the wire API of the model (`@ai-sdk/openai-compatible` for Chat Completions, `@ai-sdk/openai` for Responses, `@ai-sdk/anthropic` for Messages), `options.baseURL` `<gateway>/inference/v1`, `options.apiKey` `df-placeholder` |
+| `provider.df` | package by the wire API of the model and the kind of the provider: `@ai-sdk/mistral` for a provider of kind `mistral` on Chat Completions, otherwise `@ai-sdk/openai-compatible` for Chat Completions, `@ai-sdk/openai` for Responses, `@ai-sdk/anthropic` for Messages; `options.baseURL` `<gateway>/inference/v1`, `options.apiKey` `df-placeholder` |
 | `provider.df.models` | the persona's model; `limit.context` and `limit.output` only when the model has limits |
 | `model`, `small_model` | `df/<model>` |
 | `enabled_providers` | `["df"]` |
 | `autoupdate` | `false` |
 | `policies` | denies `plugin.use`: plugins are neither installed nor loaded |
 | `permission` | `question` and `websearch` denied: they are not offered to the model (questions go through the factory tool `ask_question`) |
+
+`.vibe/config.toml` is one TOML document per run, written below `HOME` before Vibe starts. It
+defines the provider `df` at the inference endpoint, a provider named `mistral` that replaces
+Vibe's built-in one, and the persona's model as the only and active model, and turns every
+network feature off:
+
+| Part | Value |
+|---|---|
+| `active_model` | the persona's model ID |
+| `default_approval_policy` | `auto-approve` |
+| `enable_telemetry`, `enable_model_catalog`, `enable_builtin_models`, `enable_update_checks`, `enable_connectors`, `enable_pr_monitoring`, `enable_otel` | `false` |
+| `vibe_base_url` | `<gateway>/inference` (without `/v1`): Vibe's first-party requests (the managed-config fetch of a `mistral` backend) go to the gateway, which answers 404 and Vibe carries on |
+| `session_logging.generate_titles` | `false` |
+| `providers.df` | `api_base` `<gateway>/inference/v1`, `api_key_env_var` `MISTRAL_API_KEY`, `api_style` by the wire API of the model (`openai`, `openai-responses`, `anthropic`), `backend` by the kind of the run's model provider: `mistral` for kind `mistral` (Mistral's dialect), otherwise `generic` |
+| `providers.mistral` | replaces Vibe's built-in provider of that name (Vibe merges its default providers into the effective config by name): same `api_base`, `api_key_env_var` and `api_style` as `df`, `backend` `generic` — so Vibe's default provider never points at `api.mistral.ai` |
+| `models` | one entry: the persona's model on provider `df` |
+
+Web search is not offered: in Vibe 3.2 it is a built-in connector, removed by
+`enable_connectors = false`. The document does not list it in `disabled_tools`, where Vibe warns
+that the name matches no tool.
+
+Because `.vibe/trusted_folders.toml` trusts `/data/repo`, Vibe also reads the repository's
+`.vibe/config.toml` and lets it override the generated settings key by key, including the model;
+the gateway and the egress policy still apply to every request.
 
 The three files are checked for changes by the first connection that arrives at least 10 s after
 the last check; changed material applies to new connections without a restart, and material that

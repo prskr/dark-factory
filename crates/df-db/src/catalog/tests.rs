@@ -1,5 +1,8 @@
 use super::*;
+use df_core::model_provider::{CredentialScheme, ProviderApi, ProviderModel, WireApi};
 use df_core::{CredentialKind, SecretRef, UserId};
+
+use crate::model_providers::{ModelProviderInput, save_model_provider};
 
 fn actor() -> (Principal, Vec<String>) {
     (
@@ -775,4 +778,74 @@ async fn personas_awaiting_a_description_have_a_prompt_and_no_description() {
     let personas = personas_awaiting_description(&mut conn).await.unwrap();
 
     assert_eq!(personas, vec![waiting]);
+}
+
+#[tokio::test]
+async fn a_mistral_vibe_persona_is_stored_on_a_bearer_provider() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (principal, roles) = actor();
+    let actor = Actor {
+        principal: &principal,
+        roles: &roles,
+    };
+    let credential = save_credential_ref(
+        &pool,
+        actor,
+        None,
+        &CredentialRefInput {
+            name: "mistral".into(),
+            kind: CredentialKind::Token {
+                secret_ref: SecretRef::parse("k8s://mistral/key").unwrap(),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let provider = save_model_provider(
+        &pool,
+        actor,
+        None,
+        &ModelProviderInput {
+            name: "Mistral".into(),
+            kind: df_core::model_provider::ProviderKind::Mistral,
+            credential_ref_id: credential.id.as_uuid(),
+            scheme: CredentialScheme::Bearer,
+            credential_header: None,
+            credential_prefix: None,
+            headers: Vec::new(),
+            apis: vec![ProviderApi {
+                wire_api: WireApi::OpenAiChat,
+                upstream_url: "https://api.mistral.ai/v1".into(),
+            }],
+            models: vec![ProviderModel {
+                model_id: "mistral-large-4".into(),
+                wire_api: WireApi::OpenAiChat,
+                limits: None,
+            }],
+        },
+    )
+    .await
+    .unwrap();
+
+    let saved = save_persona(
+        &pool,
+        actor,
+        None,
+        &PersonaInput {
+            handle: "grace".into(),
+            display_name: "Grace".into(),
+            commit_email: "grace@example.org".into(),
+            description: String::new(),
+            system_prompt: "You are Grace.".into(),
+            harness: "mistral-vibe".into(),
+            model: "mistral-large-4".into(),
+            model_provider_id: provider.id,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(saved.harness, "mistral-vibe");
+    assert_eq!(saved.model, "mistral-large-4");
+    assert_eq!(saved.model_provider_id, provider.id);
 }

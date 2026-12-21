@@ -52,6 +52,10 @@ fn test_config() -> ProvisioningConfig {
                 df_core::config::OPENCODE_HARNESS.to_string(),
                 "registry.example.org/opencode-harness:2.2.5".to_string(),
             ),
+            (
+                df_core::config::MISTRAL_VIBE_HARNESS.to_string(),
+                "registry.example.org/mistral-vibe-harness:3.2.4".to_string(),
+            ),
         ]),
         log_format: df_telemetry::logging::LogFormat::Text,
     }
@@ -621,6 +625,56 @@ fn opencode_run_without_a_configured_image_names_the_harness() {
     let err = render_pod(&spec, &[], &config).unwrap_err();
 
     assert!(err.to_string().contains("opencode"), "{err}");
+}
+
+#[test]
+fn mistral_vibe_run_mounts_the_mistral_vibe_image_and_no_other_harness_volume() {
+    let spec = RunSandboxSpec {
+        harness: Some(df_core::config::MISTRAL_VIBE_HARNESS.to_string()),
+        ..test_spec()
+    };
+    let pod_spec = render_pod(&spec, &[], &test_config())
+        .unwrap()
+        .spec
+        .unwrap();
+
+    let volumes = pod_spec.volumes.unwrap();
+    let volume = volumes
+        .iter()
+        .find(|v| v.name == "harness-mistral-vibe")
+        .unwrap();
+    assert_eq!(
+        volume.image.as_ref().unwrap().reference.as_deref(),
+        Some("registry.example.org/mistral-vibe-harness:3.2.4")
+    );
+    assert!(!volumes.iter().any(|v| v.name == "harness-claude-code"));
+    assert!(!volumes.iter().any(|v| v.name == "harness-opencode"));
+    let mounts = pod_spec.containers[0].volume_mounts.as_ref().unwrap();
+    let mount = mounts
+        .iter()
+        .find(|m| m.name == "harness-mistral-vibe")
+        .unwrap();
+    assert_eq!(mount.mount_path, "/opt/harness/mistral-vibe");
+    assert_eq!(mount.read_only, Some(true));
+}
+
+#[test]
+fn mistral_vibe_run_without_a_configured_image_names_the_harness() {
+    let config = ProvisioningConfig {
+        harness_images: BTreeMap::from([(
+            df_core::CLAUDE_CODE_HARNESS.to_string(),
+            "registry.example.org/claude-harness:0.95.0".to_string(),
+        )]),
+        ..test_config()
+    };
+    let spec = RunSandboxSpec {
+        harness: Some(df_core::config::MISTRAL_VIBE_HARNESS.to_string()),
+        ..test_spec()
+    };
+
+    let err = render_pod(&spec, &[], &config).unwrap_err();
+
+    assert!(err.to_string().contains("mistral-vibe"), "{err}");
 }
 
 #[test]

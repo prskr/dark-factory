@@ -1,7 +1,32 @@
+## ADDED Requirements
+
+### Requirement: Provider kind
+A model provider SHALL have a kind: `generic` (default) or `mistral`. The kind names the API dialect that clients speak to the provider on top of its wire APIs; harness configurations follow it (see `mistral-vibe-harness` and `opencode-harness`). A provider of kind `mistral` SHALL offer only OpenAI Chat Completions. The provider form and the provider settings page SHALL show the kind as a select. Changes SHALL be audited like the provider's other fields.
+
+#### Scenario: Kind select
+- **WHEN** a board member opens the new-provider form or a provider's settings page
+- **THEN** it shows the select "Kind" with the options "Generic" and "Mistral" and the hint "The API dialect clients speak to this provider. Mistral offers only OpenAI Chat Completions."
+
+#### Scenario: New provider defaults to generic
+- **WHEN** a board member creates a provider without choosing a kind
+- **THEN** the provider is stored with kind `generic`
+
+#### Scenario: Mistral provider with another wire API
+- **WHEN** a board member saves a provider of kind `mistral` that also offers OpenAI Responses
+- **THEN** the form rejects it and shows below the wire APIs "A Mistral provider offers only OpenAI Chat Completions. Uncheck OpenAI Responses or choose kind Generic."
+
+#### Scenario: Kind can be changed
+- **WHEN** a board member changes an existing provider's kind from `generic` to `mistral`
+- **THEN** the provider is stored with kind `mistral`, and runs started afterwards use the Mistral dialect
+
+#### Scenario: Existing providers after the upgrade
+- **WHEN** the migration runs on an instance with providers
+- **THEN** every existing provider has kind `generic`
+
 ## MODIFIED Requirements
 
 ### Requirement: Presets
-The provider form SHALL offer presets that prefill wire APIs, upstream URLs, scheme and models with their wire API and limits: Anthropic, Claude subscription, OpenAI, OpenCode Go (with an `x-opencode-session` header) and Mistral. Presets SHALL NOT be stored; the saved provider holds the values.
+The provider form SHALL offer presets that prefill kind, wire APIs, upstream URLs, scheme and models with their wire API and limits: Anthropic, Claude subscription, OpenAI, OpenCode Go (with an `x-opencode-session` header) and Mistral. Presets SHALL NOT be stored; the saved provider holds the values.
 
 #### Scenario: OpenCode Go preset
 - **WHEN** a board member picks the OpenCode Go preset
@@ -21,7 +46,7 @@ The provider form SHALL offer presets that prefill wire APIs, upstream URLs, sch
 
 #### Scenario: Mistral preset
 - **WHEN** a board member picks the Mistral preset
-- **THEN** the form holds OpenAI Chat Completions at `https://api.mistral.ai`, scheme `bearer`, and models `mistral-5-flash`, `mistral-5-nano`, `mistral-large-4`, `zai-glm-5-4`, `zai-glm-5-3-flash`, `zai-glm-5-3` and `deepseek-v4-1-flash-1017` on OpenAI Chat Completions
+- **THEN** the form holds kind `mistral`, OpenAI Chat Completions at `https://api.mistral.ai`, scheme `bearer`, and models `mistral-5-flash`, `mistral-5-nano`, `mistral-large-4`, `zai-glm-5`, `zai-glm-5-3-flash`, `zai-glm-5-3` and `deepseek-v4-1-flash-1017` on OpenAI Chat Completions, each with context window 1048576 and max output tokens 262144 (`mistral-5-flash`, `mistral-5-nano`, `mistral-large-4`), 131072 (`zai-glm-5`, `zai-glm-5-3-flash`, `zai-glm-5-3`) or 1048576 (`deepseek-v4-1-flash-1017`)
 
 ### Requirement: Harness compatibility
 Each harness SHALL declare the wire APIs it can use: `claude-code` uses Anthropic Messages; `opencode` and `mistral-vibe` use OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. A persona SHALL only be saved with a model whose wire API its harness can use, and `claude-subscription` providers only with harness `claude-code`. A run SHALL use the wire API of its persona's model. The persona form SHALL only offer compatible providers and models and say so under the selects.

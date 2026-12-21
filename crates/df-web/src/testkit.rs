@@ -986,6 +986,7 @@ pub(crate) async fn seed_provider(pool: &PgPool) -> uuid::Uuid {
         None,
         &ModelProviderInput {
             name: "Claude subscription".into(),
+            kind: df_core::model_provider::ProviderKind::Generic,
             credential_ref_id: credential.id.as_uuid(),
             scheme: CredentialScheme::ClaudeSubscription,
             credential_header: None,

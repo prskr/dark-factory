@@ -253,6 +253,50 @@ async fn the_placeholder_key_is_replaced_and_harness_headers_pass_through() {
 }
 
 #[tokio::test]
+async fn mistral_vibe_identifies_itself_upstream() {
+    let upstream = FakeUpstream::start().await;
+    let policy = policy(
+        Some(route(
+            &[(pb::WireApi::OpenaiChat, upstream.url())],
+            pb::CredentialScheme::Bearer,
+        )),
+        true,
+    );
+    let setup = setup(Some(policy)).await;
+    let body = r#"{"model":"mistral-large-4","messages":[{"role":"user","content":"hi"}]}"#;
+
+    let (status, ..) = setup
+        .front
+        .send(
+            Method::POST,
+            "/inference/v1/chat/completions",
+            &[
+                ("authorization", "Bearer df-placeholder"),
+                ("user-agent", "mistral-vibe/3.2.4"),
+                ("content-type", "application/json"),
+            ],
+            body,
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let seen = &upstream.requests()[0];
+    assert_eq!(
+        header(seen, "user-agent").as_deref(),
+        Some("mistral-vibe/3.2.4")
+    );
+    assert_eq!(
+        header(seen, "authorization").as_deref(),
+        Some(format!("Bearer {CREDENTIAL}").as_str())
+    );
+    assert_eq!(
+        seen.body,
+        body.as_bytes(),
+        "the body names the model unchanged"
+    );
+}
+
+#[tokio::test]
 async fn claude_subscription_sends_a_bearer_token_and_no_api_key() {
     let upstream = FakeUpstream::start().await;
     let (setup, _) = anthropic(&upstream, pb::CredentialScheme::ClaudeSubscription).await;

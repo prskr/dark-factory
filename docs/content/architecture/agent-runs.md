@@ -177,10 +177,13 @@ the run's task, and at most once per `call_id`.
 When the run's project has an [MCP server](../using/mcp-servers.md) enabled, the runtime registers a
 second stdio server `ext` next to `factory`: `factory-agent mcp-relay`, a transport bridge to the
 gateway's [MCP endpoint](../security/mcp-endpoint.md). Calls to third-party tools never pass through
-the control plane; the transcript marks `mcp__factory__*` calls as factory calls and all others as
-harness calls. `ext` is registered in `session/new` and `session/load` for every harness, and
-only for runs whose `Assign` carries the endpoint (a server enabled during a run reaches the next
-run's `Assign`).
+the control plane. The transcript marks a tool call as a factory call when its tool name, after
+stripping an optional `mcp__` or `mcp_` prefix, is `factory`, one separator (`__`, `.`, `_` or `/`)
+and the name of a tool of the `factory` server (Claude Code calls them `mcp__factory__<tool>`,
+Mistral Vibe `mcp_factory.<tool>`); every other call is a harness call, also a code tool call whose
+code calls factory tools. `ext` is registered in `session/new` and `session/load` for every harness,
+and only for runs whose `Assign` carries the endpoint (a server enabled during a run reaches the
+next run's `Assign`).
 
 | Tool | Purpose |
 | --- | --- |
@@ -343,7 +346,7 @@ minion model and costs tokens, which is why it is a setting per project.
 `mechanical`), `df.continuation.summary_bytes` and `df.continuation.dropped_entries` show their size
 and the entries left out ([Telemetry](../observability/telemetry.md)).
 
-A harness that can resume its session (Claude Code, OpenCode)
+A harness that can resume its session (Claude Code, OpenCode, Mistral Vibe)
 continues it; others start from the summary. The workspace comes from the task branch, the WIP
 snapshot and the cached checkout on the task volume. A read-only workspace has none of these: its
 session comes from the [stored session state](#read-only-workspaces).
@@ -365,7 +368,8 @@ workspace:
   has no task branch and no WIP branch;
 - keeps the **harness session** across runs as a **session state**: a zstd-compressed tar archive
   of the directories the harness profile declares (`AcpHarness.session_state_dirs`:
-  `.claude/projects` for Claude Code, `.local/share/opencode` for OpenCode, relative to `HOME`).
+  `.claude/projects` for Claude Code, `.local/share/opencode` for OpenCode, `.vibe/logs/session`
+  for Mistral Vibe, relative to `HOME`).
 
 ```mermaid
 sequenceDiagram

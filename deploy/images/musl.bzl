@@ -1,10 +1,11 @@
 """Shared parts of the harness images: binaries patched to run from the bundled musl runtime
-(design D6 of iter3-opencode-harness) and the runtime files of the image layer."""
+(design D6 of iter3-opencode-harness) and the runtime files of the image layer.
 
-_LOADER = select({
-    "@platforms//cpu:aarch64": "LOADER=ld-musl-aarch64.so.1",
-    "@platforms//cpu:x86_64": "LOADER=ld-musl-x86_64.so.1",
-})
+`patched_binary` is generalized over the C runtime in `glibc.bzl` (design D1 of change
+mistral-vibe-harness); this module keeps the musl signature and behavior of the existing images.
+"""
+
+load(":glibc.bzl", _patched_binary = "patched_binary")
 
 def patched_binary(name, srcs, prefix, out = None, member = None):
     """Copies a binary and sets its interpreter and RUNPATH to the musl runtime under `prefix`/lib.
@@ -17,22 +18,13 @@ def patched_binary(name, srcs, prefix, out = None, member = None):
       member: file name to take from `srcs` when they are directories or several files (error
         when none is named so); default: `srcs` is the single binary.
     """
-    pick = "SRC=$<" if member == None else (
-        "SRC=; for d in $(SRCS); do if [ -f $$d/{m} ]; then SRC=$$d/{m}; fi; done; " +
-        "if [ -z \"$$SRC\" ]; then echo 'no {m} in $(SRCS)' >&2; exit 1; fi"
-    ).format(m = member)
-    native.genrule(
+    _patched_binary(
         name = name,
         srcs = srcs,
-        outs = [out or name],
-        cmd = _LOADER + "\n" + pick + """
-cp $$SRC $@
-chmod u+w $@
-$(execpath @multitool//tools/patchelf) \\
-    --set-interpreter {prefix}/lib/$$LOADER \\
-    --set-rpath {prefix}/lib $@
-""".format(prefix = prefix),
-        tools = ["@multitool//tools/patchelf"],
+        prefix = prefix,
+        out = out,
+        member = member,
+        runtime = "musl",
     )
 
 def musl_runtime_files():

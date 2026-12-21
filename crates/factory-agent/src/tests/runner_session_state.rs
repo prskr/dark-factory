@@ -185,3 +185,62 @@ async fn an_invalid_declared_directory_fails_the_run_before_the_harness_starts()
         "the harness never started"
     );
 }
+
+#[tokio::test]
+async fn a_mistral_vibe_session_is_packed_at_run_end_and_restored_in_a_new_pod() {
+    // Scenario "Resume a read-only workspace in a new pod" of the `mistral-vibe` profile
+    // (`mistral-vibe-harness`): its session state directory is `.vibe/logs/session` (design D3).
+    // Run 1 packs it at its end; run 2 in a new pod restores it before the harness starts and
+    // `session/load` replays the conversation. The fake agent keeps its session files where the
+    // profile declares them (`FAKE_ACP_SESSION_DIR`).
+    const VIBE_DIRS: [&str; 1] = [".vibe/logs/session"];
+
+    // Run 1: the harness writes its session below `.vibe/logs/session`, and the run packs it.
+    let Some(first) = RunScenario::new("run-vibe-session-pack", SCRIPT) else {
+        return;
+    };
+    let (result, messages) = first
+        .harness_env("FAKE_ACP_SESSION_DIR", ".vibe/logs/session")
+        .session_state(&VIBE_DIRS, &[])
+        .release_up_front()
+        .run(|_, _| {})
+        .await;
+
+    assert_eq!(result.outcome, RunOutcome::EndTurn);
+    let report = run_report(&messages);
+    let session_id = report.harness_session_id.clone();
+    let archive = report
+        .session_state
+        .as_ref()
+        .expect("the session state is packed")
+        .archive
+        .clone();
+    let session_file = format!(".vibe/logs/session/{session_id}");
+    let paths: Vec<_> = entries_of(&archive)
+        .into_iter()
+        .map(|(path, _, _)| path)
+        .collect();
+    assert!(paths.contains(&session_file), "{session_file} in {paths:?}");
+
+    // Run 2 in a new pod (a fresh `HOME`) with the stored state and the session id of run 1.
+    let Some(second) = RunScenario::new("run-vibe-session-restore", SCRIPT) else {
+        return;
+    };
+    let (_, messages) = second
+        .harness_env("FAKE_ACP_SESSION_DIR", ".vibe/logs/session")
+        .empty_prompt()
+        .session_state(&VIBE_DIRS, &archive)
+        .continuation(&session_id, "old")
+        .release_up_front()
+        .run(|_, _| {})
+        .await;
+
+    let codes = notice_codes(&messages);
+    assert!(!codes.contains(&NOTICE_RESTORE_FAILED), "{codes:?}");
+    assert!(
+        !codes.contains(&"harness.session_resume_failed"),
+        "{codes:?}"
+    );
+    // The fake agent fails `session/load` without its session file below `HOME`.
+    assert_eq!(run_report(&messages).harness_session_id, session_id);
+}

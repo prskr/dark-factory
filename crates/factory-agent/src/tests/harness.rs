@@ -1018,3 +1018,142 @@ mod ext_relay {
         );
     }
 }
+
+/// Rate-limit detection (`parse_rate_limit`) for the error shape Vibe reports.
+mod rate_limit {
+    use agent_client_protocol::Error;
+    use df_proto::agent::v1::{RunOutcome, agent_message};
+    use df_proto::transcript::v1::{StopReason, event::Kind as EventKind};
+
+    use super::super::RunScenario;
+    use crate::harness::parse_rate_limit;
+
+    /// The ACP error Vibe 3.2.4 reports for a 429 of the inference endpoint, captured in task 1.6
+    /// of `mistral-vibe-harness` (`openspec/changes/mistral-vibe-harness/spike/vibe-acp-429.json`):
+    /// code -31001, the message Vibe synthesizes itself, and data with only `provider` and
+    /// `model` — no `error` key, and no retry time (`Retry-After` is not propagated).
+    const VIBE_RATE_LIMIT_CODE: i32 = -31001;
+    const VIBE_RATE_LIMIT_MESSAGE: &str = "Rate limit exceeded for df (model: fake-model).";
+
+    /// A Vibe-shaped ACP error: the data of the captured 429 error with the given code and
+    /// message.
+    fn vibe_error(code: i32, message: &str) -> Error {
+        Error::new(code, message)
+            .data(serde_json::json!({ "provider": "df", "model": "fake-model" }))
+    }
+
+    #[test]
+    fn a_mistral_vibe_rate_limit_error_is_parsed() {
+        let info = parse_rate_limit(&vibe_error(VIBE_RATE_LIMIT_CODE, VIBE_RATE_LIMIT_MESSAGE))
+            .expect("the captured Vibe 429 error is a rate limit");
+
+        assert_eq!(info.retry_after_seconds, None);
+        assert_eq!(info.detail, VIBE_RATE_LIMIT_MESSAGE);
+    }
+
+    #[test]
+    fn a_mistral_style_429_body_text_is_parsed() {
+        // The upstream 429 body of the capture (task 1.6): Vibe 3.2.4 does not pass it to ACP, but
+        // a harness that did would still be recognized.
+        let err = Error::new(
+            -31001,
+            "Rate limit exceeded for model fake-model: too many requests, please retry later.",
+        )
+        .data(serde_json::json!({
+            "message": "Rate limit exceeded for model fake-model: too many requests, please retry later.",
+            "type": "rate_limit_error",
+            "param": null,
+            "code": "rate_limit_exceeded"
+        }));
+
+        let info = parse_rate_limit(&err).expect("the Mistral-style 429 body is a rate limit");
+
+        assert_eq!(info.retry_after_seconds, None);
+    }
+
+    #[test]
+    fn a_non_rate_limit_mistral_vibe_error_is_not_parsed() {
+        // The same data shape as the captured 429 error with a message that is not a rate-limit
+        // text: the data alone must not mark a rate limit.
+        let err = vibe_error(
+            -31000,
+            "Inference request failed for df (model: fake-model).",
+        );
+
+        assert_eq!(parse_rate_limit(&err), None);
+    }
+
+    /// The `TurnEnded` event of the run, with its stop reason and detail.
+    fn turn_ended_of(messages: &[df_proto::agent::v1::AgentMessage]) -> (i32, String) {
+        messages
+            .iter()
+            .find_map(|message| match &message.body {
+                Some(agent_message::Body::TranscriptEvent(event)) => match &event.kind {
+                    Some(EventKind::TurnEnded(turn_ended)) => {
+                        Some((turn_ended.stop_reason, turn_ended.detail.clone()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("a TurnEnded event")
+    }
+
+    #[tokio::test]
+    async fn a_mistral_vibe_rate_limit_error_finalizes_the_run_as_rate_limited() {
+        // Scenario "Mistral Vibe rate limit": the inference endpoint answered a model request
+        // with 429 and Vibe reported its synthesized error to the runtime.
+        let script = r#"
+sessions:
+  new:
+    - - end:
+          error:
+            code: -31001
+            message: "Rate limit exceeded for df (model: fake-model)."
+            data: { provider: df, model: fake-model }
+"#;
+        let Some(scenario) = RunScenario::new("run-vibe-rate-limit", script) else {
+            return;
+        };
+
+        let (result, messages) = scenario
+            .empty_prompt()
+            .release_up_front()
+            .run(|_, _| {})
+            .await;
+
+        assert_eq!(result.outcome, RunOutcome::RateLimited);
+        assert_eq!(result.run_report.outcome, RunOutcome::RateLimited as i32);
+        let (stop_reason, detail) = turn_ended_of(&messages);
+        assert_eq!(stop_reason, StopReason::RateLimited as i32);
+        assert_eq!(detail, VIBE_RATE_LIMIT_MESSAGE);
+    }
+
+    #[tokio::test]
+    async fn a_non_rate_limit_mistral_vibe_error_fails_the_run() {
+        // A Vibe-shaped error that is not a rate limit keeps the data shape of the captured 429
+        // error; the run must fail, not finalize as rate-limited.
+        let script = r#"
+sessions:
+  new:
+    - - end:
+          error:
+            code: -31000
+            message: "Inference request failed for df (model: fake-model)."
+            data: { provider: df, model: fake-model }
+"#;
+        let Some(scenario) = RunScenario::new("run-vibe-error", script) else {
+            return;
+        };
+
+        let (result, messages) = scenario
+            .empty_prompt()
+            .release_up_front()
+            .run(|_, _| {})
+            .await;
+
+        assert_eq!(result.outcome, RunOutcome::Failed);
+        let (stop_reason, _) = turn_ended_of(&messages);
+        assert_eq!(stop_reason, StopReason::Error as i32);
+    }
+}

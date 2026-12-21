@@ -125,6 +125,70 @@
     },
     {
       "customType": "regex",
+      "description": "Vibe release the mistral-vibe-harness image ships; the post-upgrade task `cargo xtask update-mistral-vibe-lock` (packageRules) rewrites requirements.lock (deploy/images/check_versions.sh lists the copies of the version)",
+      "managerFilePatterns": [
+        "/^MODULE\\.bazel$/"
+      ],
+      "matchStrings": [
+        "VIBE_VERSION = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "mistral-vibe",
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "Default Mistral Vibe harness image tag (the Vibe version) in code and reference docs",
+      "managerFilePatterns": [
+        "/^crates/df-core/src/config\\.rs$/",
+        "/^crates/df-core/src/config/tests\\.rs$/",
+        "/^crates/df-k8s/README\\.md$/",
+        "/^crates/df-agent-channel/docs/configuration\\.md$/",
+        "/^deploy/helm/dark-factory/tests/__snapshot__/plugins_test\\.yaml\\.snap$/"
+      ],
+      "matchStrings": [
+        "ghcr\\.io/prskr/dark-factory/mistral-vibe-harness:(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "mistral-vibe",
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "Default Mistral Vibe harness image tag of the Helm chart",
+      "managerFilePatterns": [
+        "/^deploy/helm/dark-factory/values\\.yaml$/"
+      ],
+      "matchStrings": [
+        "mistralVibe:\\n\\s+repository: \\S+\\n\\s+tag: '(?<currentValue>\\d+\\.\\d+\\.\\d+)'"
+      ],
+      "depNameTemplate": "mistral-vibe",
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "Default Mistral Vibe harness image tag in the chart reference",
+      "managerFilePatterns": [
+        "/^deploy/helm/dark-factory/README\\.md$/"
+      ],
+      "matchStrings": [
+        "`image\\.harness\\.mistralVibe\\.tag` \\| `string` \\| `\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"`"
+      ],
+      "depNameTemplate": "mistral-vibe",
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "python-build-standalone release the harness image's Python comes from (PBS_RELEASE in MODULE.bazel; the archive sha256 next to it must be updated with the release)",
+      "managerFilePatterns": [
+        "/^MODULE\\.bazel$/"
+      ],
+      "matchStrings": [
+        "PBS_RELEASE = \"(?<currentValue>\\d+)\""
+      ],
+      "depNameTemplate": "indygreg/python-build-standalone",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
       "description": "Rust version of the Bazel toolchains; must equal `channel` in rust-toolchain.toml (rust-toolchain manager)",
       "managerFilePatterns": [
         "/^MODULE\\.bazel$/"
@@ -212,6 +276,24 @@
       }
     },
     {
+      "description": "Mistral Vibe: rewrite requirements.lock for the new version; replaces the global postUpgradeTasks, so it repeats `bazel mod tidy`",
+      "matchDepNames": [
+        "mistral-vibe"
+      ],
+      "postUpgradeTasks": {
+        "commands": [
+          "cargo xtask update-mistral-vibe-lock",
+          "bazel mod tidy"
+        ],
+        "fileFilters": [
+          "MODULE.bazel",
+          "MODULE.bazel.lock",
+          "deploy/images/mistral-vibe-harness/requirements.lock"
+        ],
+        "executionMode": "update"
+      }
+    },
+    {
       "description": "sqlx 0.9.1 query macros need cargo (`cargo metadata`), which the Bazel build does not have; skip that release (hold in Cargo.toml)",
       "matchManagers": [
         "cargo"
@@ -293,6 +375,13 @@
         "anomalyco/opencode"
       ],
       "groupName": "OpenCode harness"
+    },
+    {
+      "description": "One PR per Mistral Vibe release: MODULE.bazel, requirements.lock (post-upgrade task) and every copy of the image tag (openspec change mistral-vibe-harness)",
+      "matchPackageNames": [
+        "mistral-vibe"
+      ],
+      "groupName": "Mistral Vibe harness"
     },
     {
       "description": "Our own images are tagged by the release (and the harness by the adapter version above), not looked up in the registry",

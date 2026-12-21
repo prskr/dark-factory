@@ -317,6 +317,22 @@ pull(
     repository = "library/buildpack-deps",
 )
 
+# The base of the Mistral Vibe live-test images (deploy/images/fake-model-server,
+# deploy/images/vibe-test-project, task 7.6 of change mistral-vibe-harness): the same
+# debian:trixie-slim digest the claude-project Dockerfile pins.
+pull(
+    name = "debian_trixie_slim",
+    digest = "sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747",
+    downloader = "bazel",
+    platforms = [
+        "linux/amd64",
+        "linux/arm64",
+    ],
+    registry = "mirror.gcr.io",
+    repository = "library/debian",
+    tag = "trixie-slim",
+)
+
 # Browsers and system libraries for the Playwright server of the e2e cluster (load_e2e_playwright). The
 # tag is the Playwright version (Renovate updates tag and digest together).
 pull(
@@ -427,3 +443,320 @@ http_archive(
     strip_prefix = "aarch64--musl--{0}/aarch64-buildroot-linux-musl/sysroot".format(BOOTLIN_RELEASE),
     url = "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--musl--{0}.tar.xz".format(BOOTLIN_RELEASE),
 )
+
+# The Mistral Vibe harness image (deploy/images/mistral-vibe-harness, design D1 of change
+# mistral-vibe-harness): a python-build-standalone prefix with the hash-locked wheels of
+# requirements.lock and a glibc runtime from the pinned Debian packages below. `check_versions.sh`
+# compares VIBE_VERSION with the other copies of the version.
+VIBE_VERSION = "3.2.4"
+
+PBS_RELEASE = "20261215"
+
+PBS_PYTHON = "3.13.18"
+
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+# The whole python-build-standalone tree as one filegroup: the prefix rule copies it into the
+# image and runs its python (pip install, compileall) on the exec platform, so the build needs no
+# host Python. The tree keeps its layout under the repository root (strip_prefix = "python").
+PBS_BUILD = """\
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "all",
+    srcs = glob(
+        ["**"],
+        exclude = ["BUILD", "BUILD.bazel", "WORKSPACE", "MODULE.bazel"],
+    ),
+)
+
+exports_files(["bin/python3.13"])
+"""
+
+http_archive(
+    name = "pbs_linux_amd64",
+    build_file_content = PBS_BUILD,
+    sha256 = "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7",
+    strip_prefix = "python",
+    url = "https://github.com/astral-sh/python-build-standalone/releases/download/{0}/cpython-{1}+{0}-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz".format(PBS_RELEASE, PBS_PYTHON),
+)
+
+http_archive(
+    name = "pbs_linux_arm64",
+    build_file_content = PBS_BUILD,
+    sha256 = "6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d",
+    strip_prefix = "python",
+    url = "https://github.com/astral-sh/python-build-standalone/releases/download/{0}/cpython-{1}+{0}-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz".format(PBS_RELEASE, PBS_PYTHON),
+)
+
+# The glibc runtime of the prefix: Debian 13 (trixie) packages from snapshot.debian.org, pinned
+# with sha256 (design D1, spike task 1.2). libc6, libgcc-s1 and libstdc++6 carry the loader, libc
+# and the C++/gcc runtime; the libnss-* packages ship the NSS modules a foreign nsswitch.conf
+# (Fedora) would otherwise load from the project image, and libcap2 the library they need.
+# `deploy/images/glibc.bzl` extracts the libraries from these files.
+http_file(
+    name = "glibc_libc6_linux_amd64",
+    sha256 = "b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf",
+    url = "https://snapshot.debian.org/archive/debian/20261114T144101Z/pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb",
+)
+
+http_file(
+    name = "glibc_libc6_linux_arm64",
+    sha256 = "0966fc3da1a26cc57647c68b5736f791b6e7eb498173a7993f63b6c89b4ed4f5",
+    url = "https://snapshot.debian.org/archive/debian/20261114T144101Z/pool/main/g/glibc/libc6_2.41-12+deb13u5_arm64.deb",
+)
+
+http_file(
+    name = "glibc_libgcc_s1_linux_amd64",
+    sha256 = "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150",
+    url = "https://snapshot.debian.org/archive/debian/20250315T204837Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb",
+)
+
+http_file(
+    name = "glibc_libgcc_s1_linux_arm64",
+    sha256 = "1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851",
+    url = "https://snapshot.debian.org/archive/debian/20250317T031857Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_arm64.deb",
+)
+
+http_file(
+    name = "glibc_libstdcxx6_linux_amd64",
+    sha256 = "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0",
+    url = "https://snapshot.debian.org/archive/debian/20250315T204837Z/pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb",
+)
+
+http_file(
+    name = "glibc_libstdcxx6_linux_arm64",
+    sha256 = "6669b0c52a2e7c6af9adfdabce3ff6e286065cdfbc7b85280862b5f799daebee",
+    url = "https://snapshot.debian.org/archive/debian/20250317T031857Z/pool/main/g/gcc-14/libstdc++6_14.2.0-19_arm64.deb",
+)
+
+http_file(
+    name = "glibc_libnss_myhostname_linux_amd64",
+    sha256 = "5b7ac96d265e0645f2c550ee04567f3653aa4461af71fbe0fe661a96ebda5489",
+    url = "https://snapshot.debian.org/archive/debian/20260503T204801Z/pool/main/s/systemd/libnss-myhostname_257.13-1~deb13u1_amd64.deb",
+)
+
+http_file(
+    name = "glibc_libnss_myhostname_linux_arm64",
+    sha256 = "62c8f8210538c821ae96edd0b21325932441097575d1ffc408ddbe304ebeb95c",
+    url = "https://snapshot.debian.org/archive/debian/20260503T204801Z/pool/main/s/systemd/libnss-myhostname_257.13-1~deb13u1_arm64.deb",
+)
+
+http_file(
+    name = "glibc_libnss_resolve_linux_amd64",
+    sha256 = "1fa3ee1c0a6951aa2a8dec9f3cc5d2021e6ead9df8fcd15508f63d33a6d037b3",
+    url = "https://snapshot.debian.org/archive/debian/20260503T204801Z/pool/main/s/systemd/libnss-resolve_257.13-1~deb13u1_amd64.deb",
+)
+
+http_file(
+    name = "glibc_libnss_resolve_linux_arm64",
+    sha256 = "9c425b2e52d2dbeeca0c9896e698a0772ce75eb1413a17718b3ed57a36641149",
+    url = "https://snapshot.debian.org/archive/debian/20260503T204801Z/pool/main/s/systemd/libnss-resolve_257.13-1~deb13u1_arm64.deb",
+)
+
+http_file(
+    name = "glibc_libnss_systemd_linux_amd64",
+    sha256 = "65ed2eef4be298827d7f0453b023241db0e0620f8b5581a46d97279d0d8d233b",
+    url = "https://snapshot.debian.org/archive/debian/20260503T204801Z/pool/main/s/systemd/libnss-systemd_257.13-1~deb13u1_amd64.deb",
+)
+
+http_file(
+    name = "glibc_libnss_systemd_linux_arm64",
+    sha256 = "13e8ced686b74b8b3017cdcc6c9f584c9e3b910f5399784b5de96e1e909d997b",
+    url = "https://snapshot.debian.org/archive/debian/20260503T204801Z/pool/main/s/systemd/libnss-systemd_257.13-1~deb13u1_arm64.deb",
+)
+
+http_file(
+    name = "glibc_libcap2_linux_amd64",
+    sha256 = "89fc4d34fc7a28ad6f0fcd0c561ab253b9dedf6f77f5a000b47c276c8295bf67",
+    url = "https://snapshot.debian.org/archive/debian/20260713T143636Z/pool/main/libc/libcap2/libcap2_2.75-10+deb13u1+b3_amd64.deb",
+)
+
+http_file(
+    name = "glibc_libcap2_linux_arm64",
+    sha256 = "863aa5b9cdf6f80010b48982d4639126b09a89eeef2c0c5c7be226297c811581",
+    url = "https://snapshot.debian.org/archive/debian/20260713T143636Z/pool/main/libc/libcap2/libcap2_2.75-10+deb13u1+b3_arm64.deb",
+)
+
+# The Debian 13 (trixie) packages of the Mistral Vibe live-test images (task 7.6 of change
+# mistral-vibe-harness): python3, ca-certificates and openssl on top of the pinned
+# debian:trixie-slim base, for deploy/images/trixie-python (the shared rootfs of
+# deploy/images/fake-model-server and deploy/images/vibe-test-project). Pinned from
+# snapshot.debian.org with sha256 like the glibc runtime above; `ar` + `tar` extract the data
+# tarballs in a genrule (no maintainer scripts run, so the images regenerate the CA store with
+# update-ca-certificates at container start). The `_all` packages serve both architectures.
+
+http_file(
+    name = "trixie_python_ca_certificates_all",
+    sha256 = "c10585ac22c7f617a73d394eea29ba71d0356f350ae973b19043d1b017f80f54",
+    url = "https://snapshot.debian.org/archive/debian/20261022T203737Z/pool/main/c/ca-certificates/ca-certificates_20250419+deb13u1_all.deb",
+)
+
+http_file(
+    name = "trixie_python_libexpat1_linux_amd64",
+    sha256 = "feff874772cae904ae4d24e917b35664952bec4b4ae9100a4edda5a7fa746832",
+    url = "https://snapshot.debian.org/archive/debian/20261017T204620Z/pool/main/e/expat/libexpat1_2.9.0-1~deb13u1_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_libexpat1_linux_arm64",
+    sha256 = "d9e1c50fcdad079fe16d77f1578adcc763be1bf7f2da7fa8adca7010b0c84c83",
+    url = "https://snapshot.debian.org/archive/debian/20261017T204620Z/pool/main/e/expat/libexpat1_2.9.0-1~deb13u1_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_libffi8_linux_amd64",
+    sha256 = "0ebdc340de33333639c3c63874cd4b15ac2e83dfa1ef3053b7eefaf4919f4f68",
+    url = "https://snapshot.debian.org/archive/debian/20250425T084555Z/pool/main/libf/libffi/libffi8_3.4.8-2_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_libffi8_linux_arm64",
+    sha256 = "d84a783b818f2386627604e64b793eb4ac5bb9ea1ba321a194a1c9c82fe09a01",
+    url = "https://snapshot.debian.org/archive/debian/20250425T084555Z/pool/main/libf/libffi/libffi8_3.4.8-2_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_libncursesw6_linux_amd64",
+    sha256 = "47baa2e11579583654583a066b69bd5a5d2f22423081f707ed6c0c3ba6d538b7",
+    url = "https://snapshot.debian.org/archive/debian/20250306T211336Z/pool/main/n/ncurses/libncursesw6_6.5+20250216-2_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_libncursesw6_linux_arm64",
+    sha256 = "72121aeb08be2d915da321ddfae74f62a0764286f336279b2c2609ba07496d6d",
+    url = "https://snapshot.debian.org/archive/debian/20250306T211336Z/pool/main/n/ncurses/libncursesw6_6.5+20250216-2_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_libpython3_stdlib_linux_amd64",
+    sha256 = "7e142ed64a81ccdd39714f213467bd365736ef341adb2be11be981f638b9175f",
+    url = "https://snapshot.debian.org/archive/debian/20250630T142935Z/pool/main/p/python3-defaults/libpython3-stdlib_3.13.5-1_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_libpython3_stdlib_linux_arm64",
+    sha256 = "0e5b09b3c90f34399a357c32e1be08a3f31b39d3c615464f00354b309f82e732",
+    url = "https://snapshot.debian.org/archive/debian/20250630T142935Z/pool/main/p/python3-defaults/libpython3-stdlib_3.13.5-1_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_libpython3_13_minimal_linux_amd64",
+    sha256 = "a4aa6a9a8c77f87bfe545e1d14ec42c001d189ace90e3aa75deec882b39dee49",
+    url = "https://snapshot.debian.org/archive/debian/20260906T023042Z/pool/main/p/python3.13/libpython3.13-minimal_3.13.5-2+deb13u5_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_libpython3_13_minimal_linux_arm64",
+    sha256 = "3655ef258b19142cf6fe38ef89731d5c630b2cf3309632494a720b28c1cfcd85",
+    url = "https://snapshot.debian.org/archive/debian/20260905T205002Z/pool/main/p/python3.13/libpython3.13-minimal_3.13.5-2+deb13u5_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_libpython3_13_stdlib_linux_amd64",
+    sha256 = "db161322a3481d2c0c3b9a3b9a03c3ab0e2b1718f54b88755fb4a3f939165b84",
+    url = "https://snapshot.debian.org/archive/debian/20260906T023042Z/pool/main/p/python3.13/libpython3.13-stdlib_3.13.5-2+deb13u5_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_libpython3_13_stdlib_linux_arm64",
+    sha256 = "d1178d24e4d143cc6c577d9dc0f26dd982efccc2e600d25ce86361f168a22be0",
+    url = "https://snapshot.debian.org/archive/debian/20260905T205002Z/pool/main/p/python3.13/libpython3.13-stdlib_3.13.5-2+deb13u5_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_libreadline8t64_linux_amd64",
+    sha256 = "eeadf2b5e755c9f183883feea2d9b5b28560284275d5f54d3e55d0923b1d0967",
+    url = "https://snapshot.debian.org/archive/debian/20241213T203501Z/pool/main/r/readline/libreadline8t64_8.2-6_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_libreadline8t64_linux_arm64",
+    sha256 = "f78ff432b2a627bc04f7eef0e6e2696501c9e06feca748a5b741d5e594429033",
+    url = "https://snapshot.debian.org/archive/debian/20241213T203501Z/pool/main/r/readline/libreadline8t64_8.2-6_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_media_types_all",
+    sha256 = "0788e4b0b72db1bcf74a19cb24c3511e7770ad0b341f0f30e361701c3072f53e",
+    url = "https://snapshot.debian.org/archive/debian/20250308T084221Z/pool/main/m/media-types/media-types_13.0.0_all.deb",
+)
+
+http_file(
+    name = "trixie_python_netbase_all",
+    sha256 = "76bafa92947ebd37b0a6f9ec6570412041f56edebc1c66d323731216d318471e",
+    url = "https://snapshot.debian.org/archive/debian/20250316T025729Z/pool/main/n/netbase/netbase_6.5_all.deb",
+)
+
+http_file(
+    name = "trixie_python_openssl_linux_amd64",
+    sha256 = "e525d011b6f9911b831260b9204e421c0fc1c3bf007b0070d4928ee7f7f4b890",
+    url = "https://snapshot.debian.org/archive/debian/20261206T150553Z/pool/main/o/openssl/openssl_3.5.10-1~deb13u1_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_openssl_linux_arm64",
+    sha256 = "d7ea0b39752015615fe84e30db6dd724da8d0a27a506b75f3aa83814d84cf6d4",
+    url = "https://snapshot.debian.org/archive/debian/20261206T150553Z/pool/main/o/openssl/openssl_3.5.10-1~deb13u1_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_python3_minimal_linux_amd64",
+    sha256 = "a5d2371bebf3689f676e3f3bae800371bcc4392a8a51269e23d528249b399615",
+    url = "https://snapshot.debian.org/archive/debian/20250630T142935Z/pool/main/p/python3-defaults/python3-minimal_3.13.5-1_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_python3_minimal_linux_arm64",
+    sha256 = "b1dff61d3e68c83c747b03399356ba707d491bcaf6e495b575d46be3143cdec8",
+    url = "https://snapshot.debian.org/archive/debian/20250630T142935Z/pool/main/p/python3-defaults/python3-minimal_3.13.5-1_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_python3_13_minimal_linux_amd64",
+    sha256 = "c1fda9e7b1bf15b2fa75a238d8a8710e142fe14c722fc650c5fc614f078c9073",
+    url = "https://snapshot.debian.org/archive/debian/20260906T023042Z/pool/main/p/python3.13/python3.13-minimal_3.13.5-2+deb13u5_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_python3_13_minimal_linux_arm64",
+    sha256 = "95237a3ad99bf9366308e16f7c79449c9371c4cff9c883772fb7c254652467eb",
+    url = "https://snapshot.debian.org/archive/debian/20260905T205002Z/pool/main/p/python3.13/python3.13-minimal_3.13.5-2+deb13u5_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_python3_13_linux_amd64",
+    sha256 = "460c1fd72845516ac3ce9d1686916f3ab2e4c86f8a9746e14d26243a47e2b98d",
+    url = "https://snapshot.debian.org/archive/debian/20260906T023042Z/pool/main/p/python3.13/python3.13_3.13.5-2+deb13u5_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_python3_13_linux_arm64",
+    sha256 = "3d027394c6afd08a2663c3da588824aa9ee0c54e3c2b4382bb9f644584bc99a1",
+    url = "https://snapshot.debian.org/archive/debian/20260905T205002Z/pool/main/p/python3.13/python3.13_3.13.5-2+deb13u5_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_python3_linux_amd64",
+    sha256 = "c1388174dc7140e6c19a6dd39f8a0dcb38a835cd66c65644e0dded43d5223cb0",
+    url = "https://snapshot.debian.org/archive/debian/20250630T142935Z/pool/main/p/python3-defaults/python3_3.13.5-1_amd64.deb",
+)
+
+http_file(
+    name = "trixie_python_python3_linux_arm64",
+    sha256 = "8d5be256bf3bb4f07afce1aa86f0595c6939e1a6c2ea939bdcb7b36351cbe021",
+    url = "https://snapshot.debian.org/archive/debian/20250630T142935Z/pool/main/p/python3-defaults/python3_3.13.5-1_arm64.deb",
+)
+
+http_file(
+    name = "trixie_python_readline_common_all",
+    sha256 = "f77e8aa0bf0de618f11cb0b21658a4ed60f177d63b3cf26d7fc3706b6d0eaaa9",
+    url = "https://snapshot.debian.org/archive/debian/20241213T203501Z/pool/main/r/readline/readline-common_8.2-6_all.deb",
+)
+
+# The wheels of requirements.lock: the extension reads the lock and declares one http_file per
+# wheel file and architecture, plus the hub repository @vibe_wheels that groups them per
+# architecture for the prefix rule. The lock is the only source of truth; `cargo xtask
+# update-mistral-vibe-lock` rewrites it.
+mistral_vibe = use_extension("//deploy/images/mistral-vibe-harness:extensions.bzl", "mistral_vibe")
+use_repo(mistral_vibe, "vibe_wheels")

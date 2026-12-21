@@ -217,6 +217,7 @@ mod tests {
                 id: Uuid::now_v7(),
                 input: ModelProviderInput {
                     name: "p".into(),
+                    kind: df_core::model_provider::ProviderKind::Generic,
                     credential_ref_id: Uuid::now_v7(),
                     scheme: CredentialScheme::XApiKey,
                     credential_header: None,

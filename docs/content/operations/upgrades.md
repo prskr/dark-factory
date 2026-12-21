@@ -405,6 +405,61 @@ harness `opencode` is available ([guide](../using/opencode.md)).
 
 To roll back, restore the database backup taken before the upgrade, then roll back the release.
 
+### The Mistral Vibe harness image
+
+The harness `mistral-vibe` runs from a new image `mistral-vibe-harness` (values
+`image.harness.mistralVibe.*`, instance setting `harness.mistralVibe.image`), mounted read-only at
+`/opt/harness/mistral-vibe` in `mistral-vibe` runs.
+
+1. The image brings its own Python and C runtime
+   ([ADR-0083](https://github.com/prskr/dark-factory/blob/main/docs/adr/0083-harness-images-bring-their-own-c-runtime.md)):
+   a python-build-standalone prefix, the hash-locked Vibe wheels and a glibc runtime from pinned
+   Debian packages. It runs in any project image, glibc or musl, on amd64 and arm64; there is no
+   launcher and no `LD_LIBRARY_PATH`, `PYTHONHOME` or `PYTHONPATH`.
+2. The chart default tag is the Vibe version; released charts pin the image digest. The copies of
+   the version (`MODULE.bazel`, `requirements.lock`, the df-core default, the chart values and
+   README, the reference docs) are checked by `deploy/images/check_versions.sh`; Renovate bumps
+   them in one PR ("Mistral Vibe harness") and rewrites `requirements.lock`.
+3. The instance CA reaches the harness Python only through `DF_HARNESS_CA_FILE`: the image's
+   `sitecustomize.py` loads it into every SSL context the harness creates. An unreadable file
+   fails the start with a message naming the variable and the path, before the first model
+   request. The tools the agent runs keep their own CA store.
+4. The Python user site is off (the prefix's `pyvenv.cfg`): a package a tool installs into
+   `~/.local` does not change the harness.
+5. The migration of the `migrate` job extends the check on `personas.harness` with `mistral-vibe`.
+   Existing personas and providers stay valid, and the chart's `image.harness.mistralVibe` default
+   leaves existing values files unchanged: nothing is breaking.
+
+**Rolling back:** an older release refuses the runs of `mistral-vibe` personas (unknown harness);
+every other persona is unaffected. Before you roll back, move those personas to another harness or
+leave them unused — personas cannot be deleted (there is no persona delete, and `tasks.persona_id`
+blocks it). The wider check constraint does no harm to an older release, so this change needs no
+database restore on its own.
+
+### Provider kind
+
+A model provider has a **kind** next to its wire APIs: `generic` (the plain wire format) or
+`mistral` (Mistral's own chat dialect). The generated harness configuration follows it — Vibe's
+provider backend and OpenCode's AI SDK package
+([Model providers](../using/model-providers.md#provider-kind)).
+
+1. The migration of the `migrate` job adds `model_providers.kind` with the default `generic` and a
+   check on the two values. **Every existing provider keeps `generic`** — nothing is breaking, and
+   the audit log records kind changes with the provider's other fields.
+2. **Set the kind of a Mistral provider by hand**: edit the provider and set **Kind** to *Mistral*
+   (the Mistral preset sets it for new providers). With kind `generic`, a `mistral-vibe` run
+   against Mistral fails after the first tool call with `422`, because the generic dialect sends
+   the earlier reasoning back as `reasoning_content`, which Mistral rejects; the gateway logs the
+   answer. A provider of kind `mistral` offers only OpenAI Chat Completions.
+3. On a provider of kind `mistral`, a `mistral-vibe` run makes two first-party requests at start
+   (the managed-config fetch and the model-card fetch) that the gateway answers with 404 and logs
+   as warnings; Vibe continues without them. What the gateway should serve on `/v1/models` and
+   `/v1/models/<model>` may change in a later release.
+
+**Rolling back:** the column with its default and check constraint does no harm to an older
+release; providers keep working with the kind the older release ignores. No database restore is
+needed for this change on its own.
+
 ### Persona identity
 
 Every persona now has a handle, a display name and a commit email, and agents commit as their

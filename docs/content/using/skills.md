@@ -94,7 +94,7 @@ chat gets the same skills as a task of the same persona and project.
 flowchart LR
   DB[(Skills in the database)] -->|first connect| S[Snapshot of the run]
   S -->|Assign| R[Runtime]
-  R -->|before the harness starts| D["~/.claude/skills or ~/.config/opencode/skills"]
+  R -->|before the harness starts| D["~/.claude/skills, ~/.config/opencode/skills or ~/.vibe/skills"]
   D --> H[Harness lists name and description]
 ```
 
@@ -114,6 +114,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | Claude Code | `~/.claude/skills` | none | `.claude/skills` |
 | OpenCode | `~/.config/opencode/skills` | `~/.claude/skills`, `~/.agents/skills` | `.opencode/skills`, `.claude/skills`, `.agents/skills` |
+| Mistral Vibe | `~/.vibe/skills` | `~/.agents/skills` | `.vibe/skills`, `.agents/skills` |
 
 A harness without a skill directory cannot load skills. It gets the text of the skills that apply
 to every run in its system prompt, and a notice `skills.unsupported` (level WARNING) lists all
@@ -130,6 +131,7 @@ got, the harness's own lookup order decides which one it loads, and the transcri
 | --- | --- |
 | Claude Code | The skill from Dark Factory wins: personal skills come before project skills. |
 | OpenCode | The skill from Dark Factory wins over `.claude/skills` and `.agents/skills` of the repository. A skill in the repository's `.opencode/skills` wins over the one from Dark Factory. |
+| Mistral Vibe | A skill in the repository's `.vibe/skills` or `.agents/skills` wins over the one from Dark Factory: Vibe offers the repository copy on a name clash in both directories (verified live in the harness image's `:live_test`, case "Vibe lists the factory skills"). |
 
 To resolve a clash, rename one of the two skills. Only the directories at the root of the repository
 are checked; skills in subdirectories are not.
