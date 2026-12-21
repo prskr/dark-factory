@@ -1,8 +1,13 @@
 # Dark Factory
 
-An agent sandbox orchestrator: coding agents work unsupervised in sandboxes whose every way out (Git, HTTP, MCP, model inference) runs through proxies that hold the credentials and enforce the rules. You define the boundary once instead of hovering over the agent. Kubernetes-native, small, compiled, single-tenant ([vision](product/vision.md)).
+AI coding agents on your own Kubernetes cluster. Dark Factory is a control plane that runs coding agents in sandboxed pods, with every way out (Git, HTTP, MCP, model inference) through proxies that hold the credentials and enforce the rules. You define the boundary once instead of hovering over the agent.
 
 Status: **pre-MVP**. Core crates exist (control plane, agent runtime, gateway, Forgejo and GitHub plugins), but there are no releases and no production installations. Breaking changes are expected.
+
+## Getting started
+
+- **Install and operate**: follow the [documentation](https://www.dark-factory.eu/docs/) to install a release with Helm into your cluster.
+- **Develop and contribute**: see [`docs/development.md`](docs/development.md) for the local setup (Rust toolchain, PostgreSQL and Dex through `just db`, `just serve-local`). The build uses Cargo (`cargo build --workspace`) and Bazel. Contribution guidelines will be a separate file.
 
 ## What it does
 
@@ -40,8 +45,6 @@ There are no releases yet, so none of these controls has been audited.
 - **Secrets**: credentials stay in memory or in files outside the persistent volume. They are never written under `/data` and never logged.
 - **Traceability**: audit entries for approvals, pushes and egress decisions; cost reporting is planned.
 
-See [`design/egress.md`](design/egress.md), [`design/agent-run.md`](design/agent-run.md) and the [ADRs](docs/adr/README.md) for details.
-
 ## Who it is for
 
 - People who run their own Kubernetes cluster (the first target is a bare-metal Talos homelab with Cilium, Forgejo and Keycloak) and want a team of coding agents on their own infrastructure.
@@ -50,20 +53,11 @@ See [`design/egress.md`](design/egress.md), [`design/agent-run.md`](design/agent
 
 It is not a hosted service and not yet a product for people who need a stable, supported release.
 
-## Architecture
+## Documentation
 
-| Component | Role |
-|---|---|
-| Control plane (`crates/dark-factory`, `df-*`) | Web UI, API, task coordination, sandbox provisioning, PostgreSQL storage |
-| Agent runtime (`crates/factory-agent`) | Runs inside each sandbox, drives the harness over ACP, talks to the control plane |
-| Gateway (`crates/df-gateway`) | Separate Deployment for the egress proxy, Git proxy, inference endpoint and MCP endpoint |
-| Plugins (`plugins/`) | WASI components for forges and issue trackers: Forgejo, GitHub |
+Further instructions, architecture details and operations guides are on the [documentation website](https://www.dark-factory.eu/).
 
-Crates and their boundaries: [`docs/architecture.md`](docs/architecture.md).
-
-## Getting started
-
-Read [`docs/development.md`](docs/development.md) for the local setup (Rust toolchain, PostgreSQL and Dex through `just db`, `just serve-local`). The build uses Cargo (`cargo build --workspace`) and Bazel.
+Repository internals for contributors: [`docs/architecture.md`](docs/architecture.md) (crates and boundaries), [`docs/adr/`](docs/adr/README.md) (decision records), [`design/`](design/) (deep dives), [`product/vision.md`](product/vision.md) (why this exists).
 
 ## License
 
@@ -76,19 +70,3 @@ Dark Factory is licensed under the [GNU Affero General Public License v3.0 only]
 | everything else | `AGPL-3.0-only` ([`LICENSE`](LICENSE)) |
 
 Third-party files vendored below `contract/` (`wit/*/deps/`) keep the license of their origin. The reasons are in [ADR-0084](docs/adr/0084-agpl-for-the-application-apache-for-contracts-and-plugin-sdk.md).
-
-## Documentation
-
-| Path | Content |
-|---|---|
-| [`product/vision.md`](product/vision.md) | Why Dark Factory exists, non-goals |
-| [`product/GLOSSARY.md`](product/GLOSSARY.md) | Domain terms |
-| [`product/agent-playbook.md`](product/agent-playbook.md) | How agents are expected to work |
-| [`docs/architecture.md`](docs/architecture.md) | Crates, plugins and their boundaries |
-| [`design/tech-stack.md`](design/tech-stack.md) | The tech stack in one place |
-| [`docs/adr/`](docs/adr/README.md) | Architecture Decision Records |
-| [`design/`](design/) | Deep dives: [`agent-run.md`](design/agent-run.md), [`egress.md`](design/egress.md), [`deployment.md`](design/deployment.md) |
-| [`contract/`](contract/README.md) | Protobuf, WIT and tool contracts |
-| [`openspec/`](openspec/README.md) | Specs and implementation changes |
-| [`docs/`](docs/development.md) | Development, logging, telemetry and operations guides |
-| [`AGENTS.md`](AGENTS.md) | Rules for coding agents and contributors |
