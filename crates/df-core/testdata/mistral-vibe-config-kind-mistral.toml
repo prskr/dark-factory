@@ -1,0 +1,32 @@
+active_model = "mistral-large-4"
+default_approval_policy = "auto-approve"
+enable_telemetry = false
+enable_model_catalog = false
+enable_builtin_models = false
+enable_update_checks = false
+enable_connectors = false
+enable_pr_monitoring = false
+enable_otel = false
+vibe_base_url = "https://gateway.example:8443/inference"
+
+[session_logging]
+generate_titles = false
+
+[[providers]]
+name = "df"
+api_base = "https://gateway.example:8443/inference/v1"
+api_key_env_var = "MISTRAL_API_KEY"
+api_style = "openai"
+backend = "mistral"
+
+[[providers]]
+name = "mistral"
+api_base = "https://gateway.example:8443/inference/v1"
+api_key_env_var = "MISTRAL_API_KEY"
+api_style = "openai"
+backend = "generic"
+
+[[models]]
+name = "mistral-large-4"
+provider = "df"
+alias = "mistral-large-4"

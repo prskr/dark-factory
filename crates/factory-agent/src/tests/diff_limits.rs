@@ -29,7 +29,7 @@ fn acp_diff(path: &str, old: Option<&str>, new: &str) -> AcpDiff {
 fn diffs_of_call(content: Vec<AcpDiff>) -> (Vec<Diff>, bool) {
     let mut call = AcpToolCall::new(ToolCallId::new("c"), "Edit");
     call.content = content.into_iter().map(AcpToolCallContent::Diff).collect();
-    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t")
+    let Some(EventKind::ToolCall(tc)) = TranscriptTranslator::new("t", &[])
         .translate_tool_call(&call)
         .kind
     else {
@@ -165,7 +165,7 @@ fn the_budget_counts_the_diffs_of_one_update() {
         ToolCallUpdateFields::new().content(content),
     );
 
-    let Some(EventKind::ToolCallUpdate(u)) = TranscriptTranslator::new("t")
+    let Some(EventKind::ToolCallUpdate(u)) = TranscriptTranslator::new("t", &[])
         .translate_tool_call_update(&update)
         .kind
     else {

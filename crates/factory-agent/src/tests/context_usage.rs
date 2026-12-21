@@ -30,7 +30,8 @@ fn drain(rx: &mut mpsc::Receiver<AgentMessage>) -> Vec<Option<(u64, u64)>> {
 /// A `usage_update` of the harness goes through the same entry as every session update.
 async fn update(forwarder: &ContextUsageForwarder, update: UsageUpdate) -> usize {
     let (tx, mut transcript_rx) = mpsc::channel(8);
-    let translator = tokio::sync::Mutex::new(crate::transcript::TranscriptTranslator::new("t1"));
+    let translator =
+        tokio::sync::Mutex::new(crate::transcript::TranscriptTranslator::new("t1", &[]));
     forward_session_update(
         &tx,
         &translator,

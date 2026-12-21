@@ -10,6 +10,7 @@ use crate::testing::Env;
 
 mod continuation_summary;
 mod memory;
+mod mistral_vibe;
 mod persona_model;
 mod read_only;
 mod read_only_subtask;

@@ -258,6 +258,22 @@ pub enum EndStep {
     /// Like `hang`, but answers the cancel with `end_turn`: the turn completed on its own.
     HangThenEndTurn,
     RateLimited(RateLimitedStep),
+    /// Fail the turn with an ACP error of this shape, such as the rate-limit error Vibe 3.2.4
+    /// reports for a 429 of the inference endpoint (task 1.6 of `mistral-vibe-harness`).
+    Error(ErrorStep),
+}
+
+/// The shape of the ACP error a scripted turn fails with.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ErrorStep {
+    /// The JSON-RPC error code.
+    pub code: i32,
+    /// The error message.
+    pub message: String,
+    /// The error data, when the harness sends any.
+    #[serde(default)]
+    pub data: Option<serde_json::Value>,
 }
 
 /// Rate limit details.

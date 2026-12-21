@@ -121,3 +121,43 @@ sh_test(
     ],
     target_compatible_with = ["@platforms//os:linux"],
 )
+
+# The live test of task 10.5 (change mistral-vibe-harness, design D10): a multi-step tool turn
+# through `bin/opencode acp` against the fake model server's Mistral mode
+# (//deploy/images/fake-model-server), with the configuration document rendered for a provider
+# of kind mistral (package @ai-sdk/mistral, bundled in the pinned binary — the run proves the
+# bundle, nothing is installed at run time) and the instance CA only through NODE_EXTRA_CA_CERTS.
+# It needs a container runtime, which the Bazel sandbox hides, so the test runs without the
+# sandbox (no-sandbox) and takes the CLI and the socket from the environment:
+#   bazel --bazelrc=.bazelrc.agents test //deploy/images/opencode-harness:live_test \
+#     --test_env=DOCKER_HOST=unix://<socket>
+# `external` marks a test that needs more than the repository.
+sh_test(
+    name = "live_test",
+    # "long": the turn involves container starts and model requests; a native run takes about a
+    # minute.
+    timeout = "long",
+    srcs = ["live_test.sh"],
+    args = [
+        "$(rootpath //deploy/images:lib.sh)",
+        "$(rootpath @multitool//tools/jq)",
+        "$(rootpath :oci_layout)",
+        "$(rootpath //crates/df-core:testdata/opencode-config-kind-mistral.json)",
+        "$(rootpath //deploy/images/fake-model-server:certs/instance-ca.crt)",
+        "$(rootpath //deploy/images/fake-model-server:load)",
+    ],
+    data = [
+        ":oci_layout",
+        "//crates/df-core:testdata/opencode-config-kind-mistral.json",
+        "//deploy/images:lib.sh",
+        "//deploy/images/fake-model-server:certs/instance-ca.crt",
+        "//deploy/images/fake-model-server:load",
+        "@multitool//tools/jq",
+    ],
+    tags = [
+        "external",
+        "no-remote-exec",
+        "no-sandbox",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)

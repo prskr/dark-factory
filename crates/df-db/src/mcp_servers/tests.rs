@@ -311,6 +311,7 @@ async fn a_server_cannot_use_a_forge_or_model_provider_credential() {
 fn provider(name: &str, credential: Uuid) -> ModelProviderInput {
     ModelProviderInput {
         name: name.into(),
+        kind: df_core::model_provider::ProviderKind::Generic,
         credential_ref_id: credential,
         scheme: df_core::model_provider::CredentialScheme::Bearer,
         credential_header: None,

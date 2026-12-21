@@ -96,6 +96,9 @@ enum LastEventKind {
 #[derive(Debug)]
 pub struct TranscriptTranslator {
     turn_id: String,
+    /// The tools of the run's factory MCP server (`Assign.tools`), for the origin rule of
+    /// `translate_tool_call`.
+    factory_tools: std::collections::HashSet<String>,
     current_message_id: Option<String>,
     current_thought_id: Option<String>,
     last_event_kind: Option<LastEventKind>,
@@ -104,10 +107,14 @@ pub struct TranscriptTranslator {
 }
 
 impl TranscriptTranslator {
-    /// Create a translator for the given `turn_id`.
-    pub fn new(turn_id: impl Into<String>) -> Self {
+    /// Create a translator for the given `turn_id` and the factory tool names of the run.
+    pub fn new(turn_id: impl Into<String>, factory_tools: &[&str]) -> Self {
         Self {
             turn_id: turn_id.into(),
+            factory_tools: factory_tools
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect(),
             current_message_id: None,
             current_thought_id: None,
             last_event_kind: None,
@@ -177,11 +184,7 @@ impl TranscriptTranslator {
         self.last_event_kind = Some(LastEventKind::Other);
 
         let title = call.title.clone();
-        let name_str = call.name.as_deref().unwrap_or("");
-        let is_factory =
-            title.starts_with("mcp__factory__") || name_str.starts_with("mcp__factory__");
-
-        let origin = if is_factory {
+        let origin = if self.is_factory_tool(call) {
             ToolOrigin::Factory
         } else {
             ToolOrigin::Harness
@@ -236,6 +239,34 @@ impl TranscriptTranslator {
                 truncated,
             })),
         }
+    }
+
+    /// Whether the tool call names a tool of the run's factory MCP server (design D4 of
+    /// `mistral-vibe-harness`): the tool name is ACP `_meta.tool_name` when present, otherwise
+    /// the ACP name, otherwise the title. An optional `mcp__` or `mcp_` prefix is stripped, then
+    /// `factory`, one separator of `__`, `.`, `_` or `/`, and a name from the factory tool list
+    /// must follow. A code tool call whose code calls factory tools does not match: only the
+    /// name counts. `df-web`'s `transcript::factory_tool_name` mirrors this parse for the
+    /// shown title, so a change to the prefixes or separators reaches both.
+    fn is_factory_tool(&self, call: &AcpToolCall) -> bool {
+        let name = call
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("tool_name"))
+            .and_then(serde_json::Value::as_str)
+            .or(call.name.as_deref())
+            .unwrap_or(&call.title);
+        let rest = name
+            .strip_prefix("mcp__")
+            .or_else(|| name.strip_prefix("mcp_"))
+            .unwrap_or(name);
+        let Some(after_server) = rest.strip_prefix("factory") else {
+            return false;
+        };
+        let tool = ["__", ".", "_", "/"]
+            .into_iter()
+            .find_map(|separator| after_server.strip_prefix(separator));
+        tool.is_some_and(|tool| !tool.is_empty() && self.factory_tools.contains(tool))
     }
 
     /// Translates an incoming ACP tool call update.

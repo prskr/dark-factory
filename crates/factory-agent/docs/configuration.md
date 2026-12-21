@@ -16,7 +16,7 @@ startup (`config.rs`).
 | `DF_DATA_DIR` | no | `/data` | Persistent volume. The runtime uses `repo/` (workspace checkout), `home/` (harness `$HOME`, session logs) and `runtime/` (outbox segments, `run.json`). Under Landlock the harness gets full access to `repo/` and `home/` and none to `runtime/`. |
 | `DF_RUN_DIR` | no | `/run/factory` | Ephemeral runtime directory. Holds `runtime.sock`, the `wip.index` scratch file and `ca/ca.crt` (copy of the instance CA, the only file of the directory the harness reads under Landlock). Also exported to the harness. |
 | `DF_RUNTIME_SOCK` | no | `/run/factory/runtime.sock` | Path of the runtime Unix socket. Read by the `mcp` subcommand (also available as `--socket`), which the harness starts as a child process. `run` creates the socket at `$DF_RUN_DIR/runtime.sock` and exports that path to its children. |
-| `DF_LANDLOCK` | no | `enforce` | Filesystem isolation of the harness: `enforce` starts every harness through `factory-agent sandbox` in a Landlock domain and fails the run (notice `sandbox.landlock_unavailable`) on a kernel below Landlock ABI 6; `disabled` starts the harness unrestricted and logs a warning at every run start. Any other value makes `run` exit with an error naming the variable. The control plane sets it from `sandbox.landlock`. Like every `DF_*` variable except `DF_RUNTIME_SOCK`, `DF_RUN_DIR` and `DF_LOG_FORMAT`, it is removed from the harness environment in both modes. See [Sandbox filesystem isolation](../../security/sandbox.md). |
+| `DF_LANDLOCK` | no | `enforce` | Filesystem isolation of the harness: `enforce` starts every harness through `factory-agent sandbox` in a Landlock domain and fails the run (notice `sandbox.landlock_unavailable`) on a kernel below Landlock ABI 6; `disabled` starts the harness unrestricted and logs a warning at every run start. Any other value makes `run` exit with an error naming the variable. The control plane sets it from `sandbox.landlock`. Like every `DF_*` variable except `DF_RUNTIME_SOCK`, `DF_RUN_DIR`, `DF_LOG_FORMAT` and `DF_HARNESS_CA_FILE` (a harness variable the control plane sets, not one of the runtime's own), it is removed from the harness environment in both modes. See [Sandbox filesystem isolation](../../security/sandbox.md). |
 | `DF_GIT_NETWORK_TIMEOUT_SECONDS` | no | `1800` | Time limit of a Git command that talks to the remote: clone, fetch, push, and a checkout of a blobless clone that fetches blobs. A command over the limit is killed and its error names the limit. Local Git commands keep a fixed limit of 5 minutes. A value that is not a whole number of seconds above zero makes `run` exit with an error naming the variable. The control plane sets it from `sandbox.gitNetworkTimeoutSeconds`. |
 | `DF_LOG_FORMAT` | no | `text` | Log format of `run`: `text` (human-readable) or `json` (one JSON object per line). Also available as `--log-format`. Any other value makes the process exit before it starts. The control plane sets it to its own format. |
 | `RUST_LOG` | no | `info` | Log level in `EnvFilter` syntax, for example `info` or `info,factory_agent=debug`. Unset, empty or invalid values log at `info`; an invalid value also logs a warning naming `RUST_LOG`. The control plane sets it from `sandbox.logLevel`. DEBUG adds agent message and thought chunks. |
@@ -81,7 +81,9 @@ of the run's persona identity (`design/agent-run.md` §12).
   the CA in `NODE_EXTRA_CA_CERTS`; for `claude-code` that is `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` (provider
   scheme `claude-subscription`) or `ANTHROPIC_API_KEY` (other schemes), `ANTHROPIC_MODEL` (the persona's model ID), and `NODE_EXTRA_CA_CERTS`
   (`/run/factory/ca/ca.crt`), plus `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` so Claude Code sends
-  no telemetry or update checks past the endpoint. The runtime holds no model credential and reports no token usage: the
+  no telemetry or update checks past the endpoint; for `mistral-vibe`, `MISTRAL_API_KEY`,
+  `DF_HARNESS_CA_FILE` (`/run/factory/ca/ca.crt`) and `VIBE_DISABLE_EXTERNAL_MONITORING=1`, with
+  the base URL and model in the delivered `.vibe/config.toml`. The runtime holds no model credential and reports no token usage: the
   gateway measures it, and token usage the harness reports over ACP is not forwarded. Its
   `usage_update` is forwarded only as the context usage (`ContextUsage`: `used` and `size`, cost
   dropped), at most one message every 5 seconds and the latest value at the end of a turn.
@@ -94,8 +96,9 @@ of the run's persona identity (`design/agent-run.md` §12).
   directory that is not a symlink, except those holding `$DF_DATA_DIR`, `$DF_RUN_DIR` and
   `$DF_TLS_DIR`; full access to `repo/`, `home/`, `/tmp` and `/dev`; read access to
   `$DF_RUN_DIR/ca/`; and scopes signals and abstract Unix sockets. In both modes the harness
-  environment has no `DF_*` variable except `DF_RUNTIME_SOCK`, `DF_RUN_DIR` and `DF_LOG_FORMAT`
-  (the wrapper removes them with `enforce`, the runtime itself with `disabled`); the harness
+  environment has no `DF_*` variable except `DF_RUNTIME_SOCK`, `DF_RUN_DIR`, `DF_LOG_FORMAT`
+  and `DF_HARNESS_CA_FILE` (the wrapper removes the runtime's own with `enforce`, the runtime
+  itself with `disabled`); the harness
   inherits only stdin, stdout and stderr. At startup, before anything below `$DF_DATA_DIR` is
   created or the outbox opens, the runtime fails if `$DF_DATA_DIR/runtime` is a symlink or has a
   symlink in its path, removes symlinks below it, and replaces files that have more than one hard
@@ -139,6 +142,26 @@ of the run's persona identity (`design/agent-run.md` §12).
     reason `ERROR` and no `interrupted_by`, and the run ends `FAILED`. A rate-limit error as the
     response ends the turn `RATE_LIMITED` and the run `RATE_LIMITED`.
   - `Cancel` and the budgets win over an interrupt.
+- **Tool call origin.** Every tool call of the harness reaches the transcript with an origin:
+  `FACTORY` when the call names a tool of the run's factory MCP server, `HARNESS` otherwise. The
+  tool name is the ACP `_meta.tool_name` when present, otherwise the ACP name of the call,
+  otherwise its title. An optional `mcp__` or `mcp_` prefix is stripped; the rest must be
+  `factory`, one separator (`__`, `.`, `_` or `/`) and the name of a tool of `Assign.tools`, the
+  list the runtime serves as the stdio server `factory`. Claude Code calls the tools
+  `mcp__factory__<tool>`, Mistral Vibe `mcp_factory.<tool>`. Everything else stays `HARNESS`: a
+  tool of another MCP server (`ext`), a name behind `factory` that is not a factory tool (for
+  example `factory_reset`), and a code tool call whose code calls factory tools (OpenCode's code
+  mode) — only the name counts, never the code.
+- **Rate-limit detection.** When the harness fails a `session/prompt` with an error, the runtime
+  recognizes a provider rate limit from the error data (`error` = `rate_limited` or containing
+  `rate_limit`, with the retry time in `retry_after_seconds` or `retry_after`) or from anchored
+  phrases of the lowercased message (starting with `rate limit` or `rate_limit`, or containing
+  `rate limit exceeded`, `rate limit reached`, `rate limited`, `too many requests`, `status 429`,
+  `code 429`, `http 429` and similar status and code forms). Mistral Vibe answers a 429 of the
+  inference endpoint with the self-synthesized message `Rate limit exceeded for <provider> (model:
+  <model>).` and data of only `provider` and `model`: the message matches the phrases, the data
+  alone never marks a rate limit. The turn ends `RATE_LIMITED` and the run finalizes
+  `RATE_LIMITED`, with the retry time when the error carries one.
 - **Shutdown.** After the final `RunReport` is queued, the runtime keeps trying to deliver queued
   messages: it flushes them over the open stream, or reconnects with the usual backoff (also when
   the stream drops during the flush, for example by a control plane restart), until all are

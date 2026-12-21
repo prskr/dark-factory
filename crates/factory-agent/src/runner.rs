@@ -930,7 +930,13 @@ async fn drive_session(
     transport: HarnessTransport,
     session: SessionStart,
 ) -> Result<TurnLoopOutcome, agent_client_protocol::Error> {
-    let translator = Arc::new(Mutex::new(TranscriptTranslator::new("")));
+    let factory_tools: Vec<&str> = ctx
+        .assign
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    let translator = Arc::new(Mutex::new(TranscriptTranslator::new("", &factory_tools)));
     // `session/load` replays the whole conversation as updates before it answers. That history
     // is in the transcript already, so updates are dropped until the session is set up.
     let session_ready = Arc::new(AtomicBool::new(false));

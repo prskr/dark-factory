@@ -40,6 +40,12 @@ image:
       repository: ghcr.io/prskr/dark-factory/opencode-harness
       tag: '2.5.1'
       digest: ''
+    # The tag is the Vibe version of deploy/images/mistral-vibe-harness (keep it in step with the
+    # df-core default of harness.mistralVibe.image).
+    mistralVibe:
+      repository: ghcr.io/prskr/dark-factory/mistral-vibe-harness
+      tag: '3.2.4'
+      digest: ''
 
 database:
   host: postgres.default.svc

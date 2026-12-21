@@ -12,6 +12,9 @@ extract_cargo_lints(
 
 exports_files([
     "Cargo.toml",
+    "testdata/mistral-vibe-config-kind-mistral.toml",
+    "testdata/mistral-vibe-config.toml",
+    "testdata/opencode-config-kind-mistral.json",
     "testdata/opencode-config.json",
 ])
 
@@ -46,6 +49,9 @@ rust_test(
     compile_data = [
         "docs/run-transitions.md",
         "docs/task-transitions.md",
+        "testdata/mistral-vibe-config-kind-mistral.toml",
+        "testdata/mistral-vibe-config.toml",
+        "testdata/opencode-config-kind-mistral.json",
         "testdata/opencode-config.json",
         "//deploy:helm/dark-factory/values.schema.json",
     ] + glob([

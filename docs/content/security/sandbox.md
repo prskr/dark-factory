@@ -102,8 +102,10 @@ the copy: `NODE_EXTRA_CA_CERTS` and the workspace's `http.<proxy URL>.sslCAInfo`
   runtime can still signal its child, the harness. The pathname socket `/run/factory/runtime.sock`
   stays reachable, so the factory tools work.
 - **Environment.** The harness does not get the runtime's own variables: every `DF_*` variable
-  except `DF_RUNTIME_SOCK`, `DF_RUN_DIR` and `DF_LOG_FORMAT`, which the MCP server needs, is removed
-  (by the wrapper, or by the runtime itself with `sandbox.landlock: disabled`). Variables of the
+  is removed (by the wrapper, or by the runtime itself with `sandbox.landlock: disabled`)
+  except `DF_RUNTIME_SOCK`, `DF_RUN_DIR` and `DF_LOG_FORMAT`, which the MCP server needs, and
+  `DF_HARNESS_CA_FILE`, a harness variable the control plane sets in `Assign` (the instance CA
+  file the Mistral Vibe image's interpreter reads). Variables of the
   project image and of the run stay, so toolchain variables like `PATH` or `JAVA_HOME` keep working.
   None of the removed variables is a secret.
 - **Descriptors.** The harness inherits stdin, stdout and stderr only.
@@ -187,7 +189,7 @@ The setting is instance-wide; there is no per-project switch. With `disabled`:
   `Landlock disabled by instance configuration; harness runs unrestricted` at the start of every run;
 - the system prompt no longer names the writable directories;
 - the harness can read the TLS private key, write the outbox, signal the runtime (same user) and
-  modify whatever file permissions allow. The `DF_*` variables stay hidden from it.
+  modify whatever file permissions allow. The runtime's own `DF_*` variables stay hidden from it.
 
 The control plane passes the value to every sandbox pod as `DF_LANDLOCK`
 (see the [runtime reference](../reference/sandbox-runtime/configuration.md)).
@@ -207,9 +209,9 @@ the archive.
   packs (best effort: a process that left the group itself can still run, so the rules below do not
   rely on it).
 - Only the directories of the harness profile below `HOME` are read (`.claude/projects` for Claude
-  Code, `.local/share/opencode` for OpenCode). The runtime validates each declared directory on the
-  raw string: no leading `/`, no empty, `.` or `..` component. An invalid one fails the run before
-  the harness starts.
+  Code, `.local/share/opencode` for OpenCode, `.vibe/logs/session` for Mistral Vibe). The runtime
+  validates each declared directory on the raw string: no leading `/`, no empty, `.` or `..`
+  component. An invalid one fails the run before the harness starts.
 - It works on file descriptors, never on paths: every directory is opened from its parent
   descriptor with `O_NOFOLLOW`, every file with `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY`. A symbolic
   link fails to open and a FIFO does not block. Type and link count come from `fstat` on the open

@@ -209,6 +209,13 @@ pub(crate) struct RunScenario {
     /// `AcpHarness.session_state_dirs` and the archive of `Continuation.session_state`.
     session_state_dirs: Vec<String>,
     session_state: Vec<u8>,
+    /// The skill fields of `AcpHarness`, as the control plane renders them from the profile.
+    skills_dir: String,
+    other_home_skill_dirs: Vec<String>,
+    repository_skill_dirs: Vec<String>,
+    skills: Vec<df_proto::agent::v1::Skill>,
+    /// Extra variables of `AcpHarness.env`.
+    harness_env: Vec<(String, String)>,
     memory_context: String,
     release_up_front: bool,
     timeouts: Timeouts,
@@ -257,6 +264,11 @@ impl RunScenario {
             continuation: None,
             session_state_dirs: Vec::new(),
             session_state: Vec::new(),
+            skills_dir: String::new(),
+            other_home_skill_dirs: Vec::new(),
+            repository_skill_dirs: Vec::new(),
+            skills: Vec::new(),
+            harness_env: Vec::new(),
             memory_context: String::new(),
             release_up_front: false,
             timeouts: Timeouts::default(),
@@ -341,6 +353,34 @@ impl RunScenario {
         self
     }
 
+    /// The skill directories of the harness and the skills of the run (`AcpHarness` skill fields),
+    /// as the control plane renders them from the harness profile.
+    pub(crate) fn skills(
+        mut self,
+        skills_dir: &str,
+        other_home_skill_dirs: &[&str],
+        repository_skill_dirs: &[&str],
+        skills: Vec<df_proto::agent::v1::Skill>,
+    ) -> Self {
+        self.skills_dir = skills_dir.to_string();
+        self.other_home_skill_dirs = other_home_skill_dirs
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        self.repository_skill_dirs = repository_skill_dirs
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        self.skills = skills;
+        self
+    }
+
+    /// A variable in the environment of the harness (`AcpHarness.env`).
+    pub(crate) fn harness_env(mut self, name: &str, value: &str) -> Self {
+        self.harness_env.push((name.to_string(), value.to_string()));
+        self
+    }
+
     /// The memory block of the run (`Assign.memory_context`).
     pub(crate) fn memory_context(mut self, block: &str) -> Self {
         self.memory_context = block.to_string();
@@ -397,12 +437,15 @@ impl RunScenario {
                         "--script".to_string(),
                         self.script_file.to_string_lossy().to_string(),
                     ],
-                    env: std::collections::HashMap::new(),
+                    env: self.harness_env.iter().cloned().collect(),
                     model: None,
                     files: vec![],
                     mcp_endpoint: String::new(),
                     session_state_dirs: self.session_state_dirs.clone(),
-                    ..Default::default()
+                    skills_dir: self.skills_dir.clone(),
+                    other_home_skill_dirs: self.other_home_skill_dirs.clone(),
+                    repository_skill_dirs: self.repository_skill_dirs.clone(),
+                    skills: self.skills.clone(),
                 })),
             }),
             tools: self.tools.clone(),

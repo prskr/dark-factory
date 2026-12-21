@@ -246,6 +246,7 @@ fn provider(
     models.sort_by(|a, b| a.model_id.cmp(&b.model_id));
     ModelProviderInput {
         name: name.into(),
+        kind: df_core::model_provider::ProviderKind::Generic,
         credential_ref_id: credential,
         scheme,
         credential_header: None,

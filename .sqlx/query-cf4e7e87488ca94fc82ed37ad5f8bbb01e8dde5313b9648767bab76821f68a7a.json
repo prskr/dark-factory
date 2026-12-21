@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, credential_ref_id, credential_scheme, credential_header,\n                          credential_prefix, headers AS \"headers: Json<Vec<HeaderTemplate>>\"\n                   FROM model_providers WHERE id = $1 FOR UPDATE",
+  "query": "SELECT id, name, kind, credential_ref_id, credential_scheme, credential_header,\n                          credential_prefix, headers AS \"headers: Json<Vec<HeaderTemplate>>\"\n                   FROM model_providers WHERE id = $1 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "model_providers",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "credential_ref_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "credential_scheme",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "credential_header",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "credential_prefix",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "headers: Json<Vec<HeaderTemplate>>",
         "type_info": "Jsonb",
         "origin": {
@@ -91,10 +102,11 @@
       false,
       false,
       false,
+      false,
       true,
       true,
       false
     ]
   },
-  "hash": "c86bf10dfbaa4dbad2d7a3ff25c4ecdb871f9edb383cb62dc68357eeefda0d20"
+  "hash": "cf4e7e87488ca94fc82ed37ad5f8bbb01e8dde5313b9648767bab76821f68a7a"
 }

@@ -90,6 +90,8 @@ renders the instance config the same way twice:
           image: "ghcr.io/prskr/dark-factory/claude-harness:0.118.1"
         opencode:
           image: "ghcr.io/prskr/dark-factory/opencode-harness:2.5.1"
+        mistralVibe:
+          image: "ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.4"
       clusterTargets:
         anyNamespace: false
         namespaces: []

@@ -312,7 +312,7 @@ fn sandbox_section_defaults_leave_runtime_class_and_storage_class_unset() {
 #[test]
 fn harness_images_come_from_the_parsed_instance_config() {
     let yaml = format!(
-        "{MINIMAL_CONFIG_YAML}harness:\n  claudeCode:\n    image: registry.example/harness:1\n  opencode:\n    image: registry.example/opencode:2\n"
+        "{MINIMAL_CONFIG_YAML}harness:\n  claudeCode:\n    image: registry.example/harness:1\n  opencode:\n    image: registry.example/opencode:2\n  mistralVibe:\n    image: registry.example/mistral-vibe:3\n"
     );
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!(
@@ -325,6 +325,10 @@ fn harness_images_come_from_the_parsed_instance_config() {
             (
                 OPENCODE_HARNESS.to_string(),
                 "registry.example/opencode:2".to_string()
+            ),
+            (
+                MISTRAL_VIBE_HARNESS.to_string(),
+                "registry.example/mistral-vibe:3".to_string()
             )
         ])
     );
@@ -342,7 +346,7 @@ fn opencode_defaults_and_overrides_come_from_the_instance_config() {
         "ghcr.io/prskr/dark-factory/opencode-harness:2.5.1"
     );
     assert!(cfg.harness.opencode.env.is_empty());
-    assert_eq!(cfg.harness.images().len(), 2);
+    assert_eq!(cfg.harness.images().len(), 3);
 
     let yaml = format!(
         "{MINIMAL_CONFIG_YAML}harness:\n  opencode:\n    image: registry.example/oc:1\n    adapterCommand: [/bin/oc]\n    env:\n      A: b\n"
@@ -370,9 +374,46 @@ fn opencode_rejects_unknown_keys() {
 }
 
 #[test]
+fn mistral_vibe_defaults_and_overrides_come_from_the_instance_config() {
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
+    assert_eq!(
+        cfg.harness.mistral_vibe.adapter_command,
+        ["/opt/harness/mistral-vibe/bin/vibe-acp"]
+    );
+    assert_eq!(
+        cfg.harness.mistral_vibe.image,
+        "ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.4"
+    );
+    assert!(cfg.harness.mistral_vibe.env.is_empty());
+
+    let yaml = format!(
+        "{MINIMAL_CONFIG_YAML}harness:\n  mistralVibe:\n    image: registry.example/mv:1\n    adapterCommand: [/bin/mv]\n    env:\n      A: b\n"
+    );
+    let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
+    assert_eq!(
+        cfg.harness.images()[MISTRAL_VIBE_HARNESS],
+        "registry.example/mv:1"
+    );
+    assert_eq!(
+        cfg.harness.adapter_command(MISTRAL_VIBE_HARNESS),
+        Some(&["/bin/mv".to_string()][..])
+    );
+    assert_eq!(cfg.harness.env(MISTRAL_VIBE_HARNESS).unwrap()["A"], "b");
+}
+
+#[test]
+fn mistral_vibe_rejects_unknown_keys() {
+    let err = InstanceConfig::from_yaml_str(&format!(
+        "{MINIMAL_CONFIG_YAML}harness:\n  mistralVibe:\n    settingsJson: x\n"
+    ))
+    .unwrap_err();
+    assert!(err.to_string().contains("unknown field"), "{err}");
+}
+
+#[test]
 fn blank_harness_image_counts_as_not_configured() {
     let yaml = format!(
-        "{MINIMAL_CONFIG_YAML}harness:\n  claudeCode:\n    image: \"  \"\n  opencode:\n    image: \"\"\n"
+        "{MINIMAL_CONFIG_YAML}harness:\n  claudeCode:\n    image: \"  \"\n  opencode:\n    image: \"\"\n  mistralVibe:\n    image: \"\"\n"
     );
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert!(cfg.harness.images().is_empty());

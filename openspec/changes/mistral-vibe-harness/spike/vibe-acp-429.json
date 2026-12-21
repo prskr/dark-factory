@@ -1,0 +1,26 @@
+{
+  "captured": "2026-12-19",
+  "task": "1.6 (mistral-vibe-harness spike)",
+  "setup": "vibe-acp 3.2.4 (harness prefix) against a fake OpenAI-compatible model server answering every POST /v1/chat/completions with HTTP 429, header Retry-After: 20, and a Mistral-style error body",
+  "upstream_429_response": {
+    "status": 429,
+    "headers": { "Retry-After": "20" },
+    "body": {
+      "message": "Rate limit exceeded for model fake-model: too many requests, please retry later.",
+      "type": "rate_limit_error",
+      "param": null,
+      "code": "rate_limit_exceeded"
+    }
+  },
+  "acp_session_prompt_error": {
+    "code": -31001,
+    "message": "Rate limit exceeded for df (model: fake-model).",
+    "data": { "provider": "df", "model": "fake-model" }
+  },
+  "notes": [
+    "Vibe retried the 429 within its retry budget for ~280 s before session/prompt returned the error (prompt_s 280.49 in the capture run).",
+    "The Retry-After header is NOT propagated into the ACP error data; data carries only provider and model.",
+    "Vibe synthesizes the ACP message itself ('Rate limit exceeded for <provider> (model: <model>).'); the upstream body's message text does not reach the ACP error.",
+    "factory-agent parse_rate_limit already matches the message (lowercased starts with 'rate limit'); the data check does not match (no 'error' key in data)."
+  ]
+}

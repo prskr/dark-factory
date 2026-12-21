@@ -66,9 +66,12 @@ sequenceDiagram
   artifacts the details keep the title "Details".
 - **Transcript**: after every stored artifact the control plane adds a row with the name and
   type ("findings.md · Markdown") under the agent's tool row; it opens the current version. A
-  failed write shows only the tool row. It works the same for every harness, also when the harness
-  wraps the tool (OpenCode's `execute`). Transcripts from before this row existed show only the
-  tool rows.
+  failed write shows only the tool row. The row comes from the control plane's own artifact event,
+  not from how the harness reports the call, so it works the same for every harness — also when the
+  harness wraps the call in a code tool (OpenCode's `execute`) or surfaces it under another name
+  (Mistral Vibe's `mcp_factory.write_artifact`). How the tool row itself is marked as a factory
+  call is a separate, name-based rule ([Agent runs](../architecture/agent-runs.md#agent-tools)).
+  Transcripts from before this row existed show only the tool rows.
 - **Split view** (from 768 px): opening an artifact shows it next to the transcript, with the message
   box below the transcript. From 1280 px the details column collapses to its strip while an
   artifact is open; from 768 to 1279 px an open details slide-over closes. Closing the artifact

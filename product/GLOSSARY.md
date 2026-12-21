@@ -338,6 +338,10 @@ _Avoid_: Silencer, blocklist, blacklist, mute
 An upstream model service together with the one credential Dark Factory uses for it. Two accounts at the same service are two model providers. A persona uses exactly one.
 _Avoid_: Connection, provider account, LLM backend
 
+**Provider kind**:
+The dialect a model provider speaks next to its wire API: `generic` (the plain wire format, the default) or `mistral` (Mistral's own chat dialect). The harness configuration follows it, and a provider of kind `mistral` offers only OpenAI Chat Completions.
+_Avoid_: Provider type, provider mode, provider flavor
+
 **Factory minion**:
 The control plane's own optional model call: no tools, one text answer, off until a board member selects one model of a model provider. It writes task titles, persona descriptions, skill descriptions and, where a project chooses it, continuation summaries. Its calls go through the gateway and count as usage.
 _Avoid_: Assistant, helper agent, summarizer

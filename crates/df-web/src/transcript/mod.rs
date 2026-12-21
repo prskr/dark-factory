@@ -11,7 +11,7 @@ use df_db::transcript::items::ItemState;
 use df_proto::transcript::v1::{
     ArtifactWritten, ContentBlock, FactoryActivity, ForgeActivity, Item as StoredItem, NoticeLevel,
     Plan, PlanEntryStatus, PushVerdict, ToolCall, ToolCallContent, ToolCallStatus, ToolKind,
-    WebhookReceived, content_block, item, tool_call_content,
+    ToolOrigin, WebhookReceived, content_block, item, tool_call_content,
 };
 use jiff::Timestamp;
 use maud::{Markup, html};
@@ -497,7 +497,7 @@ impl Folder {
 
 fn tool_item(t: &ToolCall, state: ItemState) -> ToolItem {
     ToolItem {
-        title: t.title.clone(),
+        title: tool_title(t),
         kind: tool_kind(t.kind),
         status: if state == ItemState::Interrupted {
             ToolStatus::Interrupted
@@ -510,6 +510,37 @@ fn tool_item(t: &ToolCall, state: ItemState) -> ToolItem {
         raw_output: t.raw_output_json.clone(),
         truncated: t.truncated,
     }
+}
+
+/// The shown title of a tool call: a call of the factory (origin `FACTORY`) reads
+/// `factory: <tool>` whatever title the harness sent (spec `task-ui`, "Factory tool call
+/// titles alike for every harness"); any other call keeps the harness title. The tool name
+/// is parsed from the title, the way `factory-agent` recognizes a factory tool (design D4 of
+/// `mistral-vibe-harness`): an optional `mcp__` or `mcp_` prefix, then `factory`, one
+/// separator of `__`, `.`, `_` or `/` and the name. A title already of the form
+/// `factory: <tool>` (Claude Code's adapter) is kept as it is; a title that does not parse
+/// keeps the harness title.
+fn tool_title(t: &ToolCall) -> String {
+    if t.origin() != ToolOrigin::Factory {
+        return t.title.clone();
+    }
+    factory_tool_name(&t.title).map_or_else(|| t.title.clone(), |name| format!("factory: {name}"))
+}
+
+/// The factory tool name a title carries, if any (see [`tool_title`]).
+fn factory_tool_name(title: &str) -> Option<&str> {
+    if let Some(name) = title.strip_prefix("factory: ") {
+        return Some(name).filter(|name| !name.is_empty());
+    }
+    let rest = title
+        .strip_prefix("mcp__")
+        .or_else(|| title.strip_prefix("mcp_"))
+        .unwrap_or(title);
+    let after_server = rest.strip_prefix("factory")?;
+    ["__", ".", "_", "/"]
+        .into_iter()
+        .find_map(|separator| after_server.strip_prefix(separator))
+        .filter(|name| !name.is_empty())
 }
 
 fn plan_items(p: &Plan) -> Vec<PlanItem> {

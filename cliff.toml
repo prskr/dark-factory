@@ -28,6 +28,7 @@ helm install df oci://{{ registry }}/charts/dark-factory --version {{ version }}
 | Reference project | `{{ registry }}/claude-project:{{ version }}@{{ get_env(name="RELEASE_DIGEST_CLAUDE_PROJECT", default=unknown) }}` |
 | Claude harness | `{{ registry }}/claude-harness:{{ get_env(name="RELEASE_TAG_CLAUDE_HARNESS", default="<tag>") }}@{{ get_env(name="RELEASE_DIGEST_CLAUDE_HARNESS", default=unknown) }}` |
 | OpenCode harness | `{{ registry }}/opencode-harness:{{ get_env(name="RELEASE_TAG_OPENCODE_HARNESS", default="<tag>") }}@{{ get_env(name="RELEASE_DIGEST_OPENCODE_HARNESS", default=unknown) }}` |
+| Mistral Vibe harness | `{{ registry }}/mistral-vibe-harness:{{ get_env(name="RELEASE_TAG_MISTRAL_VIBE_HARNESS", default="<tag>") }}@{{ get_env(name="RELEASE_DIGEST_MISTRAL_VIBE_HARNESS", default=unknown) }}` |
 {% set_global breaking = [] -%}
 {% for commit in commits -%}
 {% set subject = commit.message | split(pat="\n") | first -%}

@@ -31,6 +31,7 @@ async fn credential(pool: &PgPool, actor: Actor<'_>, name: &str) -> Uuid {
 pub(crate) fn input(name: &str, credential: Uuid) -> ModelProviderInput {
     ModelProviderInput {
         name: name.into(),
+        kind: ProviderKind::Generic,
         credential_ref_id: credential,
         scheme: CredentialScheme::XApiKey,
         credential_header: None,
@@ -116,6 +117,51 @@ async fn provider_is_stored_with_its_apis_and_audited() {
     assert_eq!(details.len(), 2);
     assert_eq!(details[1]["before"]["scheme"], "x-api-key");
     assert_eq!(details[1]["after"]["scheme"], "bearer");
+}
+
+#[tokio::test]
+async fn the_kind_is_stored_changed_and_audited() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (principal, roles) = actor();
+    let actor = Actor {
+        principal: &principal,
+        roles: &roles,
+    };
+    let credential = credential(&pool, actor, "k").await;
+    let saved = save_model_provider(&pool, actor, None, &input("Work", credential))
+        .await
+        .unwrap();
+    assert_eq!(
+        get_model_provider(&pool, saved.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .input
+            .kind,
+        ProviderKind::Generic
+    );
+
+    let mut changed = input("Work", credential);
+    changed.kind = ProviderKind::Mistral;
+    changed
+        .apis
+        .retain(|api| api.wire_api == WireApi::OpenAiChat);
+    changed
+        .models
+        .retain(|model| model.wire_api == WireApi::OpenAiChat);
+    save_model_provider(&pool, actor, Some(saved.id), &changed)
+        .await
+        .unwrap();
+
+    let reloaded = get_model_provider(&pool, saved.id).await.unwrap().unwrap();
+    assert_eq!(reloaded.input.kind, ProviderKind::Mistral);
+    let details: Vec<serde_json::Value> =
+        sqlx::query_scalar("SELECT details FROM audit_log WHERE action = 'model_provider.update'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(details[0]["before"]["kind"], "generic");
+    assert_eq!(details[0]["after"]["kind"], "mistral");
 }
 
 async fn saved_provider(pool: &PgPool, actor: Actor<'_>) -> ModelProviderRecord {
@@ -424,6 +470,60 @@ async fn migration_of_an_empty_instance_creates_no_provider() {
     crate::MIGRATOR.run(&pool).await.unwrap();
 
     assert!(list_model_providers(&pool).await.unwrap().is_empty());
+}
+
+/// Migrates to just before the migration that adds the provider kind.
+async fn migrate_to_before_provider_kind(pool: &PgPool) {
+    let versions: Vec<_> = crate::MIGRATOR.iter().collect();
+    let at = versions
+        .iter()
+        .position(|m| m.description.contains("provider kind"))
+        .unwrap();
+    crate::MIGRATOR
+        .run_to(versions[at - 1].version, pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn existing_providers_keep_the_generic_kind_after_the_upgrade() {
+    let pool = df_test_postgres::empty_pool().await;
+    migrate_to_before_provider_kind(&pool).await;
+    let credential = Uuid::now_v7();
+    let provider = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO credential_refs (id, name, secret_ref) VALUES ($1, 'c', 'k8s://llm/key')",
+    )
+    .bind(credential)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO model_providers (id, name, credential_ref_id, credential_scheme) \
+         VALUES ($1, 'Work', $2, 'bearer')",
+    )
+    .bind(provider)
+    .bind(credential)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    crate::MIGRATOR.run(&pool).await.unwrap();
+
+    let kind: String = sqlx::query_scalar("SELECT kind FROM model_providers WHERE id = $1")
+        .bind(provider)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kind, "generic");
+    let loaded = get_model_provider(&pool, provider).await.unwrap().unwrap();
+    assert_eq!(loaded.input.kind, ProviderKind::Generic);
+    // The check constraint refuses a kind outside the two values.
+    let invalid = sqlx::query("UPDATE model_providers SET kind = 'bedrock' WHERE id = $1")
+        .bind(provider)
+        .execute(&pool)
+        .await;
+    assert!(invalid.is_err());
 }
 
 #[tokio::test]

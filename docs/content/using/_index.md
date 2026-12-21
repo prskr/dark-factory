@@ -32,7 +32,8 @@ Set up in this order:
 1. [Credentials, projects and personas](setup.md): references to the forge and model
    credentials, the repositories and the agents.
 2. [Model providers](model-providers.md): the model services agents use, their models and credentials.
-   [OpenCode](opencode.md) shows a persona with the second harness.
+   [OpenCode](opencode.md) and [Mistral Vibe](mistral-vibe.md) show a persona with the second and
+   third harness.
 3. [Skills](skills.md): working rules that reach every run of a persona or project.
 4. [Tasks](tasks.md): describe the work, follow the transcript, send messages, stop or cancel.
 5. [Requests](requests.md): answer questions and decide approvals.

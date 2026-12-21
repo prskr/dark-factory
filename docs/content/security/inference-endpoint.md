@@ -23,12 +23,21 @@ pod IP and answers `403` for an unknown source (or a run without a model provide
 the gateway has its first policy snapshot. The harness reaches it directly: the host is in the
 sandbox's `NO_PROXY`, so the request does not use the egress proxy.
 
-The harness gets the endpoint and a fixed placeholder key in its environment (Claude Code:
-`ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set to `df-placeholder`,
-`ANTHROPIC_MODEL` with the persona's model, `NODE_EXTRA_CA_CERTS`) and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, so Claude Code sends no
-telemetry or update checks past the endpoint. For `opencode` the base URL and the placeholder key are
-passed inside `OPENCODE_CONFIG_CONTENT` (see the
-[agent channel reference](../reference/agent-channel/configuration.md)). The placeholder is not a secret.
+The harness gets the endpoint and a fixed placeholder key; how it gets them differs per harness:
+
+| Harness | Base URL | Placeholder key `df-placeholder` | Configuration | CA file `/run/factory/ca/ca.crt` |
+| --- | --- | --- | --- | --- |
+| `claude-code` | `ANTHROPIC_BASE_URL` | `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` with a `claude-subscription` provider | none; `ANTHROPIC_MODEL` names the persona's model | `NODE_EXTRA_CA_CERTS` |
+| `opencode` | in the configuration document | in the configuration document | `OPENCODE_CONFIG_CONTENT` | `NODE_EXTRA_CA_CERTS` |
+| `mistral-vibe` | `api_base` in `.vibe/config.toml` | `MISTRAL_API_KEY` | the file `.vibe/config.toml` below `HOME` | `DF_HARNESS_CA_FILE`, read only by the `sitecustomize.py` of the harness image's Python |
+
+Each harness also gets a fixed variable that keeps its non-essential traffic off
+(`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `OPENCODE_DISABLE_MODELS_FETCH=1` and
+`OPENCODE_DISABLE_AUTOUPDATE=1`, `VIBE_DISABLE_EXTERNAL_MONITORING=1`). None of the harness
+profiles sets `SSL_CERT_FILE`: it would replace the CA store of the agent's tools instead of adding
+to it — for `mistral-vibe` the instance CA reaches only the harness image's Python, and the tools
+keep their own store. The placeholder is not a secret. Every variable and file is listed in the
+[agent channel reference](../reference/agent-channel/configuration.md).
 
 ## Paths and status codes
 

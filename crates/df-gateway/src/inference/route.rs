@@ -86,6 +86,10 @@ mod tests {
             (Method::POST, "/v1/models"),
             (Method::POST, "/v1/messages/"),
             (Method::POST, "/v1/../v1/messages"),
+            // The two first-party requests a `mistral`-kind Vibe run makes at start (spec
+            // scenario "Start without egress"): the gateway answers both with 404.
+            (Method::GET, "/api/v1/code/managed-config"),
+            (Method::GET, "/v1/models/mistral-large-4"),
         ] {
             assert_eq!(resolve(&method, path, CHOSEN), None, "{method} {path}");
         }

@@ -8,6 +8,7 @@ use std::path::Path;
 use df_proto::agent::v1::{AcpHarness, HarnessFile, Skill, SkillFile};
 use df_proto::transcript::v1::NoticeLevel;
 
+use super::RunScenario;
 use crate::harness::prepare_harness_environment;
 use crate::skills::{deliver, notices};
 
@@ -619,4 +620,86 @@ fn every_repository_skill_directory_is_checked() {
 fn a_run_without_skills_has_no_skill_notice() {
     let temp = tempfile::tempdir().unwrap();
     assert!(notices(&AcpHarness::default(), temp.path()).is_empty());
+}
+
+/// Commits `path` with `content` to the upstream of `scenario`, so the clone of the run contains
+/// it.
+fn commit_to_upstream(scenario: &RunScenario, path: &str, content: &str) {
+    let work = scenario.temp.path().join("seed");
+    super::clone_for_workspace_test(&scenario.upstream, &work);
+    let file = work.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, content).unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&work)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["add", path]);
+    git(&["commit", "--no-gpg-sign", "-m", "repository skill"]);
+    git(&["push", "origin", "main"]);
+}
+
+#[tokio::test]
+async fn a_repository_vibe_skill_with_the_name_of_a_factory_skill_gets_a_warning() {
+    // Scenario "Repository skill with the same name" of the `mistral-vibe` profile
+    // (`mistral-vibe-harness`): the run gets `release-notes`, the repository contains
+    // `.vibe/skills/release-notes/SKILL.md`, and a `skills.repository_skill_shadowed` notice
+    // names it. The directories are those the control plane renders from the profile (design D3);
+    // the runtime reads them from `Assign` and needs no harness-specific code.
+    let script = r#"
+sessions:
+  new:
+    - - say: "done"
+      - end: end_turn
+"#;
+    let Some(scenario) = RunScenario::new("run-vibe-skill-shadow", script) else {
+        return;
+    };
+    commit_to_upstream(
+        &scenario,
+        ".vibe/skills/release-notes/SKILL.md",
+        "repository",
+    );
+    // `main` creates the directories of the run before `run_session`; the scenario assembles the
+    // parameters directly, so it creates `HOME` itself.
+    fs::create_dir_all(scenario.home_dir()).unwrap();
+
+    let (_, messages) = scenario
+        .skills(
+            ".vibe/skills",
+            &[".agents/skills"],
+            &[".vibe/skills", ".agents/skills"],
+            vec![md("release-notes")],
+        )
+        .release_up_front()
+        .run(|_, _| {})
+        .await;
+
+    let shadowed: Vec<_> = messages
+        .iter()
+        .filter_map(|message| match &message.body {
+            Some(df_proto::agent::v1::agent_message::Body::TranscriptEvent(event)) => {
+                match &event.kind {
+                    Some(df_proto::transcript::v1::event::Kind::Notice(notice))
+                        if notice.code == "skills.repository_skill_shadowed" =>
+                    {
+                        Some(notice)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shadowed.len(), 1, "{messages:?}");
+    assert_eq!(shadowed[0].level, NoticeLevel::Warning as i32);
+    assert!(
+        shadowed[0].message.contains(".vibe/skills/release-notes"),
+        "{}",
+        shadowed[0].message
+    );
 }

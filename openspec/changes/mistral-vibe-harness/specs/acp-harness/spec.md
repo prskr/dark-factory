@@ -94,14 +94,14 @@ The runtime SHALL fail the run before anything is removed or written if `skills_
 ## ADDED Requirements
 
 ### Requirement: Factory tool calls recognized by name
-The runtime SHALL give a tool call origin `FACTORY` when its tool name is `factory` joined to a tool of the runtime's factory MCP server by `__`, `.`, `_` or `/`, with an optional `mcp__` prefix. The tool name is ACP `_meta.tool_name` when present, otherwise the ACP tool call's name or title. Any other tool call SHALL get origin `HARNESS`, also a code tool call whose code calls factory tools. No harness-specific prefix SHALL be needed.
+The runtime SHALL give a tool call origin `FACTORY` when its tool name is `factory` joined to a tool of the runtime's factory MCP server by `__`, `.`, `_` or `/`, with an optional `mcp__` or `mcp_` prefix. The tool name is ACP `_meta.tool_name` when present, otherwise the ACP tool call's name or title. Any other tool call SHALL get origin `HARNESS`, also a code tool call whose code calls factory tools. No harness-specific prefix SHALL be needed.
 
 #### Scenario: Claude Code factory tool
 - **WHEN** Claude Code calls a tool named `mcp__factory__read_artifact`
 - **THEN** the transcript event has origin `FACTORY`
 
 #### Scenario: Mistral Vibe factory tool
-- **WHEN** Vibe sends a tool call with title `Reading artifact` and `_meta.tool_name` `factory.read_artifact`
+- **WHEN** Vibe sends a tool call with title `mcp_factory.recall` and `_meta.tool_name` `mcp_factory.recall` (the shape Vibe 3.2.4 sends, spike task 1.3)
 - **THEN** the transcript event has origin `FACTORY`
 
 #### Scenario: Tool of another MCP server

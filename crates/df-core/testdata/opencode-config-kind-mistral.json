@@ -1,0 +1,24 @@
+{
+  "provider": {
+    "df": {
+      "npm": "@ai-sdk/mistral",
+      "name": "Dark Factory",
+      "options": {
+        "baseURL": "https://gateway.example:8443/inference/v1",
+        "apiKey": "df-placeholder"
+      },
+      "models": {
+        "mistral-large-4": {
+          "name": "mistral-large-4",
+          "limit": { "context": 1048576, "output": 262144 }
+        }
+      }
+    }
+  },
+  "model": "df/mistral-large-4",
+  "small_model": "df/mistral-large-4",
+  "enabled_providers": ["df"],
+  "autoupdate": false,
+  "policies": [{ "action": "plugin.use", "resource": "*", "effect": "deny" }],
+  "permission": { "question": "deny", "websearch": "deny" }
+}

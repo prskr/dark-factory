@@ -476,7 +476,7 @@ async fn a_harness_without_a_skill_directory_gets_the_basics_in_the_system_promp
         files: basics.rendered_files(),
     });
 
-    let files = harness_files(&env.ctx, &rc, &profile, &[], &skills, true);
+    let files = harness_files(&env.ctx, &rc, &profile, &[], &skills, true, None);
 
     let prompt = &files[0].content;
     let basics = &basics.body;

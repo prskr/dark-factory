@@ -64,6 +64,66 @@ impl FromStr for WireApi {
     }
 }
 
+/// The API dialect clients speak to the provider on top of its wire APIs (mistral-vibe-harness
+/// design D10): `generic` speaks the plain wire format, `mistral` speaks Mistral's stricter
+/// dialect of it. Harness configurations follow the kind; the gateway's routing, upstream
+/// selection and usage parsing stay keyed on the wire API, which Mistral shares with the
+/// `OpenAI` Chat Completions format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum ProviderKind {
+    /// The plain wire format of each wire API.
+    #[default]
+    Generic,
+    /// Mistral's dialect: `OpenAI` Chat Completions only.
+    Mistral,
+}
+
+impl ProviderKind {
+    pub const ALL: [Self; 2] = [Self::Generic, Self::Mistral];
+
+    /// The stored and displayed identifier (`model_providers.kind`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Generic => "generic",
+            Self::Mistral => "mistral",
+        }
+    }
+
+    /// Name for the UI.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Generic => "Generic",
+            Self::Mistral => "Mistral",
+        }
+    }
+}
+
+impl fmt::Display for ProviderKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ProviderKind {
+    type Err = ParseEnumError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == s)
+            .ok_or_else(|| ParseEnumError {
+                kind: "ProviderKind",
+                value: s.to_string(),
+            })
+    }
+}
+
+impl serde::Serialize for ProviderKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 /// How the gateway presents the provider credential to the upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CredentialScheme {
@@ -188,6 +248,7 @@ pub struct ProviderModel {
 /// The configuration of a model provider that is checked as a whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderConfig {
+    pub kind: ProviderKind,
     pub apis: Vec<ProviderApi>,
     pub scheme: CredentialScheme,
     /// Header name of [`CredentialScheme::Header`].
@@ -207,6 +268,8 @@ pub enum ProviderError {
     InvalidUrl(WireApi),
     #[error("A Claude subscription can only be used with Anthropic Messages.")]
     SubscriptionNeedsAnthropic,
+    #[error("A Mistral provider offers only OpenAI Chat Completions. Uncheck {} or choose kind Generic.", .wire_api.label())]
+    MistralKindWithAnotherApi { wire_api: WireApi },
     #[error("Extra headers are not available with the Claude subscription scheme.")]
     SubscriptionNoHeaders,
     #[error("A custom header scheme needs a header name.")]
@@ -250,6 +313,16 @@ impl ProviderConfig {
                 .any(|api| api.wire_api != WireApi::AnthropicMessages)
         {
             return Err(ProviderError::SubscriptionNeedsAnthropic);
+        }
+        if self.kind == ProviderKind::Mistral
+            && let Some(api) = self
+                .apis
+                .iter()
+                .find(|api| api.wire_api != WireApi::OpenAiChat)
+        {
+            return Err(ProviderError::MistralKindWithAnotherApi {
+                wire_api: api.wire_api,
+            });
         }
         if self.scheme == CredentialScheme::ClaudeSubscription && !self.headers.is_empty() {
             return Err(ProviderError::SubscriptionNoHeaders);
@@ -334,6 +407,7 @@ mod tests {
 
     fn config() -> ProviderConfig {
         ProviderConfig {
+            kind: ProviderKind::Generic,
             apis: vec![ProviderApi {
                 wire_api: WireApi::AnthropicMessages,
                 upstream_url: "https://api.anthropic.com".into(),
@@ -592,6 +666,54 @@ mod tests {
     }
 
     #[test]
+    fn a_mistral_provider_offers_only_openai_chat_completions() {
+        let mut chat_only = config();
+        chat_only.kind = ProviderKind::Mistral;
+        chat_only.apis = vec![ProviderApi {
+            wire_api: WireApi::OpenAiChat,
+            upstream_url: "https://api.mistral.ai".into(),
+        }];
+        assert_eq!(chat_only.validate(), Ok(()));
+
+        for api in [WireApi::AnthropicMessages, WireApi::OpenAiResponses] {
+            let mut config = config();
+            config.kind = ProviderKind::Mistral;
+            config.apis = vec![
+                ProviderApi {
+                    wire_api: WireApi::OpenAiChat,
+                    upstream_url: "https://api.mistral.ai".into(),
+                },
+                ProviderApi {
+                    wire_api: api,
+                    upstream_url: "https://api.example.org".into(),
+                },
+            ];
+            assert_eq!(
+                config.validate(),
+                Err(ProviderError::MistralKindWithAnotherApi { wire_api: api }),
+                "{api}"
+            );
+        }
+        let mut with_responses = config();
+        with_responses.kind = ProviderKind::Mistral;
+        with_responses.apis = vec![
+            ProviderApi {
+                wire_api: WireApi::OpenAiChat,
+                upstream_url: "https://api.mistral.ai".into(),
+            },
+            ProviderApi {
+                wire_api: WireApi::OpenAiResponses,
+                upstream_url: "https://api.example.org".into(),
+            },
+        ];
+        assert_eq!(
+            with_responses.validate().unwrap_err().to_string(),
+            "A Mistral provider offers only OpenAI Chat Completions. Uncheck OpenAI Responses or \
+             choose kind Generic."
+        );
+    }
+
+    #[test]
     fn enums_round_trip_through_their_identifiers() {
         for api in WireApi::ALL {
             assert_eq!(api.as_str().parse::<WireApi>(), Ok(api));
@@ -599,6 +721,10 @@ mod tests {
         for scheme in CredentialScheme::ALL {
             assert_eq!(scheme.as_str().parse::<CredentialScheme>(), Ok(scheme));
         }
+        for kind in ProviderKind::ALL {
+            assert_eq!(kind.as_str().parse::<ProviderKind>(), Ok(kind));
+        }
         assert!("grpc".parse::<WireApi>().is_err());
+        assert!("bedrock".parse::<ProviderKind>().is_err());
     }
 }

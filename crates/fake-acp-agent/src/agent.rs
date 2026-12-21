@@ -65,16 +65,17 @@ impl AgentState {
         }
     }
 
+    /// The session directory: `relative` below `HOME`. By default that is the session state
+    /// directory of the `claude-code` profile (`HarnessProfile::session_state`): a run with a
+    /// read-only workspace carries these files from one run to the next, and `session/load` fails
+    /// without them. A run of another profile passes its own session state directory.
     #[expect(
         clippy::disallowed_methods,
         reason = "stable fallback dir when HOME is unset; a tempfile dir would be deleted, sessions outlive the process"
     )]
-    pub fn default_session_dir() -> PathBuf {
+    pub fn session_dir_below_home(relative: &Path) -> PathBuf {
         let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, PathBuf::from);
-        // Below the session state directory of the `claude-code` profile
-        // (`HarnessProfile::session_state`): a run with a read-only workspace carries these files
-        // from one run to the next, and `session/load` fails without them.
-        home.join(".claude").join("projects").join("fake-acp-agent")
+        home.join(relative)
     }
 }
 
@@ -232,6 +233,8 @@ enum StepOutcome {
     },
     /// The prompt fails with this message.
     Failed(String),
+    /// The prompt fails with this ACP error, as the script shapes it.
+    ErrorResponse(Error),
 }
 
 async fn handle_prompt(
@@ -280,6 +283,10 @@ async fn handle_prompt(
                         "Rate limit exceeded. Retry after {retry_after_seconds} seconds."
                     )
                 })));
+                break;
+            }
+            StepOutcome::ErrorResponse(error) => {
+                failure = Some(error);
                 break;
             }
         }
@@ -809,6 +816,9 @@ async fn play_end(end_step: EndStep, ctx: &TurnContext) -> StepOutcome {
         EndStep::RateLimited(rl) => StepOutcome::RateLimited {
             retry_after_seconds: rl.retry_after_seconds.unwrap_or(3600),
         },
+        EndStep::Error(step) => {
+            StepOutcome::ErrorResponse(Error::new(step.code, step.message).data(step.data))
+        }
     }
 }
 
@@ -825,9 +835,9 @@ async fn wait_for_cancel(ctx: &TurnContext) {
 }
 
 /// Run the fake ACP agent over standard I/O until connection close.
-pub async fn run_stdio(script: Option<Script>) -> anyhow::Result<()> {
+pub async fn run_stdio(script: Option<Script>, session_dir: &Path) -> anyhow::Result<()> {
     let script = script.unwrap_or_default();
-    let session_dir = AgentState::default_session_dir();
+    let session_dir = AgentState::session_dir_below_home(session_dir);
     let state = Arc::new(Mutex::new(AgentState::new(script, session_dir)));
     let agent = build_agent(state);
     agent.connect_to(Stdio::new()).await?;

@@ -144,6 +144,18 @@ OpenCode harness image reference (supports digest or tag)
 {{- end }}
 
 {{/*
+Mistral Vibe harness image reference (supports digest or tag)
+*/}}
+{{- define "dark-factory.harness.mistralVibe.image" -}}
+{{- $img := .Values.image.harness.mistralVibe -}}
+{{- if $img.digest }}
+{{- printf "%s@%s" $img.repository $img.digest }}
+{{- else }}
+{{- printf "%s:%s" $img.repository (required "image.harness.mistralVibe.tag or .digest is required (the harness is tagged with its Vibe version, not the chart appVersion)" $img.tag) }}
+{{- end }}
+{{- end }}
+
+{{/*
 Control plane ServiceAccount name
 */}}
 {{- define "dark-factory.controlPlane.serviceAccountName" -}}

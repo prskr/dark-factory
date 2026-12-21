@@ -179,6 +179,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = "0.7"
+toml = "0.8"
 tonic = { version = "0.14", default-features = false, features = ["transport", "codegen", "router", "tls-ring"] }
 tonic-prost = "0.14"
 tonic-prost-build = "0.14"
@@ -209,3 +210,4 @@ sqlx = "0.9.1 query macros run `cargo metadata` through $CARGO even in offline m
 globset = "rpi-tools 0.27 (df-harness) requires globset =0.4.15; the workspace resolves a single version"
 ssh-key = "0.7 is the line on ed25519-dalek 3 and rand_core 0.10, which the workspace resolves already; the stable 0.6.7 would add ed25519-dalek 2 and rand_core 0.6 (persona-commit-signing, ADR-0063)"
 reqwest = "native-harness-spike: rpi-ai 0.27 builds its provider client on reqwest 0.12; df-harness must hand it a client of the same version"
+toml = "held at the 0.8 line sqlx-core already resolves, so the workspace keeps one toml copy and the Bazel lock gains no new crates (df-core test only)"

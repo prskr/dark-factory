@@ -7,7 +7,8 @@
 use std::collections::HashMap;
 
 use df_core::model_provider::{
-    CredentialScheme, HeaderTemplate, ModelLimits, ProviderApi, ProviderModel, WireApi,
+    CredentialScheme, HeaderTemplate, ModelLimits, ProviderApi, ProviderKind, ProviderModel,
+    WireApi,
 };
 use serde::Serialize;
 use sqlx::PgPool;
@@ -22,6 +23,8 @@ use crate::pool::DbError;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelProviderInput {
     pub name: String,
+    /// The API dialect clients speak to the provider on top of its wire APIs (design D10).
+    pub kind: ProviderKind,
     pub credential_ref_id: Uuid,
     pub scheme: CredentialScheme,
     /// Header name of [`CredentialScheme::Header`].
@@ -67,6 +70,7 @@ pub struct RunModelProvider {
 struct ProviderRow {
     id: Uuid,
     name: String,
+    kind: String,
     credential_ref_id: Uuid,
     credential_scheme: String,
     credential_header: Option<String>,
@@ -91,7 +95,7 @@ struct ApiRow {
 pub async fn list_model_providers(pool: &PgPool) -> Result<Vec<ModelProviderRecord>, DbError> {
     let rows = sqlx::query_as!(
         ProviderRow,
-        r#"SELECT id, name, credential_ref_id, credential_scheme, credential_header,
+        r#"SELECT id, name, kind, credential_ref_id, credential_scheme, credential_header,
                   credential_prefix, headers AS "headers: Json<Vec<HeaderTemplate>>"
            FROM model_providers ORDER BY name"#
     )
@@ -106,7 +110,7 @@ pub async fn get_model_provider(
 ) -> Result<Option<ModelProviderRecord>, DbError> {
     let rows = sqlx::query_as!(
         ProviderRow,
-        r#"SELECT id, name, credential_ref_id, credential_scheme, credential_header,
+        r#"SELECT id, name, kind, credential_ref_id, credential_scheme, credential_header,
                   credential_prefix, headers AS "headers: Json<Vec<HeaderTemplate>>"
            FROM model_providers WHERE id = $1"#,
         id
@@ -154,7 +158,7 @@ pub async fn save_model_provider(
         Some(id) => {
             let row = sqlx::query_as!(
                 ProviderRow,
-                r#"SELECT id, name, credential_ref_id, credential_scheme, credential_header,
+                r#"SELECT id, name, kind, credential_ref_id, credential_scheme, credential_header,
                           credential_prefix, headers AS "headers: Json<Vec<HeaderTemplate>>"
                    FROM model_providers WHERE id = $1 FOR UPDATE"#,
                 id
@@ -174,11 +178,13 @@ pub async fn save_model_provider(
     let credential_prefix = input.credential_prefix.as_deref();
     let stored = if before.is_some() {
         sqlx::query!(
-            "UPDATE model_providers SET name = $2, credential_ref_id = $3, credential_scheme = $4, \
-             credential_header = $5, credential_prefix = $6, headers = $7, updated_at = now() \
+            "UPDATE model_providers SET name = $2, kind = $3, credential_ref_id = $4, \
+             credential_scheme = $5, credential_header = $6, credential_prefix = $7, headers = $8, \
+             updated_at = now() \
              WHERE id = $1",
             id,
             input.name,
+            input.kind.as_str(),
             input.credential_ref_id,
             input.scheme.as_str(),
             credential_header,
@@ -189,10 +195,12 @@ pub async fn save_model_provider(
         .await
     } else {
         sqlx::query!(
-            "INSERT INTO model_providers (id, name, credential_ref_id, credential_scheme, \
-             credential_header, credential_prefix, headers) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO model_providers (id, name, kind, credential_ref_id, credential_scheme, \
+             credential_header, credential_prefix, headers) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             id,
             input.name,
+            input.kind.as_str(),
             input.credential_ref_id,
             input.scheme.as_str(),
             credential_header,
@@ -504,6 +512,7 @@ fn record(
         id: row.id,
         input: ModelProviderInput {
             name: row.name,
+            kind: row.kind.parse()?,
             credential_ref_id: row.credential_ref_id,
             scheme: row.credential_scheme.parse()?,
             credential_header: row.credential_header,

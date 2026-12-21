@@ -71,9 +71,10 @@ The harness image is built with Bazel (`//deploy/images/claude-harness`), the pr
 |---|---|---|
 | `claude-harness` | `scratch` image: `bin/node` (Node.js) and `bin/claude` (the Claude Code CLI), both with their interpreter and library path set to `/opt/harness/claude-code/lib`, `@agentclientprotocol/claude-agent-acp` under `node_modules/` and a bundled musl runtime (`lib/`) | adapter version (from `package.json`), `latest` |
 | `opencode-harness` | `scratch` image: `bin/opencode` (the OpenCode release binary, with its interpreter and library path set to `/opt/harness/opencode/lib`) and a bundled musl runtime (`lib/`) | OpenCode version (`OPENCODE_VERSION` in `MODULE.bazel`) |
+| `mistral-vibe-harness` | image whose root holds the prefix mounted at `/opt/harness/mistral-vibe`: python-build-standalone (gnu), the hash-locked `mistral-vibe` wheels and a bundled **glibc** runtime (`lib/` at the image root, from pinned Debian packages); `bin/python3.13` has its interpreter and DT_RPATH set to the prefix's `lib/` | Vibe version (`VIBE_VERSION` in `MODULE.bazel`) |
 | `claude-project` | Debian Trixie, git, bash, curl, CA certificates, OpenSSH client, UID 1000, `/workspace` | release tag, `latest` |
 
-Prefer version tags: `latest` moves. The chart default `image.harness.claudeCode.tag` and the `df-core` default of `harness.claudeCode.image` are the adapter version; bump them together with `package.json` (`deploy/images/check_versions.sh` checks it). The same holds for OpenCode: `image.harness.opencode.tag` and the default of `harness.opencode.image` are `OPENCODE_VERSION`.
+Prefer version tags: `latest` moves. The chart default `image.harness.claudeCode.tag` and the `df-core` default of `harness.claudeCode.image` are the adapter version; bump them together with `package.json` (`deploy/images/check_versions.sh` checks it). The same holds for OpenCode: `image.harness.opencode.tag` and the default of `harness.opencode.image` are `OPENCODE_VERSION`, and for Mistral Vibe: `image.harness.mistralVibe.tag` and the default of `harness.mistralVibe.image` are `VIBE_VERSION` (the lock follows with `cargo xtask update-mistral-vibe-lock`).
 
 ### What the harness image is built from
 
@@ -104,6 +105,22 @@ Then update the copies `deploy/images/check_versions.sh` lists. Renovate does no
 bazel test //deploy/images/opencode-harness:structure_test
 # ACP initialize and session/new through bin/opencode in a glibc project image (container runtime needed)
 bazel test //deploy/images/opencode-harness:test --test_env=CONTAINER_CLI=podman
+```
+
+#### The Mistral Vibe harness image
+
+`//deploy/images/mistral-vibe-harness` assembles the prefix mounted at `/opt/harness/mistral-vibe` from the python-build-standalone tree of the target architecture (`PBS_RELEASE`/`PBS_PYTHON` in `MODULE.bazel`), the hash-locked wheels of `requirements.lock` (`cargo xtask update-mistral-vibe-lock` rewrites it) and a **glibc** runtime: the pinned Debian packages of ADR-0083 (libc6, libgcc-s1, libstdc++6, the NSS modules a foreign `nsswitch.conf` names, and libcap2), extracted by `deploy/images/glibc.bzl` into `lib/` at the image root (df-k8s mounts the image root at the prefix, so the runtime appears at the prefix's `lib/` in the sandbox). `bin/python3.13` gets its interpreter and a **DT_RPATH** (not RUNPATH — it must also cover the `dlopen`ed extension modules) of the prefix's `lib/`; the user site is off through the prefix's `pyvenv.cfg` and `sitecustomize.py` loads the instance CA from `DF_HARNESS_CA_FILE`. The image is ~126 MB gzipped per architecture. Checks:
+
+```bash
+bazel test //deploy/images/mistral-vibe-harness:structure_test
+# the container matrix in debian:trixie-slim, debian:bookworm-slim, fedora:latest and alpine:3
+# (container runtime needed; HARNESS_ARCH=amd64|arm64 runs the other architecture under binfmt)
+bazel test //deploy/images/mistral-vibe-harness:test --test_env=DOCKER_HOST=unix:///var/run/docker.sock
+# the live test: real prompt round trips against the Bazel-built fake model server
+# (//deploy/images/fake-model-server) in debian:trixie-slim, alpine:3 and the Bazel-built
+# project image //deploy/images/vibe-test-project (both loaded into the local daemon, never
+# pushed; their shared python3/ca-certificates rootfs is //deploy/images/trixie-python)
+bazel test //deploy/images/mistral-vibe-harness:live_test --test_env=DOCKER_HOST=unix:///var/run/docker.sock
 ```
 
 ### How a project uses the harness
@@ -163,7 +180,7 @@ buildah manifest push --all claude-project:<tag> docker://ghcr.io/prskr/dark-fac
 
 ## 3. Inner-Loop Cluster Deploy (`//deploy:dev`)
 
-Deploy the control plane, gateway, runtime image, test project image and the harness images (`claude-harness`, `claude-project`) to the active Kubernetes context using `deploy/values-dev.yaml`:
+Deploy the control plane, gateway, runtime image, the harness images (`claude-harness`, `opencode-harness`, `mistral-vibe-harness`) and the project image `claude-project` to the active Kubernetes context using `deploy/values-dev.yaml`:
 
 ```bash
 bazel run //deploy:dev
@@ -177,7 +194,7 @@ DARK_FACTORY_NAMESPACE=dark-factory-dev \
   bazel run //deploy:dev
 ```
 
-The Bazel images are pushed first, including `claude-harness` (tag `dev`). `claude-project` is then built from `deploy/images/claude-project` for `linux/amd64,linux/arm64` (multi-arch builds need emulation for the foreign architecture) and pushed to `${DARK_FACTORY_REGISTRY}/claude-project:dev`. The plugin images (`plugin-<name>`) are pushed with the other Bazel images and Helm gets the digest of each plugin that has a Helm key in `PLUGINS` (for example `plugins.forgejo.image.digest`). Helm gets `image.harness.claudeCode.repository` and the pushed `digest`, so nodes do not keep a stale `dev` under `IfNotPresent`. Both builders cache the build steps (Buildah with `--layers`), so an unchanged Dockerfile costs only the manifest push. `DARK_FACTORY_SKIP_PROJECT_IMAGE=1` skips the project image.
+The Bazel images are pushed first, including the harness images (tag `dev`). `claude-project` is then built from `deploy/images/claude-project` for `linux/amd64,linux/arm64` (multi-arch builds need emulation for the foreign architecture) and pushed to `${DARK_FACTORY_REGISTRY}/claude-project:dev`. The plugin images (`plugin-<name>`) are pushed with the other Bazel images and Helm gets the digest of each plugin that has a Helm key in `PLUGINS` (for example `plugins.forgejo.image.digest`). Helm gets `image.harness.claudeCode.repository`, `image.harness.opencode.repository` and `image.harness.mistralVibe.repository`, each with the pushed `digest`, so nodes do not keep a stale `dev` under `IfNotPresent`. Both builders cache the build steps (Buildah with `--layers`), so an unchanged Dockerfile costs only the manifest push. `DARK_FACTORY_SKIP_PROJECT_IMAGE=1` skips the project image.
 
 | Variable | Required | Default | Effect |
 |---|---|---|---|

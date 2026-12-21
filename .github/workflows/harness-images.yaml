@@ -11,6 +11,8 @@ on:
       - ".github/workflows/harness-images.yaml"
       - ".github/actions/check-image/**"
       - "crates/df-core/src/config.rs"
+      - "crates/df-core/src/harness/**"
+      - "crates/df-core/testdata/**"
       - "deploy/helm/**"
       - "crates/df-k8s/README.md"
       - "crates/df-agent-channel/docs/configuration.md"
@@ -22,6 +24,8 @@ on:
       - ".github/workflows/harness-images.yaml"
       - ".github/actions/check-image/**"
       - "crates/df-core/src/config.rs"
+      - "crates/df-core/src/harness/**"
+      - "crates/df-core/testdata/**"
       - "deploy/helm/**"
       - "crates/df-k8s/README.md"
       - "crates/df-agent-channel/docs/configuration.md"
@@ -60,6 +64,45 @@ jobs:
 
       - name: OpenCode harness ACP session in a glibc project image (amd64)
         run: bazel test $BAZEL_ARGS //deploy/images/opencode-harness:test --test_env=CONTAINER_CLI=docker
+
+      - name: Mistral Vibe harness structure (amd64, arm64)
+        run: bazel test $BAZEL_ARGS //deploy/images/mistral-vibe-harness:structure_test
+
+      - name: Mistral Vibe harness ACP session in glibc and musl project images (amd64)
+        run: bazel test $BAZEL_ARGS //deploy/images/mistral-vibe-harness:test --test_env=CONTAINER_CLI=docker
+
+      - name: Mistral Vibe harness live test against the fake model server (amd64)
+        run: bazel test $BAZEL_ARGS //deploy/images/mistral-vibe-harness:live_test --test_env=CONTAINER_CLI=docker
+
+  # The Mistral Vibe harness image runs its ACP matrix and the live test on arm64 natively,
+  # too (the amd64 job above covers amd64).
+  harness-arm64:
+    runs-on: ubuntu-24.04-arm
+    env:
+      BAZEL_ARGS: >-
+        --config=cache --config=ci
+        --remote_header=x-buildbuddy-api-key=${{ secrets.BUILDBUDDY_ORG_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Versions agree
+        run: deploy/images/check_versions.sh
+
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+
+      - name: Mistral Vibe harness structure (amd64, arm64)
+        run: bazel test $BAZEL_ARGS //deploy/images/mistral-vibe-harness:structure_test
+
+      - name: Mistral Vibe harness ACP session in glibc and musl project images (arm64)
+        run: bazel test $BAZEL_ARGS //deploy/images/mistral-vibe-harness:test --test_env=CONTAINER_CLI=docker
+
+      - name: Mistral Vibe harness live test against the fake model server (arm64)
+        run: bazel test $BAZEL_ARGS //deploy/images/mistral-vibe-harness:live_test --test_env=CONTAINER_CLI=docker
 
   project:
     runs-on: ubuntu-latest

@@ -225,7 +225,7 @@ A **persona** is an agent with a role. **Settings → Personas → New persona**
 | Handle | The unique short name of the persona: lowercase letters, digits and hyphens, at most 39 characters, starting with a letter or digit. Shown as `@linus`. Agents address the persona by it (`create_task`, [delegation](delegation.md)). |
 | Commit email | The author and committer email of the persona's commits: one address (`linus@example.org`), at most 254 characters, stored in lower case. Unique across personas. See [Give a persona its identity](#give-a-persona-its-identity). |
 | Description | Optional, at most 500 characters: the role and strengths of the persona. The persona card shows it, and agents read it through `list_personas` when they choose whom to [delegate](delegation.md) to. |
-| Harness | The coding agent that runs in the sandbox: `claude-code` or `opencode` ([guide](opencode.md)). |
+| Harness | The coding agent that runs in the sandbox: `claude-code` (shown as "Claude Code"), `opencode` (shown as "OpenCode", [guide](opencode.md)) or `mistral-vibe` (shown as "Mistral Vibe", [guide](mistral-vibe.md)). The select shows the product names; the stored value is the harness id. |
 | Model provider | The [model provider](model-providers.md) the harness talks to. Only providers that offer a wire API of the harness are listed. |
 | Model | Required. One of the models of the provider whose wire API the harness can use. |
 

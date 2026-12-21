@@ -1,10 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: Mistral Vibe harness image
-The repository SHALL provide a `scratch` harness image for `mistral-vibe`, for amd64 and arm64, that holds under `/opt/harness/mistral-vibe` a CPython (python-build-standalone, gnu), the hash-locked wheels of the pinned `mistral-vibe` release, precompiled byte code, the glibc runtime it needs in `lib/` and the entry point `bin/vibe-acp`. It SHALL contain no launcher and no `vibe-rs` binary. Every download SHALL be checksum- or hash-verified at build time.
+The repository SHALL provide a `scratch` harness image for `mistral-vibe`, for amd64 and arm64, that holds at its root a CPython (python-build-standalone, gnu), the hash-locked wheels of the pinned `mistral-vibe` release, precompiled byte code, the glibc runtime it needs in `lib/` and the entry point `bin/vibe-acp`, and no `opt/` directory. It SHALL contain no launcher and no `vibe-rs` binary. Every download SHALL be checksum- or hash-verified at build time.
 
 #### Scenario: ACP from the volume on glibc and musl images
-- **WHEN** the image is mounted at `/opt/harness/mistral-vibe` in a Debian and in an Alpine project image, on amd64 and on arm64
+- **WHEN** the image root is mounted at `/opt/harness/mistral-vibe` — as df-k8s mounts the image volume in a sandbox — in a Debian and in an Alpine project image, on amd64 and on arm64
 - **THEN** `/opt/harness/mistral-vibe/bin/vibe-acp` completes an ACP `initialize` handshake and a `session/new`
 
 #### Scenario: Wheel not in the lock
@@ -13,7 +13,7 @@ The repository SHALL provide a `scratch` harness image for `mistral-vibe`, for a
 
 #### Scenario: Image content
 - **WHEN** the image is inspected
-- **THEN** it holds `bin/vibe-acp`, a `sitecustomize.py` in its own `site-packages` that adds the CA in `DF_HARNESS_CA_FILE`, byte code for every module, and no `vibe/_bin/vibe-rs`, Tk, IDLE, test suite or `pip`
+- **THEN** it holds `bin/vibe-acp`, `bin/python3.13` and the glibc loader in `lib/` at its root and no `opt/` directory, a `sitecustomize.py` in its own `site-packages` that adds the CA in `DF_HARNESS_CA_FILE`, byte code for every module, and no `vibe/_bin/vibe-rs`, Tk, IDLE, test suite or `pip`; and every entry's modes let the non-root sandbox user (the pod's `run_as_user`) use it: read for others on every entry, execute for others on directories and executables, no write for group or others
 
 ### Requirement: Mistral Vibe interpreter bound to the image
 The interpreter of the Mistral Vibe harness image SHALL request the glibc loader in its own `lib/` and carry a DT_RPATH (not DT_RUNPATH) of that `lib/`. `lib/` SHALL hold at least the loader, `libc`, `libm`, `libpthread`, `libdl`, `libutil`, `librt`, `libresolv`, `libnss_files`, `libnss_dns`, `libgcc_s` and `libstdc++` from pinned Debian packages, so no library and no NSS module comes from the project image.

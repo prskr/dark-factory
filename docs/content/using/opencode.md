@@ -28,9 +28,11 @@ The control plane generates OpenCode's configuration for every run and passes it
 so it ranks above the user's and the repository's OpenCode configuration:
 
 - One provider `df` that points at `<gateway>/inference/v1` with the placeholder key, and your
-  model as `model` and `small_model`. The AI SDK package follows the wire API of the model. The
-  model's context window and max output tokens are passed when the model has them; OpenCode uses
-  them to track the context and to compact it.
+  model as `model` and `small_model`. The AI SDK package follows the wire API of the model and
+  the [kind](model-providers.md#provider-kind) of the provider: `@ai-sdk/mistral` for a provider
+  of kind `mistral` on OpenAI Chat Completions (Mistral's own dialect, bundled in the OpenCode
+  binary), the wire-API package otherwise. The model's context window and max output tokens are
+  passed when the model has them; OpenCode uses them to track the context and to compact it.
 - Update checks and the model catalog download are off. OpenCode contacts no host besides the
   gateway unless a tool needs one or the repository's `opencode.json` defines a provider (see
   [Repository configuration](#repository-configuration)).
