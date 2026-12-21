@@ -164,6 +164,10 @@ _Avoid_: Shared volume, exchange directory
 One sandbox session in which an agent works on a task, from start until it finishes, is stopped or runs out of budget. A task can have many runs.
 _Avoid_: Session, execution
 
+**Sandbox profile**:
+A named placement and size for sandboxes (nodes, runtime, resources, confinement) that only the operator defines, in the instance configuration. A project or persona chooses one by name; the persona's choice wins over the project's, and without either a sandbox runs with the instance's own sandbox settings.
+_Avoid_: Node pool, sandbox class, placement, sandbox template
+
 **Turn**:
 One exchange within a run: the agent receives one or more messages as a single input and works until it waits for the next input.
 _Avoid_: Round, step, prompt
