@@ -6,7 +6,7 @@ Running OpenCode (`opencode acp`) as an ACP harness: a configuration generated p
 ## Requirements
 
 ### Requirement: Generated OpenCode configuration
-For an `opencode` run the control plane SHALL pass one configuration document in `OPENCODE_CONFIG_CONTENT`: a single enabled provider `df` at `<inference endpoint>/v1` with the placeholder key, the persona's model as `model` and `small_model` with its limits when the model has them, and update checks off. The provider package SHALL follow the model's wire API.
+For an `opencode` run the control plane SHALL pass one configuration document in `OPENCODE_CONFIG_CONTENT`: a single enabled provider `df` at `<inference endpoint>/v1` with the placeholder key, the persona's model as `model` and `small_model` with its limits when the model has them, and update checks off. The provider package SHALL follow the model's wire API and the provider kind.
 
 #### Scenario: Chat Completions model with limits
 - **WHEN** a run starts for an `opencode` persona with model `glm-5.3` (OpenAI Chat Completions, context 1000000, output 131072)
@@ -15,6 +15,10 @@ For an `opencode` run the control plane SHALL pass one configuration document in
 #### Scenario: Package per wire API
 - **WHEN** the persona's model uses OpenAI Responses, or Anthropic Messages
 - **THEN** the provider package is `@ai-sdk/openai`, or `@ai-sdk/anthropic`
+
+#### Scenario: Mistral provider
+- **WHEN** a run starts for an `opencode` persona with model `mistral-large-4` of a provider of kind `mistral`
+- **THEN** provider `df` has package `@ai-sdk/mistral` (bundled in the OpenCode binary, nothing is installed at run time) with base URL `https://<gateway>/inference/v1`, and a multi-step tool turn against a provider that rejects unknown message fields like Mistral (422 `extra_forbidden`) completes
 
 #### Scenario: Model without limits
 - **WHEN** the persona's model has no context window

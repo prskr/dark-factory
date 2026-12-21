@@ -11,7 +11,8 @@ as `df-fake-model-server:test`.
 - `server.py` (standard library only): HTTPS `POST /v1/chat/completions` with scripted
   answers — assistant text, tool calls (SSE-streamed, Vibe requests `"stream": true`), or a
   429 with `Retry-After: 20` and the Mistral-style body of
-  `openspec/changes/mistral-vibe-harness/spike/vibe-acp-429.json` — `GET /v1/models`, a
+  `openspec/changes/archive/2026-12-21-mistral-vibe-harness/spike/vibe-acp-429.json` —
+  `GET /v1/models`, a
   request log (JSON lines) and a logging DNS server (UDP 53) that resolves only the names in
   `FAKE_DNS_ANSWERS` and refuses unknown names. A known name asked for another record type
   (AAAA) gets NOERROR with no answers, not REFUSED — REFUSED makes Bun retry the lookup until

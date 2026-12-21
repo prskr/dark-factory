@@ -1029,7 +1029,8 @@ mod rate_limit {
     use crate::harness::parse_rate_limit;
 
     /// The ACP error Vibe 3.2.4 reports for a 429 of the inference endpoint, captured in task 1.6
-    /// of `mistral-vibe-harness` (`openspec/changes/mistral-vibe-harness/spike/vibe-acp-429.json`):
+    /// of `mistral-vibe-harness`
+    /// (`openspec/changes/archive/2026-12-21-mistral-vibe-harness/spike/vibe-acp-429.json`):
     /// code -31001, the message Vibe synthesizes itself, and data with only `provider` and
     /// `model` — no `error` key, and no retry time (`Retry-After` is not propagated).
     const VIBE_RATE_LIMIT_CODE: i32 = -31001;

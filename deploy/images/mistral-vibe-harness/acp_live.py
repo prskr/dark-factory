@@ -76,8 +76,8 @@ AGENTS_HOME_MARKER = "AGENTS-HOME-MARKER-a8b9"
 AGENTS_REPO_MARKER = "AGENTS-REPO-MARKER-c0d1"
 PLANT_MARKER = "PLANTED-MARKER"
 
-# The 429 shape of spike task 1.6 (openspec/changes/mistral-vibe-harness/spike/
-# vibe-acp-429.json): header Retry-After: 20 and this Mistral-style body.
+# The 429 shape of spike task 1.6
+# (openspec/changes/archive/2026-12-21-mistral-vibe-harness/spike/vibe-acp-429.json): header Retry-After: 20 and this Mistral-style body.
 RATE_LIMIT_BODY = {
     "message": "Rate limit exceeded for model fake-model: too many requests, please retry later.",
     "type": "rate_limit_error",

@@ -68,6 +68,10 @@ The endpoint SHALL forward all other client headers except hop-by-hop headers, `
 - **WHEN** Claude Code sends `anthropic-beta: oauth-2025-04-20,claude-code-20250219`
 - **THEN** the upstream request carries the same `anthropic-beta` header
 
+#### Scenario: Mistral Vibe identifies itself upstream
+- **WHEN** Vibe sends a Chat Completions request with its own `User-Agent` and model `mistral-large-4` to a provider at `https://api.mistral.ai`
+- **THEN** the upstream request carries the same `User-Agent` and the body names model `mistral-large-4`
+
 ### Requirement: Credential injection
 The endpoint SHALL inject the provider credential after all other header changes, as defined by its credential scheme, and SHALL never return the credential to the client or write it to logs.
 

@@ -39,7 +39,7 @@ The provider form SHALL show the header and the prefix the scheme sends and an e
 - **THEN** the header, prefix and extra headers are the ones typed, and a save stores only what the chosen scheme uses
 
 ### Requirement: Presets
-The provider form SHALL offer presets that prefill wire APIs, upstream URLs, scheme and models with their wire API and limits: Anthropic, Claude subscription, OpenAI, and OpenCode Go (with an `x-opencode-session` header). Presets SHALL NOT be stored; the saved provider holds the values.
+The provider form SHALL offer presets that prefill kind, wire APIs, upstream URLs, scheme and models with their wire API and limits: Anthropic, Claude subscription, OpenAI, OpenCode Go (with an `x-opencode-session` header) and Mistral. Presets SHALL NOT be stored; the saved provider holds the values.
 
 #### Scenario: OpenCode Go preset
 - **WHEN** a board member picks the OpenCode Go preset
@@ -56,6 +56,10 @@ The provider form SHALL offer presets that prefill wire APIs, upstream URLs, sch
 #### Scenario: Preset models can be changed
 - **WHEN** a board member picks a preset, removes one model and adds `claude-opus-5-6`
 - **THEN** the saved provider holds exactly the models in the form
+
+#### Scenario: Mistral preset
+- **WHEN** a board member picks the Mistral preset
+- **THEN** the form holds kind `mistral`, OpenAI Chat Completions at `https://api.mistral.ai`, scheme `bearer`, and models `mistral-5-flash`, `mistral-5-nano`, `mistral-large-4`, `zai-glm-5`, `zai-glm-5-3-flash`, `zai-glm-5-3` and `deepseek-v4-1-flash-1017` on OpenAI Chat Completions, each with context window 1048576 and max output tokens 262144 (`mistral-5-flash`, `mistral-5-nano`, `mistral-large-4`), 131072 (`zai-glm-5`, `zai-glm-5-3-flash`, `zai-glm-5-3`) or 1048576 (`deepseek-v4-1-flash-1017`)
 
 ### Requirement: Extra header templates
 Extra header values SHALL be templates over `task_id`, `task_key`, `run_id`, `project_key` and `persona_id` with a `sha256` filter (lowercase hex). Templates SHALL be checked on save; names of credential, hop-by-hop, `Host` and `Content-Length` headers SHALL be rejected. The control plane SHALL render the templates once per run. Extra headers SHALL NOT be set for scheme `claude-subscription`: the form disables the field and a save with extra headers for that scheme is rejected.
@@ -91,7 +95,7 @@ Deleting a model provider that a persona references SHALL be refused, naming the
 - **THEN** the deletion is refused with a message naming "Linus"
 
 ### Requirement: Harness compatibility
-Each harness SHALL declare the wire APIs it can use: `claude-code` uses Anthropic Messages; `opencode` uses OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. A persona SHALL only be saved with a model whose wire API its harness can use, and `claude-subscription` providers only with harness `claude-code`. A run SHALL use the wire API of its persona's model. The persona form SHALL only offer compatible providers and models and say so under the selects.
+Each harness SHALL declare the wire APIs it can use: `claude-code` uses Anthropic Messages; `opencode` and `mistral-vibe` use OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. A persona SHALL only be saved with a model whose wire API its harness can use, and `claude-subscription` providers only with harness `claude-code`. A run SHALL use the wire API of its persona's model. The persona form SHALL only offer compatible providers and models and say so under the selects.
 
 #### Scenario: Incompatible provider
 - **WHEN** a board member saves a `claude-code` persona with a provider offering only OpenAI Chat Completions
@@ -112,6 +116,10 @@ Each harness SHALL declare the wire APIs it can use: `claude-code` uses Anthropi
 #### Scenario: Claude subscription with OpenCode
 - **WHEN** a board member saves an `opencode` persona with a `claude-subscription` provider
 - **THEN** the form rejects it
+
+#### Scenario: Mistral Vibe with a Mistral model
+- **WHEN** a board member saves a `mistral-vibe` persona with model `mistral-large-4` of a Mistral provider (OpenAI Chat Completions)
+- **THEN** the persona is stored
 
 ### Requirement: Provider models
 A model provider SHALL hold a list of models, each with a model ID unique within the provider, a wire API the provider offers, and optional context window and max output tokens (positive, both or neither). Board members SHALL add, edit and remove models in the provider form; changes SHALL be audited.
@@ -182,3 +190,26 @@ Deleting the model provider of the minion's model, removing that model, or remov
 #### Scenario: Delete the minion's provider
 - **WHEN** a board member deletes provider "Anthropic work" while the minion uses its model `claude-haiku-5-5`
 - **THEN** the deletion is refused with a message naming the factory minion
+
+### Requirement: Provider kind
+A model provider SHALL have a kind: `generic` (default) or `mistral`. The kind names the API dialect that clients speak to the provider on top of its wire APIs; harness configurations follow it (see `mistral-vibe-harness` and `opencode-harness`). A provider of kind `mistral` SHALL offer only OpenAI Chat Completions. The provider form and the provider settings page SHALL show the kind as a select. Changes SHALL be audited like the provider's other fields.
+
+#### Scenario: Kind select
+- **WHEN** a board member opens the new-provider form or a provider's settings page
+- **THEN** it shows the select "Kind" with the options "Generic" and "Mistral" and the hint "The API dialect clients speak to this provider. Mistral offers only OpenAI Chat Completions."
+
+#### Scenario: New provider defaults to generic
+- **WHEN** a board member creates a provider without choosing a kind
+- **THEN** the provider is stored with kind `generic`
+
+#### Scenario: Mistral provider with another wire API
+- **WHEN** a board member saves a provider of kind `mistral` that also offers OpenAI Responses
+- **THEN** the form rejects it and shows below the wire APIs "A Mistral provider offers only OpenAI Chat Completions. Uncheck OpenAI Responses or choose kind Generic."
+
+#### Scenario: Kind can be changed
+- **WHEN** a board member changes an existing provider's kind from `generic` to `mistral`
+- **THEN** the provider is stored with kind `mistral`, and runs started afterwards use the Mistral dialect
+
+#### Scenario: Existing providers after the upgrade
+- **WHEN** the migration runs on an instance with providers
+- **THEN** every existing provider has kind `generic`

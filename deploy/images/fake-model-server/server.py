@@ -7,7 +7,8 @@ One container runs three things:
 - an HTTPS server (default port 8443) that answers POST /v1/chat/completions with scripted
   answers — assistant text, tool calls (streamed as SSE, because Vibe requests
   ``"stream": true``), or a 429 with ``Retry-After`` and a Mistral-style error body (the shape
-  captured in openspec/changes/mistral-vibe-harness/spike/vibe-acp-429.json) — and GET
+  captured in openspec/changes/archive/2026-12-21-mistral-vibe-harness/spike/vibe-acp-429.json)
+  — and GET
   /v1/models. Every request and every answer is appended to the request log as one JSON line.
 - a DNS server (UDP, default port 53) that answers A queries for the names in
   FAKE_DNS_ANSWERS and refuses everything else, logging every query. A known name asked for
@@ -71,7 +72,8 @@ for _item in os.environ.get("FAKE_DNS_ANSWERS", "").split(","):
         _name, _ip = _item.split("=", 1)
         ANSWERS[_name.strip().lower()] = _ip.strip()
 
-# The 429 of spike task 1.6 (openspec/changes/mistral-vibe-harness/spike/vibe-acp-429.json):
+# The 429 of spike task 1.6
+# (openspec/changes/archive/2026-12-21-mistral-vibe-harness/spike/vibe-acp-429.json):
 # header Retry-After: 20 and this Mistral-style body.
 RATE_LIMIT_BODY = {
     "message": "Rate limit exceeded for model fake-model: too many requests, please retry later.",
