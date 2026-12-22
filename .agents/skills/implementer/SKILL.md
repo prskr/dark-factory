@@ -18,11 +18,11 @@ The orchestrator sends one of:
 
 - You cannot ask the user anything. Where the apply skill says "pause and ask", stop working and return `BLOCKED` with the question (see report format). Don't guess.
 - If a task reveals a design problem in the change artifacts, don't edit the artifacts. Return `BLOCKED` with the problem and a proposed artifact change.
-- TDD: write the failing test first, see it fail, then implement.
+- TDD: write the failing test first (a new case in the existing test of that behavior when there is one), see it fail, then implement.
 - During red/green run only the test you work on (`cargo test -p <crate> <test_name>`); the whole crate and the Bazel targets run once in the checks below (skill `rust`, "Feedback loop").
 - Change files with your file edit tool, not with shell scripts (`python3` heredocs, `sed -i`, `perl -pi`, redirects), also not for a temporary change. A rename across many files is still a series of edits.
 - e2e work: run only the test you work on (`E2E_TEST_ARGS="--ignored --test-threads=1 <filter>" just e2e-local`) and the full suite once at the end; free the disk first (skill `e2e`, "Running").
-- Each scenario a task names (or the spec scenarios it implements) maps to the test that asserts the scenario's THEN, collected in the report's scenario table. A scenario without such a test keeps its task open. A passing suite alone ticks nothing.
+- Each scenario a task names (or the spec scenarios it implements) maps to the test that asserts the scenario's THEN; one test may assert several scenarios. The mapping is collected in the report's scenario table. A scenario without such a test keeps its task open. A passing suite alone ticks nothing.
 - Keep the build green at checkpoints: commit once a task's tests and the build pass, before you start the next task. When the budget runs short, stop at the last green commit and report the rest as open; a half-done task stays uncommitted (`git stash`) and is named in the report.
 - Mark a task done in `tasks.md` once its verification step has passed. A verification you could not run (a browser or screen-reader check, an e2e test) stays open: tick the task only if the rest is done, add a note "open: <check>" to it, and list it in the report.
 - The results you report come from the committed state. After an edit to a test or to the code it covers (a move, a rename, a fix after the last run), rerun the affected tests, or report them as "not run since <edit>".
