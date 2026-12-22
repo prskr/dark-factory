@@ -17,6 +17,7 @@ Nothing in Dark Factory is ever deleted. Transcripts (with their blobs), message
 - **Audit:** `task.delete` per deleted task (board member or retention policy), `task.export` per export, `task.retention_hold` per Keep change. The audit log itself is kept.
 - **UI:** deleted tasks are hidden from task and chat lists by default (a "Deleted" filter shows them); a deleted task's page shows its header, runs and usage with "Deleted on … by …; transcript, messages and artifacts were removed"; links from memories, parents, children and dependencies carry a "deleted" marker.
 - **Depends on change `transcript-items`:** that change lands first. This change purges, guards and exports transcript items (`transcript_items`); `transcript_events` and `transcript_messages` no longer exist.
+- **Tech debt TD-149 (fixed):** the test helper `store_event` (`df-db/src/transcript/testing.rs`) and the session's `BatchApply` (`df-agent-channel/src/session.rs`) call one decision function in `df-db` `transcript` for folding chunks into the open item and closing or interrupting it, instead of two copies. This change touches the transcript item writer (guard, `blob_refs`), and many of its tests seed transcripts through `store_event`.
 - **BREAKING (spec):** the `chats` requirement "Chats are never deleted" is removed, and `task-artifacts` no longer keeps artifacts of a deleted task. Pre-MVP, no migration path needed.
 
 ## Capabilities
@@ -41,10 +42,10 @@ Nothing in Dark Factory is ever deleted. Transcripts (with their blobs), message
 
 ## Impact
 
-- `df-db`: migration (tombstone and retention columns, `closed_at` trigger, `instance_retention`, `model_usage_totals`, `blob_refs`, `stored_blobs`); module `task_retention` (due query, tombstone, purge steps); a deleted-task guard in the transcript item writer (runtime and control-plane items), artifact, snapshot and usage writes; module `blob_store` (trait and PostgreSQL implementation) used by `artifacts` and `task_session_states`; export queries; storage size queries.
+- `df-db`: migration (tombstone and retention columns, `closed_at` trigger, `instance_retention`, `model_usage_totals`, `blob_refs`, `stored_blobs`); module `task_retention` (due query, tombstone, purge steps); a deleted-task guard in the transcript item writer (runtime and control-plane items), artifact, snapshot and usage writes; module `blob_store` (trait and PostgreSQL implementation) used by `artifacts` and `task_session_states`; export queries; storage size queries; one chunk-folding decision function in `transcript`, used by the test helper `store_event` (TD-149).
 - `df-orchestrator`: purge loop next to `Retention`; storage gauge refresh on the leader; outbox handlers finish for deleted tasks.
 - `df-web`: delete, export and Keep endpoints and UI; deleted views; list filter and counters; admin-only project retention setting; streaming zip response.
-- `df-agent-channel`: artifact reads reject deleted tasks, history search skips them; tool-result blobs get references.
+- `df-agent-channel`: artifact reads reject deleted tasks, history search skips them; tool-result blobs get references; `BatchApply` uses the shared chunk-folding decision (TD-149).
 - `df-core`: config `task_retention.delete_after_days`.
 - Dependencies: `zip` (already in `Cargo.lock` as a transitive dependency) as a workspace dependency of `df-web`.
 - Helm: `taskRetention.deleteAfterDays` (default `0` = off).
@@ -62,3 +63,7 @@ Nothing in Dark Factory is ever deleted. Transcripts (with their blobs), message
 - Undoing a deletion: rejected; the confirmation, "Export first" and the 7-day preview take its place.
 - Hard delete of the `tasks` row: rejected; the title stays as the tombstone's identity.
 - Retention of image build logs: DF-94.
+- TD-115 (a failed webhook delivery is lost until redelivered): webhook delivery retries are unrelated to deletion; this change only refuses webhook events on deleted tasks.
+- TD-122 (no browser test for the live Artifacts tab): this change's e2e scenario covers export, delete and deleted pages, not the live appearance of the Artifacts tab.
+- TD-142 (a teardown aborted at shutdown leaves the sandbox): this change only touches `session.rs` for the chunk-folding decision (TD-149); the purge removes a deleted task's leftover volume, not its sandbox.
+- TD-148 (syntax colours of the code themes miss the minimum contrast): transcript styling is unrelated to retention.

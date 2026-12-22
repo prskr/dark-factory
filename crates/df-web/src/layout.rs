@@ -19,7 +19,7 @@ use df_db::board_alerts::CredentialAlert;
 /// The scripts in `scripts/` that load on every page before Alpine starts, compiled to
 /// `<name>.js`: the Alpine components (`Alpine.data` on `alpine:init`) and the
 /// plain scripts (`PLAIN_SCRIPTS` below), which listen on `document` instead.
-pub(crate) const COMPONENT_SCRIPTS: [&str; 26] = [
+pub(crate) const COMPONENT_SCRIPTS: [&str; 27] = [
     "archiveModal.js",
     "artifactSplit.js",
     "buildLog.js",
@@ -27,6 +27,7 @@ pub(crate) const COMPONENT_SCRIPTS: [&str; 26] = [
     "columnResize.js",
     "composer.js",
     "copy-values.js",
+    "deleteDialog.js",
     "editorLoader.js",
     "egress-log.js",
     "egress-rule.js",

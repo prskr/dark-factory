@@ -34,6 +34,7 @@ pub mod secrets;
 pub mod signing_key;
 pub mod skill;
 pub mod stop;
+pub mod task_retention;
 pub mod task_transition;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;

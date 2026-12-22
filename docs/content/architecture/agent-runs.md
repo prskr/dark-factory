@@ -196,7 +196,7 @@ next run's `Assign`).
 | `list_issues`, `create_issue` | [Issues](../using/chats.md#file-and-list-issues) of the run's project repository, chats only (a call from a task is an error). `list_issues` returns issues, never pull requests, with a cursor and a `truncated` flag; titles and bodies are untrusted input. `create_issue` posts nothing: it raises a [`create-issue` request](../using/requests.md) and the issue is created after a member approves, from the stored text |
 | `merge_subtask_pr` | Merges the pull request of a subtask based on the run's task into the run's task branch, if the project allows it ([Build a feature in iterations](../using/build-a-feature.md)) |
 | `write_artifact`, `list_artifacts`, `read_artifact` | [Artifacts](../using/artifacts.md): write named text and image files on the own task, list and read those of related tasks |
-| `search_history` | Full-text search over the titles, descriptions and transcript messages of the run's project (never other projects; tool output is not indexed). Results are untrusted input |
+| `search_history` | Full-text search over the titles, descriptions and transcript messages of the run's project (never other projects; deleted tasks and chats are excluded; tool output is not indexed). Results are untrusted input |
 | `remember`, `recall`, `forget` | [Agent memory](../using/agent-memory.md): store, read and delete memories of the run's project, tasks and chats alike. Offered only while the project has memory on at the start of the run. The arguments of `remember` and `forget` are masked before the call is stored, and a secret match rejects the write |
 
 A [read-only subtask](#read-only-subtask-checkout) is offered all tools of a task run except
@@ -391,8 +391,11 @@ sequenceDiagram
     R->>H: start, session/load (or a new session with the summary)
 ```
 
-The control plane stores the archive as an opaque `BYTEA` in `task_session_states`, one row per
-task, deleted with the task, at most 8 MiB. It never decodes it. What a report does:
+The control plane stores the archive as an opaque blob in the blob store — the `stored_blobs`
+table in PostgreSQL today — referenced by the `blob_key` of the task's one `task_session_states`
+row. A row written by the previous release keeps its archive in the `data` column and stays
+readable. The row is deleted with the task, the archive is at most 8 MiB, and the control plane
+never decodes it. What a report does:
 
 | `RunReport.session_state` | Stored state |
 | --- | --- |
@@ -447,6 +450,26 @@ Each task with a writable workspace has one volume (`task-<key>`), mounted at `/
 cache: committed work is in Git, uncommitted work in the WIP snapshot. Volumes of tasks closed for 7
 days, or idle for 30 days, are deleted hourly (`volumes.retainAfterCloseSeconds`,
 `volumes.idleTtlSeconds`), the volume of a task whose pull request was merged at the next hourly
-check; **Reset workspace** in a task's status menu deletes one on demand. The next run re-clones.
+check; **Reset workspace** in the task menu deletes one on demand. The next run re-clones.
 A task with a [read-only workspace](#read-only-workspaces) has no volume: retention never touches it
-and its status menu has no **Reset workspace**.
+and its task menu offers no **Reset workspace**.
+
+## Task retention
+
+A closed task or archived chat can be deleted, by hand or automatically after the retention period
+([Task retention](../operations/task-retention.md)). The deletion keeps the task and its runs as
+tombstones: the runs keep their number, state, outcome and timestamps, and their detail texts are
+cleared, so memory provenance and every reference to a run stay valid. A deleted task starts no
+runs, and no new content is stored for it: transcript items, messages, artifacts, session
+snapshots and usage records are refused, and background jobs for it finish without effect. The
+leader's hourly scan purges the content at least 15 minutes after the deletion — transcript,
+messages, artifacts and their stored content, the stored session state, tool and MCP call records,
+usage records (summed into totals first) — and deletes the task volume if it still exists.
+
+From the deletion on, the content is no longer served, also before the purge: the task and chat
+pages render the deleted view (the tombstone with its runs and usage), and the other content
+endpoints — the live stream, messages, artifacts and artifact images — answer `410 Gone`, as do
+the actions on a deleted task or chat (rename, mark done, stop, cancel, reset workspace, archive,
+unarchive). `search_history` excludes it, and `read_artifact` and `list_artifacts` fail for it
+with "task `<key>` was deleted". The usage shown for its runs and its minion jobs does not change,
+because the queries read the totals the purge summed.

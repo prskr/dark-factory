@@ -427,6 +427,7 @@ async fn due_tasks(
         JOIN projects p ON p.id = t.project_id
         WHERE t.kind = $4
           AND t.archived_at IS NULL
+          AND t.deleted_at IS NULL
           AND t.status = ANY($3)
           AND (t.resume_at IS NULL OR t.resume_at <= now())
           AND NOT EXISTS (

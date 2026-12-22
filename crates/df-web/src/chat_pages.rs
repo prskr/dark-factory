@@ -3,6 +3,7 @@
 //! interrupt are the handlers of the task pages, which serve both sections.
 
 mod archive;
+mod menu;
 mod view;
 
 use axum::extract::{Form, Path, Query, State};
@@ -22,7 +23,7 @@ use crate::auth::CurrentUser;
 use crate::components::{EmptyPanel, EmptySize, FormErrors, Icon, icon};
 use crate::htmx::Region;
 use crate::layout::{Shell, View, chat_layout};
-use crate::responses::{htmx_redirect, internal_error, invalid, not_found};
+use crate::responses::{action_error, htmx_redirect, internal_error, invalid, not_found};
 use crate::sse;
 use crate::task_pages::{
     DetailData, Section, load_detail, load_folder, message_area, message_create, message_edit,
@@ -53,6 +54,7 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/chats/{key}/interrupt", post(task_interrupt))
         .route("/chats/{key}/archive", post(chat_archive))
         .route("/chats/{key}/unarchive", post(chat_unarchive))
+        .route("/chats/{key}/delete", post(crate::task_pages::task_delete))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -99,6 +101,29 @@ pub(crate) async fn load_selected(
     })
 }
 
+/// The pane of the workspace: a live chat with its transcript, or a deleted chat's tombstone
+/// page (`task-retention` 7.5).
+enum Pane {
+    Live(Box<Selected>),
+    Deleted(Box<TaskDetail>),
+}
+
+impl Pane {
+    fn key(&self) -> &str {
+        match self {
+            Self::Live(s) => &s.data.task.key,
+            Self::Deleted(task) => &task.key,
+        }
+    }
+
+    fn title(&self) -> String {
+        match self {
+            Self::Live(s) => format!("{} {}", s.data.task.key, s.data.task.title),
+            Self::Deleted(task) => format!("{} {}", task.key, task.title),
+        }
+    }
+}
+
 /// `GET /chats[?project=KEY]`: the project asked for, else the one of the chat that was active
 /// last, else the first.
 async fn chat_list(
@@ -126,7 +151,8 @@ async fn chat_list(
     workspace(&state, &user, projects, picked, None).await
 }
 
-/// `GET /chats/{key}`.
+/// `GET /chats/{key}`. A deleted chat renders its tombstone page instead of the transcript
+/// (`task-retention` 7.5); its content endpoints keep answering 410 Gone.
 async fn chat_detail(
     State(state): State<WebState>,
     Extension(user): Extension<CurrentUser>,
@@ -145,21 +171,38 @@ async fn chat_detail(
         .iter()
         .position(|p| p.key == detail.project_key)
         .unwrap_or_default();
+    if detail.deleted {
+        return workspace(
+            &state,
+            &user,
+            projects,
+            picked,
+            Some(Pane::Deleted(Box::new(detail))),
+        )
+        .await;
+    }
     let selected = match load_selected(&state, detail).await {
         Ok(selected) => selected,
         Err(e) => return internal_error(&e),
     };
-    workspace(&state, &user, projects, picked, Some(selected)).await
+    workspace(
+        &state,
+        &user,
+        projects,
+        picked,
+        Some(Pane::Live(Box::new(selected))),
+    )
+    .await
 }
 
-/// Renders the page: the list column of `projects[picked]` and the selected chat, or the empty
-/// state.
+/// Renders the page: the list column of `projects[picked]` and the selected chat, the deleted
+/// chat's tombstone pane, or the empty state.
 async fn workspace(
     state: &WebState,
     user: &CurrentUser,
     projects: Vec<ChatProject>,
     picked: usize,
-    selected: Option<Selected>,
+    selected: Option<Pane>,
 ) -> Response {
     let shell = Shell::new(user, state).await;
     let Some(project) = projects.get(picked) else {
@@ -177,20 +220,24 @@ async fn workspace(
         };
         return chat_layout("Chats", View::List, "/chats", &shell, body).into_response();
     };
-    let chats = match df_db::chat_views::list_chats(&state.pool, &project.key, false, None).await {
+    let chats = match df_db::chat_views::list_chats(
+        &state.pool,
+        &project.key,
+        df_db::chat_views::ChatFilter::Active,
+        None,
+    )
+    .await
+    {
         Ok(chats) => chats,
         Err(e) => return internal_error(&e),
     };
-    let current = selected.as_ref().map(|s| s.data.task.key.as_str());
+    let current = selected.as_ref().map(Pane::key);
     let compose = format!(
         "/chats/compose?project={}",
         url::form_urlencoded::byte_serialize(project.key.as_bytes()).collect::<String>()
     );
     let (title, screen) = match &selected {
-        Some(s) => (
-            format!("{} {}", s.data.task.key, s.data.task.title),
-            View::Task,
-        ),
+        Some(pane) => (pane.title(), View::Task),
         None => ("Chats".to_owned(), View::List),
     };
     let body = html! {
@@ -198,9 +245,10 @@ async fn workspace(
         div class="ws" ":data-collapsed"="collapsed" ":data-list-collapsed"="listCollapsed" "x-on:keydown.escape.window"="details = false"
             x-data="chatLayout" {
             (view::list_column(&projects, project, &chats, current, &shell))
-            div id=(Region::WsDetail.id()) x-data=[selected.as_ref().map(|s| crate::artifacts::split_args(&s.data.task.key))] {
+            div id=(Region::WsDetail.id()) x-data=[selected.as_ref().map(|s| crate::artifacts::split_args(s.key()))] {
                 @match &selected {
-                    Some(s) => (chat_columns(s, state.show_hidden_blocks)),
+                    Some(Pane::Live(s)) => (chat_columns(s, state.show_hidden_blocks)),
+                    Some(Pane::Deleted(task)) => (view::deleted_pane(task)),
                     None => (view::center_empty(project)),
                 }
             }
@@ -370,7 +418,7 @@ async fn chat_rename(
         return overview_answer(&state, id, StatusCode::UNPROCESSABLE_ENTITY, Some(&problem)).await;
     }
     if let Err(e) = df_db::rename_task(&state.pool, id, user.principal(), &form.title).await {
-        return internal_error(&e);
+        return action_error(&e, section.what());
     }
     overview_answer(&state, id, StatusCode::OK, None).await
 }
@@ -396,7 +444,7 @@ async fn chat_archive(
         Err(df_db::DbError::Conflict(reason)) => {
             overview_answer(&state, id, StatusCode::CONFLICT, Some(&reason)).await
         }
-        Err(e) => internal_error(&e),
+        Err(e) => action_error(&e, section.what()),
     }
 }
 
@@ -415,7 +463,7 @@ async fn chat_unarchive(
     match df_db::chats::unarchive_chat(&state.pool, id, user.principal()).await {
         Ok(()) => htmx_redirect(&format!("/chats/{}", detail.key)),
         Err(df_db::DbError::Conflict(_)) => StatusCode::CONFLICT.into_response(),
-        Err(e) => internal_error(&e),
+        Err(e) => action_error(&e, section.what()),
     }
 }
 

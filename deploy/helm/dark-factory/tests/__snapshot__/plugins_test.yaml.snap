@@ -71,6 +71,8 @@ renders the instance config the same way twice:
       tasks:
         maxDepth: 5
         maxOpenSubtasks: 10
+      taskRetention:
+        deleteAfterDays: 0
       artifacts:
         maxTextBytes: 1048576
         maxImageBytes: 3932160

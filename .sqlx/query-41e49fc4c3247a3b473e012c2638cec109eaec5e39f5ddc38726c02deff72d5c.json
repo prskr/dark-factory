@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE sub AS (\n             SELECT t.id, t.key, t.status, t.kind,\n                    t.archived_at IS NOT NULL AS archived,\n                    t.deleted_at IS NOT NULL AS deleted,\n                    t.retention_hold AS hold,\n                    t.closed_at,\n                    p.key AS project_key, 0 AS depth\n             FROM tasks t JOIN projects p ON p.id = t.project_id\n             WHERE t.key = $1\n             UNION ALL\n             SELECT t.id, t.key, t.status, t.kind,\n                    t.archived_at IS NOT NULL, t.deleted_at IS NOT NULL,\n                    t.retention_hold, t.closed_at,\n                    p.key, s.depth + 1\n             FROM tasks t\n             JOIN sub s ON t.parent_id = s.id\n             JOIN projects p ON p.id = t.project_id\n         )\n         SELECT id AS \"id!\", key AS \"key!\", status AS \"status!\", kind AS \"kind!\",\n                archived AS \"archived!\", deleted AS \"deleted!\", hold AS \"hold!\",\n                closed_at, project_key AS \"project_key!\", depth AS \"depth!\"\n         FROM sub ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "archived!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "hold!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "closed_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "project_key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "depth!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "41e49fc4c3247a3b473e012c2638cec109eaec5e39f5ddc38726c02deff72d5c"
+}

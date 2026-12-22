@@ -59,7 +59,7 @@ The runs of a deleted task SHALL keep their number, state, outcome and timestamp
 - **THEN** both runs still exist with their numbers and outcomes, and memory provenance naming run 2 still resolves
 
 ### Requirement: Purge of task content
-At the first hourly scan at least 15 minutes after the deletion in which no export of the task is still running, the control plane SHALL remove the deleted task's transcript items, messages, artifacts, session snapshot, tool and MCP call records, agent requests, Git push records, per-request usage records, task-scoped egress rules, history-search rows and per-run skill and memory copies, delete its volume if one exists, and then mark the task as purged.
+At the first hourly scan at least 15 minutes after the deletion in which no export of the task is still running, the control plane SHALL remove the deleted task's transcript items, messages, artifacts, session snapshot, tool and MCP call records, agent requests, Git push records, per-request usage records, task-scoped egress rules, history-search rows, the task summary and per-run skill and memory copies, delete its volume if one exists, and then mark the task as purged.
 
 #### Scenario: Purge after delete
 - **WHEN** `DF-1` with 40,000 transcript items and 3 artifacts was deleted 20 minutes before a scan
@@ -166,7 +166,7 @@ The closed time of a task SHALL be set when it enters `completed`, `cancelled` o
 - **THEN** `DF-3` is not due
 
 ### Requirement: Automatic deletion
-The leader's hourly scan SHALL delete every due tree as the retention policy, in the same way as a manual delete of its top-level task. A tree SHALL be due when its top-level task is due, every task in it is closed, and no task in it is kept. A subtask SHALL NOT be due on its own.
+The leader's hourly scan SHALL delete every due tree as the retention policy, in the same way as a manual delete of the task at its top, the task without a parent task. A tree SHALL be due when that task is due, every task in it is closed, and no task in it is kept. A task with a parent task SHALL NOT be due on its own, also when the parent is a chat.
 
 #### Scenario: Due task
 - **WHEN** the period is 90 days, set long ago, and `DF-1` without subtasks has been `completed` for 91 days

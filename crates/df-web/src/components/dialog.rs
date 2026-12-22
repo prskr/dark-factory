@@ -15,7 +15,7 @@ pub const DIALOG_TEXT_CLASS: &str = "mt-3 text-sm font-normal max-md:text-lead";
 
 /// The row of buttons: stacked full width on a phone, the primary one first there (so last in the
 /// DOM order of the reversed column), right-aligned from `md`.
-const BUTTON_ROW_CLASS: &str = "mt-5 flex flex-col-reverse gap-2 md:flex-row md:justify-end";
+pub const BUTTON_ROW_CLASS: &str = "mt-5 flex flex-col-reverse gap-2 md:flex-row md:justify-end";
 
 /// A modal dialog opened by `$refs.<x_ref>.showModal()`: the frame, a card with the title and
 /// `body`. A click on the backdrop closes it. `open_on_load` opens it as soon as it is rendered

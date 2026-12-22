@@ -79,3 +79,28 @@ fn between<'a>(html: &'a str, marker: &str, end: &str) -> &'a str {
 }
 
 pub(super) use crate::testkit::row;
+
+/// Deletes the task or chat `key` as a board member would from its page.
+pub(super) async fn delete(app: &TestApp, key: &df_core::TaskKey) {
+    let mut tx = app.pool.begin().await.unwrap();
+    df_db::task_retention::delete_task(
+        &mut tx,
+        key,
+        &df_core::Principal::human(df_core::UserId::new(), "Peter"),
+        df_db::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// An archived chat, deleted (`task-retention` 7.5): its page is the deleted chat page.
+pub(super) async fn deleted_chat(app: &TestApp, seed: &Seed) -> df_db::TaskRow {
+    let chat = new_chat(&app.pool, seed, "Plan the Helm chart release").await;
+    set_task_status(&app.pool, chat.id, TaskStatus::Waiting).await;
+    df_db::chats::archive_chat(&app.pool, chat.id, crate::testkit::actor().0)
+        .await
+        .unwrap();
+    delete(app, &chat.key).await;
+    chat
+}

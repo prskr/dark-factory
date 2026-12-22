@@ -326,6 +326,11 @@ async fn rename_needs_a_title_and_an_existing_task() {
             && page.contains("x-on:keydown.escape=\"editing = false; $refs.title.value = $refs.title.defaultValue\"")
     );
     assert!(page.contains("maxlength=\"80\""));
+    // On a phone the open rename keeps its row width: the task menu hides while renaming.
+    assert!(
+        page.contains(":class=\"editing &amp;&amp; 'max-md:hidden'\""),
+        "{page}"
+    );
 }
 
 #[tokio::test]
@@ -698,7 +703,7 @@ fn the_runs_fill_the_details_column_and_keep_room_for_two_cards() {
     );
     assert!(rule(".ws-runs:has(details[open]){").contains("min-height:17rem"));
     assert!(rule(".ws-runs details::details-content{").contains("flex:1;"));
-    let region = runs_region("DF-1", &[], None, &MinionTaskUsage::default()).into_string();
+    let region = runs_region("DF-1", &[], None, &MinionTaskUsage::default(), false).into_string();
     assert!(region.contains("ws-runs"), "{region}");
 }
 

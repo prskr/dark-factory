@@ -114,6 +114,8 @@ pub struct InstanceConfig {
     pub scheduling: SchedulingConfig,
     #[serde(default)]
     pub tasks: TasksConfig,
+    #[serde(default)]
+    pub task_retention: TaskRetentionConfig,
     /// Builds of project images from `.dark-factory/`; offered once the section is complete.
     #[serde(default)]
     pub image_build: ImageBuildConfig,
@@ -1034,6 +1036,18 @@ fn default_tasks_max_depth() -> u32 {
 
 fn default_tasks_max_open_subtasks() -> u32 {
     10
+}
+
+/// Automatic deletion of closed tasks and archived chats (spec `task-retention`). Off by
+/// default; a project can override the period or opt out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskRetentionConfig {
+    /// Days after their closed time that tasks are deleted automatically; 0 turns automatic
+    /// deletion off. The effective period and the due date of a task are
+    /// [`crate::task_retention`].
+    #[serde(default)]
+    pub delete_after_days: u32,
 }
 
 /// Limits of task artifacts (spec `task-artifacts`).

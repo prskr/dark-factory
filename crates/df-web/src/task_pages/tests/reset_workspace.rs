@@ -156,7 +156,7 @@ async fn a_failed_volume_deletion_shows_an_inline_error_and_writes_neither_marke
 }
 
 #[tokio::test]
-async fn the_status_menu_offers_reset_workspace_before_cancel_with_a_confirmation_that_names_the_loss()
+async fn the_task_menu_offers_reset_workspace_between_export_and_delete_with_a_confirmation_that_names_the_loss()
  {
     let app = TestApp::new().await;
     let cookie = app.login().await;
@@ -166,20 +166,24 @@ async fn the_status_menu_offers_reset_workspace_before_cancel_with_a_confirmatio
     set_status(&app, "waiting").await;
 
     let html = text(app.get("/tasks/DF-1", &cookie).await).await;
-    let dl = status_entry(&html);
 
-    let reset = dl.find(">Reset workspace…<").unwrap();
-    assert!(dl.find(">Mark done<").unwrap() < reset);
-    assert!(reset < dl.find(">Cancel task…<").unwrap());
-    // Neutral, not red like "Cancel task…".
-    let item = &dl[..reset];
+    // The menu lists Export, Reset workspace and Delete in this order (spec `task-ui`,
+    // "Task menu"); Reset workspace left the status select ("Reset workspace action").
+    let export = html.find(">Export<").unwrap();
+    let reset = html.find(">Reset workspace<").unwrap();
+    let delete = html.find(">Delete<").unwrap();
+    assert!(export < reset && reset < delete, "{html}");
+    let dl = status_entry(&html);
+    assert!(!dl.contains("Reset workspace"), "{dl}");
+    // Neutral, not red like "Delete".
+    let item = &html[..reset];
     let item = &item[item.rfind("<button").unwrap()..];
     assert!(
         item.contains("text-text") && !item.contains("text-failed") && !item.contains("disabled"),
         "{item}"
     );
     assert!(item.contains("$refs.resetDialog.showModal()"), "{item}");
-    let dialog = &dl[dl.find("x-ref=\"resetDialog\"").unwrap()..];
+    let dialog = &html[html.find("x-ref=\"resetDialog\"").unwrap()..];
     let dialog = &dialog[..dialog.find("</dialog>").unwrap()];
     assert!(dialog.contains("Reset workspace of DF-1?"), "{dialog}");
     assert!(dialog.contains(
@@ -206,7 +210,7 @@ async fn the_status_menu_offers_reset_workspace_before_cancel_with_a_confirmatio
     }
     // Nothing is posted before the button inside the dialog is used.
     assert_eq!(
-        dl.matches("hx-post=\"/tasks/DF-1/reset-workspace\"")
+        html.matches("hx-post=\"/tasks/DF-1/reset-workspace\"")
             .count(),
         1
     );
@@ -257,15 +261,15 @@ async fn a_task_with_a_read_only_workspace_offers_no_reset_workspace() {
     set_status(&app, "waiting").await;
 
     let html = text(app.get("/tasks/DF-2", &cookie).await).await;
-    let dl = status_entry(&html);
 
     assert!(
-        dl.contains(">Mark done<"),
-        "the rest of the menu stays: {dl}"
+        html.contains(">Export<"),
+        "the rest of the menu stays: {html}"
     );
-    assert!(!dl.contains("Reset workspace"), "{dl}");
-    assert!(!dl.contains("resetDialog"), "{dl}");
-    assert!(!dl.contains("/reset-workspace"), "{dl}");
+    assert!(html.contains(">Delete<"), "{html}");
+    assert!(!html.contains("Reset workspace"), "{html}");
+    assert!(!html.contains("resetDialog"), "{html}");
+    assert!(!html.contains("/reset-workspace"), "{html}");
 }
 
 #[tokio::test]
@@ -278,21 +282,20 @@ async fn reset_workspace_is_disabled_with_a_hint_while_a_run_is_active() {
     set_status(&app, "running").await;
 
     let html = text(app.get("/tasks/DF-1", &cookie).await).await;
-    let dl = status_entry(&html);
 
-    let reset = dl.find(">Reset workspace…<").unwrap();
-    let item = &dl[..reset];
+    let reset = html.find(">Reset workspace<").unwrap();
+    let item = &html[..reset];
     let item = &item[item.rfind("<button").unwrap()..];
     assert!(item.contains("disabled"), "{item}");
-    let hint = &dl[reset..];
-    let hint = &hint[..hint.find("</button>").unwrap()];
-    assert!(hint.contains("text-xs text-muted") && hint.contains(">Stop the run first<"));
-    assert!(!dl.contains("resetDialog"), "{dl}");
-    assert!(!dl.contains("/reset-workspace"), "{dl}");
+    assert!(item.contains("title=\"Stop the run first\""), "{item}");
+    assert!(!html.contains("resetDialog"), "{html}");
+    assert!(!html.contains("/reset-workspace"), "{html}");
 }
 
+// Scenario "Plain status when completed" (`task-ui`, "Mark done action"): a completed task shows
+// the plain status name without a menu; Reset workspace lives in the task menu.
 #[tokio::test]
-async fn a_completed_task_offers_only_reset_workspace() {
+async fn a_completed_task_shows_the_plain_status_without_a_menu() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
     let seed = seed(&app.pool).await;
@@ -303,6 +306,12 @@ async fn a_completed_task_offers_only_reset_workspace() {
     let html = text(app.get("/tasks/DF-1", &cookie).await).await;
     let dl = status_entry(&html);
 
-    assert!(dl.contains(">Reset workspace…<"), "{dl}");
-    assert!(!dl.contains(">Mark done<") && !dl.contains(">Cancel task…<"));
+    // The plain status name, as the badge shows it (lowercase, without underscores).
+    assert!(dl.contains("<span>completed</span>"), "{dl}");
+    assert!(!dl.contains("aria-haspopup"), "no status select: {dl}");
+    assert!(
+        !dl.contains(">Mark done<") && !dl.contains(">Cancel task…<"),
+        "{dl}"
+    );
+    assert!(html.contains(">Reset workspace<"), "the task menu: {html}");
 }

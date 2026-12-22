@@ -90,6 +90,24 @@ fn texts(items: &[BuiltItem]) -> Vec<Option<String>> {
     items.iter().map(BuiltItem::text).collect()
 }
 
+fn turn_ended(reason: StopReason) -> Event {
+    Event {
+        schema_version: 1,
+        occurred_at: None,
+        turn_id: "t1".into(),
+        kind: Some(event::Kind::TurnEnded(
+            df_proto::transcript::v1::TurnEnded {
+                stop_reason: reason.into(),
+                ..Default::default()
+            },
+        )),
+    }
+}
+
+fn open_item(event: &Event) -> BuiltItem {
+    BuiltItem::from_event(1, Timestamp::UNIX_EPOCH, event).expect("the event starts an item")
+}
+
 #[test]
 fn chunks_of_one_message_join_into_one_item() {
     let items = fold(
@@ -354,4 +372,79 @@ fn a_user_message_keeps_its_visible_text_whole() {
 
     assert_eq!(item.text().unwrap().len(), big.len());
     assert!(!item.item.truncated);
+}
+
+#[test]
+fn a_chunk_of_the_open_items_kind_and_message_joins() {
+    let message = open_item(&chunk("m1", "the RBE failure"));
+    let thought = open_item(&thought_chunk("m1", "hmm"));
+
+    assert_eq!(
+        fold_open(Some(&message), &chunk("m1", " again")),
+        Fold::Join
+    );
+    assert_eq!(
+        fold_open(Some(&thought), &thought_chunk("m1", " more")),
+        Fold::Join
+    );
+}
+
+#[test]
+fn a_chunk_of_another_kind_closes_the_open_item() {
+    let open = open_item(&chunk("m1", "text"));
+
+    assert_eq!(
+        fold_open(Some(&open), &thought_chunk("m1", "thought")),
+        Fold::Close
+    );
+}
+
+#[test]
+fn a_chunk_of_another_message_closes_the_open_item() {
+    let open = open_item(&chunk("m1", "text"));
+
+    assert_eq!(fold_open(Some(&open), &chunk("m2", "other")), Fold::Close);
+}
+
+#[test]
+fn a_chunk_with_no_open_item_starts_the_next_one() {
+    // Nothing is open to join: the decision is `Close`, which closes nothing; the caller
+    // starts the next item with the chunk.
+    assert_eq!(fold_open(None, &chunk("m1", "text")), Fold::Close);
+}
+
+#[test]
+fn a_chunk_does_not_join_an_item_that_is_no_longer_open() {
+    let mut open = open_item(&chunk("m1", "text"));
+    open.close();
+
+    assert_eq!(fold_open(Some(&open), &chunk("m1", " more")), Fold::Close);
+}
+
+#[test]
+fn an_event_that_is_not_a_chunk_closes_the_open_item() {
+    let open = open_item(&chunk("m1", "text"));
+
+    assert_eq!(
+        fold_open(Some(&open), &call("c1", ToolCallStatus::Pending)),
+        Fold::Close
+    );
+    assert_eq!(
+        fold_open(Some(&open), &turn_ended(StopReason::EndTurn)),
+        Fold::Close
+    );
+}
+
+#[test]
+fn a_cancelled_or_failed_turn_interrupts_the_open_item() {
+    let open = open_item(&chunk("m1", "text"));
+
+    assert_eq!(
+        fold_open(Some(&open), &turn_ended(StopReason::Cancelled)),
+        Fold::Interrupt
+    );
+    assert_eq!(
+        fold_open(Some(&open), &turn_ended(StopReason::Error)),
+        Fold::Interrupt
+    );
 }

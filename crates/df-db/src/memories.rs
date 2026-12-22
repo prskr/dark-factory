@@ -30,8 +30,8 @@ pub use context::{
     RunMemory, RunMemoryContext, ensure_run_memory_context, run_memory, run_memory_context,
 };
 pub use read::{
-    AuthorFilter, ChangeAction, MemoryChange, MemoryFilter, ScopeFilter, Visibility, get, history,
-    list, recall_ids, recall_search, visible,
+    AuthorFilter, ChangeAction, MemoryChange, MemoryFilter, ScopeFilter, Visibility,
+    deleted_task_ids, get, history, list, recall_ids, recall_search, visible,
 };
 pub use undo::{
     ChangeLabel, RunInfo, RunMemoryChange, SkipReason, UndoEntry, UndoOutcome, UndoReport,
@@ -79,6 +79,9 @@ pub struct Provenance {
     pub user_id: Option<Uuid>,
     #[serde(default)]
     pub user_name: Option<String>,
+    /// The task was deleted; filled at read time, never stored (`task-retention` 7.3).
+    #[serde(default, skip_serializing)]
+    pub task_deleted: bool,
 }
 
 impl Provenance {

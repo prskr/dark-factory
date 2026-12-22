@@ -33,18 +33,19 @@ pub use actions::{
 };
 pub use badges::{
     DotSize, StatusDot, Tone, attached_badge, build_badge, change_label_badge, change_label_text,
-    chip, count_label, count_pill, filter_chip, harness_label, needs_you_dot, status_badge,
-    status_dot, tone_badge,
+    chip, count_label, count_pill, deleted_marker, filter_chip, harness_label, needs_you_dot,
+    status_badge, status_dot, task_link, task_link_class, tone_badge,
 };
 pub(crate) use detail_head::detail_head;
 pub use dialog::{
-    Confirm, DIALOG_CLASS, DIALOG_TEXT_CLASS, DialogFrame, confirm_dialog, ref_dialog,
+    BUTTON_ROW_CLASS, Confirm, DIALOG_CLASS, DIALOG_TEXT_CLASS, DialogFrame, confirm_dialog,
+    ref_dialog,
 };
 pub use forms::{
-    FormErrors, MESSAGE_TEXTAREA_CLASS, MarkdownField, MenuItem, Preview, field, field_error,
-    field_label, form_error, form_group, icon_menu, legend_label, markdown_field, message_box,
-    mono_text_field_of_form, readonly_field, readonly_field_compact, search_menu, select_field,
-    text_field, textarea_field,
+    FormErrors, MENU_ITEM_CLASS, MESSAGE_TEXTAREA_CLASS, MarkdownField, MenuItem, Preview,
+    action_menu, field, field_error, field_label, form_error, form_group, icon_menu, legend_label,
+    markdown_field, message_box, mono_text_field_of_form, readonly_field, readonly_field_compact,
+    search_menu, select_field, text_field, textarea_field,
 };
 pub use host_icon::{HostIconSize, host_icon};
 pub use icons::{Icon, forge_icon, icon, logo};

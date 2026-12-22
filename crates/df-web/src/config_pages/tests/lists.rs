@@ -1,6 +1,6 @@
 //! Tests of the configuration lists: tables, cards, counts and the phone layout.
 
-use super::super::repo_display;
+use super::super::projects_list::repo_display;
 use super::{
     assert_project_created, assert_saved, credential_form_body, project_form, project_with_tasks,
 };
@@ -446,4 +446,52 @@ async fn the_rail_menu_shows_the_version_of_the_instance() {
     let cookie = app.login().await;
     let html = text(app.get("/tasks", &cookie).await).await;
     assert!(html.contains("Dark Factory 2026.11.0"), "{html}");
+}
+
+// Scenario "Done counter after a deletion" (`task-ui`, "Deleted tasks in the project
+// counters"): the counters of the project list leave out deleted tasks.
+#[tokio::test]
+async fn the_project_counters_exclude_deleted_tasks() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    project_with_tasks(&app, &["completed", "completed"]).await;
+    // A deletable completed task needs a terminal run.
+    let ids: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM tasks")
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+    for id in &ids {
+        sqlx::query(
+            "INSERT INTO runs (id, task_id, number, state, ended_at) VALUES ($1, $2, 1, 'succeeded', now())",
+        )
+        .bind(uuid::Uuid::now_v7())
+        .bind(id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+    let key: String = sqlx::query_scalar("SELECT key FROM tasks ORDER BY number LIMIT 1")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let mut tx = app.pool.begin().await.unwrap();
+    df_db::task_retention::delete_task(
+        &mut tx,
+        &key.parse().unwrap(),
+        &df_core::Principal::human(df_core::UserId::new(), "Peter"),
+        df_db::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let html = text(app.get("/projects", &cookie).await).await;
+    let table = table_of(&html);
+    let link = "href=\"/tasks?project=DF&amp;status=done\"";
+    let at = table
+        .find(link)
+        .unwrap_or_else(|| panic!("{link}: {table}"));
+    let tag = &table[at..];
+    let count = &tag[tag.find('>').unwrap() + 1..tag.find("</a>").unwrap()];
+    assert_eq!(count, "1", "one of the two done tasks was deleted: {table}");
 }

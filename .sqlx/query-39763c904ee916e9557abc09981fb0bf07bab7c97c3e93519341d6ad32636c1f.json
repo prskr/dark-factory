@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM git_pushes WHERE run_id IN\n               (SELECT id FROM runs WHERE task_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "39763c904ee916e9557abc09981fb0bf07bab7c97c3e93519341d6ad32636c1f"
+}

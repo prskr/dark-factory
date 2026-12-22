@@ -626,20 +626,6 @@ async fn a_top_level_task_in_review_needs_you_and_belongs_to_the_waiting_filter(
 }
 
 #[tokio::test]
-async fn the_chips_are_active_done_and_all_in_that_order() {
-    let app = TestApp::new().await;
-    let cookie = app.login().await;
-    let seed = seed(&app.pool).await;
-    new_task(&app.pool, &seed, "any").await;
-    let html = text(app.get("/tasks", &cookie).await).await;
-    let at: Vec<_> = ["Active", "Done", "All"]
-        .iter()
-        .map(|l| html.find(&format!(">{l}</a>")).unwrap())
-        .collect();
-    assert!(at[0] < at[1] && at[1] < at[2], "{at:?}");
-}
-
-#[tokio::test]
 async fn active_lists_running_waiting_blocked_and_in_review_tasks_but_not_done_ones() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
@@ -684,9 +670,9 @@ async fn a_live_update_from_running_to_waiting_keeps_the_row_in_the_active_list(
     );
 }
 
-/// The status chips (Active, Done, All) of a list page: none carries `aria-current`.
+/// The status chips (Active, Done, All, Deleted) of a list page: none carries `aria-current`.
 fn assert_no_status_chip_is_current(html: &str) {
-    for label in ["Active", "Done", "All"] {
+    for label in ["Active", "Done", "All", "Deleted"] {
         let at = html.find(&format!(">{label}</a>")).unwrap();
         let chip = &html[html[..at].rfind("<a ").unwrap()..at];
         assert!(!chip.contains("aria-current"), "{label} is current: {chip}");
@@ -716,4 +702,176 @@ async fn the_scrolling_task_list_leaves_room_for_the_floating_create_button_on_p
         list.contains("class=\"ws-list-full min-h-0 flex-1 overflow-y-auto pb-22 md:pb-0\""),
         "{list}"
     );
+}
+
+// --- Section 7.2: the Deleted filter ---
+
+/// A completed task with a terminal run, so that it is deletable.
+async fn completed_task(app: &TestApp, seed: &crate::testkit::Seed, title: &str) -> df_db::TaskRow {
+    let task = new_task(&app.pool, seed, title).await;
+    crate::testkit::insert_run(&app.pool, task.id, 1, "succeeded").await;
+    crate::testkit::set_task_status(&app.pool, task.id, df_core::TaskStatus::Completed).await;
+    task
+}
+
+/// Deletes the task `key` as a board member would from its page.
+async fn delete(app: &TestApp, key: &df_core::TaskKey) {
+    let mut tx = app.pool.begin().await.unwrap();
+    df_db::task_retention::delete_task(
+        &mut tx,
+        key,
+        &df_core::Principal::human(df_core::UserId::new(), "Peter"),
+        df_db::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_chips_are_active_done_all_and_deleted_in_that_order() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    new_task(&app.pool, &seed, "any").await;
+    let html = text(app.get("/tasks", &cookie).await).await;
+    let at: Vec<_> = ["Active", "Done", "All", "Deleted"]
+        .iter()
+        .map(|l| html.find(&format!(">{l}</a>")).unwrap())
+        .collect();
+    assert!(at[0] < at[1] && at[1] < at[2] && at[2] < at[3], "{at:?}");
+}
+
+// Scenarios "All filter" and "Deleted filter" (`task-ui`, "Deleted tasks only under the Deleted
+// filter"): the Active, Done and All filters leave out deleted tasks; the Deleted filter lists
+// only them, with the final status badge and the deletion date.
+#[tokio::test]
+async fn deleted_tasks_are_listed_only_under_the_deleted_filter() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let live = completed_task(&app, &seed, "live").await;
+    let gone = completed_task(&app, &seed, "gone").await;
+    delete(&app, &gone.key).await;
+
+    for uri in ["/tasks", "/tasks?status=done", "/tasks?status=all"] {
+        let html = text(app.get(uri, &cookie).await).await;
+        assert!(html.contains("live"), "{uri}: {html}");
+        assert!(!html.contains("gone"), "{uri}: {html}");
+        assert!(!row_keys(&html).contains(&gone.key.to_string()), "{uri}");
+    }
+    let _ = live;
+
+    let html = text(app.get("/tasks?status=deleted", &cookie).await).await;
+    assert_eq!(row_keys(&html), [gone.key.to_string()]);
+    let row = row(&html, &gone.key.to_string());
+    // The final status badge and the deletion date instead of the update time.
+    assert!(row.contains("completed"), "{row}");
+    assert!(row.contains("datetime="), "{row}");
+    assert!(!row.contains("line-through"), "{row}");
+    // The Deleted chip is the current one.
+    let at = html.find(">Deleted</a>").unwrap();
+    let chip = &html[html[..at].rfind("<a ").unwrap()..at];
+    assert!(chip.contains("aria-current"), "{chip}");
+}
+
+// Scenario "Deleted subtask in the Deleted filter" (`task-ui`): a subtask deleted with its
+// parent is listed as its own flat row under Deleted.
+#[tokio::test]
+async fn the_deleted_filter_lists_a_deleted_subtask_as_its_own_flat_row() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let parent = completed_task(&app, &seed, "p").await;
+    let subtask = crate::testkit::new_subtask(&app.pool, &seed, "s", parent.id).await;
+    crate::testkit::insert_run(&app.pool, subtask.id, 1, "succeeded").await;
+    crate::testkit::set_task_status(&app.pool, subtask.id, df_core::TaskStatus::Completed).await;
+    delete(&app, &parent.key).await;
+
+    let html = text(app.get("/tasks?status=deleted", &cookie).await).await;
+
+    let keys = row_keys(&html);
+    assert!(keys.contains(&parent.key.to_string()), "{keys:?}");
+    assert!(keys.contains(&subtask.key.to_string()), "{keys:?}");
+    // Flat rows: no disclosure control opens subtasks under the Deleted filter.
+    assert!(!html.contains("aria-label=\"Show subtasks of"), "{html}");
+    // The live filters list neither.
+    let done = text(app.get("/tasks?status=done", &cookie).await).await;
+    assert!(!done.contains(">p<") && !done.contains(">s<"), "{done}");
+}
+
+// Scenario "Deleted subtasks in open rows" (`task-ui`): an open row lists only its live
+// subtasks.
+#[tokio::test]
+async fn an_open_row_leaves_out_a_deleted_subtask() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let parent = new_task(&app.pool, &seed, "p").await;
+    let deleted = crate::testkit::new_subtask(&app.pool, &seed, "deleted subtask", parent.id).await;
+    let live = crate::testkit::new_subtask(&app.pool, &seed, "live subtask", parent.id).await;
+    for subtask in [&deleted, &live] {
+        crate::testkit::insert_run(&app.pool, subtask.id, 1, "succeeded").await;
+        crate::testkit::set_task_status(&app.pool, subtask.id, df_core::TaskStatus::Completed)
+            .await;
+    }
+    crate::testkit::set_task_status(&app.pool, live.id, df_core::TaskStatus::Waiting).await;
+    crate::testkit::set_task_status(&app.pool, parent.id, df_core::TaskStatus::Completed).await;
+    delete(&app, &deleted.key).await;
+
+    let html = text(
+        app.get(&format!("/tasks?open={}", parent.key), &cookie)
+            .await,
+    )
+    .await;
+
+    let keys = row_keys(&html);
+    assert!(keys.contains(&live.key.to_string()), "{keys:?}");
+    assert!(
+        !keys.contains(&deleted.key.to_string()),
+        "the open row leaves out the deleted subtask: {keys:?}"
+    );
+}
+
+// Scenario "Deleted task leaves Done" (`task-ui`, "Task list filters"): the live update removes
+// the row of a task that was deleted.
+#[tokio::test]
+async fn a_deleted_task_leaves_the_done_list_without_a_reload() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let task = completed_task(&app, &seed, "leaves the list").await;
+    let mut sse =
+        crate::testkit::SseReader::new(app.get("/tasks/events?status=done", &cookie).await);
+    let first = sse.next().await;
+    assert!(first.data.contains("leaves the list"), "{}", first.data);
+
+    delete(&app, &task.key).await;
+
+    let frame = sse.next_within(std::time::Duration::from_secs(2)).await;
+    assert!(
+        !frame.data.contains("id=\"row-DF-1\""),
+        "the deleted task left the list: {}",
+        frame.data
+    );
+}
+
+// Scenario "Done counter after a deletion" (`task-ui`): the project menu of the list counts only
+// live tasks.
+#[tokio::test]
+async fn the_project_menu_counts_exclude_deleted_tasks() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let gone = completed_task(&app, &seed, "gone").await;
+
+    // The project menu counts the tasks of the current status group (Done here).
+    let before = text(app.get("/tasks?status=done", &cookie).await).await;
+    assert!(before.contains("DF · 1"), "{before}");
+
+    delete(&app, &gone.key).await;
+
+    let after = text(app.get("/tasks?status=done", &cookie).await).await;
+    assert!(after.contains("DF · 0"), "{after}");
+    assert!(!after.contains("DF · 1"), "{after}");
 }

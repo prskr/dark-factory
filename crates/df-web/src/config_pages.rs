@@ -8,11 +8,10 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use df_core::routing::{ForgeRoutes, ForgeServing};
 use df_core::webhooks::WebhookWake;
-use df_core::{ContinuationSummary, CredentialRef, ProjectImage, RewritePolicy, StatusSet};
+use df_core::{ContinuationSummary, CredentialRef, ProjectImage, RewritePolicy};
 use df_db::DbError;
 use df_db::catalog::{Actor, ProjectInput, ProjectRecord};
 use df_db::push_checks::PushPolicy;
-use df_db::task_views::ProjectStatusCount;
 use maud::{Markup, html};
 use serde::Deserialize;
 use url::Url;
@@ -22,16 +21,14 @@ use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::forms::{INPUT_CLASS, field, form_group, select_field_with_hint};
 use crate::components::{
-    self, ButtonKind, Cell, DialogStyle, FormErrors, HostRole, ICON_BUTTON_CLASS, Icon, TabItem,
-    TabsStyle, Tone, action_class, data_table, dialog_with, empty_panel, entry_link, entry_tr,
-    forge_icon, form_error, icon, issue_role, name_cell, page_header_with_subtitle,
-    phone_profile_menu, project_forge_kind, readonly_field, role_icon, select_field, status_dot,
-    submit_button, td, text_field, th,
+    self, ButtonKind, DialogStyle, FormErrors, HostRole, ICON_BUTTON_CLASS, Icon, TabItem,
+    TabsStyle, action_class, dialog_with, forge_icon, form_error, icon, issue_role,
+    page_header_with_subtitle, phone_profile_menu, readonly_field, role_icon, select_field,
+    submit_button, text_field,
 };
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell, layout};
 use crate::responses::{htmx_location, internal_error, invalid, not_found};
-use crate::task_pages::StatusFilter;
 use crate::{project_subscriptions, project_webhook};
 
 mod agent_runs;
@@ -44,8 +41,10 @@ mod memory_tab;
 mod persona_page;
 mod personas;
 mod project_page;
+mod projects_list;
 mod providers;
 mod push_policy;
+mod retention;
 mod routines;
 mod signing_key;
 mod skill_choice;
@@ -55,9 +54,6 @@ mod skills;
 
 use push_policy::PushPolicyForm;
 
-/// Layout of a task count link in the project list.
-const COUNT_CLASS: &str = "inline-flex min-h-11 min-w-7 items-center justify-end gap-1.5 rounded-md px-2 font-mono text-sm tabular-nums lg:min-h-9";
-
 /// The forms are fragments that open as a modal over their list; a plain browser request for one
 /// (no `HX-Request` header) goes to the list instead.
 pub(crate) fn routes() -> Router<WebState> {
@@ -66,7 +62,7 @@ pub(crate) fn routes() -> Router<WebState> {
         .merge(mcp_servers::routes())
         .merge(memory_tab::routes())
         .merge(credentials::routes())
-        .route("/projects", get(projects_list).post(project_create))
+        .route("/projects", get(projects_list::list).post(project_create))
         .route("/projects/new", get(project_new))
         .route("/projects/forge", get(project_forge))
         .route(
@@ -74,6 +70,7 @@ pub(crate) fn routes() -> Router<WebState> {
             get(project_page::page).post(project_update),
         )
         .merge(personas::routes())
+        .merge(retention::routes())
         .merge(routines::routes())
         .merge(skills::routes())
 }
@@ -791,6 +788,7 @@ fn general_groups(
     credentials: &[CredentialRef],
     state: &WebState,
     context: &FormContext<'_>,
+    retention: Option<&retention::View>,
 ) -> Markup {
     let editing = context.editing;
     let feedback = forge_feedback(&state.forges, &values.repo_url, &values.issue_tracker_url);
@@ -824,6 +822,14 @@ fn general_groups(
         (form_group("Agent runs", form_grid(html! {
             (full_row(agent_runs::field(&values.continuation_summary, context.minion_on, errors)))
         })))
+        @if let (Some(view), Some(project)) = (retention, context.project) {
+            (retention::group(
+                &project.key,
+                view,
+                editing == Editing::AsAdmin,
+                &FormErrors::default(),
+            ))
+        }
     }
 }
 
@@ -880,6 +886,8 @@ struct FormContext<'a> {
 }
 
 /// The project form: untabbed for a new project, the tabs of the settings page otherwise.
+/// `retention` is the retention view of the stored project (the "Task retention" group of the
+/// General tab); none for a new project.
 fn project_form(
     action: &str,
     values: &ProjectForm,
@@ -887,6 +895,7 @@ fn project_form(
     credentials: &[CredentialRef],
     state: &WebState,
     context: FormContext<'_>,
+    retention: Option<&retention::View>,
 ) -> Markup {
     let FormContext {
         editing,
@@ -896,7 +905,7 @@ fn project_form(
         memory_filters,
         ..
     } = context;
-    let general = general_groups(values, errors, credentials, state, &context);
+    let general = general_groups(values, errors, credentials, state, &context, retention);
     if editing == Editing::No {
         return html! {
             form id=(Region::Form.id()) class="space-y-4" hx-post=(action) hx-target=(Region::Form.selector()) hx-swap="outerHTML" {
@@ -1038,211 +1047,6 @@ async fn project_forge(State(state): State<WebState>, RawQuery(query): RawQuery)
     .into_response()
 }
 
-/// The four counters of the project list: the task list filter each one links to (its label,
-/// query value and statuses) and its dot color.
-const COLUMNS: [(StatusFilter, Tone); 4] = [
-    (StatusFilter::Queued, Tone::Queued),
-    (StatusFilter::Running, Tone::Running),
-    (StatusFilter::Waiting, Tone::Waiting),
-    (StatusFilter::Done, Tone::Completed),
-];
-
-/// Number of tasks of a project per column of the project list.
-struct Counts([i64; 4]);
-
-impl Counts {
-    /// Folds the grouped counts of one project into the four columns (design D6).
-    fn of(project: &ProjectRecord, counts: &[ProjectStatusCount]) -> Self {
-        Self(COLUMNS.map(|(filter, _tone)| {
-            let statuses = filter.group().map_or(&[][..], StatusSet::statuses);
-            counts
-                .iter()
-                .filter(|c| c.project_id == project.id && statuses.contains(&c.status))
-                .map(|c| c.count)
-                .sum()
-        }))
-    }
-
-    /// `(task list filter, dot color, count)` per column.
-    fn columns(&self) -> [(StatusFilter, Tone, i64); 4] {
-        let [n0, n1, n2, n3] = self.0;
-        let [(f0, t0), (f1, t1), (f2, t2), (f3, t3)] = COLUMNS;
-        [(f0, t0, n0), (f1, t1, n1), (f2, t2, n2), (f3, t3, n3)]
-    }
-}
-
-/// The link target and the accessible name of a count: the task list of the project with exactly
-/// the statuses of the count.
-fn count_target(project: &str, status: &str, label: &str, count: i64) -> (String, String) {
-    (
-        format!("/tasks?project={project}&status={status}"),
-        format!(
-            "{label}: {count} {} of {project}",
-            if count == 1 { "task" } else { "tasks" }
-        ),
-    )
-}
-
-/// A count in the desktop table: a link above the row's cover (`relative z-10`). A zero is no
-/// link, it is only announced.
-fn count_link_desktop(project: &str, status: &str, label: &str, count: i64) -> Markup {
-    let (href, name) = count_target(project, status, label, count);
-    if count == 0 {
-        return html! { span class="sr-only" { (name) } };
-    }
-    html! {
-        a href=(href) aria-label=(name) class={"relative z-10 " (COUNT_CLASS) " text-accent-strong underline"} { (count) }
-    }
-}
-
-/// A count in the phone card: "<dot> <number> <state>", a zero is muted.
-fn count_link_phone(project: &str, status: &str, label: &str, count: i64, dot: Tone) -> Markup {
-    let (href, name) = count_target(project, status, label, count);
-    let tone = if count == 0 {
-        "text-faint"
-    } else {
-        "text-accent-strong underline"
-    };
-    html! {
-        a href=(href) aria-label=(name) class={(COUNT_CLASS) " " (tone)} {
-            (status_dot(dot))
-            span { (count) }
-            span class="font-sans text-meta" { (label.to_lowercase()) }
-        }
-    }
-}
-
-/// A repository URL as the desktop list shows it: `https://` or `http://` and a trailing `.git`
-/// removed. Other forms (`ssh://`, `git@host:path`) stay as they are.
-fn repo_display(url: &str) -> &str {
-    let host_and_path = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"));
-    host_and_path.map_or(url, |rest| rest.strip_suffix(".git").unwrap_or(rest))
-}
-
-/// The edit action of a project in the list: a link to its settings page.
-fn project_link(key: &str, class: &str) -> Markup {
-    html! {
-        a href={"/projects/" (key)} aria-label={"Edit project " (key)} title={"Edit project " (key)} class=(class) {
-            (icon(Icon::Pencil))
-        }
-    }
-}
-
-fn projects_region(
-    projects: &[ProjectRecord],
-    counts: &[ProjectStatusCount],
-    forges: &ForgeRoutes,
-    shell: &Shell,
-) -> Markup {
-    html! {
-        div id=(Region::ConfigList.id()) {
-            (list_header("Projects", projects.len(), create_button("/projects/new", "New project"), Some(shell)))
-            @if projects.is_empty() {
-                (empty_panel(
-                    "No projects yet",
-                    "A project ties a repository and a sandbox image to the tasks that run on it.",
-                    html! {
-                        (create_button("/projects/new", "New project"))
-                        p class="text-sm text-muted" {
-                            "Private repositories need a forge token: add it as a "
-                            a href="/credentials" class="text-accent-strong underline" { "credential reference" } " first."
-                        }
-                    },
-                ))
-            } @else {
-                div class="hidden min-w-0 md:block" {
-                    (data_table(
-                        html! {
-                            (th(Cell::Text, html! { span class="sr-only" { "Key" } })) (th(Cell::First, html! { "Project" }))
-                            @for (filter, tone) in COLUMNS {
-                                (th(Cell::Number, html! {
-                                    span class="inline-flex items-center gap-1.5" {
-                                        (status_dot(tone))
-                                        (filter.label())
-                                    }
-                                }))
-                            }
-                        },
-                        html! {
-                            @for p in projects {
-                                @let c = Counts::of(p, counts);
-                                (entry_tr(html! {
-                                    td class="py-3.5 pr-0 pl-5" {
-                                        span class="rounded-md bg-sunk px-2 py-0.5 font-mono text-xs font-medium text-muted group-hover:bg-panel" { (p.key) }
-                                    }
-                                    (name_cell(entry_link(&format!("/projects/{}", p.key), &p.name), html! {
-                                        span class="flex items-center gap-1.5" {
-                                            (forge_icon(project_forge_kind(forges, p).as_ref()))
-                                            span class="min-w-0 truncate font-mono" { (repo_display(&p.repo_url)) }
-                                            (icon(Icon::Git))
-                                            span class="shrink-0 font-mono" { (p.base_branch) }
-                                        }
-                                    }))
-                                    @for (filter, _tone, n) in c.columns() { (td(Cell::Number, count_link_desktop(&p.key, filter.as_str(), filter.label(), n))) }
-                                }))
-                            }
-                        },
-                    ))
-                }
-                ul class="divide-y divide-border rounded-xl border border-border bg-panel md:hidden" {
-                    @for p in projects {
-                        @let c = Counts::of(p, counts);
-                        li class="flex items-stretch" {
-                            div class="min-w-0 flex-1 space-y-2 py-3.5 pr-1 pl-4" {
-                                div class="flex items-center gap-2.5" {
-                                    span class="rounded-md bg-sunk px-2 py-0.5 font-mono text-xs font-medium text-muted" { (p.key) }
-                                    a href={"/projects/" (p.key)} class="min-w-0 flex-1 truncate text-base font-medium" { (p.name) }
-                                    a href={"/tasks?status=all&project=" (p.key)} aria-label={"Tasks of " (p.name)}
-                                        class="inline-flex min-h-11 items-center gap-0.5 text-meta font-medium text-accent-strong" { "Tasks" (icon(Icon::ChevronRight)) }
-                                }
-                                div class="flex items-center gap-2 font-mono text-xs text-muted" {
-                                    (forge_icon(project_forge_kind(forges, p).as_ref()))
-                                    span class="truncate" { (p.repo_url) }
-                                }
-                                div class="flex flex-wrap gap-x-3.5" {
-                                    @for (filter, tone, n) in c.columns() { (count_link_phone(&p.key, filter.as_str(), filter.label(), n, tone)) }
-                                }
-                            }
-                            (project_link(&p.key, "flex w-12 shrink-0 items-center justify-center self-stretch text-muted"))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-async fn projects_markup(state: &WebState, user: &CurrentUser) -> Result<Markup, Box<Response>> {
-    let (projects, counts) = tokio::try_join!(
-        df_db::catalog::list_projects(&state.pool),
-        df_db::task_views::project_status_counts(&state.pool)
-    )
-    .map_err(|e| Box::new(internal_error(&e)))?;
-    Ok(projects_region(
-        &projects,
-        &counts,
-        &state.forges,
-        &Shell::new(user, state).await,
-    ))
-}
-
-async fn projects_list(
-    State(state): State<WebState>,
-    Extension(user): Extension<CurrentUser>,
-) -> Response {
-    match projects_markup(&state, &user).await {
-        Ok(region) => list_page(
-            "Projects",
-            Nav::Projects,
-            &Shell::new(&user, &state).await,
-            region,
-        ),
-        Err(response) => *response,
-    }
-}
-
 async fn project_new(State(state): State<WebState>, headers: HeaderMap) -> Response {
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to("/projects").into_response();
@@ -1268,6 +1072,7 @@ async fn project_new(State(state): State<WebState>, headers: HeaderMap) -> Respo
                 memory_filters: None,
                 minion_on: crate::minion_pages::is_on(&state).await,
             },
+            None,
         ),
     )
 }
@@ -1471,29 +1276,64 @@ async fn save_project(
             }
         }
     }
-    let action = existing_key
-        .as_ref()
-        .map_or_else(|| "/projects".to_string(), |k| format!("/projects/{k}"));
-    let (choice, builds) = match stored_choices(&state, existing.as_ref(), &form).await {
+    invalid_project_form(
+        &state,
+        &user,
+        existing_key.as_deref(),
+        existing.as_ref(),
+        &form,
+        errors,
+        &credentials,
+    )
+    .await
+}
+
+/// The 422 answer of a failed save: the posted form with its errors, on the tab it was posted
+/// from, with the retention group of a stored project.
+async fn invalid_project_form(
+    state: &WebState,
+    user: &CurrentUser,
+    existing_key: Option<&str>,
+    existing: Option<&ProjectRecord>,
+    form: &ProjectForm,
+    errors: FormErrors,
+    credentials: &[CredentialRef],
+) -> Response {
+    let action = existing_key.map_or_else(|| "/projects".to_string(), |k| format!("/projects/{k}"));
+    let (choice, builds) = match stored_choices(state, existing, form).await {
         Ok(stored) => stored,
         Err(e) => return internal_error(&e),
     };
+    let retention = retention_of(state, existing).await;
     invalid(project_form(
         &action,
-        &form,
+        form,
         &errors,
-        &credentials,
-        &state,
+        credentials,
+        state,
         FormContext {
-            editing: Editing::of(existing.is_some(), &user),
-            project: existing.as_ref(),
+            editing: Editing::of(existing.is_some(), user),
+            project: existing,
             builds: &builds,
             tab: &form.tab,
             skills: choice.as_ref(),
             memory_filters: None,
-            minion_on: crate::minion_pages::is_on(&state).await,
+            minion_on: crate::minion_pages::is_on(state).await,
         },
+        retention.as_ref(),
     ))
+}
+
+/// The retention view of a stored project for a re-rendered form; none for a new project, and
+/// none when the load fails (this error path only).
+async fn retention_of(
+    state: &WebState,
+    existing: Option<&ProjectRecord>,
+) -> Option<retention::View> {
+    match existing {
+        Some(project) => retention::load(state, &project.key).await.ok(),
+        None => None,
+    }
 }
 
 #[cfg(test)]

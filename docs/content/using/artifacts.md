@@ -15,7 +15,7 @@ a reviewer's screenshot. Artifacts need no branch and no pull request.
 | Name | 1 to 100 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `-`; no leading dot; case-sensitive; unique per task |
 | Content | UTF-8 text without NUL bytes, or a PNG, JPEG, WebP or GIF image. The control plane detects the type from the content, whatever the name says. SVG and everything else is rejected |
 | Limits | Text: `artifacts.maxTextBytes` (1 MiB). Image: `artifacts.maxImageBytes` (3.75 MiB) and at most 8000 px per side. Per task: `artifacts.maxPerTask` (50). See the [configuration reference](../reference/agent-channel/configuration.md) |
-| Replacing | Writing an existing name replaces the artifact, also with another type. There is no history and no delete. Artifacts stay as long as the task, also when its volume is deleted |
+| Replacing | Writing an existing name replaces the artifact, also with another type. There is no history and no delete. Artifacts stay as long as the task is not deleted, also when its volume is deleted; deleting the task removes them |
 
 A rejected write leaves an existing artifact unchanged and tells the agent which limit it hit.
 
@@ -32,7 +32,9 @@ passes through no symlink and names a regular file of at most 8 MiB. Anything el
 
 An agent can read the artifacts of its own task, its ancestors, its descendants (all levels), the
 tasks it depends on (`depends_on`) and its base task (`base_task`). Any other task, and a task that does not exist,
-gives the same error "task not found or not related". What an agent reads from another task is
+gives the same error "task not found or not related". A deleted task keeps its key, but its
+artifacts are no longer listed or readable, also before the purge removed them: the tools fail
+with "task `<key>` was deleted". What an agent reads from another task is
 marked as data written by another agent; reads of other tasks are recorded in the audit log with the
 target task and the artifact.
 

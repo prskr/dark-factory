@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH RECURSIVE sub AS (\n            SELECT t.id, t.key, t.title, t.number, t.deleted_at, 1 AS depth\n            FROM tasks t JOIN tasks parent ON parent.id = t.parent_id\n            WHERE parent.key = $1\n            UNION ALL\n            SELECT t.id, t.key, t.title, t.number, t.deleted_at, sub.depth + 1\n            FROM tasks t JOIN sub ON t.parent_id = sub.id\n        )\n        SELECT key AS \"key!\", title AS \"title!\", depth AS \"depth!\"\n        FROM sub\n        WHERE deleted_at IS NULL\n        ORDER BY depth, number, id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "depth!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "37c2dff7c032336e56835ddef5bbbfdc6afcca734c60535dc0d84ae8c5fbe47a"
+}

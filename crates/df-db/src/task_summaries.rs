@@ -1,7 +1,7 @@
 //! The stored minion summary of a task (better-continuation-summary design D6).
 
 use df_core::TaskId;
-use sqlx::PgExecutor;
+use sqlx::{PgExecutor, Postgres, Transaction};
 
 use crate::pool::DbError;
 
@@ -29,13 +29,17 @@ pub async fn get(
 
 /// Stores `text` as the summary of `task_id` up to `covers_through`, unless the stored summary
 /// covers as much or more: an older attempt never overwrites a newer one. Returns whether the row
-/// changed.
+/// changed. A deleted task is refused with [`DbError::TaskDeleted`] (spec "No new content for
+/// deleted tasks"): the `FOR SHARE` lock of [`crate::task_retention::lock_live_task`] serializes
+/// with the tombstone, so the summary is either stored before the delete (and purged with it) or
+/// refused.
 pub async fn upsert(
-    executor: impl PgExecutor<'_>,
+    tx: &mut Transaction<'_, Postgres>,
     task_id: TaskId,
     covers_through: i64,
     text: &str,
 ) -> Result<bool, DbError> {
+    crate::task_retention::lock_live_task(tx, task_id).await?;
     let result = sqlx::query!(
         "INSERT INTO task_summaries (task_id, covers_through, text) VALUES ($1, $2, $3)
          ON CONFLICT (task_id) DO UPDATE
@@ -45,7 +49,7 @@ pub async fn upsert(
         covers_through,
         text
     )
-    .execute(executor)
+    .execute(&mut **tx)
     .await?;
     Ok(result.rows_affected() > 0)
 }

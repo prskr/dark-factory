@@ -1411,3 +1411,53 @@ async fn the_run_panel_shows_the_persona_name_without_a_bidi_override() {
     assert!(!html.contains('\u{202E}'), "{html}");
     assert!(plain(&html).contains("persona Linus"), "{html}");
 }
+
+// The provenance link to a deleted task keeps the "deleted" marker and a muted colour
+// (`task-retention` 7.3, spec `task-ui`, "Links to deleted tasks").
+#[tokio::test]
+async fn the_author_line_marks_a_link_to_a_deleted_task() {
+    let env = Env::new().await;
+    let task = new_task(&env.app.pool, &env.seed, "Fix it").await;
+    let run = RunId::from_uuid(insert_run(&env.app.pool, task.id, 1, "succeeded").await);
+    let agent = Principal::agent(
+        PersonaId::from_uuid(env.seed.persona),
+        "Linus",
+        Some(run),
+        task.id,
+    );
+    env.by_agent(
+        &Agent {
+            key: task.key.to_string(),
+            run,
+            task: task.id,
+            principal: agent,
+        },
+        false,
+        "Test foo is flaky",
+        "Retry once",
+    )
+    .await;
+    crate::testkit::set_task_status(&env.app.pool, task.id, df_core::TaskStatus::Completed).await;
+    let mut tx = env.app.pool.begin().await.unwrap();
+    df_db::task_retention::delete_task(
+        &mut tx,
+        &task.key,
+        &Principal::human(df_core::UserId::new(), "Peter"),
+        df_db::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let html = env.panel("").await;
+
+    assert!(
+        html.contains(&format!("href=\"/tasks/{}\"", task.key)),
+        "the link stays: {html}"
+    );
+    let at = html.find(&format!("href=\"/tasks/{}\"", task.key)).unwrap();
+    let link = &html[html[..at].rfind("<a ").unwrap()..];
+    let link = &link[..link.find("</a>").unwrap()];
+    assert!(link.contains("text-muted"), "the muted link: {link}");
+    assert!(html.contains(">deleted<"), "the marker: {html}");
+}

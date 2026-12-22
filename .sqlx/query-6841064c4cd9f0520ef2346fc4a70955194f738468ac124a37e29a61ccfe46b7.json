@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM task_artifacts WHERE blob_key = $1)\n                  OR EXISTS (SELECT 1 FROM task_session_states WHERE blob_key = $1) AS \"referenced!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "referenced!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6841064c4cd9f0520ef2346fc4a70955194f738468ac124a37e29a61ccfe46b7"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM run_memory_context WHERE run_id IN\n               (SELECT id FROM runs WHERE task_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "605f2e3e4f8717a9ee57e815f8166a8bd84110581bb10ca107693fc41af50c84"
+}

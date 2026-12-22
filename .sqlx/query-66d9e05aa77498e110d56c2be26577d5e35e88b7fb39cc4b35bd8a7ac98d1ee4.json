@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET detail = '', completion_summary = '',\n               harness_session_id = '', pod_ip = NULL\n             WHERE task_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "66d9e05aa77498e110d56c2be26577d5e35e88b7fb39cc4b35bd8a7ac98d1ee4"
+}

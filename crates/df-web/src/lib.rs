@@ -39,6 +39,7 @@ mod project_webhook;
 mod requests;
 mod responses;
 mod sse;
+mod task_export;
 mod task_pages;
 #[cfg(test)]
 mod testkit;
@@ -47,6 +48,7 @@ pub mod webhooks;
 
 pub use assets::{app_css, get_asset};
 pub use layout::{Nav, Shell, layout};
+pub use task_export::{ExportTasks, ExportTiming, export_permits};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,6 +61,7 @@ use axum::middleware;
 use axum::routing::{get, post};
 use df_db::{Notifier, PgPool};
 use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::Predicate;
 use tower_sessions::cookie::SameSite;
 use tower_sessions::cookie::time::Duration as CookieDuration;
 use tower_sessions::{Expiry, SessionManagerLayer};
@@ -129,6 +132,13 @@ pub struct WebState {
     pub oauth: Arc<dyn oauth_connect::OAuthConnector>,
     /// The data keys that seal the grants a connect stores.
     pub data_keys: Arc<df_db::data_keys::DataKeys>,
+    /// The concurrent exports of this replica (design D11); more answer `429`.
+    pub export_permits: Arc<tokio::sync::Semaphore>,
+    /// The timing of an export: the renewal interval and the stall timeout (design D11).
+    pub export_timing: ExportTiming,
+    /// The running exports of this replica; the server's shutdown closes the tracker and waits
+    /// for them within its grace ([`ExportTasks`]).
+    pub export_tasks: ExportTasks,
 }
 
 /// `/assets/*` and `/lifecycle-events/public-key`; no login required. The probes are not here:
@@ -177,6 +187,7 @@ pub fn router(state: WebState) -> Router {
         .merge(project_subscriptions::routes())
         .merge(project_webhook::routes())
         .merge(egress::routes())
+        .merge(task_export::routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_board_member,
@@ -206,7 +217,13 @@ pub fn router(state: WebState) -> Router {
             (|| async { responses::not_found("This page") })
                 .layer(middleware::from_fn(htmx::error_answers)),
         )
-        .layer(CompressionLayer::new())
+        // A zip archive is already deflate-compressed: gzip on top would only waste CPU and
+        // corrupt the download for clients that do not decode Content-Encoding.
+        .layer(CompressionLayer::new().compress_when(
+            tower_http::compression::predicate::DefaultPredicate::new().and(
+                tower_http::compression::predicate::NotForContentType::const_new("application/zip"),
+            ),
+        ))
 }
 
 #[cfg(test)]

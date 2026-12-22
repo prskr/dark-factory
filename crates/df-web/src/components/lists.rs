@@ -28,13 +28,15 @@ pub fn section_marked(title: &str, marker: Option<Markup>, body: Markup) -> Mark
     }
 }
 
-/// Label and value pairs in a 76 px label column, for example project, persona and branch.
+/// Label and value pairs in a 76 px label column, for example project, persona and branch. Every
+/// value carries its label as `aria-label`, so a screen reader names the row by its label (the
+/// Parent row of the details has an accessible name) and a test can find it.
 pub fn definition_list(items: &[(&str, Markup)]) -> Markup {
     html! {
         dl class="grid grid-cols-[76px_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-meta" {
             @for (label, value) in items {
                 dt class="text-faint" { (label) }
-                dd class="min-w-0 break-words font-medium" { (value) }
+                dd class="min-w-0 break-words font-medium" aria-label=(label) { (value) }
             }
         }
     }
@@ -140,7 +142,9 @@ mod tests {
             html.contains("<dt class=\"text-faint\">Project</dt>"),
             "{html}"
         );
-        assert!(html.contains("<dd class=\"min-w-0 break-words font-medium\">Dark Factory</dd>"));
+        assert!(html.contains(
+            "<dd class=\"min-w-0 break-words font-medium\" aria-label=\"Project\">Dark Factory</dd>"
+        ));
     }
 
     #[test]

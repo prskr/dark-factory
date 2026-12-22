@@ -60,7 +60,7 @@ pub async fn apply_task_event(
     event: TaskEvent,
     actor: &Principal,
 ) -> Result<Transition, DbError> {
-    let (first, followups) = apply_one(tx, task_id, event, actor).await?;
+    let (first, followups) = apply_one(tx, task_id, event, actor, true).await?;
     let mut queue = VecDeque::from(followups);
     let cascade = Principal::system("task.cascade");
     while let Some(followup) = queue.pop_front() {
@@ -71,7 +71,9 @@ pub async fn apply_task_event(
                 TaskEvent::ChildEnded(load_child_ended(tx, child, how).await?),
             ),
         };
-        let (_, more) = apply_one(tx, target, event, &cascade).await?;
+        // A follow-up never fails on a deleted target: a deleted task is always closed, so
+        // `DependencySatisfied` and `ChildEnded` change nothing on it.
+        let (_, more) = apply_one(tx, target, event, &cascade, false).await?;
         queue.extend(more);
     }
     Ok(first)
@@ -82,6 +84,7 @@ async fn apply_one(
     task_id: TaskId,
     event: TaskEvent,
     actor: &Principal,
+    reject_deleted: bool,
 ) -> Result<(Transition, Vec<Followup>), DbError> {
     if matches!(
         event,
@@ -93,7 +96,7 @@ async fn apply_one(
         TaskEvent::RunEnded(end) => end.stop_requested_at,
         _ => None,
     };
-    let snapshot = load_snapshot(tx, task_id, after).await?;
+    let snapshot = load_snapshot(tx, task_id, after, reject_deleted).await?;
     let next =
         transition(&snapshot, event).map_err(|rejected| DbError::Conflict(rejected.to_string()))?;
     if next.touch || next.changes(&snapshot) {
@@ -366,16 +369,19 @@ fn notification(notice: Notice, task_id: TaskId) -> Notification {
 
 /// Locks the task row and reads what the rules need. With `after`, only messages queued after
 /// that time count as undelivered: for a run a board member stopped, the earlier ones wait for
-/// the next message.
+/// the next message. With `reject_deleted`, a deleted task is [`DbError::TaskDeleted`]: deleted
+/// tasks are final, no event applies to them (`task-retention` D9).
 async fn load_snapshot(
     tx: &mut Transaction<'_, Postgres>,
     task_id: TaskId,
     after: Option<Timestamp>,
+    reject_deleted: bool,
 ) -> Result<TaskSnapshot, DbError> {
     let row = sqlx::query!(
         r#"SELECT status, resume_at, auto_resumes, pr_number IS NOT NULL AS "has_pr!",
              pr_merged_at IS NOT NULL AS "merged!", parent_id IS NOT NULL AS "has_parent!",
-             kind, archived_at IS NOT NULL AS "archived!", read_only_workspace
+             kind, archived_at IS NOT NULL AS "archived!", read_only_workspace,
+             key, deleted_at IS NOT NULL AS "deleted!"
          FROM tasks WHERE id = $1 FOR UPDATE"#,
         task_id.as_uuid()
     )
@@ -384,6 +390,9 @@ async fn load_snapshot(
     let Some(row) = row else {
         return Err(DbError::NotFound(format!("task `{task_id}` not found")));
     };
+    if reject_deleted && row.deleted {
+        return Err(DbError::TaskDeleted(row.key.parse()?));
+    }
     let active_run = sqlx::query_scalar!(
         r#"SELECT CASE
              WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND stop_requested_at IS NULL

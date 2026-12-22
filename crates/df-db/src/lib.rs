@@ -10,6 +10,7 @@ use sqlx::migrate::Migrator;
 
 pub mod artifacts;
 pub mod audit;
+pub mod blob_store;
 pub mod blobs;
 pub mod board_alerts;
 pub mod catalog;
@@ -44,7 +45,10 @@ pub mod routines;
 pub mod run_events;
 pub mod runs;
 pub mod skills;
+pub mod storage_metrics;
 pub mod task_events;
+pub mod task_export;
+pub mod task_retention;
 pub mod task_session_states;
 pub mod task_summaries;
 pub mod task_updates;
@@ -62,7 +66,8 @@ mod index_predicates;
 mod oauth_testing;
 
 pub use audit::{AuditLogRow, CredentialRefAuditDetails, NewAuditEntry, write_audit_entry};
-pub use blobs::{BlobRow, PgBlobStore, sha256_hex};
+pub use blob_store::{BlobKey, BlobStore, BlobStoreError, PgBlobStore};
+pub use blobs::{BlobRow, TranscriptBlobs, sha256_hex};
 pub use egress::{
     ActiveRun, ClusterServiceRule, EntryKind, EntryRecord, HostEntry, HostScope, active_runs,
     add_entry, create_http_host_entry, delete_entry, get_entry, http_host_entries,
@@ -77,6 +82,12 @@ pub use projects::{ForgeTarget, forge_target};
 pub use run_events::apply_run_event;
 pub use sqlx::PgPool;
 pub use task_events::apply_task_event;
+pub use task_retention::{
+    DeletePolicy, DeletePrecondition, DueSoonTree, DueTree, PeriodSource, ProjectRetention,
+    count_newly_due, delete_due_task, delete_task, deleted_key, due_soon_trees, due_trees,
+    lock_live_task, project_retention, retention_on_anywhere, set_project_period,
+    set_retention_hold, sync_instance_period,
+};
 pub use tasks::{
     AttachedPr, DelegationLimit, NewDependency, NewTask, OpenSubtask, SubtaskToMerge,
     TaskMessageRow, TaskPlacement, TaskRow, base_branch, cancel_task, claim_held_back_messages,

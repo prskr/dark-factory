@@ -30,7 +30,7 @@ use crate::components::forms::{SELECT_CLASS, select_chevron};
 use crate::components::persona_avatar::color_class;
 use crate::components::{
     ButtonKind, Icon, Tone, action_class, change_label_badge, empty_panel, filter_toggle, icon,
-    short_time, tone_badge,
+    short_time, task_link, task_link_class, tone_badge,
 };
 use crate::htmx::Region;
 use crate::responses::{internal_error, not_found};
@@ -279,11 +279,12 @@ async fn load(
 ) -> Result<Markup, df_db::DbError> {
     let enabled = df_db::memories::memory_enabled(&state.pool, project_id(project)).await?;
     let personas = df_db::catalog::list_personas(&state.pool).await?;
-    let memories = if run.is_some() {
+    let mut memories = if run.is_some() {
         Vec::new()
     } else {
         list(&state.pool, project_id(project), &filters.to_db()).await?
     };
+    mark_deleted_tasks(state, &mut memories).await?;
     let total = if memories.is_empty() && !filters.is_default() {
         list(&state.pool, project_id(project), &MemoryFilter::default())
             .await?
@@ -301,6 +302,31 @@ async fn load(
         run,
         undone,
     }))
+}
+
+/// Fills `task_deleted` of the provenances of `memories`: the links to deleted tasks carry the
+/// "deleted" marker (`task-retention` 7.3).
+async fn mark_deleted_tasks(
+    state: &WebState,
+    memories: &mut [MemoryRow],
+) -> Result<(), df_db::DbError> {
+    let ids: Vec<Uuid> = memories
+        .iter()
+        .flat_map(|row| [row.created_by.task_id, row.updated_by.task_id])
+        .flatten()
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let deleted = df_db::memories::deleted_task_ids(&state.pool, &ids).await?;
+    for row in memories.iter_mut() {
+        for by in [&mut row.created_by, &mut row.updated_by] {
+            if by.task_id.is_some_and(|id| deleted.contains(&id)) {
+                by.task_deleted = true;
+            }
+        }
+    }
+    Ok(())
 }
 
 struct Panel<'a> {
@@ -471,8 +497,8 @@ fn task_href(provenance: &Provenance) -> Option<String> {
 }
 
 /// A name of the author line: an agent with its task and run as links, a board member as text.
+/// A link to a deleted task keeps the "deleted" marker and a muted colour (`task-retention` 7.3).
 fn actor_markup(by: &Provenance) -> Markup {
-    let link = "relative z-10 text-accent-strong hover:underline";
     match by.author() {
         Author::Agent { persona, .. } => {
             let name = persona
@@ -482,10 +508,13 @@ fn actor_markup(by: &Provenance) -> Markup {
                 "agent " (name)
                 @if let (Some(href), Some(key)) = (task_href(by), by.task_key.as_deref()) {
                     " ("
-                    a href=(href) class=(link) { (clean_display_name(key)) }
+                    (task_link(&href, html! { (clean_display_name(key)) }, by.task_deleted, "relative z-10"))
                     @if let (Some(run), Some(number)) = (by.run_id, by.run_number) {
                         " "
-                        a href={(href) "#run-card-" (run)} class=(link) { "run " (number) }
+                        a href={(href) "#run-card-" (run)}
+                            class=(format!("relative z-10 {}", task_link_class(by.task_deleted))) {
+                            "run " (number)
+                        }
                     }
                     ")"
                 }

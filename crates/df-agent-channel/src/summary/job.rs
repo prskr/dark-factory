@@ -177,7 +177,12 @@ impl ContinuationSummaryJob {
         // The follow-up is enqueued in the transaction of the write, under the waiting-job rule.
         let mut tx = self.pool.begin().await.map_err(DbError::from)?;
         let changed =
-            task_summaries::upsert(&mut *tx, task_id, packed.covers_through, &text).await?;
+            match task_summaries::upsert(&mut tx, task_id, packed.covers_through, &text).await {
+                Ok(changed) => changed,
+                // A deleted task takes no new content; the job is done, not retried (D9).
+                Err(DbError::TaskDeleted(_)) => return Ok(()),
+                Err(error) => return Err(error.into()),
+            };
         if changed && packed.more {
             enqueue_continuation_summary_unless_waiting(&mut tx, task_id).await?;
         }

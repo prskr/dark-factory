@@ -84,6 +84,8 @@ pub(super) async fn page(
                 (project_subscriptions::form_anchor())
                 (super::mcp_servers::project_tab::form_anchor(&project.key))
             }
+            // The retention group's controls belong to this empty form too.
+            (super::retention::form_anchor())
         },
     );
     layout(
@@ -147,6 +149,9 @@ async fn form_of(
     let builds = df_db::image_builds::list_builds(&state.pool, project.id.into())
         .await
         .map_err(|e| Box::new(internal_error(&e)))?;
+    let retention = super::retention::load(state, &project.key)
+        .await
+        .map_err(Box::new)?;
     Ok(project_form(
         &format!("/projects/{}", project.key),
         &project_values(project, &policy),
@@ -162,6 +167,7 @@ async fn form_of(
             memory_filters,
             minion_on: crate::minion_pages::is_on(state).await,
         },
+        Some(&retention),
     ))
 }
 

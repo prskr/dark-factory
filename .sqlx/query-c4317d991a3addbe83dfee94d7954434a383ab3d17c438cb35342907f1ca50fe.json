@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT model_id AS \"model_id!\",\n               COALESCE(SUM(input_tokens), 0)::bigint AS \"input_tokens!\",\n               COALESCE(SUM(output_tokens), 0)::bigint AS \"output_tokens!\",\n               COALESCE(SUM(cache_read_tokens), 0)::bigint AS \"cache_read_tokens!\",\n               COALESCE(SUM(cache_write_tokens), 0)::bigint AS \"cache_write_tokens!\"\n        FROM (\n            SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model_id,\n                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens\n            FROM model_usage\n            WHERE caller_kind = 'minion' AND task_id = $1 AND usage_known\n            UNION ALL\n            SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model_id,\n                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens\n            FROM model_usage_totals\n            WHERE task_id = $1 AND minion_job IS NOT NULL\n              AND requests > unknown_requests\n        ) u\n        GROUP BY model_id ORDER BY 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "model_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "input_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "output_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "cache_read_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "cache_write_tokens!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c4317d991a3addbe83dfee94d7954434a383ab3d17c438cb35342907f1ca50fe"
+}

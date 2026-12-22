@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT kind AS \"kind!\", project AS \"project!\", SUM(size)::bigint AS \"bytes!\"\n        FROM (\n            SELECT 'transcript_blob' AS kind, p.key AS project, b.size AS size\n            FROM (\n                SELECT DISTINCT t.project_id, r.sha256\n                FROM blob_refs r\n                JOIN tasks t ON t.id = r.task_id\n            ) r\n            JOIN blobs b ON b.sha256 = r.sha256\n            JOIN projects p ON p.id = r.project_id\n            UNION ALL\n            SELECT 'artifact', p.key, a.size\n            FROM task_artifacts a\n            JOIN tasks t ON t.id = a.task_id\n            JOIN projects p ON p.id = t.project_id\n            UNION ALL\n            SELECT 'session_snapshot', p.key, s.size_bytes\n            FROM task_session_states s\n            JOIN tasks t ON t.id = s.task_id\n            JOIN projects p ON p.id = t.project_id\n        ) sizes\n        GROUP BY kind, project\n        ORDER BY kind, project\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "project!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "bytes!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "fec8e33e73de56ae0819cbf929591842ba46b9d5f8b863a4b071a8afa672a769"
+}

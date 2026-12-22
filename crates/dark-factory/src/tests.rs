@@ -146,7 +146,7 @@ async fn ui_port_requires_login_when_auth_is_configured() -> anyhow::Result<()> 
         extra_scopes: Vec::new(),
     });
     let notifier = Arc::new(df_db::Notifier::start(&pool).await?);
-    let router = web_router(
+    let (router, _) = web_router(
         &cfg,
         &pool,
         &notifier,
@@ -194,7 +194,7 @@ async fn ui_is_disabled_without_auth_but_public_routes_stay_up() -> anyhow::Resu
     let dir = tempfile::tempdir()?;
     let cfg = serve_config(&pool, dir.path(), None);
     let notifier = Arc::new(df_db::Notifier::start(&pool).await?);
-    let router = web_router(
+    let (router, _) = web_router(
         &cfg,
         &pool,
         &notifier,

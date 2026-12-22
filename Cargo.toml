@@ -203,6 +203,7 @@ wiremock = "0.6"
 wit-bindgen = "0.64"
 wit-parser = { version = "0.264", default-features = false, features = ["std"] }
 x509-parser = "0.18"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 
 [workspace.metadata.outdated.ignore]

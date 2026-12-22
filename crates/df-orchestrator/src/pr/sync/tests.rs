@@ -756,3 +756,53 @@ async fn a_pr_found_after_a_creation_conflict_is_attached_on_an_existing_branch_
         );
     }
 }
+
+// Scenario "Pull request sync after delete" (spec "No new content for deleted tasks", D9): the
+// job of a deleted task finishes without effect — no transcript item, no forge call.
+#[tokio::test]
+async fn a_pr_sync_job_of_a_deleted_task_finishes_without_effect() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+    // A deletable task: completed, its only run terminal.
+    sqlx::query("UPDATE tasks SET status = 'completed' WHERE id = $1")
+        .bind(env.task.id.as_uuid())
+        .execute(&env.ctx.pool)
+        .await
+        .unwrap();
+    let run = env.insert_run(env.task.id, 1, "succeeded").await;
+    let mut tx = env.ctx.pool.begin().await.unwrap();
+    df_db::delete_task(
+        &mut tx,
+        &env.task.key,
+        &df_core::Principal::human(df_core::UserId::new(), "Ada"),
+        df_db::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let handler = PrSyncHandler::new(
+        env.ctx.pool.clone(),
+        Arc::new(env.forge.clone()),
+        Duration::from_secs(30),
+    );
+    let job = PrSyncJob {
+        task_id: env.task.id,
+        run_id: Some(run),
+        open: true,
+        ready: Some(Timestamp::now()),
+    };
+
+    handler
+        .handle(&serde_json::to_value(job).unwrap())
+        .await
+        .unwrap();
+
+    let items: i64 = sqlx::query_scalar("SELECT count(*) FROM transcript_items WHERE task_id = $1")
+        .bind(env.task.id.as_uuid())
+        .fetch_one(&env.ctx.pool)
+        .await
+        .unwrap();
+    assert_eq!(items, 0, "no transcript item is stored");
+    assert!(env.forge.calls().is_empty(), "no forge call is made");
+}

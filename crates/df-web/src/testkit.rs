@@ -234,6 +234,10 @@ pub(crate) struct TestApp {
     pub oauth: FakeOAuthConnector,
     /// The model call of the factory minion; answers "Generated text" until a test scripts it.
     pub minion_call: Arc<df_minion::FakeModelCall>,
+    /// The export permits of the app, to assert an export released its slot.
+    pub export_permits: Arc<tokio::sync::Semaphore>,
+    /// The running exports of the app, to drive the shutdown wait of a test.
+    pub export_tasks: crate::task_export::ExportTasks,
     _dir: tempfile::TempDir,
 }
 
@@ -393,6 +397,8 @@ pub(crate) struct Extras {
     pub images: crate::ImageSources,
     /// The database of another app: a second replica of the same instance.
     pub pool: Option<PgPool>,
+    /// The timing of an export; `None` is the production timing.
+    pub export_timing: Option<crate::task_export::ExportTiming>,
 }
 
 impl Default for Extras {
@@ -406,6 +412,7 @@ impl Default for Extras {
             generated_prefix: None,
             images: crate::ImageSources::default(),
             pool: None,
+            export_timing: None,
         }
     }
 }
@@ -573,7 +580,7 @@ impl TestApp {
         .await
     }
 
-    async fn build(
+    pub(crate) async fn build(
         forges: ForgeRoutes,
         flows: Option<Arc<dyn crate::egress::FlowSource>>,
         services: Option<Arc<dyn crate::egress::ServiceLookup>>,
@@ -616,6 +623,8 @@ impl TestApp {
         let clock = Arc::new(TestClock::default());
         let oauth = FakeOAuthConnector::new(pool.clone());
         let minion_call = Arc::new(df_minion::FakeModelCall::text("Generated text"));
+        let export_permits = crate::task_export::export_permits();
+        let export_tasks = crate::task_export::ExportTasks::default();
         let state = WebState {
             image_sources: extras.images.clone(),
             minion: Arc::new(df_minion::Minion::new(
@@ -652,6 +661,9 @@ impl TestApp {
             secrets: stores,
             oauth: Arc::new(oauth.clone()),
             data_keys: oauth.keys(),
+            export_permits: export_permits.clone(),
+            export_timing: extras.export_timing.unwrap_or_default(),
+            export_tasks: export_tasks.clone(),
         };
         Self {
             oauth,
@@ -663,6 +675,8 @@ impl TestApp {
             provider,
             secrets,
             clock,
+            export_permits,
+            export_tasks,
             _dir: dir,
         }
     }
@@ -1347,6 +1361,9 @@ pub(crate) fn task_detail(key: &str) -> df_db::task_views::TaskDetail {
         issue_number: None,
         status: df_core::TaskStatus::Waiting,
         status_line: String::new(),
+        deleted: false,
+        deleted_at: None,
+        deleted_by_name: None,
         pr_number: None,
         pr_url: None,
         pr_title: None,
@@ -1363,8 +1380,10 @@ pub(crate) fn task_detail(key: &str) -> df_db::task_views::TaskDetail {
         parent_key: None,
         parent_title: None,
         parent_persona_display_name: None,
+        parent_deleted: false,
         base_task_key: None,
         base_task_title: None,
+        base_task_deleted: false,
     }
 }
 

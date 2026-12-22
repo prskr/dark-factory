@@ -12,10 +12,10 @@ use df_db::memories::run_memory_context;
 use df_db::requests::{Raise, Raised, RequestError, close_pending_for_task, raise_approval};
 use df_db::runs::set_completion_summary;
 use df_db::task_updates::{set_pr_draft_fields, set_status_line};
-use df_db::transcript::externalize_block;
+use df_db::transcript::externalize_block_in;
 use df_db::{
-    NewAuditEntry, Notification, PgBlobStore, get_task, publish, set_task_title, tool_calls,
-    write_audit_entry,
+    DbError, NewAuditEntry, Notification, TranscriptBlobs, get_task, publish, set_task_title,
+    tool_calls, write_audit_entry,
 };
 use df_proto::agent::v1::{ToolCallRequest, ToolCallResult};
 use df_proto::transcript::v1::{BlobData, ContentBlock, blob_data, content_block};
@@ -214,38 +214,82 @@ async fn try_execute(
         );
     }
 
-    // Claim the call before executing it, in its own short transaction: no row lock or pool
-    // connection is held while the forge is called, and a call is executed at most once.
-    let claimed = tool_calls::claim(
-        &ctx.pool,
-        call_uuid,
-        rc.run.id,
-        &request.tool_name,
-        &stored_arguments,
-    )
-    .await?;
+    // Claim the call before executing it, in its own short transaction: no row lock is held
+    // while the forge is called, and a call is executed at most once. A deleted task refuses
+    // the claim, so no forge call is made (`task-retention` D9).
+    let claimed = {
+        let mut tx = ctx.pool.begin().await?;
+        let claimed = tool_calls::claim(
+            &mut tx,
+            call_uuid,
+            rc.run.id,
+            rc.task.id,
+            &request.tool_name,
+            &stored_arguments,
+        )
+        .await;
+        match commit_call(tx, &call_id, claimed).await? {
+            CallWrite::Stored(claimed) => claimed,
+            CallWrite::Deleted(result) => return Ok(result),
+        }
+    };
     if !claimed {
         return answer_repeated_call(ctx, rc, &call_id, call_uuid).await;
     }
 
     let outcome = bounded_outcome(ctx, rc, &request, &arguments, interrupt).await;
     let response = result(&call_id, &outcome);
-    let blobs = PgBlobStore::new(ctx.pool.clone());
-    let stored = externalize_images(&blobs, response.clone()).await?;
-    let mut tx = ctx.pool.begin().await?;
-    tool_calls::store_result(&mut *tx, call_uuid, &serde_json::to_value(&stored)?).await?;
-    let actor = agent(rc);
-    let entry = NewAuditEntry::new(
-        actor,
-        Vec::new(),
-        "tool_call.execute",
-        "tool_call",
-        request.call_id,
+    store_executed(
+        ctx, rc, &call_id, call_uuid, &request, &arguments, &outcome, response,
     )
-    .with_details(&audit_details(rc, &request.tool_name, &arguments, &outcome))?;
-    write_audit_entry(&mut *tx, &entry).await?;
-    tx.commit().await?;
-    Ok(response)
+    .await
+}
+
+/// Stores the result of an executed call: the result, its blob writes and the audit entry in
+/// one transaction under the task row lock. A task deleted meanwhile refuses the write, and
+/// nothing is stored (`task-retention` D9).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the call's context, kept explicit like in `try_execute`"
+)]
+async fn store_executed(
+    ctx: &ChannelContext,
+    rc: &RunContext,
+    call_id: &str,
+    call_uuid: uuid::Uuid,
+    request: &ToolCallRequest,
+    arguments: &Value,
+    outcome: &Outcome,
+    response: ToolCallResult,
+) -> Result<ToolCallResult, ChannelError> {
+    let blobs = TranscriptBlobs::new(ctx.pool.clone());
+    let mut tx = ctx.pool.begin().await?;
+    let stored = async {
+        df_db::lock_live_task(&mut tx, rc.task.id).await?;
+        let stored = externalize_images(&blobs, &mut tx, rc.task.id, response.clone()).await?;
+        tool_calls::store_result(
+            &mut tx,
+            call_uuid,
+            rc.task.id,
+            &serde_json::to_value(&stored)?,
+        )
+        .await?;
+        let actor = agent(rc);
+        let entry = NewAuditEntry::new(
+            actor,
+            Vec::new(),
+            "tool_call.execute",
+            "tool_call",
+            request.call_id.clone(),
+        )
+        .with_details(&audit_details(rc, &request.tool_name, arguments, outcome))?;
+        write_audit_entry(&mut *tx, &entry).await?;
+        Ok::<(), DbError>(())
+    }
+    .await;
+    Ok(commit_call(tx, call_id, stored.map(|()| response))
+        .await?
+        .into_answer())
 }
 
 /// Runs the handler for at most [`TOOL_CALL_TIMEOUT`] and until `interrupt`; a handler that did
@@ -336,7 +380,7 @@ async fn answer_repeated_call(
         ));
     }
     if let Some(stored) = call.result {
-        let blobs = PgBlobStore::new(ctx.pool.clone());
+        let blobs = TranscriptBlobs::new(ctx.pool.clone());
         return rehydrate_images(&blobs, serde_json::from_value(stored)?).await;
     }
     if !call.abandoned {
@@ -352,8 +396,16 @@ async fn answer_repeated_call(
             "an earlier attempt of this call did not finish; check whether its effect exists before calling again",
         ),
     );
-    tool_calls::store_result(&ctx.pool, call_uuid, &serde_json::to_value(&closed)?).await?;
-    Ok(closed)
+    let mut tx = ctx.pool.begin().await?;
+    let stored = tool_calls::store_result(
+        &mut tx,
+        call_uuid,
+        rc.task.id,
+        &serde_json::to_value(&closed)?,
+    )
+    .await
+    .map(|()| closed);
+    Ok(commit_call(tx, call_id, stored).await?.into_answer())
 }
 
 /// The details of the `tool_call.execute` audit entry. A call that names another task for an
@@ -389,19 +441,23 @@ fn audit_details(rc: &RunContext, tool: &str, arguments: &Value, outcome: &Outco
 }
 
 /// Moves inline image data of `response` to the blob store; a stored result refers to it by hash.
+/// The puts run on `connection`, so a tool result's blobs share the transaction of its store,
+/// and every blob gets a `blob_refs` row of `task_id` in the same transaction (D6).
 async fn externalize_images(
-    blobs: &PgBlobStore,
+    blobs: &TranscriptBlobs,
+    connection: &mut sqlx::PgConnection,
+    task_id: df_core::TaskId,
     mut response: ToolCallResult,
-) -> Result<ToolCallResult, ChannelError> {
+) -> Result<ToolCallResult, DbError> {
     for block in &mut response.content {
-        externalize_block(blobs, block).await?;
+        externalize_block_in(blobs, connection, task_id, block).await?;
     }
     Ok(response)
 }
 
 /// Puts the image data of a stored result back from the blob store.
 async fn rehydrate_images(
-    blobs: &PgBlobStore,
+    blobs: &TranscriptBlobs,
     mut response: ToolCallResult,
 ) -> Result<ToolCallResult, ChannelError> {
     for block in &mut response.content {
@@ -421,6 +477,45 @@ async fn rehydrate_images(
         });
     }
     Ok(response)
+}
+
+/// The answer to a call whose task was deleted: refused, nothing stored (`task-retention` D9).
+fn deleted_result(call_id: &str, key: &df_core::TaskKey) -> ToolCallResult {
+    result(call_id, &Outcome::error(format!("task {key} was deleted")))
+}
+
+/// How the write transaction of a tool call ended: committed with the value the write
+/// produced, or refused because the task was deleted meanwhile (`task-retention` D9), which
+/// answers the call with the deleted result instead of failing the channel.
+enum CallWrite<T> {
+    Stored(T),
+    Deleted(ToolCallResult),
+}
+
+impl CallWrite<ToolCallResult> {
+    /// The answer of the call: the stored result, or the deleted one.
+    fn into_answer(self) -> ToolCallResult {
+        match self {
+            Self::Stored(answer) | Self::Deleted(answer) => answer,
+        }
+    }
+}
+
+/// Commits the write transaction of a tool call; a `TaskDeleted` error becomes
+/// [`CallWrite::Deleted`], any other error fails the channel.
+async fn commit_call<T>(
+    tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    call_id: &str,
+    stored: Result<T, DbError>,
+) -> Result<CallWrite<T>, ChannelError> {
+    match stored {
+        Ok(value) => {
+            tx.commit().await?;
+            Ok(CallWrite::Stored(value))
+        }
+        Err(DbError::TaskDeleted(key)) => Ok(CallWrite::Deleted(deleted_result(call_id, &key))),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The answer to a call that arrives after the run ended; nothing is executed.

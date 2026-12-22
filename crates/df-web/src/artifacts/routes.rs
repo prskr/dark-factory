@@ -16,7 +16,7 @@ use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::layout::{Nav, Shell, detail_layout};
 use crate::responses::{internal_error, not_found};
-use crate::task_pages::{Section, task_by_key};
+use crate::task_pages::{Section, content_task_by_key};
 
 pub(crate) fn routes() -> Router<WebState> {
     Router::new()
@@ -72,7 +72,7 @@ pub(crate) async fn rendered_artifact(
 
 /// `GET /tasks/{key}/artifacts`: the cards, and the details heading out of band.
 async fn tab(State(state): State<WebState>, section: Section, Path(key): Path<String>) -> Response {
-    let task = match task_by_key(&state, section, &key).await {
+    let task = match content_task_by_key(&state, section, &key).await {
         Ok(task) => task,
         Err(response) => return *response,
     };
@@ -104,7 +104,7 @@ async fn page(
     headers: HeaderMap,
     Path((key, name)): Path<(String, String)>,
 ) -> Response {
-    let task = match task_by_key(&state, section, &key).await {
+    let task = match content_task_by_key(&state, section, &key).await {
         Ok(task) => task,
         Err(response) => return *response,
     };
@@ -159,7 +159,7 @@ async fn raw(
     headers: HeaderMap,
     Path((key, name)): Path<(String, String)>,
 ) -> Response {
-    let task = match task_by_key(&state, section, &key).await {
+    let task = match content_task_by_key(&state, section, &key).await {
         Ok(task) => task,
         Err(response) => return *response,
     };

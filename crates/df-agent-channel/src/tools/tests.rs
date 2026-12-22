@@ -173,6 +173,46 @@ async fn a_claimed_call_that_is_still_running_is_not_executed_again() {
     assert!(env.forge.calls().is_empty());
 }
 
+// Scenario "No new content for deleted tasks" (`task-retention`, D9): a tool call claimed after
+// the deletion is refused and makes no forge call.
+#[tokio::test]
+async fn a_call_claimed_after_the_deletion_is_refused_and_makes_no_forge_call() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    // A deletable task: completed, its only run terminal.
+    sqlx::query("UPDATE tasks SET status = 'completed' WHERE id = $1")
+        .bind(env.task.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let run = env.insert_run(env.task.id, 1, "succeeded").await;
+    let rc = load_run_context(&pool, get_run(&pool, run).await.unwrap().unwrap())
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    df_db::delete_task(
+        &mut tx,
+        &env.task.key,
+        &Principal::system("test"),
+        df_db::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let request = call("comment_on_issue", serde_json::json!({"body": "x"}));
+    let res = execute(&env.ctx, &rc, request).await;
+
+    assert!(res.is_error);
+    assert!(message(&res).contains("was deleted"), "{}", message(&res));
+    assert!(env.forge.calls().is_empty(), "no forge call is made");
+    let claims: i64 = sqlx::query_scalar("SELECT count(*) FROM tool_calls")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(claims, 0, "no claim is stored");
+}
+
 #[tokio::test]
 async fn an_abandoned_claim_is_closed_with_an_error_and_never_executed() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;

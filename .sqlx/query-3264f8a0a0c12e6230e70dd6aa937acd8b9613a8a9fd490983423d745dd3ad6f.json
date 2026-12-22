@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO model_usage_totals\n             (task_id, run_id, minion_job, model, wire_api, requests, unknown_requests,\n              input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)\n           SELECT $1, u.run_id, u.minion_job, COALESCE(u.model, ''), u.wire_api,\n                  count(*), count(*) FILTER (WHERE NOT u.usage_known),\n                  sum(u.input_tokens), sum(u.output_tokens),\n                  sum(u.cache_read_tokens), sum(u.cache_write_tokens)\n           FROM model_usage u\n           WHERE u.request_id = ANY($2)\n           GROUP BY u.run_id, u.minion_job, COALESCE(u.model, ''), u.wire_api\n           ON CONFLICT (task_id, run_id, minion_job, model, wire_api) DO UPDATE SET\n             requests = model_usage_totals.requests + EXCLUDED.requests,\n             unknown_requests = model_usage_totals.unknown_requests + EXCLUDED.unknown_requests,\n             input_tokens = model_usage_totals.input_tokens + EXCLUDED.input_tokens,\n             output_tokens = model_usage_totals.output_tokens + EXCLUDED.output_tokens,\n             cache_read_tokens = model_usage_totals.cache_read_tokens + EXCLUDED.cache_read_tokens,\n             cache_write_tokens = model_usage_totals.cache_write_tokens + EXCLUDED.cache_write_tokens",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3264f8a0a0c12e6230e70dd6aa937acd8b9613a8a9fd490983423d745dd3ad6f"
+}

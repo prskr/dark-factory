@@ -574,3 +574,105 @@ async fn an_oversized_message_stored_before_the_migration_does_not_fail_it() {
         1
     );
 }
+
+/// Task 5.2, spec `history-search` "Deleted task": a deleted task or chat is excluded from the
+/// search, also before its content is purged (the tombstone keeps the title and the transcript
+/// items stay stored until the purge).
+#[tokio::test]
+async fn a_deleted_task_and_chat_are_not_found() {
+    let env = Env::new().await;
+    let human = || df_core::Principal::human(df_core::UserId::new(), "Peter");
+    // The task holds the phrase in its title and in a message.
+    sqlx::query("UPDATE tasks SET title = 'RBE failure investigation' WHERE id = $1")
+        .bind(env.task.as_uuid())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    env.append(vec![(1, chunk("m1", "Retrying fixed the RBE failure"))])
+        .await;
+    assert_eq!(
+        env.search("RBE failure").await.len(),
+        2,
+        "the message and the task title"
+    );
+
+    // An archived chat that holds the phrase in its topic and its first message.
+    let (chat, _) = crate::chats::create_chat(
+        &env.pool,
+        crate::chats::NewChat {
+            project_id: env.project,
+            persona_id: env.persona,
+            author: human(),
+            text: "Tell me about the RBE failure".into(),
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE tasks SET title = 'RBE failure chat' WHERE id = $1")
+        .bind(chat.id.as_uuid())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    crate::task_events::set_status_for_test(&env.pool, chat.id, df_core::TaskStatus::Waiting).await;
+    crate::chats::archive_chat(&env.pool, chat.id, human())
+        .await
+        .unwrap();
+    assert!(
+        env.search("RBE failure")
+            .await
+            .iter()
+            .any(|hit| hit.task_kind == TaskKind::Chat),
+        "the live chat is found"
+    );
+
+    // Make the task deletable (closed, no non-terminal run) and delete both.
+    sqlx::query("UPDATE runs SET state = 'succeeded', ended_at = now() WHERE id = $1")
+        .bind(env.run.as_uuid())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET status = 'completed' WHERE id = $1")
+        .bind(env.task.as_uuid())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let task_key: df_core::TaskKey =
+        sqlx::query_scalar::<_, String>("SELECT key FROM tasks WHERE id = $1")
+            .bind(env.task.as_uuid())
+            .fetch_one(&env.pool)
+            .await
+            .unwrap()
+            .parse()
+            .unwrap();
+    let mut tx = env.pool.begin().await.unwrap();
+    crate::task_retention::delete_task(
+        &mut tx,
+        &task_key,
+        &human(),
+        crate::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    crate::task_retention::delete_task(
+        &mut tx,
+        &chat.key,
+        &human(),
+        crate::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    // The content is still stored (the purge has not run), but the search excludes both.
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM transcript_items WHERE task_id = $1")
+            .bind(env.task.as_uuid())
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert!(stored > 0, "the transcript items are not purged yet");
+    assert!(
+        env.search("RBE failure").await.is_empty(),
+        "no hit from the deleted task or chat, also before the purge"
+    );
+}

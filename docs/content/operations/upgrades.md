@@ -485,6 +485,26 @@ persona ([Give a persona its identity](../using/setup.md#give-a-persona-its-iden
 
 To roll back, restore the database backup taken before the upgrade, then roll back the release.
 
+### Task retention and the artifact move
+
+Closed tasks and archived chats can now be deleted automatically after a retention period
+([Task retention](task-retention.md)). Nothing is deleted until a period applies — the instance
+period `taskRetention.deleteAfterDays` (default `0`, off) or a project's own period — and 7 days
+have passed, or a board member deletes a task by hand (a deletion by hand needs no period).
+
+- The migration adds the tombstone and retention columns, the tables `instance_retention`,
+  `model_usage_totals`, `task_export_leases`, `blob_refs` and `stored_blobs`, and copies the
+  artifact content and the session snapshots into `stored_blobs`. It deletes no data; it backfills
+  `closed_at` and `blob_refs`.
+- **Rolling update:** replicas of the previous release keep working during the rollout; the old
+  `content` and `data` columns stay. Rows written by the new release carry only a `blob_key`.
+- **Rolling back** after the new release has written artifacts or session snapshots needs the
+  manual SQL copy back from `stored_blobs` first
+  ([Task retention](task-retention.md#rolling-back-after-the-artifact-move)); afterwards the old
+  columns hold the content again. Once a task has been deleted, its content is gone; restore the
+  database backup to undo it.
+- New chart value `taskRetention.deleteAfterDays` (default `0`).
+
 ### Other releases
 
 Some releases need a step beyond `helm upgrade`, for example removing the forge host from the egress

@@ -18,12 +18,12 @@ use df_db::runs::{
     set_context_usage, set_idle_tx, set_last_persisted_seq, start_finalizing,
 };
 use df_db::task_updates::mark_diverged;
-use df_db::transcript::items::{BuiltItem, is_text_chunk};
+use df_db::transcript::items::{BuiltItem, Fold, fold_open, is_text_chunk};
 use df_db::transcript::{
     Draft, ItemWriter, KIND_TURN_ENDED, KIND_TURN_STARTED, RunTaskLock, is_chunk, last_turn_end,
     lock_run_and_task, open_draft, turn_open,
 };
-use df_db::{Notification, PgBlobStore, transcript};
+use df_db::{Notification, TranscriptBlobs, transcript};
 use df_proto::agent::v1::RunOutcome as WireOutcome;
 use df_proto::agent::v1::{
     AgentMessage, Assign, Cancel, ControlMessage, HelloAck, Interrupt, Prompts, PushReport,
@@ -957,7 +957,7 @@ async fn prepare_transcript_events(
 ) -> Result<std::collections::HashMap<u64, transcript::PreparedEvent>, ChannelError> {
     // Events a replay repeats are dropped when applying; don't move their blobs again. The
     // authoritative check happens under the row lock in the transaction.
-    let blobs = PgBlobStore::new(ctx.pool.clone());
+    let blobs = TranscriptBlobs::new(ctx.pool.clone());
     let mut prepared = std::collections::HashMap::new();
     for msg in batch {
         if let Some(agent_message::Body::TranscriptEvent(event)) = &msg.body
@@ -970,7 +970,7 @@ async fn prepare_transcript_events(
             }
             prepared.insert(
                 msg.seq,
-                transcript::prepare(&blobs, msg.seq, event.clone()).await?,
+                transcript::prepare(&blobs, rc.task.id, msg.seq, event.clone()).await?,
             );
         }
     }
@@ -1054,8 +1054,12 @@ impl<'l, 's> BatchApply<'l, 's> {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         event: &transcript::PreparedEvent,
     ) -> Result<(), ChannelError> {
-        if let Some(open) = self.stream.draft.as_mut()
-            && open.draft.built.accepts_chunk(&event.event)
+        let how = fold_open(
+            self.stream.draft.as_ref().map(|open| &open.draft.built),
+            &event.event,
+        );
+        if how == Fold::Join
+            && let Some(open) = self.stream.draft.as_mut()
         {
             let added = open
                 .draft
@@ -1123,7 +1127,11 @@ impl<'l, 's> BatchApply<'l, 's> {
             agent_message::Body::Hello(_) | agent_message::Body::SignRequest(_) => {}
             agent_message::Body::TranscriptEvent(raw) => {
                 if !prepared.get(&seq).is_some_and(|event| is_chunk(event.kind)) {
-                    self.flush(tx, Flush::of_event(raw)).await?;
+                    let how = {
+                        let open = self.stream.draft.as_ref().map(|open| &open.draft.built);
+                        Flush::of_event(open, raw)
+                    };
+                    self.flush(tx, how).await?;
                 }
             }
             _ => self.flush(tx, Flush::Keep).await?,

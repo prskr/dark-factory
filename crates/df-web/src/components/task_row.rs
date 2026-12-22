@@ -38,6 +38,9 @@ pub struct TaskRow<'a> {
     pub persona_id: Option<Uuid>,
     pub persona_name: &'a str,
     pub updated_at: Timestamp,
+    /// The deletion date of a deleted task, shown instead of the update time (the Deleted
+    /// filter, `task-retention` 7.2).
+    pub deleted_at: Option<Timestamp>,
     pub title: &'a str,
     /// The title is the placeholder the task has until the agent names it.
     pub placeholder_title: bool,
@@ -86,7 +89,11 @@ pub fn task_row(row: &TaskRow<'_>) -> Markup {
                     (row.chip)
                     div class="ml-auto flex items-center gap-1.5" {
                         (persona_avatar(row.persona_id, row.persona_name, AvatarSize::Row))
-                        time datetime=(row.updated_at.to_string()) class="font-mono text-xs text-faint" { (short_time(row.updated_at)) }
+                        @if let Some(deleted_at) = row.deleted_at {
+                            time datetime=(deleted_at.to_string()) class="font-mono text-xs text-faint" { (deleted_at.strftime("%b %d").to_string()) }
+                        } @else {
+                            time datetime=(row.updated_at.to_string()) class="font-mono text-xs text-faint" { (short_time(row.updated_at)) }
+                        }
                     }
                 }
                 div title=(row.title) class={"mt-0.5 truncate " @if sub { "text-sm" } @else { "text-lead" } " font-medium" @if row.placeholder_title { " italic text-muted" } @if row.struck { " line-through" }} { (row.title) }
@@ -116,6 +123,7 @@ mod tests {
             persona_id: None,
             persona_name: "Ada",
             updated_at: Timestamp::from_second(1_700_000_000).unwrap(),
+            deleted_at: None,
             title: "Fix the build",
             placeholder_title: false,
             struck: false,

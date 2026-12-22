@@ -33,3 +33,4 @@ uuid = { workspace = true, features = ["v4"] }
 df-test-postgres.workspace = true
 ring.workspace = true
 wiremock.workspace = true
+zip.workspace = true

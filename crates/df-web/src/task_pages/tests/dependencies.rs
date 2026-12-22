@@ -150,12 +150,14 @@ fn a_dependency_row_links_a_chat_to_the_chat_page_and_a_task_to_the_task_page() 
                 title: "A chat".to_owned(),
                 kind: DependencyKind::Completion,
                 satisfied: false,
+                deleted: false,
             },
             df_db::task_views::DependencyView {
                 key: "DF-2".to_owned(),
                 title: "A task".to_owned(),
                 kind: DependencyKind::Done,
                 satisfied: true,
+                deleted: false,
             },
         ],
         needed_by: vec![df_db::task_views::DependantView {
@@ -163,6 +165,7 @@ fn a_dependency_row_links_a_chat_to_the_chat_page_and_a_task_to_the_task_page() 
             title: "Another chat".to_owned(),
             kind: DependencyKind::Completion,
             status: TaskStatus::AwaitingDependencies,
+            deleted: false,
         }],
     };
 

@@ -59,10 +59,46 @@ pub enum Inserted {
     Duplicate,
     /// The run does not exist; nothing was stored.
     UnknownRun,
+    /// The task the record belongs to was deleted; the record is ignored (`task-retention` D4).
+    DeletedTask,
+}
+
+/// Why a record for a run was not stored, read after the insert stored nothing: the run is
+/// unknown, its task was deleted, or the record is a duplicate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefusedRecord {
+    UnknownRun,
+    DeletedTask,
+    Duplicate,
+}
+
+/// The state of run `run_id` after an insert stored nothing (D4, D9): an unknown run, a deleted
+/// task or a duplicate record. Shared by the usage records and the MCP call records.
+pub(crate) async fn refused_record_state(
+    pool: &PgPool,
+    run_id: Uuid,
+) -> Result<RefusedRecord, DbError> {
+    let state = sqlx::query_scalar!(
+        r#"SELECT CASE
+             WHEN NOT EXISTS (SELECT 1 FROM runs WHERE id = $1) THEN 'unknown'
+             WHEN EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id
+                          WHERE r.id = $1 AND t.deleted_at IS NOT NULL) THEN 'deleted'
+             ELSE 'duplicate' END AS "state!""#,
+        run_id
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(match state.as_str() {
+        "unknown" => RefusedRecord::UnknownRun,
+        "deleted" => RefusedRecord::DeletedTask,
+        _ => RefusedRecord::Duplicate,
+    })
 }
 
 /// Stores `record` unless its request id is already stored. A record is stored for a run in any
-/// state: usage may arrive after the run ended.
+/// state: usage may arrive after the run ended. A record of a deleted task is ignored, with a
+/// log line: from the deletion on no usage is stored for the task, so a retried gateway batch
+/// after the purge cannot be counted twice (`task-retention` D4).
 pub async fn insert_usage(pool: &PgPool, record: &UsageRecord) -> Result<Inserted, DbError> {
     let inserted = match &record.caller {
         UsageCaller::Run(run_id) => insert_run_usage(pool, record, *run_id).await?,
@@ -71,20 +107,27 @@ pub async fn insert_usage(pool: &PgPool, record: &UsageRecord) -> Result<Inserte
     if inserted > 0 {
         return Ok(Inserted::New);
     }
-    let UsageCaller::Run(run_id) = record.caller else {
-        return Ok(Inserted::Duplicate);
-    };
-    let run_exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1) AS "exists!""#,
-        run_id
-    )
-    .fetch_one(pool)
-    .await?;
-    Ok(if run_exists {
-        Inserted::Duplicate
-    } else {
-        Inserted::UnknownRun
-    })
+    match &record.caller {
+        UsageCaller::Run(run_id) => match refused_record_state(pool, *run_id).await? {
+            RefusedRecord::UnknownRun => Ok(Inserted::UnknownRun),
+            RefusedRecord::DeletedTask => {
+                tracing::debug!(run_id = %run_id, "usage record of a deleted task ignored");
+                Ok(Inserted::DeletedTask)
+            }
+            RefusedRecord::Duplicate => Ok(Inserted::Duplicate),
+        },
+        UsageCaller::Minion(minion) => {
+            if let Some(task_id) = minion.task_id
+                && crate::task_retention::deleted_key(pool, TaskId::from_uuid(task_id))
+                    .await?
+                    .is_some()
+            {
+                tracing::debug!(task_id = %task_id, "usage record of a deleted task ignored");
+                return Ok(Inserted::DeletedTask);
+            }
+            Ok(Inserted::Duplicate)
+        }
+    }
 }
 
 /// The project key and persona handle of a run, for metric attributes. `None` when the run does
@@ -116,7 +159,8 @@ async fn insert_run_usage(
         "INSERT INTO model_usage (request_id, run_id, recorded_at, model, wire_api, upstream_status, \
             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, usage_known) \
          SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11 \
-         WHERE EXISTS (SELECT 1 FROM runs WHERE id = $2) \
+         WHERE EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id \
+                       WHERE r.id = $2 AND t.deleted_at IS NULL) \
          ON CONFLICT (request_id) DO NOTHING",
         record.request_id,
         run_id,
@@ -135,7 +179,8 @@ async fn insert_run_usage(
     .rows_affected())
 }
 
-/// The references are looked up, so one that is gone is stored as `NULL`.
+/// The references are looked up, so one that is gone is stored as `NULL`. A record whose task
+/// was deleted is not stored at all.
 async fn insert_minion_usage(
     pool: &PgPool,
     record: &UsageRecord,
@@ -145,9 +190,10 @@ async fn insert_minion_usage(
         "INSERT INTO model_usage (request_id, caller_kind, minion_job, project_id, task_id, persona_id, \
             recorded_at, model, wire_api, upstream_status, input_tokens, output_tokens, \
             cache_read_tokens, cache_write_tokens, usage_known) \
-         VALUES ($1, 'minion', $2, \
+         SELECT $1, 'minion', $2, \
             (SELECT id FROM projects WHERE id = $3), (SELECT id FROM tasks WHERE id = $4), \
-            (SELECT id FROM personas WHERE id = $5), $6, $7, $8, $9, $10, $11, $12, $13, $14) \
+            (SELECT id FROM personas WHERE id = $5), $6, $7, $8, $9, $10, $11, $12, $13, $14 \
+         WHERE $4::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM tasks WHERE id = $4 AND deleted_at IS NOT NULL) \
          ON CONFLICT (request_id) DO NOTHING",
         record.request_id,
         minion.job,
@@ -177,29 +223,48 @@ pub struct MinionTaskUsage {
     pub unknown_usage_requests: i64,
 }
 
-/// The factory minion's usage for `task_id`, summed per model.
+/// The factory minion's usage for `task_id`, summed per model. The records of a deleted task are
+/// purged into `model_usage_totals` (D4); the query reads both tables, so the values stay the
+/// same.
 pub async fn minion_usage_of_task(
     pool: &PgPool,
     task_id: TaskId,
 ) -> Result<MinionTaskUsage, DbError> {
     let rows = sqlx::query!(
         r#"
-        SELECT COALESCE(model, 'unknown') AS "model_id!",
+        SELECT model_id AS "model_id!",
                COALESCE(SUM(input_tokens), 0)::bigint AS "input_tokens!",
                COALESCE(SUM(output_tokens), 0)::bigint AS "output_tokens!",
                COALESCE(SUM(cache_read_tokens), 0)::bigint AS "cache_read_tokens!",
                COALESCE(SUM(cache_write_tokens), 0)::bigint AS "cache_write_tokens!"
-        FROM model_usage
-        WHERE caller_kind = 'minion' AND task_id = $1 AND usage_known
-        GROUP BY model ORDER BY 1
+        FROM (
+            SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model_id,
+                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+            FROM model_usage
+            WHERE caller_kind = 'minion' AND task_id = $1 AND usage_known
+            UNION ALL
+            SELECT COALESCE(NULLIF(model, ''), 'unknown') AS model_id,
+                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+            FROM model_usage_totals
+            WHERE task_id = $1 AND minion_job IS NOT NULL
+              AND requests > unknown_requests
+        ) u
+        GROUP BY model_id ORDER BY 1
         "#,
         task_id.as_uuid()
     )
     .fetch_all(pool)
     .await?;
     let unknown_usage_requests = sqlx::query_scalar!(
-        r#"SELECT count(*) AS "count!" FROM model_usage
-           WHERE caller_kind = 'minion' AND task_id = $1 AND NOT usage_known"#,
+        r#"
+        SELECT COALESCE(SUM(n), 0)::bigint AS "count!" FROM (
+            SELECT count(*) AS n FROM model_usage
+            WHERE caller_kind = 'minion' AND task_id = $1 AND NOT usage_known
+            UNION ALL
+            SELECT COALESCE(SUM(unknown_requests), 0) AS n FROM model_usage_totals
+            WHERE task_id = $1 AND minion_job IS NOT NULL
+        ) u
+        "#,
         task_id.as_uuid()
     )
     .fetch_one(pool)

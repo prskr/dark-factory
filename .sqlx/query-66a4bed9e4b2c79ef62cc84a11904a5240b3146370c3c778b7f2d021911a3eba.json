@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT t.id, t.resume_at IS NOT NULL AS \"resumed!\" FROM tasks t\n        JOIN projects p ON p.id = t.project_id\n        WHERE t.kind = $4\n          AND t.archived_at IS NULL\n          AND t.deleted_at IS NULL\n          AND t.status = ANY($3)\n          AND (t.resume_at IS NULL OR t.resume_at <= now())\n          AND NOT EXISTS (\n              SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state <> ALL($2))\n          AND project_image_usable(p.image_source, p.id, $5, $6)\n        ORDER BY COALESCE(t.resume_at, t.updated_at), t.created_at\n        LIMIT $1\n        FOR UPDATE OF t SKIP LOCKED\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "resumed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "66a4bed9e4b2c79ef62cc84a11904a5240b3146370c3c778b7f2d021911a3eba"
+}

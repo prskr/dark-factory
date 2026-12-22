@@ -47,6 +47,11 @@ impl GatewayGit for GitRecords {
             }
             Err(DbError::NotFound(what)) => Err(Status::not_found(what)),
             Err(DbError::InvalidData(what)) => Err(Status::invalid_argument(what)),
+            Err(DbError::TaskDeleted(key)) => {
+                // A deleted task takes no new records; the job is done, not retried (D9).
+                info!(push_id = %record.push_id, task = %key, "push record of a deleted task dropped");
+                Ok(Response::new(pb::RecordPushResponse {}))
+            }
             Err(error) => {
                 warn!(%error, push_id = %record.push_id, "storing a push record failed");
                 Err(Status::unavailable("push record not stored"))

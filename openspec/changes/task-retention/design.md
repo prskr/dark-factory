@@ -68,10 +68,12 @@ Alternative: delete `runs` and keep only `tasks`. Rejected: memory provenance an
 | `git_pushes` | delete | per-push details; pushes are in the forge |
 | `run_skills` | delete | rendered skill files per run |
 | `run_memory_context` | delete | per-run copy of memory text |
+| `task_summaries` | delete | minion summary text of the transcript |
 | `model_usage` | aggregate, then delete | run rows and minion rows into `model_usage_totals` (D4) |
 | `model_usage_totals` (new) | keep | the sums |
 | `egress_allowlist` (task scope) | delete | rules of a closed task are dead |
 | `task_dependencies` | keep | status of the deleted task is kept, so satisfaction is unchanged |
+| `routines.last_task_id` | keep | the routine links to the tombstone |
 | `memories`, `memory_changes` | keep | provenance stays valid; UI marks the source deleted |
 | `audit_log` | keep | no FK; resource id is the key |
 | `lifecycle_events` | keep | own cleanup; payloads hold sandbox and volume events, no content |
@@ -91,7 +93,7 @@ Manual deletion needs no retention setting: the endpoint, the button and the doc
 
 **Effective period:** `projects.task_retention_days` (`NULL` = instance default, `0` = never, `> 0` = days), else `taskRetention.deleteAfterDays` (instance config, `0` = off, default `0`).
 
-**Grace after a change:** two "changed at" times: `projects.task_retention_changed_at`, and for the instance a one-row table `instance_retention (delete_after_days, changed_at)` that the leader updates at start when the configured value differs. A change sets its time to now when it turns retention on or shortens the **effective** period of the affected tasks; a change that only lengthens it (or turns it off) stores the value without touching the time. The project time is computed from the effective period before and after the change, so moving a project from its own period or "never" to the instance default (`NULL`) also starts the grace when the inherited period is shorter (`0 → NULL` with an instance period, `180 → NULL` with an instance period of 30). Due (a tree, by its top-level task, D7): deletable, no `retention_hold` in the tree, and `max(closed_at + period, instance changed_at + 7 days, project changed_at + 7 days) <= now()`. Both times apply whichever source is effective, so a later switch of the source cannot skip a grace that already started. Turning retention on or shortening a period never deletes before the 7-day preview has shown the dates.
+**Grace after a change:** two "changed at" times: `projects.task_retention_changed_at`, and for the instance a one-row table `instance_retention (delete_after_days, changed_at)` that the leader updates at start when the configured value differs. A change sets its time to now when it turns retention on or shortens the **effective** period of the affected tasks; a change that only lengthens it (or turns it off) stores the value without touching the time. The project time is computed from the effective period before and after the change, so moving a project from its own period or "never" to the instance default (`NULL`) also starts the grace when the inherited period is shorter (`0 → NULL` with an instance period, `180 → NULL` with an instance period of 30). Due (a tree, by its task without a parent, D7): deletable, no `retention_hold` in the tree, and `max(closed_at + period, instance changed_at + 7 days, project changed_at + 7 days) <= now()`. Both times apply whichever source is effective, so a later switch of the source cannot skip a grace that already started. Turning retention on or shortening a period never deletes before the 7-day preview has shown the dates.
 
 ### D4 — Usage totals
 
@@ -133,7 +135,7 @@ Alternative: a periodic mark-and-sweep over all payloads. Rejected: a full scan 
 
 Deleting a task deletes its whole subtree (subtasks at every depth) in the same transaction: every task of the subtree that is not deleted yet gets a tombstone and its own `task.delete` audit entry, which names the task the deletion started from. Subtasks lose their context when the parent is gone (decided by Peter Kurfer). A subtask can still be deleted on its own; that deletes its subtree and leaves its parent.
 
-Automatic retention looks at whole trees: only top-level tasks (`parent_id IS NULL`) are candidates. A tree is due when its top-level task is due (its `closed_at`, the effective period of its project, the grace times), every task in it is closed and none is kept. A tree with a task that is still open is skipped until the whole tree is closed. A subtask closed shortly before its tree becomes due is deleted with it, so subtasks can be deleted much sooner after their own close than the top-level task. Accepted for the first iteration; to be revisited if it is a problem in practice.
+Automatic retention looks at whole trees: only tasks without a parent (`parent_id IS NULL`) are candidates; a subtask of a chat belongs to the chat's tree, although the glossary counts it as a top-level task. A tree is due when its task without a parent is due (its `closed_at`, the effective period of its project, the grace times), every task in it is closed and none is kept. A tree with a task that is still open is skipped until the whole tree is closed. A subtask closed shortly before its tree becomes due is deleted with it, so subtasks can be deleted much sooner after their own close than the task without a parent. Accepted for the first iteration; to be revisited if it is a problem in practice.
 
 Because a deleted task's subtasks are deleted too and deleted tasks are final, no live subtask under a deleted parent exists: no child-ended messages or questions to a deleted parent, and the task list needs no promotion of orphaned subtasks.
 
@@ -141,7 +143,7 @@ Alternative: each subtask on its own schedule, the parent deleted alone. Rejecte
 
 ### D8 — Preview and Keep
 
-`tasks.retention_hold BOOLEAN NOT NULL DEFAULT false`. The task page computes the due date of the task's tree (D3, D7, including the grace after a change) and shows it when at most 7 days away (constant); Keep is offered on every task that automatic retention applies to, whatever its due date. The project settings list the trees due in the next 7 days by their top-level task. Keep toggles `retention_hold`, audited as `task.retention_hold` with the new value; a kept task anywhere in a tree keeps the whole tree from automatic deletion. Manual delete ignores the hold. The delete confirmation names the subtasks that are deleted with the task.
+`tasks.retention_hold BOOLEAN NOT NULL DEFAULT false`. The task page computes the due date of the task's tree (D3, D7, including the grace after a change) and shows it when at most 7 days away (constant); Keep is offered on every task that automatic retention applies to, whatever its due date. The project settings list the trees due in the next 7 days by their task without a parent. Keep toggles `retention_hold`, audited as `task.retention_hold` with the new value; a kept task anywhere in a tree keeps the whole tree from automatic deletion. Manual delete ignores the hold. The delete confirmation names the subtasks that are deleted with the task.
 
 Changing the project period needs the role `admin` (`human-auth`): it can delete many tasks at once. The save confirmation of a shorter period names how many tasks become due and when.
 
@@ -185,7 +187,7 @@ Not included: session snapshots (opaque harness state, may hold tokens the harne
 
 **Admission:** one transaction locks the task row `FOR SHARE`, refuses a deleted task, reads every manifest field (task, runs, usage), the item bound (highest transcript item id of the task) and the artifact list, writes the `task.export` audit entry and inserts an export lease. A deletion therefore commits either before admission (the export is refused) or after it (the manifest already holds the description and other fields the tombstone clears).
 
-**Export lease:** table `task_export_leases (id UUID PRIMARY KEY, task_id FK tasks, expires_at, finished_at NULL, failed_at NULL)`. The handler renews `expires_at = now() + 5 minutes` every minute while it streams and records the outcome when the stream ends or the client goes away (see Outcome). The purge skips a task with an unexpired lease (D5), so a slow download (client backpressure, no time limit) is never cut short; a crashed replica's lease expires after 5 minutes.
+**Export lease:** table `task_export_leases (id UUID PRIMARY KEY, task_id FK tasks, expires_at, finished_at NULL, failed_at NULL)`. The handler renews `expires_at = now() + 5 minutes` every minute while it streams and records the outcome when the stream ends or the client goes away (see Outcome). The purge skips a task with an unexpired lease (D5), so a slow download (client backpressure, no limit on the total time) is never cut short; a crashed replica's lease expires after 5 minutes. A download that makes no progress (the client accepts no bytes) for 10 minutes is aborted like a failed renewal, so a stalled client holds neither an export slot nor the purge.
 
 Purge claim and renewal take the task row lock: before it deletes anything, the purge locks the task row `FOR UPDATE`, checks that no unexpired lease exists and sets `tasks.purge_started_at`, in one transaction. A renewal locks the task row `FOR SHARE` and extends only a lease that has not expired, on a task without `purge_started_at`. A renewal that fails stops the export with the same error as a missing blob (no central directory). An export whose lease is live is never purged under it.
 

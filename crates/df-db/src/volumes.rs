@@ -182,6 +182,41 @@ pub async fn delete_volume(
     Ok(volume)
 }
 
+/// Deletes the volume of `task_id` if one exists — provisioned and not deleted yet
+/// (`volume_provisioned_at` set, `volume_deleted_at` null) — under the task row lock, with
+/// `reason` and `events` for the `volume.destroyed` event. Returns whether a volume was deleted.
+/// The task purge calls it between the content tables and the blob references (design D5); a
+/// task without a volume needs no provider call.
+pub async fn delete_volume_if_present(
+    pool: &PgPool,
+    provider: &dyn SandboxProvider,
+    events: &EventSinks,
+    task_id: TaskId,
+    reason: VolumeDestroyedReason,
+    timeout: Duration,
+) -> Result<bool, VolumeError> {
+    let mut tx = pool.begin().await?;
+    let key = lock_task(&mut tx, task_id).await?;
+    let exists = sqlx::query_scalar!(
+        r#"SELECT volume_provisioned_at IS NOT NULL AND volume_deleted_at IS NULL AS "exists!"
+           FROM tasks WHERE id = $1"#,
+        task_id.as_uuid()
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if !exists {
+        return Ok(false);
+    }
+    let deletion = Deletion {
+        reason,
+        events,
+        timeout,
+    };
+    delete_volume(&mut tx, provider, task_id, key, deletion).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 /// A board member resets the workspace of a task (design D2): deletes its volume under the row
 /// lock and audits `task.reset_workspace`. A task with a non-terminal run or a read-only
 /// workspace is rejected with [`DbError::Conflict`] and keeps its volume.

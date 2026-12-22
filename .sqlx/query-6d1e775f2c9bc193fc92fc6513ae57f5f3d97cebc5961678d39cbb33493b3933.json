@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO stored_blobs (key, size, data) VALUES ($1, $2, $3)\n         ON CONFLICT (key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6d1e775f2c9bc193fc92fc6513ae57f5f3d97cebc5961678d39cbb33493b3933"
+}

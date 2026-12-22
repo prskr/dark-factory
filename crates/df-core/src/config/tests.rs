@@ -833,6 +833,20 @@ fn a_task_tree_limit_of_zero_is_rejected_naming_the_option() {
 }
 
 #[test]
+fn task_retention_is_off_by_default() {
+    let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
+    assert_eq!(cfg.task_retention.delete_after_days, 0);
+    assert_eq!(cfg.task_retention, TaskRetentionConfig::default());
+}
+
+#[test]
+fn task_retention_period_can_be_configured() {
+    let yaml = format!("{MINIMAL_CONFIG_YAML}taskRetention:\n  deleteAfterDays: 30\n");
+    let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
+    assert_eq!(cfg.task_retention.delete_after_days, 30);
+}
+
+#[test]
 fn scheduling_defaults_are_the_waits_of_the_control_plane() {
     let cfg = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML).unwrap();
 

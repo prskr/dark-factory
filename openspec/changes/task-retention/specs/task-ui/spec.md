@@ -56,7 +56,33 @@ The details pane SHALL show the task status as a select above Project. Its menu 
 - **WHEN** a board member opens deleted `DF-4`, whose final status is `failed`
 - **THEN** the details pane shows "Failed" without a menu
 
+### Requirement: Reset workspace action
+The task header SHALL offer "Reset workspace" in the task menu (see "Task menu"), not in the status select, for tasks without an active run, with a confirmation that names what is lost (unpushed commits, uncommitted changes without a WIP snapshot).
+
+#### Scenario: Reset needs confirmation
+- **WHEN** a board member chooses "Reset workspace" in the task menu
+- **THEN** nothing changes until the confirmation is accepted
+
+#### Scenario: Not in the status select
+- **WHEN** a board member opens the status select of a task
+- **THEN** it does not list "Reset workspace"
+
 ## ADDED Requirements
+
+### Requirement: Task menu
+The task header SHALL end with a borderless three-dot button that opens the task menu with the items "Export", "Reset workspace" and "Delete" (danger tone), in this order. "Delete" is disabled with a tooltip naming the blocking subtask when the task is not deletable.
+
+#### Scenario: Deleted task has no menu
+- **WHEN** a board member opens deleted `DF-1`
+- **THEN** the header shows no task menu button and no pull request button
+
+#### Scenario: Menu of a completed task
+- **WHEN** a board member opens the task menu of completed `DF-10`
+- **THEN** it lists "Export", "Reset workspace" and "Delete", and "Delete" is enabled
+
+#### Scenario: Delete disabled in the menu
+- **WHEN** a board member opens the task menu of `DF-19` whose subtask `DF-21` is running
+- **THEN** "Delete" is disabled and its tooltip says "DF-21 is still running"
 
 ### Requirement: Deleted tasks only under the Deleted filter
 The task list filters Active, Done and All and the link-only filters SHALL NOT list deleted tasks; the Deleted filter SHALL list only deleted tasks, top-level tasks and subtasks alike, each subtask as its own row.
@@ -84,7 +110,19 @@ The project counters (Queued, Running, Waiting, Done) SHALL NOT count deleted ta
 - **THEN** the Done counter of `DF` shows 9
 
 ### Requirement: Delete action
-The task page SHALL offer Delete to board members on every instance, whether or not a retention period is set; it SHALL be enabled when the task is deletable (`task-retention`). The confirmation SHALL name what is removed and what stays, as the tombstone rules of `task-retention` define them, list the subtasks deleted with the task, each linked to its own page and Export, say that it cannot be undone, and offer "Export first", which exports the selected task only.
+The task menu SHALL offer Delete to board members on every instance, whether or not a retention period is set; it SHALL be enabled when the task is deletable (`task-retention`). The confirmation "Delete <key>?" SHALL name what is removed ("Removed") and what stays ("Stays"), as the tombstone rules of `task-retention` define them, list the subtasks deleted with the task, say that it cannot be undone, and offer "Export first". Its buttons SHALL be "Export first" (left), "Cancel" and "Delete".
+
+#### Scenario: Confirmation layout
+- **WHEN** a board member clicks Delete on `DF-19`
+- **THEN** the dialog reads "Deletes DF-19 and its subtasks. This cannot be undone.", has the blocks "Removed", "Stays" and "Deleted with it" (a row per subtask: key, title, links "Open" and "Export"; on a phone one link to the subtask page), and the hint "“Export first” exports DF-19 only, not its subtasks."
+
+#### Scenario: Export running
+- **WHEN** "Export first" is running for `DF-1`
+- **THEN** the button reads "Exporting…" and the hint reads "Preparing DF-1.zip. Delete is enabled when the download is complete."
+
+#### Scenario: Export failed text
+- **WHEN** the export of `DF-1` failed
+- **THEN** the hint reads "Export failed. Nothing was deleted. Press “Export first” to try again." and Delete is enabled
 
 #### Scenario: Confirm delete
 - **WHEN** a board member clicks Delete on completed `DF-1` and confirms
@@ -115,35 +153,35 @@ The task page SHALL offer Delete to board members on every instance, whether or 
 - **THEN** the Delete action is disabled with a tooltip naming `DF-21`
 
 ### Requirement: Export action
-The task page SHALL offer Export to board members for every task that is not deleted, in any status (`task-export`).
+The task menu SHALL offer Export to board members for every task that is not deleted, in any status (`task-export`). The export warning dialog "Export <key>?" SHALL say "The archive contains everything the transcript and artifacts contain, including secrets that were pasted or printed. No import is promised: the format is versioned, but there is no way to read an archive back into Dark Factory." and offer "Cancel" and "Download".
 
 #### Scenario: Export a running task
 - **WHEN** a board member clicks Export on running `DF-3`
 - **THEN** the export warning is shown and confirming downloads `DF-3.zip`
 
 ### Requirement: Deleted task page
-A deleted task's page SHALL show its key, title, final status, PR link, parent, creator, runs (number, outcome, times) and usage, and a banner "Deleted on <date> by <deleter>; transcript, messages and artifacts were removed". It SHALL show no transcript, no message input, no artifacts and no actions.
+A deleted task's page SHALL show its key, title, final status, PR link, parent, creator, runs (number, outcome, times) and usage, and a banner "Deleted on <date> by <deleter>; transcript, messages and artifacts were removed". It SHALL show no transcript, no message input, no artifacts, no task menu and no actions; the details show no run detail text. In the Deleted filter each row shows the final status badge and the deletion date.
 
 #### Scenario: Open a deleted task
 - **WHEN** a board member opens deleted `DF-1`
 - **THEN** the page shows the banner, the title, the PR link and the runs, and no transcript or message input
 
 ### Requirement: Links to deleted tasks
-Every link to a deleted task (parent, subtasks, dependencies, memory provenance, related tasks) SHALL stay and SHALL show the key and title with a "deleted" marker.
+Every link to a deleted task (parent, subtasks, dependencies, memory provenance, related tasks) SHALL stay and SHALL show the key and title with a grey "deleted" marker after the title. The Memory section of a deleted task's run lists the changed memories ("Created m57") and "Open in Memory tab".
 
 #### Scenario: Dependency deleted
 - **WHEN** a board member opens `DF-24`, which depends on deleted `DF-23`
 - **THEN** the details show `DF-23` with its title and a "deleted" marker, linked to the deleted task page
 
 ### Requirement: Deletion date on the task page
-When automatic retention applies to a task, the task page SHALL offer the action Keep, and when its due date is at most 7 days away it SHALL also show "Will be deleted on <date>". A kept task SHALL show "Kept; not deleted automatically" with the action to remove the exemption.
+When automatic retention applies to a task, the details SHALL have a block "Retention" below Properties that offers the action Keep (a button on the same row as the state text, vertically aligned with it), and when its due date is at most 7 days away it SHALL also show "Will be deleted on <date>". A kept task SHALL show "Kept; not deleted automatically" with the action to remove the exemption.
 
 #### Scenario: Keep a task
 - **WHEN** `DF-1` shows "Will be deleted on 2026-12-01" and a board member clicks Keep
 - **THEN** the page shows "Kept; not deleted automatically" and `DF-1` leaves the project's retention list
 
 ### Requirement: Retention settings of a project
-The project settings SHALL show the effective retention period (instance default, own period or never) and list the tasks due in the next 7 days with their due dates and the action Keep. Only an admin SHALL change the period; before saving a shorter period, the confirmation SHALL name how many tasks become due and when.
+The General tab of the project settings SHALL have a group "Task retention" with the select "Delete closed tasks after" (Instance default, Own period, Never; a days field with Own period) showing the effective retention period, and list the tasks due in the next 7 days with their due dates and the action Keep. Only an admin SHALL change the period; before saving a shorter period, the confirmation SHALL name how many tasks become due and when.
 
 #### Scenario: Project sets its own period
 - **WHEN** an admin sets 30 days for project `DF` while the instance default is 180 days

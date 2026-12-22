@@ -375,6 +375,12 @@
         "maxOpenSubtasks": { "type": "integer", "minimum": 1 }
       }
     },
+    "taskRetention": {
+      "type": "object",
+      "properties": {
+        "deleteAfterDays": { "type": "integer", "minimum": 0 }
+      }
+    },
     "artifacts": {
       "type": "object",
       "properties": {

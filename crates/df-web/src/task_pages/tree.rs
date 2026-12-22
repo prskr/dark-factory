@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use maud::{Markup, html};
 
 use super::resume::clock_label;
-use super::view::{Filters, empty_list, shown_resume_time, status_of};
+use super::view::{Filters, StatusFilter, empty_list, shown_resume_time, status_of};
 use crate::components::{
     Icon, RowLevel, TaskRow, Tone, icon, needs_you_dot, status_badge, task_row, tone_badge,
 };
@@ -209,7 +209,8 @@ fn control_link(task_key: &TaskKey, control: Control, filters: &Filters) -> Mark
 }
 
 /// The cues of a row (design D5): the dot before the key, the own badge after it, and whether
-/// the title is struck through.
+/// the title is struck through. Under the Deleted filter (`deleted_filter`) the row shows the
+/// final status badge instead of the dot and no struck title (`task-retention` 7.2).
 struct Cues {
     dot: Option<Markup>,
     badge: Option<Markup>,
@@ -218,8 +219,20 @@ struct Cues {
     below_text: Option<String>,
 }
 
-fn cues(t: &TaskListItem) -> Cues {
+fn cues(t: &TaskListItem, deleted_filter: bool) -> Cues {
     let status = status_of(&t.status);
+    if deleted_filter {
+        let badge = match status {
+            Some(status) => Some(status_badge(status)),
+            None => Some(tone_badge(Tone::Queued, &t.status)),
+        };
+        return Cues {
+            dot: None,
+            badge,
+            struck: false,
+            below_text: None,
+        };
+    }
     let below_text = (!t.needs_you && t.needs_you_below > 0).then(|| match t.needs_you_below {
         1 => "1 subtask needs you".to_string(),
         n => format!("{n} subtasks need you"),
@@ -256,7 +269,7 @@ fn row_of(
 ) -> Markup {
     let key = t.key.to_string();
     let href = format!("/tasks/{key}{}", filters.query());
-    let cues = cues(t);
+    let cues = cues(t, filters.status == StatusFilter::Deleted);
     let detail = if let Some(at) = shown_resume_time(status_of(&t.status), t.resume_at) {
         Some(format!("Resumes at {}", clock_label(at, Timestamp::now())))
     } else if let Some(text) = cues.below_text {
@@ -275,6 +288,7 @@ fn row_of(
         persona_id: Some(t.persona_id),
         persona_name: &t.persona_display_name,
         updated_at: t.updated_at,
+        deleted_at: t.deleted_at,
         title: &t.title,
         placeholder_title: t.title_source == TitleSource::Placeholder,
         struck: cues.struck,

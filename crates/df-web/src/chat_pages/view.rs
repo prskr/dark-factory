@@ -209,8 +209,38 @@ pub(crate) fn head_region(task: &TaskDetail) -> Markup {
                 button type="button" hx-get=(compose) hx-target=(Region::ComposerSlot.selector()) hx-swap="innerHTML"
                     class={(action_class(ButtonKind::Primary)) " ml-auto max-md:hidden"} { (icon(Icon::Plus)) "New chat" }
                 button type="button" aria-label="Details" "x-on:click"="details = true; sheet = 'half'" class={(ICON_BUTTON_CLASS) " xl:hidden"} { (icon(Icon::PanelRight)) }
+                (super::menu::chat_menu(task))
             }
         }))
+    }
+}
+
+/// The tombstone pane of a deleted chat (spec `chat-ui`, "Deleted chat page"; `task-retention`
+/// 7.5): the topic, the meta line with persona, key and archive date, and the banner that says
+/// when and by whom the chat was deleted. No tabs, no actions.
+pub(super) fn deleted_pane(task: &TaskDetail) -> Markup {
+    let list = format!("/chats?project={}", url_encode(&task.project_key));
+    let archived = task.archived_at.map_or_else(String::new, |at| {
+        format!(" · archived {}", at.strftime("%Y-%m-%d"))
+    });
+    html! {
+        section class="ws-main" aria-label="Chat" {
+            (detail_head(Region::ChatHead, &task.key, &task.title, html! {
+                div class="flex items-center gap-2" {
+                    a href=(list) aria-label="Back to chats" class={(ICON_BUTTON_CLASS) " md:hidden"} {
+                        (icon(Icon::ChevronLeft))
+                    }
+                    span class="shrink-0 font-mono text-sm text-faint" { (task.key) }
+                }
+            }))
+            div class="flex min-h-0 flex-1 flex-col gap-3 p-4" {
+                h1 class="text-xl font-semibold" { (task.title) }
+                p class="text-sm text-muted" {
+                    (task.persona_display_name) " · " span class="font-mono" { (task.key) } (archived)
+                }
+                (crate::task_pages::deleted::banner(task))
+            }
+        }
     }
 }
 
@@ -357,7 +387,7 @@ pub(super) fn details_column(
         html! {
             div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="ws-overview" {
                 (overview_region(task, base_branch, None, minion_on))
-                (runs_region(&task.key, runs, task.persona_model.as_deref(), minion))
+                (runs_region(&task.key, runs, task.persona_model.as_deref(), minion, false))
             }
             (crate::task_pages::subtasks_panel(subtasks))
             (crate::artifacts::tab_panel(&task.key, artifacts))

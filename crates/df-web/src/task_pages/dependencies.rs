@@ -5,7 +5,7 @@ use df_db::task_views::{Dependencies, TaskDetail};
 use maud::{Markup, html};
 
 use crate::components::lists::SMALL_HEADING_CLASS;
-use crate::components::{Icon, Tone, icon, status_dot};
+use crate::components::{Icon, Tone, deleted_marker, icon, status_dot, task_link_class};
 use crate::htmx::Region;
 use crate::layout::item_path;
 
@@ -61,6 +61,7 @@ pub(crate) fn dependencies_region(deps: &Dependencies, status: TaskStatus) -> Ma
                                     },
                                     &d.key, d.kind, &d.title,
                                     if d.satisfied { "satisfied" } else { "waiting" },
+                                    d.deleted,
                                 ))
                             }
                         }
@@ -73,6 +74,7 @@ pub(crate) fn dependencies_region(deps: &Dependencies, status: TaskStatus) -> Ma
                                     status_dot(Tone::of_status(d.status)),
                                     &d.key, d.kind, &d.title,
                                     &super::view::status_name(d.status),
+                                    d.deleted,
                                 ))
                             }
                         }
@@ -84,23 +86,28 @@ pub(crate) fn dependencies_region(deps: &Dependencies, status: TaskStatus) -> Ma
 }
 
 /// One dependency or dependant: a dot, `KEY · kind` with the key linked, the title and a state
-/// on the right.
+/// on the right. A deleted task keeps its link, muted, with the "deleted" marker after its
+/// title (`task-retention` 7.3).
 fn dependency_row(
     dot: Markup,
     key: &str,
     kind: df_core::DependencyKind,
     title: &str,
     state: &str,
+    deleted: bool,
 ) -> Markup {
     html! {
         li class="flex min-h-11 items-center gap-2.5 rounded-lg border border-border px-3 text-sm" {
             (dot)
             span class="flex min-w-0 flex-1 flex-col" {
                 span class="font-medium" {
-                    a href=(item_path(key)) class="text-accent-strong hover:underline" { (key) }
+                    a href=(item_path(key)) class=(task_link_class(deleted)) { (key) }
                     " · " (kind.as_str())
                 }
-                span class="truncate text-xs text-muted" title=(title) { (title) }
+                span class="flex min-w-0 items-center gap-2" {
+                    span class="truncate text-xs text-muted" title=(title) { (title) }
+                    @if deleted { (deleted_marker()) }
+                }
             }
             span class="shrink-0 text-xs text-muted" { (state) }
         }

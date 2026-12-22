@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use df_core::config::{RunsConfig, SchedulingConfig, VolumesConfig};
+use df_core::config::{RunsConfig, SchedulingConfig, TaskRetentionConfig, VolumesConfig};
 use df_core::{DefaultSecretStore, ForgeClient, InstanceConfig, SandboxProvider};
 use df_db::Notifier;
 use df_db::lifecycle_events::EventSinks;
@@ -34,6 +34,8 @@ pub mod run_context;
 pub mod run_image;
 pub mod runs;
 pub mod scheduler;
+pub mod storage_metrics;
+pub mod task_retention;
 pub mod webhooks;
 
 #[cfg(feature = "test-util")]
@@ -45,12 +47,16 @@ mod lifecycle_event_tests;
 pub use error::OrchestratorError;
 pub use retention::Retention;
 pub use scheduler::Scheduler;
+pub use storage_metrics::StorageMetrics;
+pub use task_retention::TaskRetention;
 
 /// The sections of the instance configuration the orchestration reads.
 #[derive(Debug, Clone)]
 pub struct OrchestratorConfig {
     pub runs: RunsConfig,
     pub volumes: VolumesConfig,
+    /// The instance retention period; the leader keeps `instance_retention` in step with it.
+    pub task_retention: TaskRetentionConfig,
     /// Receivers of lifecycle events; off by default.
     pub events: EventSinks,
     /// The scheduler's tick and the resume backoff.
@@ -66,6 +72,7 @@ impl Default for OrchestratorConfig {
         Self {
             runs: RunsConfig::default(),
             volumes: VolumesConfig::default(),
+            task_retention: TaskRetentionConfig::default(),
             events: EventSinks::default(),
             scheduling: SchedulingConfig::default(),
             // The instance configuration has no default for it (the chart owns it): this one is
@@ -81,6 +88,7 @@ impl From<&InstanceConfig> for OrchestratorConfig {
         Self {
             runs: cfg.runs.clone(),
             volumes: cfg.volumes.clone(),
+            task_retention: cfg.task_retention,
             events: EventSinks::new(&cfg.lifecycle_events),
             scheduling: cfg.scheduling,
             read_only_data_size_limit: cfg.sandbox.provisioning.read_only_data_size_limit.clone(),

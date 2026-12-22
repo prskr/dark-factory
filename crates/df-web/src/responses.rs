@@ -44,6 +44,16 @@ pub(crate) fn not_found(what: &str) -> Response {
     )
 }
 
+/// A page-level 410: the task or chat was deleted and its content is no longer served, also
+/// before the purge removed it (`task-retention` D9).
+pub(crate) fn gone(what: &str) -> Response {
+    crate::auth::error_page(
+        StatusCode::GONE,
+        "Gone",
+        &format!("{what} was deleted and its content was removed."),
+    )
+}
+
 /// Maps an unexpected database error to an error page and logs it.
 pub(crate) fn internal_error(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "request failed");
@@ -52,4 +62,15 @@ pub(crate) fn internal_error(error: &dyn std::fmt::Display) -> Response {
         "Error",
         "Something went wrong. Try again.",
     )
+}
+
+/// Maps the database error of an action on a task or chat to its answer: a deleted task is
+/// final, so the action answers `410 Gone` like its content endpoints do (`task-retention`,
+/// "Deleted tasks are final"), a missing one 404, and anything else 500.
+pub(crate) fn action_error(error: &df_db::DbError, what: &str) -> Response {
+    match error {
+        df_db::DbError::TaskDeleted(_) => gone(what),
+        df_db::DbError::NotFound(_) => not_found(what),
+        _ => internal_error(error),
+    }
 }

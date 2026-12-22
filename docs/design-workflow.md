@@ -72,6 +72,9 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Tasks - Phone | Phone task list, sort, tasks of one project, new task, details sheet, profile menu (main component `Profile menu`) |
 | Tasks - Phone, run control | Phone transcript, tool groups, stop from composer, stop and cancel; rate limited, reset workspace (partial boards: details sheet only); confirmations (dialog only) |
 | Tasks - Memory | Memory part of a run card and its phone sheet, stored memory block (modal only), memory-loaded indicator (transcript only) |
+| Tasks - Retention | Delete confirmation and its states (exporting, export failed), export warning (dialog only); task menu with Export, Reset workspace and Delete, Delete disabled with tooltip (header and menu only); deletion date with Keep, kept (details only); "deleted" marker on links and Memory of a deleted run (details only); deleted task page with the Deleted filter (full screen); phone delete confirmation and deleted task page |
+| Chat - Retention | Archived chats modal with the chat menu (Unarchive, Export, Delete) and the Archived/Deleted toggle (full screen); deleted chats list with the deleted chat page (full screen); delete confirmation (dialog only); chat header with the Export menu (header and menu only) |
+| Config - Project retention | Task retention group of the project settings General tab: admin with period and tasks due in 7 days, board member read-only, save confirmation (dialog only); phone (partial boards: main column only) |
 | Tasks - Context usage | Context bar of a run card: running and ended run, colour thresholds (bars only), phone details sheet (partial boards: Runs section only) |
 | Tasks - Artifacts | Artifacts of a task: details tab with cards, task list collapsed (full screen); split view Preview, Source, image (partial boards: transcript and collapsed details); bookmarkable artifact page; phone details sheet (sheet only) and artifact page |
 | Tasks - Subtasks | Task tree: Subtasks tab with progress and per-subtask chips, done/total chip on task rows |
@@ -451,6 +454,27 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Tasks - Toasts and focus / Desktop · head focused | `/tasks/<id>` | as Tasks / Desktop · light; DF-12 selected from the list with the keyboard, focus on the task head. Partial board: task head only | 1440 |
 | Tasks - Toasts and focus / Phone · error toast | `/tasks` | as Tasks - Phone / Phone · task list; an action answered 404 | 390 |
 | Tasks - Toasts and focus / Phone · board alert | `/tasks` | as Phone · error toast without the toast; three `oauth` credentials need authorization | 390 |
+| Tasks - Retention / Desktop · delete confirmation | `/tasks/<key>` | manual seed (not built): completed `DF-19` with completed subtasks `DF-21`, `DF-22`; Delete clicked. Partial board: dialog only | 1440 |
+| Tasks - Retention / Desktop · delete confirmation, exporting | `/tasks/<key>` | as Desktop · delete confirmation; "Export first" clicked, archive not complete. Partial board: dialog only | 1440 |
+| Tasks - Retention / Desktop · delete confirmation, export failed | `/tasks/<key>` | as Desktop · delete confirmation; the export ended with an error. Partial board: dialog only | 1440 |
+| Tasks - Retention / Desktop · export warning | `/tasks/<key>` | manual seed (not built): `DF-19`, Export clicked. Partial board: dialog only | 1440 |
+| Tasks - Retention / Desktop · task menu | `/tasks/<key>` | manual seed (not built): completed `DF-10`, task menu open. Partial board: header and menu | 1440 |
+| Tasks - Retention / Desktop · task menu, delete disabled | `/tasks/<key>` | manual seed (not built): completed `DF-19` with running subtask `DF-21`, task menu open, pointer on Delete. Partial board: header, menu and tooltip | 1440 |
+| Tasks - Retention / Desktop · deletion date | `/tasks/<key>` | manual seed (not built): completed `DF-10`, retention on, due in 4 days. Partial board: details only | 1440 |
+| Tasks - Retention / Desktop · kept | `/tasks/<key>` | as Desktop · deletion date after "Keep". Partial board: details only | 1440 |
+| Tasks - Retention / Desktop · deleted marker | `/tasks/<key>` | manual seed (not built): task with deleted parent `DF-19`, deleted subtask `DF-21`, subtask `DF-22`, deleted dependency `DF-23`, run 2 that created memory `m57`. Partial board: details only | 1440 |
+| Tasks - Retention / Desktop · deleted task | `/tasks/<key>`, `/tasks?status=deleted` | manual seed (not built): deleted completed `DF-10` (PR #38) and deleted failed `DF-8` | 1440 |
+| Tasks - Retention / Phone · delete confirmation | `/tasks/<key>` | as Desktop · delete confirmation. Partial board: dialog only | 390 |
+| Tasks - Retention / Phone · deleted task | `/tasks/<key>` | as Desktop · deleted task | 390 |
+| Chat - Retention / Archive · export and delete | `/chats` (archived chats modal) | manual seed (not built): archived chats; `DF-24-CHAT` selected, chat menu open | 1440 |
+| Chat - Retention / Archive · deleted chats | `/chats` (archived chats modal) | manual seed (not built): deleted chats `DF-24-CHAT` and `DF-3-CHAT`, toggle on "Deleted" | 1440 |
+| Chat - Retention / Archive · delete confirmation | `/chats` (archived chats modal) | archived `DF-3-CHAT`, Delete chosen in the chat menu. Partial board: dialog only | 1440 |
+| Chat - Retention / Chat · export menu | `/chats` | active chat `DF-24-CHAT`, chat menu open. Partial board: header and menu | 1440 |
+| Chat - Retention / Phone · deleted chat | `/chats` | deleted `DF-24-CHAT` | 390 |
+| Config - Project retention / Settings · retention, admin | `/projects/<key>` (General tab) | admin; instance default 180 days, project `DF` with its own period of 30 days, completed `DF-1` and `DF-19` due in the next 7 days. Partial board: main column only | 1440 |
+| Config - Project retention / Settings · retention, board member | `/projects/<key>` (General tab) | as above without the role `admin`. Partial board: main column only | 1440 |
+| Config - Project retention / Settings · retention, save confirmation | `/projects/<key>` (General tab) | admin sets 30 days, Save clicked. Partial board: dialog only | 1440 |
+| Config - Project retention / Phone · retention | `/projects/<key>` (General tab) | as Settings · retention, admin | 390 |
 
 The remaining boards follow the same pattern.
 

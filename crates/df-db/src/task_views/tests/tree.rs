@@ -203,6 +203,7 @@ async fn the_subtasks_scope_lists_direct_subtasks_in_sort_order_ignoring_status_
         project_key: Some("WEB".into()),
         scope: Some(ListScope::SubtasksOf(tree.top_level)),
         sort: TaskSort::Created,
+        only_deleted: false,
     };
 
     // Newest created first; the subtask of a subtask and the other top-level task are not listed.

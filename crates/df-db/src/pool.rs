@@ -81,6 +81,22 @@ pub enum DbError {
     /// A board member interrupts a task whose run has no turn running.
     #[error("no turn is running")]
     NoTurnRunning,
+    /// A command or a content write for a task that was deleted: deleted tasks are final
+    /// (`task-retention` D9). Carries the task key.
+    #[error("task `{0}` was deleted")]
+    TaskDeleted(df_core::TaskKey),
+    /// The content a write put under its key is gone: the sweep of unreferenced keys removed
+    /// it before the metadata transaction locked the key row (`task-retention` D13, step 2).
+    /// The writer puts again under a fresh key.
+    #[error("the stored blob `{0}` is gone")]
+    BlobKeyGone(String),
+    /// A delete request for a task that is not deletable (spec "Deletable tasks"); the reason
+    /// names the blocking task or run.
+    #[error("task `{key}` cannot be deleted: {reason}")]
+    NotDeletable {
+        key: df_core::TaskKey,
+        reason: crate::task_retention::DeletePrecondition,
+    },
     #[error("permission or role management error: {0}")]
     RoleManagement(String),
 }

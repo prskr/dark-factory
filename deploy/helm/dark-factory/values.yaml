@@ -396,6 +396,13 @@ tasks:
   # Open subtasks a task may have at once; finished subtasks do not count.
   maxOpenSubtasks: 10
 
+# Automatic deletion of closed tasks and archived chats. Off by default.
+taskRetention:
+  # Days after their closed time that tasks become due for automatic deletion; 0 turns
+  # automatic deletion off. Turning retention on or shortening the period never deletes
+  # earlier than 7 days after the change.
+  deleteAfterDays: 0
+
 # Limits of task artifacts (`write_artifact`). Bytes are at most 8388608 (8 MiB, the most the
 # runtime sends). An image is also limited to 8000 px per side.
 artifacts:

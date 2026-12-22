@@ -75,6 +75,8 @@ never for replayed messages, so a crash between commit and recording loses the s
 | `df.outbox.jobs` | counter | | `kind` (`pr.mark_draft`, `pr.sync`, `lifecycle_event.deliver`), `result` (`done`, `retry`, `gave_up`) | every outbox job attempt, on the leader |
 | `df.lifecycle_event.deliveries` | counter | | `result` (`delivered`, `failed`, `refused`) | every lifecycle event delivery attempt; given-up deliveries are counted by `df.outbox.jobs{kind="lifecycle_event.deliver",result="gave_up"}` |
 | `df.webhook.requests` | counter | | `plugin`, `outcome` (`accepted`, `unauthorized`, `not_found`, `too_large`, `invalid`, `error`) | every request to `POST /webhooks/{plugin}`; Prometheus: `df_webhook_requests_total` |
+| `df.storage.size` | gauge | By | `kind` (`transcript_blob`, `artifact`, `session_snapshot`), `project` | stored content bytes per kind and project, on the leader only (see below) |
+| `df.storage.table_size` | gauge | By | `table` | on-disk size (heap, TOAST and indexes) of each content table, on the leader only (see below) |
 
 `operation` is one of `workspace_prepare`, `harness_start`, `turn`, `push`, `finalize`. `outcome`,
 `stop_reason`, `kind`, `origin`, `target` and `status` are the lower-case protobuf enum names without
@@ -87,6 +89,17 @@ Attributes that originate from the sandbox are bounded: `model` is cut to 64 byt
 values per process further ones are `other`. `persona` is the operator-defined persona handle, read from the
 database; it is not sandbox-originated and not bounded. Run ids, task keys, tool titles, repository URLs and
 hosts are never attributes.
+
+`df.storage.size` and `df.storage.table_size` are observable gauges that only the leader replica reports: a
+loop refreshes the cached values every 15 minutes and when the replica becomes leader, and a scrape reads the
+cache without querying the database. When the replica loses leadership the cache is cleared and the gauges
+report nothing. The sums read metadata columns (sizes, keys), never the content itself, and deleted tasks
+contribute nothing once the purge has removed their rows. `kind` is `transcript_blob` (the blobs reached
+through `blob_refs`: a blob shared by two tasks of one project counts once, shared by two projects it counts
+in both), `artifact` (artifact content) or `session_snapshot` (the session snapshots of read-only workspaces).
+`table` is one of `transcript_items`, `blobs`, `blob_refs`, `task_artifacts`, `task_session_states`,
+`stored_blobs`, `tool_calls`, `model_usage`, `audit_log`, `image_build_logs`. Prometheus renders the
+instruments as `df_storage_size_bytes` and `df_storage_table_size_bytes`.
 
 ### Gateway
 

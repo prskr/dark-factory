@@ -9,9 +9,11 @@ use image::{ImageFormat, RgbImage};
 use sqlx::PgPool;
 
 use crate::artifacts::{
-    NewArtifact, WriteArtifactError, list_artifacts, read_artifact_content, readable_task,
-    text_previews, write_artifact,
+    NewArtifact, WriteArtifactError, artifact_content, list_artifacts, read_artifact_content,
+    readable_task, text_previews, write_artifact,
 };
+use crate::blob_store::{BlobKey, BlobStore, BlobStoreError, PgBlobStore};
+use crate::sha256_hex;
 use crate::tasks::tests::child_ended_messages;
 use crate::tasks::tests::{human, new_task, seed_project_and_persona};
 use crate::tasks::{NewDependency, NewTask, TaskRow, cancel_task, create_task};
@@ -395,4 +397,266 @@ async fn a_write_rejected_by_the_count_limit_stores_no_event() {
     env.write(task.id, "b.md", b"x", 1).await.unwrap_err();
 
     assert_eq!(env.written_events(task.id).await.len(), 1);
+}
+
+/// Whether the `content` column is NULL and the `blob_key` of one artifact row.
+async fn row_key(pool: &PgPool, task: TaskId, name: &str) -> (bool, Option<String>) {
+    sqlx::query_as(
+        "SELECT content IS NULL, blob_key FROM task_artifacts WHERE task_id = $1 AND name = $2",
+    )
+    .bind(task.as_uuid())
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The stored blob keys of one artifact name.
+async fn stored_keys(pool: &PgPool, task: TaskId, name: &str) -> Vec<String> {
+    sqlx::query_scalar("SELECT key FROM stored_blobs WHERE key LIKE $1 ORDER BY key")
+        .bind(format!("tasks/{task}/artifacts/{name}/%"))
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn writing_the_same_content_again_keeps_the_artifact_readable_and_replaces_its_key() {
+    let env = env().await;
+    let task = env.task(None, &[]).await;
+    env.write(task.id, "findings.md", b"# Findings", 50)
+        .await
+        .unwrap();
+    let (_, first_key) = row_key(&env.pool, task.id, "findings.md").await;
+
+    env.write(task.id, "findings.md", b"# Findings", 50)
+        .await
+        .unwrap();
+
+    let stored = read_artifact_content(&env.pool, task.id, "findings.md")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.content, b"# Findings");
+    let (content_null, second_key) = row_key(&env.pool, task.id, "findings.md").await;
+    assert!(
+        content_null,
+        "a write through the seam stores no content column"
+    );
+    assert_ne!(first_key, second_key, "every write gets a fresh key");
+    assert_eq!(
+        stored_keys(&env.pool, task.id, "findings.md").await,
+        vec![second_key.unwrap()],
+        "the replaced key is deleted"
+    );
+}
+
+#[tokio::test]
+async fn a_write_rejected_after_its_put_leaves_no_row_without_content() {
+    let env = env().await;
+    let task = env.task(None, &[]).await;
+    env.write(task.id, "a.md", b"x", 1).await.unwrap();
+
+    let err = env.write(task.id, "b.md", b"y", 1).await.unwrap_err();
+    assert!(matches!(
+        err,
+        WriteArtifactError::Rejected(ArtifactError::TooMany(1))
+    ));
+
+    // The put landed before the metadata transaction refused the write: an unreferenced key
+    // remains, which the sweep removes (design D13), and no row points at missing content.
+    assert_eq!(stored_keys(&env.pool, task.id, "b.md").await.len(), 1);
+    let referenced: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT blob_key FROM task_artifacts WHERE task_id = $1 AND name = 'b.md'",
+    )
+    .bind(task.id.as_uuid())
+    .fetch_optional(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(referenced, None, "no row for the rejected name");
+    let still = read_artifact_content(&env.pool, task.id, "a.md")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(still.content, b"x");
+}
+
+#[tokio::test]
+async fn two_concurrent_writers_of_one_name_leave_one_readable_artifact_and_no_orphaned_key() {
+    let env = env().await;
+    let task = env.task(None, &[]).await;
+
+    let (a, b) = tokio::join!(
+        env.write(task.id, "f.md", b"one", 50),
+        env.write(task.id, "f.md", b"two", 50)
+    );
+    a.unwrap();
+    b.unwrap();
+
+    let stored = read_artifact_content(&env.pool, task.id, "f.md")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        stored.content == b"one" || stored.content == b"two",
+        "one of the two contents: {:?}",
+        stored.content
+    );
+    let (_, key) = row_key(&env.pool, task.id, "f.md").await;
+    assert_eq!(
+        stored_keys(&env.pool, task.id, "f.md").await,
+        vec![key.unwrap()],
+        "each writer deleted the key it replaced"
+    );
+}
+
+#[tokio::test]
+async fn a_row_with_only_content_from_the_previous_release_stays_readable() {
+    let env = env().await;
+    let task = env.task(None, &[]).await;
+    sqlx::query(
+        "INSERT INTO task_artifacts (task_id, name, kind, mime_type, size, content, sha256)\n         VALUES ($1, 'legacy.md', 'text', 'text/markdown', 6, $2, $3)",
+    )
+    .bind(task.id.as_uuid())
+    .bind(&b"legacy"[..])
+    .bind(sha256_hex(b"legacy"))
+    .execute(&env.pool)
+    .await
+    .unwrap();
+
+    let stored = read_artifact_content(&env.pool, task.id, "legacy.md")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.content, b"legacy");
+    let previews = text_previews(&env.pool, task.id).await.unwrap();
+    assert_eq!(previews["legacy.md"], b"legacy");
+}
+
+#[tokio::test]
+async fn a_reader_whose_key_was_replaced_between_its_metadata_read_and_get_returns_the_new_content()
+{
+    let env = env().await;
+    let task = env.task(None, &[]).await;
+    env.write(task.id, "f.md", b"one", 50).await.unwrap();
+    let (_, stale) = row_key(&env.pool, task.id, "f.md").await;
+    let stale = stale.unwrap();
+
+    // The replacement commits between the reader's metadata read and its get; the old key is
+    // deleted with it.
+    env.write(task.id, "f.md", b"two", 50).await.unwrap();
+
+    let store = PgBlobStore::new(env.pool.clone());
+    let content = artifact_content(&store, &env.pool, task.id, "f.md", Some(&stale))
+        .await
+        .unwrap();
+    assert_eq!(content, b"two");
+}
+
+/// A store that removes the key of its first `put` again, as the sweep of unreferenced keys
+/// would (design D13, step 3).
+struct SweepingStore {
+    inner: PgBlobStore,
+    swept: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl BlobStore for SweepingStore {
+    async fn put(&self, key: &BlobKey, data: bytes::Bytes) -> Result<(), BlobStoreError> {
+        self.inner.put(key, data).await?;
+        if !self.swept.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.inner.delete(key).await?;
+        }
+        Ok(())
+    }
+
+    async fn get(&self, key: &BlobKey) -> Result<Option<bytes::Bytes>, BlobStoreError> {
+        self.inner.get(key).await
+    }
+
+    async fn delete(&self, key: &BlobKey) -> Result<(), BlobStoreError> {
+        self.inner.delete(key).await
+    }
+}
+
+// Design D13, step 2: the metadata transaction locks its new key `FOR SHARE`; a key the sweep
+// removed fails the commit instead of leaving a row without content.
+#[tokio::test]
+async fn a_writer_whose_key_was_swept_fails_its_metadata_commit() {
+    let env = env().await;
+    let task = env.task(None, &[]).await;
+    let limits = ArtifactsConfig::default();
+    let sniffed = check_artifact("findings.md", b"# Findings", &limits).unwrap();
+    let new = NewArtifact {
+        task_id: task.id,
+        run_id: env.run(task.id).await,
+        call_id: "call-1",
+        name: "findings.md",
+        sniffed: &sniffed,
+        content: b"# Findings",
+        max_per_task: 50,
+    };
+    // The put landed, then the sweep removed the key before the metadata transaction.
+    let key = BlobKey::artifact(task.id, "findings.md");
+    crate::blob_store::put(&env.pool, &key, b"# Findings")
+        .await
+        .unwrap();
+    crate::blob_store::delete(&env.pool, &key).await.unwrap();
+
+    let error = super::write_artifact_tx(&env.pool, &new, &key)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            &error,
+            WriteArtifactError::Db(crate::pool::DbError::BlobKeyGone(k)) if k == key.as_str()
+        ),
+        "{error}"
+    );
+    assert!(
+        list_artifacts(&env.pool, task.id).await.unwrap().is_empty(),
+        "the failed commit wrote no row"
+    );
+}
+
+// Design D13, step 2: the writer puts again under a fresh key when the sweep took the first one.
+#[tokio::test]
+async fn a_writer_whose_key_was_swept_puts_again_under_a_fresh_key() {
+    let env = env().await;
+    let task = env.task(None, &[]).await;
+    let store = SweepingStore {
+        inner: PgBlobStore::new(env.pool.clone()),
+        swept: std::sync::atomic::AtomicBool::new(false),
+    };
+    let limits = ArtifactsConfig::default();
+    let sniffed = check_artifact("findings.md", b"# Findings", &limits).unwrap();
+
+    let meta = super::write_artifact_with(
+        &store,
+        &env.pool,
+        NewArtifact {
+            task_id: task.id,
+            run_id: env.run(task.id).await,
+            call_id: "call-1",
+            name: "findings.md",
+            sniffed: &sniffed,
+            content: b"# Findings",
+            max_per_task: 50,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(meta.name, "findings.md");
+    let stored = read_artifact_content(&env.pool, task.id, "findings.md")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.content, b"# Findings");
+    assert_eq!(
+        stored_keys(&env.pool, task.id, "findings.md").await.len(),
+        1,
+        "the swept key is gone, the key of the retry stays"
+    );
 }

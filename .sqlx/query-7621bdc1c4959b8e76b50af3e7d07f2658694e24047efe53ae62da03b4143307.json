@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM task_export_leases\n               WHERE expires_at <= $1 OR finished_at <= $2 OR failed_at <= $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7621bdc1c4959b8e76b50af3e7d07f2658694e24047efe53ae62da03b4143307"
+}

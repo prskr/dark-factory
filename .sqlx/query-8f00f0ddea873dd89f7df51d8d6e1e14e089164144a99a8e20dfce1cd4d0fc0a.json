@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, key FROM tasks t\n           WHERE t.deleted_at <= $1 AND t.purged_at IS NULL\n             AND NOT EXISTS (SELECT 1 FROM task_export_leases l\n                             WHERE l.task_id = t.id AND l.expires_at > $2\n                               AND l.finished_at IS NULL AND l.failed_at IS NULL)\n           ORDER BY t.deleted_at, t.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "8f00f0ddea873dd89f7df51d8d6e1e14e089164144a99a8e20dfce1cd4d0fc0a"
+}

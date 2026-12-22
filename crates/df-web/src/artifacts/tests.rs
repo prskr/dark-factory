@@ -105,6 +105,7 @@ fn the_selected_details_tab_has_the_accent_marker_and_medium_weight_and_counts_a
         title: "Part".to_owned(),
         title_source: df_core::TitleSource::Agent,
         status,
+        deleted: false,
         subtasks: df_db::task_views::SubtaskProgress::default(),
     };
     let subtasks = [subtask(TaskStatus::Completed), subtask(TaskStatus::Running)];

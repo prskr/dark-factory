@@ -534,6 +534,29 @@ pub fn search_menu(button_label: &str, items: &[MenuItem]) -> Markup {
     }
 }
 
+/// The class of an item row of an [`action_menu`].
+pub const MENU_ITEM_CLASS: &str = "flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm font-normal lg:min-h-9";
+
+/// A borderless three-dot button that opens a menu of action items (Alpine), with the dialogs
+/// the items open rendered after the menu in the same Alpine scope, so the items reach them
+/// through `$refs`. `label` names the button and the menu, `items` are the `li` rows of the
+/// menu and `tail` the dialogs.
+pub fn action_menu(label: &str, items: Markup, tail: Markup) -> Markup {
+    html! {
+        div class="relative" x-data="{ open: false }" "x-on:keydown.escape"="open = false" "x-on:click.outside"="open = false" {
+            button type="button" aria-haspopup="menu" ":aria-expanded"="open" aria-label=(label)
+                title=(label) "x-on:click"="open = !open" class=(ICON_BUTTON_CLASS) {
+                (icon(Icon::Ellipsis))
+            }
+            div x-show="open" x-cloak role="menu" aria-label=(label)
+                class="absolute right-0 z-20 mt-1 w-48 rounded-xl border border-border bg-panel p-2 shadow-lg" {
+                ul { (items) }
+            }
+            (tail)
+        }
+    }
+}
+
 /// An icon button that opens a menu of radio options (links); the one marked `current` has a
 /// check. `label` names the current option: it is the button's accessible name and tooltip.
 pub fn icon_menu(glyph: Icon, label: &str, items: &[MenuItem]) -> Markup {
