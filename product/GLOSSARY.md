@@ -158,6 +158,14 @@ _Avoid_: Service container, helper container, side service
 The directory at `/var/factory/shared` that the agent and the sidecars which opt in can both read and write during a run.
 _Avoid_: Shared volume, exchange directory
 
+**Lifecycle hook**:
+A shell command a board member sets for a project, which the runtime runs with the agent's rights at a fixed point of a run: `workspace-init` (once per workspace), `run-start` (before the agent starts) or `run-end` (after the agent stopped, before the work is saved).
+_Avoid_: Setup script, init script, workspace hook
+
+**Commit hook**:
+A shell command a board member sets for a project, which runs when the agent makes a Git commit (`pre-commit`, `prepare-commit-msg` or `commit-msg`) and can refuse the commit. It gives the agent feedback; CI and push checks enforce.
+_Avoid_: Git hook (names the hooks Git itself finds in a repository), pre-commit hook (one type only)
+
 ### Runs
 
 **Run**:
