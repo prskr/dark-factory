@@ -70,7 +70,7 @@ The control plane SHALL read `artifacts.maxTextBytes`, `artifacts.maxImageBytes`
 - **THEN** the control plane exits at startup with an error naming the option
 
 ### Requirement: Replacing artifacts
-Writing an existing name SHALL replace the artifact's content, type and update time. The earlier content SHALL NOT be kept. Artifacts SHALL NOT be deletable and SHALL stay as long as their task, whatever its status, and SHALL NOT be removed with the task volume.
+Writing an existing name SHALL replace the artifact's content, type and update time. The earlier content SHALL NOT be kept. Agents SHALL NOT delete artifacts. Artifacts SHALL stay as long as their task is not deleted, whatever its status, and SHALL NOT be removed with the task volume. Deleting the task (`task-retention`) SHALL remove its artifacts.
 
 #### Scenario: Replace text by an image
 - **WHEN** an agent writes `result.md` as text and later writes PNG bytes as `result.md`
@@ -79,6 +79,14 @@ Writing an existing name SHALL replace the artifact's content, type and update t
 #### Scenario: Cancelled task
 - **WHEN** a task with artifacts is cancelled and its volume is deleted
 - **THEN** its artifacts are still listed and readable
+
+#### Scenario: Same content written again
+- **WHEN** an agent writes `findings.md` with exactly the content it already has
+- **THEN** `findings.md` is still listed and readable with that content
+
+#### Scenario: Deleted task
+- **WHEN** a board member deletes `DF-1`, which has the artifact `findings.md`
+- **THEN** `findings.md` is no longer listed or readable
 
 ### Requirement: Writing only the own task
 An agent SHALL write artifacts only on its own run's task. No agent and no human SHALL write artifacts of another task.

@@ -160,13 +160,6 @@ Unarchiving SHALL clear the archive record and write an audit entry `chat.unarch
 - **WHEN** a board member unarchives `DF-12-CHAT` with no queued messages
 - **THEN** the chat is no longer archived, keeps its status and no run starts
 
-### Requirement: Chats are never deleted
-Chats SHALL NOT be deletable; their transcripts, artifacts and the parent references of their subtasks SHALL remain.
-
-#### Scenario: No delete action
-- **WHEN** a board member looks for a way to delete `DF-12-CHAT`
-- **THEN** neither the UI nor the HTTP endpoints offer one
-
 ### Requirement: Chat concurrency limit
 Active chat runs SHALL count against `runs.maxConcurrentChats` (instance-wide, default 2, at least 1) and not against `runs.maxConcurrent`. A queued chat SHALL start only while fewer chat runs than the limit are active.
 
