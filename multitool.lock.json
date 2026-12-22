@@ -334,24 +334,24 @@
         "file": "kingfisher",
         "kind": "archive",
         "os": "linux",
-        "sha256": "88cdd642b62d5a324b05bbdf0f66826c59a8eb2e6054bf5b6c3fa5da32652e0e",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.23.0/kingfisher-linux-x64.tgz"
+        "sha256": "b228b9c0a16a0e41ea8fb55fc9fe07fe45424508fa350a2833226a971988c9aa",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.25.0/kingfisher-linux-x64.tgz"
       },
       {
         "cpu": "arm64",
         "file": "kingfisher",
         "kind": "archive",
         "os": "linux",
-        "sha256": "815e053917057bcb0a6726f85b5285dfad8fc5e8efab44365aea042242b79eeb",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.23.0/kingfisher-linux-arm64.tgz"
+        "sha256": "eda0b5d1b40bd5e71c236bea51f070c25fd05dbd1fb7f3e5916428fab0fec95a",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.25.0/kingfisher-linux-arm64.tgz"
       },
       {
         "cpu": "arm64",
         "file": "kingfisher",
         "kind": "archive",
         "os": "macos",
-        "sha256": "e44a5d617feec2230042ec3feedd4565875a6f6110b81c601377d2ab150befbc",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.23.0/kingfisher-darwin-arm64.tgz"
+        "sha256": "b6e5ce61daa081c79b5c323a368170c4dc66cb3988a15916b3d29b96a1228150",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.25.0/kingfisher-darwin-arm64.tgz"
       }
     ]
   },
