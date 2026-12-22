@@ -73,4 +73,4 @@ The product decisions are recorded in the decisions of design.md (D1–D13).
 ## Workflow follow-up
 
 - Follow-ups are in Kaneo: DF-208 (S3 `BlobStore`), DF-209 (audit log retention), DF-210 (`task.deleted` event).
-- Contract step of the artifact move (D13): in a later release, after this one is deployed everywhere, move the remaining `task_artifacts.content` rows into `stored_blobs` and drop the column; backfill `blob_refs` for transcript items and tool calls written after the first backfill, turn on the deletion of unreferenced transcript blobs and delete the ones no reference covers (D6). Record it in Kaneo when this change is archived.
+- Contract step of the artifact move (D13): in a later release, after this one is deployed everywhere, move the remaining `task_artifacts.content` rows into `stored_blobs` and drop the column; backfill `blob_refs` for transcript items and tool calls written after the first backfill, turn on the deletion of unreferenced transcript blobs and delete the ones no reference covers (D6): DF-232.
