@@ -1,6 +1,6 @@
 # ADR-0034: Task hierarchy, subtask branches and merging
 
-- **Status:** Accepted (planned for iteration 3, amended by ADR-0041 and ADR-0043: no group tasks; amended 2026-11-02 for `iter3-task-tree`: `base_task` replaces `subtask_base`, `subtask_merge` per project, open subtasks, limits)
+- **Status:** Accepted (planned for iteration 3, amended by ADR-0041 and ADR-0043: no group tasks; amended 2026-11-02 for `iter3-task-tree`: `base_task` replaces `subtask_base`, `subtask_merge` per project, open subtasks, limits; amended 2026-12-22 by change `subtask-closing-and-deadlocks`, not built yet: subtasks are closed with their parent)
 - **Date:** 2026-10-17
 - **Related:** [ADR-0011](0011-authentication-authorization-personas.md), [ADR-0016](0016-runs-and-triggers.md), [ADR-0025](0025-pr-and-branch-handling.md), [ADR-0026](0026-chats-dependencies-project-context.md), [ADR-0033](0033-branch-rewrites-fan-out-and-merge-triggers.md), [ADR-0041](0041-tasks-based-on-another-tasks-branch.md), [ADR-0043](0043-delegation-chain-chats-as-tasks.md)
 
@@ -24,7 +24,8 @@ Delegation (ADR-0016) implied parents and children but never specified them. Big
 - **Lifecycle:**
   - A task can't complete while it has **open subtasks**: subtasks that haven't finished their round (any status except `in_review`, Done, failed and cancelled, so also `waiting` or `rate_limited`), or subtasks based on the task with a PR that is neither merged nor cancelled. `complete_task` returns an error naming them; a board member can still mark the task done.
   - Cancelling a task cancels its non-final descendants top-down in one transaction, so no child-ended wake-ups fire inside the subtree. The cancelled task's own parent is woken once. Dependents outside the subtree stay waiting (ADR-0052).
-  - Chat tasks are exempt from both (ADR-0043).
+  - A task that becomes Done because a board member marked it done or its PR was merged closes its subtasks at every depth by their own state, in the same transaction (change `subtask-closing-and-deadlocks`). Before it, the control plane reads the state of their PRs from the forge once, because without webhooks it doesn't know it. A subtask whose PR is merged becomes Done; one whose PR is open, or for which the forge gives no answer, stays open with everything below it; one whose PR was closed without a merge is cancelled. Without a PR, one `in_review` becomes Done and any other unfinished one is cancelled. As for cancelling, nobody inside the subtree is woken. In the UI, "Mark done" asks first when it would cancel subtasks or a PR's state is unknown.
+  - Chat tasks are exempt from all three (ADR-0043).
   - Progress and cost are shown per task and summed per subtree.
 - **Limits:** instance settings only: maximum depth (default 5, a chat is depth 0) and maximum open subtasks per parent (default 10, "open" as above). Counting open instead of all subtasks keeps long-lived chats usable. They apply to tasks created by agents; creating tasks needs `task:create` (ADR-0011). A cost budget per subtree and a cap on relayed messages are later options.
 
@@ -45,5 +46,7 @@ Delegation (ADR-0016) implied parents and children but never specified them. Big
 - **`subtask_base` (`default-branch` / `parent-branch`) and `subtask_merge` resolved per task along the ancestors (original decision):** two inherited settings with stored effective values; `parent-branch` is just `base_task = parent`, and a per-subtree merge policy had no use case yet.
 - **Notices on base-branch changes without waking the task:** needs a message that is delivered only with the next prompt; the prepare fast-forward covers tasks without own commits.
 - **"Open subtask" meaning "not final":** a research or review subtask without a PR stays `in_review` and would block its parent forever.
+- **Leaving subtasks open when their parent becomes Done (until change `subtask-closing-and-deadlocks`):** finished reviews stay `in_review` for good, and agents go on working for a parent nobody works on.
+- **Cancelling, or completing, every subtask when the parent becomes Done:** cancelling loses the task of an open PR and calls finished work cancelled; completing calls unfinished work done and starts its dependents.
 - **Limits on all subtasks ever created:** breaks long-lived chats.
 - **Agents merging into the default branch:** out of scope; the default branch is where humans keep control.

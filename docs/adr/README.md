@@ -37,14 +37,14 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0031](0031-helm-chart-deployment-packaging.md) | Helm chart as deployment packaging | Accepted |
 | [ADR-0032](0032-upstream-mcp-through-gateway-with-tool-catalog.md) | Third-party MCP servers through the gateway, with tool catalog filtering | Accepted |
 | [ADR-0033](0033-branch-rewrites-fan-out-and-merge-triggers.md) | Branch rewrites, fan-out across branches and merge triggers | Accepted (amended by ADR-0052 and on 2026-11-03: two policy values, forge reads as plugin capabilities) |
-| [ADR-0034](0034-task-hierarchy-subtask-branches-and-merging.md) | Task hierarchy, subtask branches and merging | Accepted (planned for iteration 3, amended by ADR-0041 and ADR-0043, revised 2026-11-02) |
+| [ADR-0034](0034-task-hierarchy-subtask-branches-and-merging.md) | Task hierarchy, subtask branches and merging | Accepted (planned for iteration 3, amended by ADR-0041, ADR-0043 and change `subtask-closing-and-deadlocks`, revised 2026-11-02) |
 | [ADR-0035](0035-ui-form-factors-phone-for-core-flows.md) | UI form factors: one responsive web UI, phone for core flows | Accepted |
 | [ADR-0036](0036-code-review-stays-in-the-forge.md) | Code review stays in the forge | Accepted |
 | [ADR-0037](0037-tailwind-css-standalone-binary.md) | Tailwind CSS via its standalone binary | Accepted |
 | [ADR-0038](0038-agent-questions-and-approval-requests.md) | Agent questions and typed approval requests | Accepted (planned for iteration 2, amended by ADR-0039, ADR-0043 and change `question-kinds`) |
 | [ADR-0039](0039-repository-configuration-activated-by-approval.md) | Repository configuration file, activated by approval | Accepted (not built yet, DF-32; amended by change `sidecar-services`) |
 | [ADR-0040](0040-agent-memory-built-in-on-postgresql.md) | Agent memory built in, on PostgreSQL, explicit memories first | Accepted (planned for iteration 6; amended on 2026-11-26: project skills replace the project context) |
-| [ADR-0041](0041-tasks-based-on-another-tasks-branch.md) | Tasks based on another task's branch | Accepted (planned for iteration 3, amended by ADR-0052) |
+| [ADR-0041](0041-tasks-based-on-another-tasks-branch.md) | Tasks based on another task's branch | Accepted (planned for iteration 3, amended by ADR-0052 and change `subtask-closing-and-deadlocks`) |
 | [ADR-0042](0042-live-views-resume-only-from-an-authoritative-sequence.md) | Live views resume only from an authoritative sequence | Accepted |
 | [ADR-0043](0043-delegation-chain-chats-as-tasks.md) | Delegation chain, chats as tasks and waiting on subtasks | Accepted (planned for iteration 3, amended by ADR-0052, ADR-0053 and changes `question-kinds` and `project-links-delegation`) |
 | [ADR-0044](0044-task-artifacts-and-cross-task-reading.md) | Task artifacts and cross-task reading | Accepted (planned for iteration 3; amended by ADR-0048, on 2026-11-03 and by change `project-links-delegation`) |
@@ -55,7 +55,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0049](0049-lifecycle-events-outbox-and-ed25519-signatures.md) | Lifecycle events via a PostgreSQL outbox, signed with Ed25519 | Accepted |
 | [ADR-0050](0050-model-traffic-and-usage-only-through-the-gateway.md) | Model traffic and usage only through the gateway | Accepted (planned for iteration 3) |
 | [ADR-0051](0051-webhook-wake-rules.md) | Webhook wake rules | Accepted (planned for iteration 3) |
-| [ADR-0052](0052-dependencies-gate-the-first-start.md) | Dependencies gate the first start, later rounds go through the parent | Accepted (planned for iteration 3) |
+| [ADR-0052](0052-dependencies-gate-the-first-start.md) | Dependencies gate the first start, later rounds go through the parent | Accepted (planned for iteration 3, amended by change `subtask-closing-and-deadlocks`) |
 | [ADR-0053](0053-parallel-chats-topics-and-archiving.md) | Parallel chats, topics and archiving | Accepted (planned for iteration 3) |
 | [ADR-0054](0054-filesystem-isolation-in-the-sandbox.md) | Filesystem isolation in the sandbox | Accepted (planned for iteration 3) |
 | [ADR-0055](0055-task-transitions-through-one-transition-function.md) | Task transitions through one transition function | Accepted (planned for iteration 3) |
