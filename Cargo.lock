@@ -1796,6 +1796,7 @@ dependencies = [
  "tokio",
  "uuid",
  "wiremock",
+ "zip",
 ]
 
 [[package]]
@@ -1968,7 +1969,9 @@ dependencies = [
  "jiff 1.1.1",
  "jiff-sqlx",
  "opentelemetry",
+ "opentelemetry-prometheus",
  "opentelemetry_sdk",
+ "prometheus",
  "reqwest",
  "secrecy",
  "serde",
@@ -2136,6 +2139,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tower",
  "tower-http 0.7.1",
  "tower-sessions",
@@ -2143,6 +2147,7 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+ "zip",
 ]
 
 [[package]]

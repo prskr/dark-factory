@@ -8,7 +8,6 @@
 
 use anyhow::{Context, Result};
 use df_core::TaskStatus;
-use df_e2e::browser::STATUS_BUTTON;
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT, eventually};
 use df_e2e::{data, db};
@@ -164,10 +163,11 @@ async fn read_only_subtask_is_done_on_completion() -> Result<()> {
             assert_eq!(for_the_first_completion, 1, "{wakeups:?}");
 
             world.session.open_task(&world.env, &flow.subtask).await?;
-            // The status button shows the subtask as done (`completed`); the page marks it read-only.
+            // The details show the subtask as done (`completed`, the plain status without a menu);
+            // the page marks it read-only.
             world
                 .session
-                .expect_region_text(STATUS_BUTTON, "completed", UI_TIMEOUT)
+                .expect_region_text("#task-details", "completed", UI_TIMEOUT)
                 .await?;
             world
                 .session

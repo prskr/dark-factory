@@ -89,7 +89,7 @@ pub(crate) async fn task_events(
     headers: HeaderMap,
     Query(query): Query<AfterQuery>,
 ) -> Response {
-    let task = match crate::task_pages::task_by_key(&state, section, &key).await {
+    let task = match crate::task_pages::content_task_by_key(&state, section, &key).await {
         Ok(task) => task,
         Err(response) => return *response,
     };
@@ -460,6 +460,7 @@ impl DetailStream {
             &data.runs,
             task.persona_model.as_deref(),
             &data.minion,
+            task.deleted,
         );
         let pending = pending_region(
             &task.key,
@@ -490,7 +491,19 @@ impl DetailStream {
             ]);
         }
         Ok(vec![
-            (Region::TaskHead, head_region(task, None, data.minion_on)),
+            (
+                Region::TaskHead,
+                head_region(
+                    task,
+                    None,
+                    data.minion_on,
+                    &crate::task_pages::menu::TaskMenu {
+                        active_run: crate::task_pages::menu::active_run(&data.runs),
+                        subtasks: data.deletion_subtree.clone(),
+                        blocker: data.blocker.clone(),
+                    },
+                ),
+            ),
             (
                 Region::TaskDetails,
                 details_region(
@@ -499,6 +512,7 @@ impl DetailStream {
                     &ResumeNote::new(task, &data.runs, self.state.max_auto_resumes)
                         .with_image_wait(data.image_wait.clone()),
                     None,
+                    Some(&data.retention),
                 ),
             ),
             (
@@ -740,7 +754,12 @@ pub(crate) async fn chat_list_events(
             async move {
                 let (projects, chats) = tokio::try_join!(
                     df_db::chat_views::list_chat_projects(&state.pool),
-                    df_db::chat_views::list_chats(&state.pool, &project, false, None)
+                    df_db::chat_views::list_chats(
+                        &state.pool,
+                        &project,
+                        df_db::chat_views::ChatFilter::Active,
+                        None,
+                    )
                 )
                 .inspect_err(|error| tracing::warn!(%error, "chat list stream failed"))
                 .ok()?;

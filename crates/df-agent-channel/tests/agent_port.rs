@@ -691,7 +691,9 @@ async fn replayed_events_do_not_move_their_blobs_again() -> anyhow::Result<()> {
     assert_eq!(count(&pool, "SELECT count(*) FROM blobs").await, 1);
     drop(first);
 
-    // After a reconnect the runtime replays seq 1; its blob must not be written again.
+    // After a reconnect the runtime replays seq 1; its blob must not be written again. The
+    // references go first: a blob a reference names cannot be deleted (design D6).
+    sqlx::query("DELETE FROM blob_refs").execute(&pool).await?;
     sqlx::query("DELETE FROM blobs").execute(&pool).await?;
     let mut second = h.connect().await?;
     second.hello().await?;
@@ -709,6 +711,7 @@ async fn replayed_events_do_not_move_their_blobs_again() -> anyhow::Result<()> {
         .await;
     second.recv_until(|m| m.ack == 2).await?;
     assert_eq!(count(&pool, "SELECT count(*) FROM blobs").await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM blob_refs").await, 0);
     Ok(())
 }
 

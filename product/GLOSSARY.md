@@ -12,7 +12,15 @@ _Avoid_: Done, finished
 
 **Done**:
 The final state of a task whose pull request was merged, that a board member marked done, or of a read-only subtask that completed.
-_Avoid_: Completed, closed, merged
+_Avoid_: Completed, merged
+
+**Closed task**:
+A task in `completed`, `cancelled` or `failed`. Only a closed task can be deleted, and a retention period counts from its closed time; a chat is deletable once it is archived.
+_Avoid_: Finished task, ended task
+
+**Closed time**:
+The time a task entered `completed`, `cancelled` or `failed` — a chat: the time it was archived — set again on every re-entry and cleared when the task leaves that state. A retention period counts from the closed time, not from the last update.
+_Avoid_: Completion time, last update
 
 **Parent task**:
 The task another task reports to: it is woken whenever that task ends and receives its escalated questions.
@@ -66,6 +74,22 @@ _Avoid_: Blocker, blocked by, prerequisite
 An agent handing part of its work to another persona by creating a task whose parent task is its own: a subtask in its own project, or a delegated task in a linked project.
 _Avoid_: Sub-agent, hand-off
 
+**Deleted task**:
+A task that a board member or the retention policy deleted. Its transcript, messages, artifacts and other content are no longer served and are purged; it takes no messages, runs or changes, and it keeps its identity as a tombstone, so every reference to it stays valid.
+_Avoid_: Removed task, erased task
+
+**Tombstone**:
+What a deleted task keeps in place of its content: key, kind, project, persona, status, title, branch, pull request link, parent and timestamps, and who deleted it and when. Its runs keep their number, state, outcome and timestamps.
+_Avoid_: Stub, placeholder, ghost
+
+**Retention period**:
+How long a closed task or archived chat is kept before the retention policy deletes it automatically: an instance-wide period that a project overrides with its own period or with *never*; off by default, and a change never deletes earlier than 7 days after it. Automatic deletion looks at whole trees, counted from the task that has no parent task: a tree is due when that task is due, every task in it is closed and none is kept. A subtask is never due on its own; it is deleted with its tree — a subtask of a chat with the chat.
+_Avoid_: Retention time, TTL, expiry
+
+**Keep**:
+A board member's exemption of a task from automatic deletion (the button **Keep**, **Remove exemption** to undo). It keeps the task's whole tree; only the task that holds the exemption offers to remove it, and a kept task is still deletable by hand.
+_Avoid_: Freeze, protect, retention lock
+
 ### Branches
 
 **Task branch**:
@@ -100,7 +124,11 @@ _Avoid_: Chat title, subject
 
 **Archived chat**:
 A chat a human set aside: read-only and without runs until a human unarchives it. Its subtasks go on.
-_Avoid_: Closed chat, completed chat, deleted chat
+_Avoid_: Closed chat, completed chat
+
+**Deleted chat**:
+A chat that was deleted, from the archive modal or automatically after its retention period. Its transcript, messages and artifacts are no longer served; it keeps its topic, persona, key, runs and usage as a tombstone, and its page shows the deleted view without actions.
+_Avoid_: Removed chat, erased chat
 
 ### Projects
 
@@ -171,6 +199,10 @@ _Avoid_: Git hook (names the hooks Git itself finds in a repository), pre-commit
 **Run**:
 One sandbox session in which an agent works on a task, from start until it finishes, is stopped or runs out of budget. A task can have many runs.
 _Avoid_: Session, execution
+
+**Session snapshot**:
+The harness session of a task with a read-only workspace (a chat, a read-only subtask), stored when a run ends and restored into the next run's home, so the conversation continues across runs. It is deleted with the task.
+_Avoid_: Session cache, session backup
 
 **Turn**:
 One exchange within a run: the agent receives one or more messages as a single input and works until it waits for the next input.

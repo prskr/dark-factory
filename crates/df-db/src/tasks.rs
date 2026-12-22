@@ -232,6 +232,23 @@ pub async fn create_task_on_tx(
 ) -> Result<(TaskRow, TaskMessageRow), DbError> {
     // The project row lock of the allocation serializes creations; the check names the holder.
     let (task_key, _) = allocate_task_key(tx, input.project_id, TaskKind::Task).await?;
+    // A deleted parent takes no new subtasks: the parent row is locked FOR SHARE in the insert
+    // transaction, so the delete either commits first (and the creation is refused with
+    // `TaskDeleted`) or waits for the creation and sees the new child in its subtree query
+    // (`task-retention` D9). This also covers a `create_task` call claimed before the deletion.
+    if let Some(parent) = input.parent_id {
+        let row = sqlx::query!(
+            r#"SELECT key, deleted_at IS NOT NULL AS "deleted!" FROM tasks WHERE id = $1 FOR SHARE"#,
+            parent.as_uuid()
+        )
+        .fetch_optional(&mut **tx)
+        .await?;
+        if let Some(row) = row
+            && row.deleted
+        {
+            return Err(DbError::TaskDeleted(row.key.parse()?));
+        }
+    }
     if let Some(branch) = &placement.branch
         && let Some(holder) =
             open_branch_holder(tx, input.project_id, branch.as_str(), None).await?
@@ -957,6 +974,8 @@ pub async fn set_task_title(
     source: TitleSource,
 ) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
+    // A deleted task is not renamed (`task-retention` D9); the lock serializes with the delete.
+    crate::task_retention::lock_live_task(&mut tx, task_id).await?;
     let changed = set_title_in(&mut tx, task_id, title, source).await?;
     tx.commit().await?;
     Ok(changed)
@@ -976,13 +995,18 @@ pub async fn rename_task(
         )));
     }
     let mut tx = pool.begin().await?;
-    let old = sqlx::query_scalar!(
-        "SELECT title FROM tasks WHERE id = $1 FOR UPDATE",
+    let row = sqlx::query!(
+        r#"SELECT title, key, deleted_at IS NOT NULL AS "deleted!" FROM tasks WHERE id = $1 FOR UPDATE"#,
         task_id.as_uuid()
     )
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| DbError::NotFound(format!("task `{task_id}` not found")))?;
+    // A deleted task is not renamed (`task-retention` D9).
+    if row.deleted {
+        return Err(DbError::TaskDeleted(row.key.parse()?));
+    }
+    let old = row.title;
     set_title_in(&mut tx, task_id, title, TitleSource::User).await?;
     let new = sanitize_title(title).unwrap_or_default();
     let entry = NewAuditEntry::new(

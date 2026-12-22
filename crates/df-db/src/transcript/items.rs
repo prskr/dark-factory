@@ -12,6 +12,7 @@ use df_proto::transcript::v1::{
 use jiff::Timestamp;
 use serde_json::Value;
 
+use super::runtime::{is_chunk, kind_of};
 use super::{
     KIND_AGENT_MESSAGE, KIND_FACTORY_ACTIVITY, KIND_FORGE_ACTIVITY, KIND_NOTICE, KIND_PLAN,
     KIND_THOUGHT, KIND_TOOL_CALL, KIND_TURN_ENDED, KIND_TURN_STARTED, KIND_USER_MESSAGE,
@@ -339,6 +340,40 @@ pub fn is_text_chunk(event: &Event) -> bool {
 pub fn interrupts_open_items(event: &Event) -> bool {
     matches!(&event.kind, Some(event::Kind::TurnEnded(ended))
         if matches!(ended.stop_reason(), StopReason::Cancelled | StopReason::Error))
+}
+
+/// How the next runtime event treats the open message or thought (design D3, D7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// The chunk joins the open item.
+    Join,
+    /// The open item is complete; the event starts the next item or is appended.
+    Close,
+    /// A cancelled or failed turn ends: the open item is interrupted.
+    Interrupt,
+}
+
+/// The chunk-folding decision for the open item `open` (`None`: no message or thought is open)
+/// and the next runtime event. A chunk joins an open streaming item of its kind and
+/// message; any other chunk closes the open item and starts the next one. An event that is not
+/// a chunk closes the open item; a cancelled or failed turn interrupts it. Pure: no database,
+/// no clock. The agent session (`BatchApply` and its `Flush`) and the test helper
+/// `store_event` (`transcript::testing`, feature `test-util`) both call it, so their copies of
+/// the rule cannot drift apart.
+pub fn fold_open(open: Option<&BuiltItem>, event: &Event) -> Fold {
+    if is_chunk(kind_of(event)) {
+        return match open {
+            Some(open) if open.state == ItemState::Streaming && open.accepts_chunk(event) => {
+                Fold::Join
+            }
+            _ => Fold::Close,
+        };
+    }
+    if interrupts_open_items(event) {
+        Fold::Interrupt
+    } else {
+        Fold::Close
+    }
 }
 
 /// A tool call is open until it reports `completed` or `failed`.

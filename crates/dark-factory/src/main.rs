@@ -410,7 +410,7 @@ where
     // One registry for the UI (deciding) and the agent channel (raising).
     let approval_types = df_db::requests::ApprovalTypes::builtin();
     let minion = minion::service(&cfg, tls_config, &pool);
-    let web = web_router(
+    let (web, export_tasks) = web_router(
         &cfg,
         &pool,
         &notifier,
@@ -475,13 +475,28 @@ where
     }
 
     let shutdown = stop_after(shutdown, stop_tx);
-    supervise_listeners("control plane", listeners, shutdown, SHUTDOWN_GRACE).await
+    // The running exports get what the listeners leave of the grace; whatever still runs after
+    // it is aborted below — its outcome is not recorded and its lease expires (design D11).
+    listeners.spawn(wait_for_exports(export_tasks.clone(), stop_rx.clone()));
+    let result = supervise_listeners("control plane", listeners, shutdown, SHUTDOWN_GRACE).await;
+    export_tasks.abort_all();
+    result
 }
 
 /// Waits for `shutdown`, then tells every listener to stop.
 async fn stop_after(shutdown: impl Future<Output = ()>, stop: watch::Sender<bool>) {
     shutdown.await;
     stop.send_replace(true);
+}
+
+/// The shutdown of the exports: once the stop is set, close the tracker and wait for the running
+/// exports. The task rides the listeners' supervision, so their grace bounds the wait; whatever
+/// still runs when it ends is aborted by the caller — the outcome of an aborted export is not
+/// recorded and its lease expires (design D11).
+async fn wait_for_exports(export_tasks: df_web::ExportTasks, mut stop: watch::Receiver<bool>) {
+    stop_requested(&mut stop).await;
+    export_tasks.close();
+    export_tasks.wait().await;
 }
 
 /// Serves the UI and the health port (each a listener with its router) until `stop` is set.
@@ -636,9 +651,9 @@ async fn oauth_grants(
     })
 }
 
-/// Background work only the leader replica does: retention, the outbox dispatcher and the OAuth
-/// refresh sweep. Each task waits for `is_leader` itself; a backend without leader election
-/// (`None`) has none of them.
+/// Background work only the leader replica does: the volume and task retention, the storage
+/// metrics, the outbox dispatcher and the OAuth refresh sweep. Each task waits for `is_leader`
+/// itself; a backend without leader election (`None`) has none of them.
 fn spawn_leader_tasks(
     listeners: &mut JoinSet<()>,
     ctx: &OrchestratorContext,
@@ -672,7 +687,19 @@ fn spawn_leader_tasks(
     listeners.spawn(async move { refresh_sweep.run(sweep_leader, sweep_stop).await });
     let retention = df_orchestrator::Retention::new(ctx.clone());
     let retention_stop = stop.clone();
-    listeners.spawn(async move { retention.run(is_leader, retention_stop).await });
+    let retention_leader = is_leader.clone();
+    listeners.spawn(async move { retention.run(retention_leader, retention_stop).await });
+    let storage_metrics = df_orchestrator::StorageMetrics::new(ctx, &meter);
+    let storage_metrics_stop = stop.clone();
+    let storage_metrics_leader = is_leader.clone();
+    listeners.spawn(async move {
+        storage_metrics
+            .run(storage_metrics_leader, storage_metrics_stop)
+            .await;
+    });
+    let task_retention = df_orchestrator::TaskRetention::new(ctx.clone());
+    let task_retention_stop = stop.clone();
+    listeners.spawn(async move { task_retention.run(is_leader, task_retention_stop).await });
     Ok(())
 }
 
@@ -920,7 +947,10 @@ where
 }
 
 /// The router of the UI port: the full UI if `auth` is configured, otherwise only the assets and
-/// `/lifecycle-events/public-key`. The webhook route is on it either way. The probes are on the health port, not here.
+/// `/lifecycle-events/public-key`. The webhook route is on it either way. The probes are on the
+/// health port, not here. Returns the export tracker of the router's state next to the router:
+/// one tracker owns every export of this replica, and the server's shutdown closes it and waits
+/// for the running exports within the grace (`CODING_STANDARDS.md`, "Concurrency").
 fn web_router(
     cfg: &InstanceConfig,
     pool: &PgPool,
@@ -929,7 +959,7 @@ fn web_router(
     egress: EgressDeps,
     approval_types: df_db::requests::ApprovalTypes,
     delivery: &lifecycle_events::Delivery,
-) -> anyhow::Result<axum::Router> {
+) -> anyhow::Result<(axum::Router, df_web::ExportTasks)> {
     // Checked even without `auth`: a typo in a theme name fails startup.
     let code_theme = web_code_theme(cfg)?;
     let lifecycle_public_key = delivery
@@ -940,7 +970,10 @@ fn web_router(
     let webhooks = df_web::webhooks::routes(backends.webhooks);
     let Some(auth) = &cfg.auth else {
         tracing::warn!("`auth` is not configured; the web UI is disabled");
-        return Ok(df_web::base_router(lifecycle_public_key).merge(webhooks));
+        return Ok((
+            df_web::base_router(lifecycle_public_key).merge(webhooks),
+            df_web::ExportTasks::default(),
+        ));
     };
     // `InstanceConfig::from_yaml_str` guarantees `publicUrl` next to `auth`.
     let public_url = cfg
@@ -949,34 +982,41 @@ fn web_router(
         .context("`publicUrl` is required when `auth` is set")?;
     let oidc = df_web::auth::OidcClient::new(auth, public_url.as_str())
         .context("invalid `auth` configuration")?;
-    Ok(df_web::router(df_web::WebState {
-        image_sources: cfg.image_sources(),
-        pool: pool.clone(),
-        notifier: notifier.clone(),
-        oidc: Arc::new(oidc),
-        forges: backends.forges,
-        forge: backends.forge,
-        provider: backends.provider,
-        flows: egress.flows,
-        services: egress.services,
-        show_hidden_blocks: cfg.web.show_hidden_blocks,
-        code_theme,
-        allow_plain_http: cfg.network.allow_plain_http,
-        max_auto_resumes: cfg.runs.max_auto_resumes,
-        approval_types,
-        version: df_telemetry::VERSION.to_string(),
-        clock: Arc::new(df_web::auth::SystemClock),
-        events: df_db::lifecycle_events::EventSinks::new(&cfg.lifecycle_events),
-        lifecycle_public_key,
-        project_targets: delivery.project_targets,
-        public_url: Some(public_url),
-        webhooks: webhook_receiver,
-        secrets: backends.secrets,
-        oauth: backends.oauth,
-        data_keys: backends.data_keys,
-        minion: backends.minion,
-    })
-    .merge(webhooks))
+    let export_tasks = df_web::ExportTasks::default();
+    Ok((
+        df_web::router(df_web::WebState {
+            image_sources: cfg.image_sources(),
+            pool: pool.clone(),
+            notifier: notifier.clone(),
+            oidc: Arc::new(oidc),
+            forges: backends.forges,
+            forge: backends.forge,
+            provider: backends.provider,
+            flows: egress.flows,
+            services: egress.services,
+            show_hidden_blocks: cfg.web.show_hidden_blocks,
+            code_theme,
+            allow_plain_http: cfg.network.allow_plain_http,
+            max_auto_resumes: cfg.runs.max_auto_resumes,
+            approval_types,
+            version: df_telemetry::VERSION.to_string(),
+            clock: Arc::new(df_web::auth::SystemClock),
+            events: df_db::lifecycle_events::EventSinks::new(&cfg.lifecycle_events),
+            lifecycle_public_key,
+            project_targets: delivery.project_targets,
+            public_url: Some(public_url),
+            webhooks: webhook_receiver,
+            secrets: backends.secrets,
+            oauth: backends.oauth,
+            data_keys: backends.data_keys,
+            minion: backends.minion,
+            export_permits: df_web::export_permits(),
+            export_timing: df_web::ExportTiming::default(),
+            export_tasks: export_tasks.clone(),
+        })
+        .merge(webhooks),
+        export_tasks,
+    ))
 }
 
 /// The code theme stylesheet of `web.codeTheme`; an unknown theme name is an error.

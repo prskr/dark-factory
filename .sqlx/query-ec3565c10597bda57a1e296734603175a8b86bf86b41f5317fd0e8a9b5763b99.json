@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT COALESCE(SUM(n), 0)::bigint AS \"count!\" FROM (\n            SELECT count(*) AS n FROM model_usage\n            WHERE caller_kind = 'minion' AND task_id = $1 AND NOT usage_known\n            UNION ALL\n            SELECT COALESCE(SUM(unknown_requests), 0) AS n FROM model_usage_totals\n            WHERE task_id = $1 AND minion_job IS NOT NULL\n        ) u\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ec3565c10597bda57a1e296734603175a8b86bf86b41f5317fd0e8a9b5763b99"
+}

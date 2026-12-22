@@ -1,20 +1,21 @@
 //! Runtime events on their way into the transcript: canonical JSON payloads and blob extraction
 //! (`specs/transcript-storage/spec.md`).
 
-use df_core::PromptId;
+use df_core::{PromptId, TaskId};
 use df_proto::time::from_proto;
 use df_proto::transcript::v1::{
     BlobData, ContentBlock, Event, blob_data, content_block, embedded_resource, event,
     tool_call_content,
 };
 use jiff::Timestamp;
+use sqlx::{Connection, PgConnection};
 
 use super::{
     KIND_AGENT_MESSAGE_CHUNK, KIND_AGENT_THOUGHT_CHUNK, KIND_FACTORY_ACTIVITY, KIND_FORGE_ACTIVITY,
     KIND_NOTICE, KIND_PLAN, KIND_TOOL_CALL, KIND_TOOL_CALL_UPDATE, KIND_TURN_ENDED,
     KIND_TURN_STARTED, KIND_USER_MESSAGE,
 };
-use crate::blobs::PgBlobStore;
+use crate::blobs::TranscriptBlobs;
 use crate::pool::DbError;
 
 /// An event ready to be folded into an item: binary data moved to the blob store.
@@ -34,15 +35,17 @@ pub fn is_chunk(kind: &str) -> bool {
     matches!(kind, KIND_AGENT_MESSAGE_CHUNK | KIND_AGENT_THOUGHT_CHUNK)
 }
 
-/// Moves inline binary content of `event` into `blobs` and serializes the result.
+/// Moves inline binary content of `event` into `blobs` and serializes the result. Every blob
+/// gets a `blob_refs` row of `task_id` in the same transaction as the blob (design D6).
 pub async fn prepare(
-    blobs: &PgBlobStore,
+    blobs: &TranscriptBlobs,
+    task_id: TaskId,
     seq: u64,
     mut event: Event,
 ) -> Result<PreparedEvent, DbError> {
     if let Some(kind) = event.kind.as_mut() {
         for block in content_blocks_mut(kind) {
-            externalize_block(blobs, block).await?;
+            externalize_block(blobs, task_id, block).await?;
         }
     }
     let kind = kind_of(&event);
@@ -80,20 +83,44 @@ pub(super) fn kind_allowed_from_runtime(kind: &str) -> bool {
     !matches!(kind, KIND_FORGE_ACTIVITY | KIND_FACTORY_ACTIVITY)
 }
 
-/// Moves inline image and blob data of `block` into `blobs`; the block then refers to it by hash.
+/// Moves inline image and blob data of `block` into `blobs`; the block then refers to it by
+/// hash. The blob and its `blob_refs` row of `task_id` are written in one transaction (design
+/// D6); on a foreign key violation of the reference — the blob was deleted concurrently — the
+/// put is retried once, which re-creates the blob.
 pub async fn externalize_block(
-    blobs: &PgBlobStore,
+    blobs: &TranscriptBlobs,
+    task_id: TaskId,
+    block: &mut ContentBlock,
+) -> Result<(), DbError> {
+    let mut connection = blobs.pool().acquire().await?;
+    externalize_block_in(blobs, &mut connection, task_id, block).await
+}
+
+/// [`externalize_block`] inside the caller's transaction, so the blob write shares its row
+/// locks (a tool result's blob write sits under the task row lock, `task-retention` D9). The
+/// caller holds a transaction; the put and the reference retry inside a savepoint of it.
+pub async fn externalize_block_in(
+    blobs: &TranscriptBlobs,
+    connection: &mut PgConnection,
+    task_id: TaskId,
     block: &mut ContentBlock,
 ) -> Result<(), DbError> {
     match &mut block.kind {
         Some(content_block::Kind::Image(image)) => {
-            externalize_blob(blobs, &image.mime_type, image.data.as_mut()).await
+            externalize_blob_in(
+                blobs,
+                connection,
+                task_id,
+                &image.mime_type,
+                image.data.as_mut(),
+            )
+            .await
         }
         Some(content_block::Kind::Resource(resource)) => {
             let mime = resource.mime_type.clone();
             match resource.contents.as_mut() {
                 Some(embedded_resource::Contents::Blob(blob)) => {
-                    externalize_blob(blobs, &mime, Some(blob)).await
+                    externalize_blob_in(blobs, connection, task_id, &mime, Some(blob)).await
                 }
                 _ => Ok(()),
             }
@@ -153,17 +180,85 @@ fn content_blocks_mut(kind: &mut event::Kind) -> Vec<&mut ContentBlock> {
     }
 }
 
-async fn externalize_blob(
-    blobs: &PgBlobStore,
+/// Puts the inline bytes of `data` into `blobs` and references the blob from `task_id`
+/// (`blob_refs`, design D6), then rewrites the block to the hash. The source is rewritten only
+/// once the reference stands, so a retried put sees the inline bytes again.
+async fn externalize_blob_in(
+    blobs: &TranscriptBlobs,
+    connection: &mut PgConnection,
+    task_id: TaskId,
     mime_type: &str,
     data: Option<&mut BlobData>,
 ) -> Result<(), DbError> {
-    let Some(data) = data else { return Ok(()) };
-    if let Some(blob_data::Source::Inline(bytes)) = &data.source {
-        let sha256 = blobs.put(mime_type, bytes).await?;
-        data.source = Some(blob_data::Source::Sha256(sha256));
-    }
+    let Some(data) = data else {
+        return Ok(());
+    };
+    let Some(blob_data::Source::Inline(bytes)) = &data.source else {
+        return Ok(());
+    };
+    let bytes = bytes.clone();
+    let sha256 = put_and_reference(blobs, connection, task_id, mime_type, &bytes).await?;
+    data.source = Some(blob_data::Source::Sha256(sha256));
     Ok(())
+}
+
+/// The put of the blob and its `blob_refs` row in one transaction, with one retry on a foreign
+/// key violation (design D6): the blob was deleted between the put and the reference, and the
+/// retry re-creates it. The attempt runs in a nested transaction — a savepoint when the caller
+/// holds a transaction — so a violation does not abort the caller's transaction.
+async fn put_and_reference(
+    blobs: &TranscriptBlobs,
+    connection: &mut PgConnection,
+    task_id: TaskId,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<String, DbError> {
+    let mut attempt = connection.begin().await?;
+    match put_and_reference_once(blobs, &mut attempt, task_id, mime_type, bytes).await {
+        Ok(sha256) => {
+            attempt.commit().await?;
+            Ok(sha256)
+        }
+        Err(error) => {
+            attempt.rollback().await?;
+            if !is_fk_violation(&error) {
+                return Err(error);
+            }
+            let mut retry = connection.begin().await?;
+            let sha256 =
+                put_and_reference_once(blobs, &mut retry, task_id, mime_type, bytes).await?;
+            retry.commit().await?;
+            Ok(sha256)
+        }
+    }
+}
+
+/// One put of the blob and its `blob_refs` row, in the caller's transaction.
+async fn put_and_reference_once(
+    blobs: &TranscriptBlobs,
+    connection: &mut PgConnection,
+    task_id: TaskId,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<String, DbError> {
+    let sha256 = blobs.put_in(&mut *connection, mime_type, bytes).await?;
+    sqlx::query!(
+        "INSERT INTO blob_refs (task_id, sha256) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        task_id.as_uuid(),
+        &sha256
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(sha256)
+}
+
+/// Whether `error` is a foreign key violation (SQLSTATE 23503): the blob a reference names is
+/// gone (design D6).
+fn is_fk_violation(error: &DbError) -> bool {
+    matches!(
+        error,
+        DbError::Sqlx(sqlx::Error::Database(e)) if e.code().as_deref() == Some("23503")
+    )
 }
 
 #[cfg(test)]

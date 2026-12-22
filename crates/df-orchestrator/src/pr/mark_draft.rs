@@ -56,6 +56,13 @@ impl OutboxHandler for MarkDraftHandler {
             .await
             .map_err(|e| JobError::Retry(format!("task `{}`: {e}", job.task_id)))?;
         // A deleted task or one without a pull request has nothing to mark.
+        if df_db::deleted_key(&self.pool, job.task_id)
+            .await
+            .map_err(|e| JobError::Retry(format!("task `{}`: {e}", job.task_id)))?
+            .is_some()
+        {
+            return Ok(());
+        }
         let Some((task, number)) = task.and_then(|t| t.pr_number.map(|n| (t, n))) else {
             return Ok(());
         };

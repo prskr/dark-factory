@@ -1,10 +1,14 @@
 //! Task pages: the three-column workspace (list, transcript, details), the composer, rename and
 //! the message input (`specs/task-ui/spec.md`, design D4 to D8).
 
+mod composer;
+pub(crate) mod deleted;
 mod dependencies;
 mod image_wait;
 mod memory_block;
+pub(crate) mod menu;
 mod resume;
+pub(crate) mod retention;
 mod subtasks;
 mod tree;
 mod view;
@@ -32,10 +36,12 @@ use crate::auth::CurrentUser;
 use crate::components::PersonaLabel;
 use crate::components::{ButtonKind, EmptyPanel, EmptySize, FormErrors, Icon, action_class, icon};
 use crate::htmx::Region;
-use crate::layout::{Shell, View, workspace_layout};
-use crate::responses::{htmx_redirect, internal_error, invalid, not_found};
+use crate::layout::{Shell, View, item_path, workspace_layout};
+use crate::responses::{action_error, htmx_redirect, internal_error, invalid, not_found};
 use crate::sse;
 use crate::transcript::{Folder, render_transcript};
+pub(crate) use composer::{Choices, TaskForm};
+use composer::{composer_dialog, composer_form};
 pub(crate) use dependencies::dependencies_region;
 pub(crate) use image_wait::ImageWait;
 pub(crate) use memory_block::memory_block;
@@ -43,11 +49,10 @@ pub(crate) use resume::ResumeNote;
 pub(crate) use subtasks::tab_panel as subtasks_panel;
 pub(crate) use tree::{load_list, task_rows};
 pub(crate) use view::{
-    CancelNote, Choices, Filters, StatusFilter, TaskForm, composer_action, details_region,
-    head_region, interruptible, list_column, message_area, pending_region, runs_region,
-    status_name,
+    CancelNote, Filters, StatusFilter, composer_action, details_region, head_region, interruptible,
+    list_column, message_area, pending_region, runs_region, status_name,
 };
-use view::{RunsData, composer_dialog, composer_form, details_column};
+use view::{RunsData, details_column};
 
 /// How many transcript rows the detail page renders at once.
 const PAGE_BATCH: i64 = 1000;
@@ -72,6 +77,8 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/tasks/{key}/stop", post(task_stop))
         .route("/tasks/{key}/interrupt", post(task_interrupt))
         .route("/tasks/{key}/cancel", post(task_cancel))
+        .route("/tasks/{key}/delete", post(task_delete))
+        .route("/tasks/{key}/retention-hold", post(task_retention_hold))
         .route("/tasks/{key}/reset-workspace", post(task_reset_workspace))
         .route("/tasks/{key}/runs/{run}/memory-block", get(memory_block))
         .merge(crate::artifacts::routes())
@@ -110,8 +117,14 @@ pub(crate) struct DetailData {
     pub pending: Vec<df_db::TaskMessageRow>,
     /// The direct subtasks, for the Subtasks tab.
     pub subtasks: Vec<df_db::task_views::SubtaskItem>,
+    /// The whole subtree a delete removes, for the delete confirmation (`task-retention` D7).
+    pub deletion_subtree: Vec<df_db::task_views::DeletionSubtreeItem>,
     /// What a queued task waits for because its project has no usable image.
     pub image_wait: Option<ImageWait>,
+    /// Why the Delete action would be refused, for the task menu (`task-retention` 7.1).
+    pub blocker: Option<df_db::task_retention::DeletionBlocker>,
+    /// The retention status of the task's tree, for the Retention block (`task-retention` 7.4).
+    pub retention: df_db::task_retention::RetentionStatus,
 }
 
 pub(crate) async fn load_detail(
@@ -119,13 +132,30 @@ pub(crate) async fn load_detail(
     task: TaskDetail,
 ) -> Result<DetailData, df_db::DbError> {
     let id = TaskId::from_uuid(task.id);
-    let (runs, minion, pending, dependencies, subtasks, image_wait) = tokio::try_join!(
+    let key: TaskKey = task
+        .key
+        .parse()
+        .map_err(|error| df_db::DbError::InvalidData(format!("invalid task key: {error}")))?;
+    let (
+        runs,
+        minion,
+        pending,
+        dependencies,
+        subtasks,
+        deletion_subtree,
+        image_wait,
+        blocker,
+        retention,
+    ) = tokio::try_join!(
         df_db::task_views::list_runs(&state.pool, id),
         df_db::model_usage::minion_usage_of_task(&state.pool, id),
         df_db::list_undelivered_messages(&state.pool, id),
         df_db::task_views::list_dependencies(&state.pool, id),
         df_db::task_views::list_subtasks(&state.pool, id),
-        ImageWait::load(state, &task)
+        df_db::task_views::deletion_subtree(&state.pool, &key),
+        ImageWait::load(state, &task),
+        df_db::task_retention::deletion_blocker(&state.pool, &key),
+        df_db::task_retention::retention_status(&state.pool, id)
     )?;
     Ok(DetailData {
         image_wait,
@@ -136,6 +166,9 @@ pub(crate) async fn load_detail(
         minion_on: crate::minion_pages::is_on(state).await,
         pending,
         subtasks,
+        deletion_subtree,
+        blocker,
+        retention,
     })
 }
 
@@ -166,7 +199,36 @@ struct Selected {
     requests: Vec<crate::components::request_card::CardData>,
     artifacts: Vec<crate::artifacts::ArtifactCard>,
     subtasks: Vec<df_db::task_views::SubtaskItem>,
+    /// The whole subtree a delete removes, for the delete confirmation.
+    deletion_subtree: Vec<df_db::task_views::DeletionSubtreeItem>,
     image_wait: Option<ImageWait>,
+    /// Why the Delete action would be refused, for the task menu.
+    blocker: Option<df_db::task_retention::DeletionBlocker>,
+    /// The retention status of the task's tree, for the Retention block.
+    retention: df_db::task_retention::RetentionStatus,
+}
+
+/// The pane of the workspace: a live task with its transcript, or a deleted task's tombstone
+/// page (`task-retention` 7.1).
+enum Pane {
+    Live(Box<Selected>),
+    Deleted(Box<deleted::DeletedSelected>),
+}
+
+impl Pane {
+    fn key(&self) -> &str {
+        match self {
+            Self::Live(s) => &s.detail.key,
+            Self::Deleted(s) => &s.detail.key,
+        }
+    }
+
+    fn title(&self) -> String {
+        match self {
+            Self::Live(s) => format!("{} {}", s.detail.key, s.detail.title),
+            Self::Deleted(s) => format!("{} {}", s.detail.key, s.detail.title),
+        }
+    }
 }
 
 /// Renders the workspace page; the transcript and details columns exist only for a selected task.
@@ -174,7 +236,7 @@ async fn workspace(
     state: &WebState,
     user: &CurrentUser,
     filters: &Filters,
-    selected: Option<Selected>,
+    selected: Option<Pane>,
 ) -> Response {
     let list = load_list(&state.pool, filters);
     let projects =
@@ -183,11 +245,11 @@ async fn workspace(
         Ok(loaded) => loaded,
         Err(e) => return internal_error(&e),
     };
-    let current = selected.as_ref().map(|s| s.detail.key.as_str());
+    let current = selected.as_ref().map(Pane::key);
     let compose = filters.compose_href();
     let shell = Shell::new(user, state).await;
     let (title, view) = match &selected {
-        Some(s) => (format!("{} {}", s.detail.key, s.detail.title), View::Task),
+        Some(s) => (s.title(), View::Task),
         None => ("Tasks".to_string(), View::List),
     };
     let body = html! {
@@ -195,9 +257,10 @@ async fn workspace(
         div class="ws" ":data-collapsed"="collapsed" ":data-list-collapsed"="listCollapsed" "x-on:keydown.escape.window"="details = false"
             x-data="workspace" {
             (list_column(&list, &projects, filters, current, &shell))
-            div id=(Region::WsDetail.id()) x-data=[selected.as_ref().map(|s| crate::artifacts::split_args(&s.detail.key))] {
+            div id=(Region::WsDetail.id()) x-data=[selected.as_ref().map(|s| crate::artifacts::split_args(s.key()))] {
                 @match &selected {
-                    Some(s) => (selected_columns(s)),
+                    Some(Pane::Live(s)) => (selected_columns(s)),
+                    Some(Pane::Deleted(s)) => (deleted::deleted_columns(s)),
                     None => section class="ws-main items-center justify-center" aria-label="Task" {
                         (EmptyPanel {
                             size: EmptySize::Workspace,
@@ -221,12 +284,17 @@ async fn workspace(
 fn selected_columns(s: &Selected) -> Markup {
     let key = s.detail.key.as_str();
     let events_url = format!("/tasks/{key}/events?after=r{}", s.folder.last_revision());
+    let menu = menu::TaskMenu {
+        active_run: menu::active_run(&s.runs),
+        subtasks: s.deletion_subtree.clone(),
+        blocker: s.blocker.clone(),
+    };
     html! {
         div hx-sse:connect=(events_url) hx-swap="none" {}
         // The scrim closes the details panel where it floats over the transcript.
         div x-show="details" x-cloak "x-on:click"="details = false" class="fixed inset-0 z-30 bg-black/40 xl:hidden" {}
         section class="ws-main" aria-label="Task" {
-            (head_region(&s.detail, None, s.minion_on))
+            (head_region(&s.detail, None, s.minion_on, &menu))
             div class="flex min-h-0 flex-1" {
                 div class="flex min-w-0 flex-1 flex-col" {
                     (transcript_scroll(render_transcript(s.folder.items(), &timeline_cards(&s.requests))))
@@ -245,8 +313,11 @@ fn selected_columns(s: &Selected) -> Markup {
             &CancelNote::new(&s.runs, &s.pending),
             &ResumeNote::new(&s.detail, &s.runs, s.max_auto_resumes)
                 .with_image_wait(s.image_wait.clone()),
-            &s.subtasks,
-            &s.artifacts,
+            view::Panels {
+                subtasks: &s.subtasks,
+                artifacts: &s.artifacts,
+                retention: Some(&s.retention),
+            },
         ))
     }
 }
@@ -329,6 +400,26 @@ async fn task_detail(
         Ok(task) => task,
         Err(response) => return *response,
     };
+    // A deleted task renders its tombstone page instead of the transcript (`task-retention` 7.1);
+    // its content endpoints keep answering 410 Gone.
+    if task.deleted {
+        let data = match load_detail(&state, task).await {
+            Ok(data) => data,
+            Err(e) => return internal_error(&e),
+        };
+        let selected = deleted::DeletedSelected {
+            detail: data.task,
+            runs: data.runs,
+            minion: data.minion,
+        };
+        return workspace(
+            &state,
+            &user,
+            &query.filters(),
+            Some(Pane::Deleted(Box::new(selected))),
+        )
+        .await;
+    }
     let id = TaskId::from_uuid(task.id);
     let folder = match load_folder(&state, id, persona_label(&task)).await {
         Ok(folder) => folder,
@@ -363,9 +454,18 @@ async fn task_detail(
         requests,
         artifacts,
         subtasks: data.subtasks,
+        deletion_subtree: data.deletion_subtree,
         image_wait: data.image_wait,
+        blocker: data.blocker,
+        retention: data.retention,
     };
-    workspace(&state, &user, &query.filters(), Some(selected)).await
+    workspace(
+        &state,
+        &user,
+        &query.filters(),
+        Some(Pane::Live(Box::new(selected))),
+    )
+    .await
 }
 
 async fn choices(state: &WebState) -> Result<(Choices, Vec<(String, String)>), df_db::DbError> {
@@ -576,7 +676,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Section {
 
 impl Section {
     /// The not-found label of an entry of this section.
-    fn what(self) -> &'static str {
+    pub(crate) fn what(self) -> &'static str {
         match self.kind {
             TaskKind::Chat => "The chat",
             TaskKind::Task => "The task",
@@ -606,8 +706,43 @@ pub(crate) async fn task_by_key(
     }
 }
 
+/// Loads a task or chat by key for an endpoint that serves its content; a deleted task or chat
+/// answers `410 Gone` (`task-retention` D9): its transcript, messages and artifacts are no
+/// longer served, also before the purge removed them.
+pub(crate) async fn content_task_by_key(
+    state: &WebState,
+    section: Section,
+    key: &str,
+) -> Result<TaskDetail, Box<Response>> {
+    let task = task_by_key(state, section, key).await?;
+    if task.deleted {
+        return Err(Box::new(crate::responses::gone(section.what())));
+    }
+    Ok(task)
+}
+
 fn has_choice(options: &[(String, String)], id: &uuid::Uuid) -> bool {
     options.iter().any(|(value, _)| *value == id.to_string())
+}
+
+/// The task menu data of a task: whether a run is active, the subtree a delete removes and why
+/// Delete would be refused (`task-retention` 7.1).
+async fn load_menu(state: &WebState, task: &TaskDetail) -> Result<menu::TaskMenu, df_db::DbError> {
+    let id = TaskId::from_uuid(task.id);
+    let key: TaskKey = task
+        .key
+        .parse()
+        .map_err(|error| df_db::DbError::InvalidData(format!("invalid task key: {error}")))?;
+    let (runs, subtasks, blocker) = tokio::try_join!(
+        df_db::task_views::list_runs(&state.pool, id),
+        df_db::task_views::deletion_subtree(&state.pool, &key),
+        df_db::task_retention::deletion_blocker(&state.pool, &key)
+    )?;
+    Ok(menu::TaskMenu {
+        active_run: menu::active_run(&runs),
+        subtasks,
+        blocker,
+    })
 }
 
 /// `POST /tasks/{key}/title`: a board member renames the task; the title is locked afterwards.
@@ -623,26 +758,31 @@ async fn task_rename(
         Err(response) => return *response,
     };
     let minion = crate::minion_pages::is_on(&state).await;
+    let menu = match load_menu(&state, &task).await {
+        Ok(menu) => menu,
+        Err(e) => return internal_error(&e),
+    };
     if sanitize_title(&form.title).is_none() {
-        return invalid(head_region(&task, Some("Enter a title."), minion));
+        return invalid(head_region(&task, Some("Enter a title."), minion, &menu));
     }
     if title_too_long(&form.title) {
         return invalid(head_region(
             &task,
             Some(&format!("At most {TITLE_MAX_CHARS} characters.")),
             minion,
+            &menu,
         ));
     }
     let id = TaskId::from_uuid(task.id);
     if let Err(e) = df_db::rename_task(&state.pool, id, user.principal(), &form.title).await {
-        return internal_error(&e);
+        return action_error(&e, section.what());
     }
     let task = match df_db::task_views::get_task_detail(&state.pool, id).await {
         Ok(Some(task)) => task,
         Ok(None) => return not_found("The task"),
         Err(e) => return internal_error(&e),
     };
-    let mut response = head_region(&task, None, minion).into_response();
+    let mut response = head_region(&task, None, minion, &menu).into_response();
     response
         .headers_mut()
         .insert("HX-Trigger", HeaderValue::from_static("title-saved"));
@@ -666,7 +806,7 @@ async fn task_done(
     let status = match df_db::mark_task_done(&state.pool, id, user.principal()).await {
         Ok(()) => StatusCode::OK,
         Err(df_db::DbError::Conflict(_)) => StatusCode::CONFLICT,
-        Err(e) => return internal_error(&e),
+        Err(e) => return action_error(&e, section.what()),
     };
     details_answer(&state, id, status, None).await
 }
@@ -686,7 +826,7 @@ pub(crate) async fn task_stop(
     match df_db::stop_run(&state.pool, TaskId::from_uuid(task.id), user.principal()).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(df_db::DbError::Conflict(_)) => StatusCode::CONFLICT.into_response(),
-        Err(e) => internal_error(&e),
+        Err(e) => action_error(&e, section.what()),
     }
 }
 
@@ -731,9 +871,90 @@ async fn task_cancel(
     let status = match df_db::cancel_task(&state.pool, id, user.principal()).await {
         Ok(()) => StatusCode::OK,
         Err(df_db::DbError::Conflict(_)) => StatusCode::CONFLICT,
-        Err(e) => return internal_error(&e),
+        Err(e) => return action_error(&e, section.what()),
     };
     details_answer(&state, id, status, None).await
+}
+
+/// `POST /tasks/{key}/delete` and `POST /chats/{key}/delete`: a board member deletes the task or
+/// chat and its whole subtree in one transaction (spec `task-retention`, "Manual delete";
+/// design D9). The answer redirects to the deleted page; a task that is not deletable answers
+/// 409 with the reason as a toast, and nothing is deleted.
+pub(crate) async fn task_delete(
+    State(state): State<WebState>,
+    Extension(user): Extension<CurrentUser>,
+    section: Section,
+    Path(key): Path<String>,
+) -> Response {
+    if !section.serves(&key) {
+        return not_found(section.what());
+    }
+    let Ok(task_key) = key.parse::<TaskKey>() else {
+        return not_found(section.what());
+    };
+    let mut tx = match state.pool.begin().await {
+        Ok(tx) => tx,
+        Err(e) => return internal_error(&e),
+    };
+    let deleted = df_db::task_retention::delete_task(
+        &mut tx,
+        &task_key,
+        &user.principal(),
+        df_db::task_retention::DeletePolicy::Manual,
+    )
+    .await;
+    match deleted {
+        Ok(_) => match tx.commit().await {
+            Ok(()) => htmx_redirect(&item_path(&key)),
+            Err(e) => internal_error(&e),
+        },
+        Err(df_db::DbError::NotDeletable { reason, .. }) => crate::components::toast_answer(
+            StatusCode::CONFLICT,
+            crate::components::error_toast("Not deletable", &reason.to_string()),
+        ),
+        Err(df_db::DbError::NotFound(_)) => not_found(section.what()),
+        Err(e) => internal_error(&e),
+    }
+}
+
+/// The form of the Keep action: `hold` is `on` or `off` (design D9).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Hold {
+    On,
+    Off,
+}
+
+/// The posted form of the Keep action.
+#[derive(Debug, Deserialize)]
+pub(crate) struct HoldForm {
+    hold: Hold,
+}
+
+/// `POST /tasks/{key}/retention-hold`: a board member keeps the task's tree from automatic
+/// deletion or removes the exemption (spec `task-retention`, "Keep a task"; design D8, D9). The
+/// answer is the details region as it is now; a deleted task answers 410 Gone.
+pub(crate) async fn task_retention_hold(
+    State(state): State<WebState>,
+    Extension(user): Extension<CurrentUser>,
+    section: Section,
+    Path(key): Path<String>,
+    Form(form): Form<HoldForm>,
+) -> Response {
+    let task = match task_by_key(&state, section, &key).await {
+        Ok(task) => task,
+        Err(response) => return *response,
+    };
+    let hold = match form.hold {
+        Hold::On => true,
+        Hold::Off => false,
+    };
+    let id = TaskId::from_uuid(task.id);
+    match df_db::task_retention::set_retention_hold(&state.pool, id, hold, &user.principal()).await
+    {
+        Ok(()) => details_answer(&state, id, StatusCode::OK, None).await,
+        Err(e) => action_error(&e, section.what()),
+    }
 }
 
 /// `POST /tasks/{key}/reset-workspace`: a board member deletes the task's volume (the dialog asked
@@ -762,12 +983,11 @@ async fn task_reset_workspace(
     let (status, error) = match reset {
         Ok(()) => (StatusCode::OK, None),
         Err(VolumeError::Db(df_db::DbError::Conflict(_))) => (StatusCode::CONFLICT, None),
-        Err(VolumeError::Db(df_db::DbError::NotFound(_))) => return not_found("The task"),
+        Err(VolumeError::Db(error)) => return action_error(&error, section.what()),
         Err(VolumeError::Provider(error)) => {
             tracing::error!(%error, task = %task.key, "resetting the workspace failed");
             (StatusCode::SERVICE_UNAVAILABLE, Some(RESET_FAILED))
         }
-        Err(e) => return internal_error(&e),
     };
     details_answer(&state, id, status, error).await
 }
@@ -793,6 +1013,7 @@ async fn details_answer(
                 &ResumeNote::new(&data.task, &data.runs, state.max_auto_resumes)
                     .with_image_wait(data.image_wait.clone()),
                 error,
+                Some(&data.retention),
             ),
         )
             .into_response(),
@@ -810,7 +1031,7 @@ pub(crate) async fn message_create(
     let Ok(task_key) = key.parse::<TaskKey>() else {
         return not_found(section.what());
     };
-    let task = match task_by_key(&state, section, &task_key.to_string()).await {
+    let task = match content_task_by_key(&state, section, &task_key.to_string()).await {
         Ok(task) => task,
         Err(response) => return *response,
     };
@@ -895,7 +1116,7 @@ async fn queued_target(
     key: &str,
     id: &str,
 ) -> Result<(TaskDetail, PromptId), Box<Response>> {
-    let task = task_by_key(state, section, key).await?;
+    let task = content_task_by_key(state, section, key).await?;
     let prompt = id
         .parse::<PromptId>()
         .map_err(|_invalid_id| Box::new(not_found("The message")))?;

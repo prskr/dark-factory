@@ -78,7 +78,8 @@ impl GatewayMcp for McpCalls {
                 continue;
             };
             match insert_mcp_call(&self.pool, &record).await {
-                Ok(Inserted::New | Inserted::Duplicate) => {}
+                // A deleted task takes no new records; logged in df-db (task-retention D9).
+                Ok(Inserted::New | Inserted::Duplicate | Inserted::DeletedTask) => {}
                 Ok(Inserted::UnknownRun) => {
                     tracing::warn!(run_id = %record.run_id, call_id = %record.call_id, "MCP call record dropped: unknown run");
                 }

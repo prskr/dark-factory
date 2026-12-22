@@ -56,6 +56,8 @@ data:
     tasks:
       maxDepth: {{ .Values.tasks.maxDepth }}
       maxOpenSubtasks: {{ .Values.tasks.maxOpenSubtasks }}
+    taskRetention:
+      deleteAfterDays: {{ .Values.taskRetention.deleteAfterDays }}
     artifacts:
       maxTextBytes: {{ .Values.artifacts.maxTextBytes | int64 }}
       maxImageBytes: {{ .Values.artifacts.maxImageBytes | int64 }}

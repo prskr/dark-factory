@@ -9,6 +9,7 @@ use super::*;
 
 mod branch;
 mod cancel_tree;
+mod closed_at;
 mod creation;
 mod delivery;
 mod dependency;
@@ -17,6 +18,7 @@ mod message_edits;
 mod pr_sync;
 mod read_only;
 mod read_only_migrations;
+mod retention_migration;
 mod status_changes;
 mod stop;
 mod stop_ordering;

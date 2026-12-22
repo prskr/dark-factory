@@ -207,16 +207,19 @@ text.
 | `failed` | The run failed and automatic retries are exhausted |
 
 The list's filters group them: *Active* (the default) is every task that is not done, *Done*
-(`completed`, `cancelled`, `failed`) holds the rest, and *All* shows both. The *Waiting* counter of a
-project (`awaiting_dependencies`, `waiting`, `blocked`, `in_review`, `limit_reached`) links to the
-narrower `?status=waiting` filter, which has no chip. The counters' links (`waiting`, `queued`,
-`running`) list every matching task, subtasks included, as flat rows without a disclosure control.
+(`completed`, `cancelled`, `failed`) holds the rest, *All* shows both, and *Deleted* lists the
+deleted tasks with their final status and deletion date (see [Delete a task](#delete-a-task)). The
+*Waiting* counter of a project (`awaiting_dependencies`, `waiting`, `blocked`, `in_review`,
+`limit_reached`) links to the narrower `?status=waiting` filter, which has no chip. The counters'
+links (`waiting`, `queued`, `running`) list every matching task, subtasks included, as flat rows
+without a disclosure control.
 
 ## Subtasks in the list
 
-With a status chip selected (*Active*, *Done* or *All*), the list shows top-level tasks only: tasks
-without a parent and tasks created in a [chat](chats.md). The status and project filters select among
-them. *Active* also keeps a top-level task in a final status while a task below it
+With *Active*, *Done* or *All* selected, the list shows top-level tasks only: tasks without a
+parent and tasks created in a [chat](chats.md). The status and project filters select among them.
+*Deleted* lists every deleted task instead, top-level tasks and subtasks alike, each subtask as its
+own row. *Active* also keeps a top-level task in a final status while a task below it
 [needs you](#what-needs-you), so a finished feature with an open question stays in sight.
 
 - **Open a task.** A task with subtasks has a chevron in the left gutter of its row (`›` closed, `˅`
@@ -315,9 +318,16 @@ From the status menu in the details:
 | **Stop run** (also the button in the run row under *Runs*) | Ends the current run; the agent finalizes (pushes, snapshots) and the task waits for your next message. |
 | **Mark done** | The task becomes `completed` and its pull request is marked ready for review (a background job, retried if the forge is down). Open subtasks do not stop you, unlike the agent's `complete_task`. |
 | **Cancel task** | Stops the run, discards queued messages and closes pending requests. The pull request stays as it is. A new message reopens the task. Its subtasks, and theirs, that are not done, failed or cancelled are cancelled the same way, each with its own audit entry; no wake-up message is queued inside the subtree, and the task's parent is woken as for any cancel. |
-| **Reset workspace** | Deletes the task's volume (not possible while a run is active). Committed work and the WIP snapshot stay in Git; the next run clones again. Not offered for a chat or a read-only subtask, which have no volume; a request for one is refused. |
 
 All of them, and Interrupt (`run.interrupt`), are audited with your name and need the same permission.
+
+The three-dot menu at the end of the task header holds the actions that are not status changes:
+
+| Action | Effect |
+| --- | --- |
+| **Export** | Opens the [export warning](#export) and downloads the task as one zip archive. |
+| **Reset workspace** | Deletes the task's volume (not possible while a run is active). Committed work and the WIP snapshot stay in Git; the next run clones again. Not offered for a chat or a read-only subtask, which have no volume; a request for one is refused. |
+| **Delete** | Opens the [delete confirmation](#delete-a-task). Disabled with the reason when the task is not deletable. |
 
 ## When something fails
 
@@ -337,6 +347,84 @@ without a toast.
 Forms that are not valid (an empty description in the composer) show their message in place, with
 no toast. Opening a page by its URL, reloading it or going back to it shows the full error page
 with the links **Home** and **Log out**.
+
+## Delete a task
+
+A board member deletes a task from the three-dot menu of its header: **Delete** opens the
+confirmation "Delete `<KEY>`?". Delete is offered on every instance, whether or not a retention
+period is set; it is disabled with the reason when the task is not deletable (a subtask still
+running, a run not finished). A deletion by hand is independent of retention: it needs no period,
+and [retention](#retention-and-keep) only adds automatic deletion on top.
+
+The confirmation names what is removed and what stays, lists the whole subtree deleted with the
+task, and says that it cannot be undone:
+
+- **Removed:** transcript, messages, artifacts, workspace, description, completion summary, status
+  line, PR body, and each run's detail text and summary.
+- **Stays:** title, status, PR link, run numbers, outcomes and times, and usage. The task keeps its
+  key, kind, project, persona, parent, base task and timestamps, and records when and by whom it
+  was deleted.
+- **Deleted with it:** every subtask at every depth is deleted in the same transaction, each with
+  its own audit entry (`task.delete`). Deleting a subtask deletes its own subtree and leaves its
+  parent.
+
+**Export first** downloads the [export](#export) of the task before you delete; Delete stays
+disabled until the download has finished, and an export that failed offers Export first again.
+
+A deleted task's page shows a banner "Deleted on `<date>` by `<name>`; transcript, messages and
+artifacts were removed." above its runs and usage, without transcript, message input, artifacts or
+actions. Its content endpoints (live stream, messages, artifacts, artifact images, new exports)
+answer `410 Gone`, as do its actions (rename, mark done, stop, cancel, reset workspace). In the
+task list a deleted task appears only under the **Deleted** chip, with its final status and
+deletion date; open rows and the project counters leave it out, and links to it (parent, subtasks,
+dependencies, memory provenance) carry a "deleted" marker. A deleted task refuses changes: no
+message, reopen, rename or run.
+
+### Retention and Keep
+
+When a retention period applies to the task's tree (its own or the instance default, see
+[Project retention](setup.md#projects)), the details show a **Retention** block below the
+properties. From 7 days before the due date it says "Will be deleted on `<date>`", but only when
+the whole tree is closed and deletable. A subtask is never due on its own; it is deleted with its
+tree (a subtask of a chat with the chat). **Keep** exempts the whole tree from automatic deletion:
+the task that holds the exemption shows "Kept; not deleted automatically" with **Remove exemption**
+to undo, and every other task of the kept tree names the holder ("Kept by `<KEY>`") and offers
+**Keep**, which sets this task's own exemption. A kept task is still deletable by hand. The project
+settings list the trees due in the next 7 days with their dates and a **Keep** button. The leader's
+hourly scan deletes every due tree as the retention policy; a change that turns retention on or
+shortens a period never deletes earlier than 7 days after the change, so the dates can be seen
+first.
+
+## Export
+
+A board member downloads a task as one zip archive: **Export** in the three-dot menu of the task
+header opens the warning (the archive may contain secrets, and no import is promised) and
+**Download** saves `<KEY>.zip`; the endpoint is `/tasks/<KEY>/export` (for a chat,
+`/chats/<KEY>/export`). The archive holds the task only, not its subtasks or other related tasks,
+and a deleted task refuses the download (`410 Gone`).
+
+| Entry | Content |
+| --- | --- |
+| `<KEY>/manifest.json` | The format (`dark-factory-task-export`) and its version (currently 1), the export time and the exporting board member, and the task's key, kind, title, description, persona, project, status, creation and close times, parent key, pull request link, and per run its number, outcome, start and end time and usage per model |
+| `<KEY>/transcript.jsonl` | One line per transcript item in id order: id, run number, turn id, revision, kind, state, time, schema version and the stored payload unchanged; blobs stay `sha256` references |
+| `<KEY>/conversation.md` | The readable conversation: your messages (visible text) and the agent's replies, grouped by run with author and time; interrupted items are marked "(interrupted)". Thoughts, hidden content (wake-up messages, instructions) and tool calls are only in `transcript.jsonl` |
+| `<KEY>/artifacts/<name>` | Each artifact's bytes, the name unchanged |
+| `<KEY>/blobs/<sha256>` | The binary blobs the transcript refers to (for example a pasted screenshot); `transcript.jsonl` carries their MIME type |
+
+The download streams while the archive is built, so a large transcript does not load into
+memory. Every item that existed when the export started is included, in the state it has when
+it is read; items added later are not. If the task is deleted while the download runs, the
+archive still completes; if a piece of content goes missing meanwhile, the download breaks off
+instead of delivering an incomplete archive. A download that makes no progress for 10 minutes
+(the client accepts no bytes) is aborted the same way — the archive breaks off and the export
+counts as failed; a slow download that keeps reading is not cut off.
+
+**Secrets:** the archive contains everything the transcript and the artifacts contain,
+including secrets that were pasted or printed. Store it accordingly. Each export is audited
+(`task.export`) with your name.
+
+**No import:** the format is versioned (`version` in `manifest.json`), but there is no way to
+read an archive back into Dark Factory.
 
 ## Where the work is
 

@@ -3,17 +3,21 @@
 use crate::testkit::TestApp;
 
 mod create;
+mod delete;
+mod deleted;
 mod dependencies;
 mod detail;
 mod existing_branch;
 mod image_wait;
 mod layout;
 mod list;
+mod markers;
 mod memory;
 mod messages;
 mod read_only;
 mod reset_workspace;
 mod resume;
+mod retention;
 mod stop_cancel;
 mod subtasks;
 mod tree;

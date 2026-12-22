@@ -18,6 +18,8 @@ pub struct ChatProject {
     pub chats: i64,
     /// The number of its archived chats.
     pub archived: i64,
+    /// The number of its deleted chats (the "Deleted" toggle of the archive modal).
+    pub deleted: i64,
     /// One of its chats needs a board member.
     pub needs_you: bool,
 }
@@ -39,6 +41,8 @@ pub struct ChatListItem {
     pub needs_you: bool,
     pub artifacts: i64,
     pub archived_at: Option<Timestamp>,
+    /// The chat was deleted (`task-retention`): a tombstone listed under "Deleted".
+    pub deleted_at: Option<Timestamp>,
 }
 
 struct ChatRecord {
@@ -53,6 +57,7 @@ struct ChatRecord {
     needs_you: bool,
     artifacts: i64,
     archived_at: Option<jiff_sqlx::Timestamp>,
+    deleted_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<ChatRecord> for ChatListItem {
@@ -71,19 +76,22 @@ impl TryFrom<ChatRecord> for ChatListItem {
             needs_you: row.needs_you,
             artifacts: row.artifacts,
             archived_at: row.archived_at.map(Into::into),
+            deleted_at: row.deleted_at.map(Into::into),
         })
     }
 }
 
-/// Every project with its chats that are not archived, by name.
+/// Every project with its chats that are not archived, by name. Deleted chats count neither as
+/// chats nor as archived; their number is `deleted`.
 pub async fn list_chat_projects(pool: &PgPool) -> Result<Vec<ChatProject>, DbError> {
     Ok(sqlx::query_as!(
         ChatProject,
         r#"
         SELECT p.key AS "key!", p.name AS "name!",
-               count(t.id) FILTER (WHERE t.archived_at IS NULL) AS "chats!",
-               count(t.id) FILTER (WHERE t.archived_at IS NOT NULL) AS "archived!",
-               COALESCE(bool_or(t.archived_at IS NULL AND EXISTS (
+               count(t.id) FILTER (WHERE t.archived_at IS NULL AND t.deleted_at IS NULL) AS "chats!",
+               count(t.id) FILTER (WHERE t.archived_at IS NOT NULL AND t.deleted_at IS NULL) AS "archived!",
+               count(t.id) FILTER (WHERE t.deleted_at IS NOT NULL) AS "deleted!",
+               COALESCE(bool_or(t.archived_at IS NULL AND t.deleted_at IS NULL AND EXISTS (
                    SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $1)),
                    false) AS "needs_you!"
         FROM projects p
@@ -97,12 +105,13 @@ pub async fn list_chat_projects(pool: &PgPool) -> Result<Vec<ChatProject>, DbErr
     .await?)
 }
 
-/// The project of the chat that was active last, if there is a chat.
+/// The project of the chat that was active last, if there is a chat. A deleted chat is not
+/// active.
 pub async fn latest_chat_project(pool: &PgPool) -> Result<Option<String>, DbError> {
     Ok(sqlx::query_scalar!(
         r#"
         SELECT p.key AS "key!" FROM tasks t JOIN projects p ON p.id = t.project_id
-        WHERE t.kind = 'chat'
+        WHERE t.kind = 'chat' AND t.deleted_at IS NULL
         ORDER BY task_last_activity(t.id, t.created_at) DESC
         LIMIT 1
         "#
@@ -111,20 +120,38 @@ pub async fn latest_chat_project(pool: &PgPool) -> Result<Option<String>, DbErro
     .await?)
 }
 
-/// The chats of project `project_key`: the ones that are not archived (`archived` false), the
-/// ones that need a board member first, then by last activity, newest first; or the archived ones
-/// (`archived` true), most recently archived first, narrowed to those whose topic, persona or
-/// messages contain `search` (case-insensitive).
+/// Which chats [`list_chats`] lists (`task-retention` 7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatFilter {
+    /// The chat list: not archived and not deleted.
+    Active,
+    /// The archive modal: archived and not deleted.
+    Archived,
+    /// The "Deleted" toggle of the archive modal: deleted chats, newest deletion first.
+    Deleted,
+}
+
+/// The chats of project `project_key` under `filter`: the active ones (not archived, not
+/// deleted), the ones that need a board member first, then by last activity, newest first; the
+/// archived ones, most recently archived first; or the deleted ones, most recently deleted
+/// first. `search` narrows to the chats whose topic, persona or messages contain it
+/// (case-insensitive); for a deleted chat never the messages — its content is no longer served,
+/// also before the purge (spec "Manual delete").
 pub async fn list_chats(
     pool: &PgPool,
     project_key: &str,
-    archived: bool,
+    filter: ChatFilter,
     search: Option<&str>,
 ) -> Result<Vec<ChatListItem>, DbError> {
     let pattern = search
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(like_pattern);
+    let (active, archived, deleted) = match filter {
+        ChatFilter::Active => (true, false, false),
+        ChatFilter::Archived => (false, true, false),
+        ChatFilter::Deleted => (false, false, true),
+    };
     sqlx::query_as!(
         ChatRecord,
         r#"
@@ -133,23 +160,28 @@ pub async fn list_chats(
                task_last_activity(t.id, t.created_at) AS "last_activity_at!",
                COALESCE((
                    SELECT e.text FROM transcript_items e
-                   WHERE e.task_id = t.id AND e.kind IN ($4, $5) AND e.text IS NOT NULL
+                   WHERE e.task_id = t.id AND e.kind IN ($6, $7) AND e.text IS NOT NULL
                    ORDER BY e.id DESC LIMIT 1), '') AS "last_message!",
-               EXISTS (SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $3)
+               EXISTS (SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $5)
                    AS "needs_you!",
                (SELECT count(*) FROM task_artifacts a WHERE a.task_id = t.id) AS "artifacts!",
-               t.archived_at
+               t.archived_at,
+               t.deleted_at
         FROM tasks t
         JOIN projects p ON p.id = t.project_id
         JOIN personas ps ON ps.id = t.persona_id
-        WHERE t.kind = 'chat' AND p.key = $1 AND (t.archived_at IS NOT NULL) = $2
-          AND ($6::text IS NULL
-               OR t.title ILIKE $6 OR ps.display_name ILIKE $6 OR ps.handle ILIKE $6
-               OR EXISTS (
+        WHERE t.kind = 'chat' AND p.key = $1
+          AND ($2 AND t.archived_at IS NULL AND t.deleted_at IS NULL
+            OR $3 AND t.archived_at IS NOT NULL AND t.deleted_at IS NULL
+            OR $4 AND t.deleted_at IS NOT NULL)
+          AND ($8::text IS NULL
+               OR t.title ILIKE $8 OR ps.display_name ILIKE $8 OR ps.handle ILIKE $8
+               OR (t.deleted_at IS NULL AND EXISTS (
                    SELECT 1 FROM transcript_items s
-                   WHERE s.task_id = t.id AND s.kind IN ($4, $5) AND s.text ILIKE $6))
-        ORDER BY CASE WHEN t.archived_at IS NULL THEN EXISTS (
-                     SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $3)
+                   WHERE s.task_id = t.id AND s.kind IN ($6, $7) AND s.text ILIKE $8)))
+        ORDER BY t.deleted_at DESC NULLS LAST,
+                 CASE WHEN t.archived_at IS NULL THEN EXISTS (
+                     SELECT 1 FROM agent_requests r WHERE r.task_id = t.id AND r.state = $5)
                  END DESC NULLS LAST,
                  CASE WHEN t.archived_at IS NULL THEN task_last_activity(t.id, t.created_at) END
                      DESC NULLS LAST,
@@ -157,7 +189,9 @@ pub async fn list_chats(
                  t.number DESC
         "#,
         project_key,
+        active,
         archived,
+        deleted,
         RequestState::Pending.as_str(),
         KIND_USER_MESSAGE,
         KIND_AGENT_MESSAGE,

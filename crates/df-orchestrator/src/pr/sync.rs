@@ -51,6 +51,16 @@ impl PrSyncHandler {
         let Some(task) = get_task(&self.pool, job.task_id).await.map_err(retry)? else {
             return Ok(());
         };
+        // A deleted task takes no new content; the job is done, not retried (D9). A task
+        // deleted while the job ran fails its df-db writes with `TaskDeleted`, which the next
+        // attempt answers here.
+        if df_db::deleted_key(&self.pool, job.task_id)
+            .await
+            .map_err(retry)?
+            .is_some()
+        {
+            return Ok(());
+        }
         // A read-only subtask has no pull request of its own, and its base task's belongs to the
         // base task (`pull-request-lifecycle`).
         if task.status == TaskStatus::Cancelled || task.read_only_workspace {

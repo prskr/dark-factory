@@ -74,8 +74,9 @@ impl TryFrom<HitRecord> for HistoryHit {
 }
 
 /// The hits for `query` (web search syntax) in the tasks and transcript items of `project`,
-/// archived chats included, ranked by relevance and then newest first, at most `limit`. The text
-/// of a hit is complete: the caller masks secrets before it builds the excerpt ([`excerpt`]).
+/// archived chats included, ranked by relevance and then newest first, at most `limit`. Deleted
+/// tasks and chats are excluded, also before their content is purged (`task-retention` D9). The
+/// text of a hit is complete: the caller masks secrets before it builds the excerpt ([`excerpt`]).
 pub async fn search(
     executor: impl PgExecutor<'_>,
     project: ProjectId,
@@ -103,7 +104,7 @@ pub async fn search(
             JOIN runs r ON r.id = i.run_id
             JOIN personas p ON p.id = t.persona_id
             CROSS JOIN q
-            WHERE t.project_id = $1 AND i.search @@ q.query
+            WHERE t.project_id = $1 AND t.deleted_at IS NULL AND i.search @@ q.query
             UNION ALL
             SELECT 'task', t.key, t.kind, t.title, t.created_at,
                    COALESCE(t.created_by ->> 'display_name', 'Dark Factory'),
@@ -112,7 +113,7 @@ pub async fn search(
                    ts_rank(t.search, q.query)
             FROM tasks t
             CROSS JOIN q
-            WHERE t.project_id = $1 AND t.search @@ q.query
+            WHERE t.project_id = $1 AND t.deleted_at IS NULL AND t.search @@ q.query
         ) hits
         ORDER BY rank DESC, at DESC
         LIMIT $3

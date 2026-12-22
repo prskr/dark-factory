@@ -140,6 +140,20 @@ impl From<MemoryRecord> for MemoryRow {
     }
 }
 
+/// The ids of the deleted tasks among `ids` (`task-retention` 7.3): for the UI to mark the
+/// provenance links to deleted tasks.
+pub async fn deleted_task_ids(
+    executor: impl PgExecutor<'_>,
+    ids: &[Uuid],
+) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT id AS "id!" FROM tasks WHERE id = ANY($1) AND deleted_at IS NOT NULL"#,
+        ids
+    )
+    .fetch_all(executor)
+    .await?)
+}
+
 /// Memory `id`, if it exists.
 pub async fn get(
     executor: impl PgExecutor<'_>,

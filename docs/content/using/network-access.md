@@ -30,7 +30,8 @@ the **Requests** inbox, with the host and port. Three ways to allow it:
 2. **From the traffic view**: on a blocked row or graph node choose **Allow**, then the scope.
 3. **On the Egress rules page** (**Settings → Egress rules**): **New egress rule**, host, port and scope.
 
-Any new or edited host rule settles the pending requests it covers.
+Any new or edited host rule settles the pending requests it covers. A rule scoped to a task is not
+written for a deleted task — a deleted task takes no new content — and the save fails.
 
 ## Held connections
 

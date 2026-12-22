@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tasks SET deleted_at = now(), deleted_by = $2,\n               description = '', completion_summary = '', status_line = '',\n               pr_body = NULL, harness_session_id = ''\n             WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7f0562f0ccc9bb63867e35726517526ca3f97a640fea5f1be8a38b5f31d42fd7"
+}

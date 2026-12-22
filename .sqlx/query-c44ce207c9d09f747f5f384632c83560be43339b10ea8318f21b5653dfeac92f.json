@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM mcp_calls WHERE run_id IN\n               (SELECT id FROM runs WHERE task_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c44ce207c9d09f747f5f384632c83560be43339b10ea8318f21b5653dfeac92f"
+}

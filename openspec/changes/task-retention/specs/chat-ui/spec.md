@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Archive modal
-The archived chats entry SHALL open a modal listing the project's archived chats with persona, topic, key, last message, number of artifacts and archive date, filtered by a search over topic, persona and messages. Selecting a chat SHALL turn the list into a sidebar and show the chat with the tabs Transcript and Artifacts and the actions Unarchive, Export and Delete. The transcript SHALL be read-only.
+The archived chats entry SHALL open a modal listing the project's archived chats with persona, topic, key, last message, number of artifacts and archive date, filtered by a search over topic, persona and messages. Selecting a chat SHALL turn the list into a sidebar and show the chat with the tabs Transcript and Artifacts and a borderless three-dot menu with the items Unarchive, Export and Delete (danger tone). The transcript SHALL be read-only.
 
 #### Scenario: Search
 - **WHEN** a board member types "helm" into the search of the archive modal
@@ -24,7 +24,7 @@ The archived chats entry SHALL open a modal listing the project's archived chats
 ## ADDED Requirements
 
 ### Requirement: Deleted chats in the archive modal
-The archive modal SHALL have a toggle "Deleted" that lists the project's deleted chats instead of the archived ones, with topic, key and deletion date.
+The archive modal SHALL have, next to its title and count, a toggle "Archived" / "Deleted" (the active one filled dark). "Deleted" lists the project's deleted chats instead of the archived ones, each with persona, key and deletion date, and the title reads "Deleted chats".
 
 #### Scenario: Deleted chats
 - **WHEN** a board member switches the archive modal to "Deleted"
@@ -38,7 +38,7 @@ The Delete action of the archive modal SHALL be offered on every instance, wheth
 - **THEN** Delete is enabled and its confirmation offers "Export first"
 
 ### Requirement: Export a chat
-The chat page SHALL offer Export for the open chat (`task-export`). A chat that is not archived SHALL offer no Delete action; it must be archived first.
+The chat page SHALL offer Export for the open chat in a borderless three-dot menu at the end of the chat header (`task-export`). A chat that is not archived SHALL offer no Delete action; it must be archived first.
 
 #### Scenario: Export an active chat
 - **WHEN** a board member clicks Export on `DF-12-CHAT`, which is not archived

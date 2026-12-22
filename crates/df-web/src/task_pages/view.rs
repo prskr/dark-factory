@@ -17,32 +17,26 @@ use super::resume::{ResumeNote, clock_label};
 use super::tree::{TaskList, breadcrumb, task_rows};
 use crate::components::AvatarSize;
 use crate::components::QueuedState;
-use crate::components::forms::{MenuItem, SELECT_CLASS, select_chevron};
+use crate::components::forms::MenuItem;
 use crate::components::lists::SMALL_HEADING_CLASS;
 use crate::components::short_time;
 use crate::components::transcript::queued_message;
 use crate::components::{
-    ButtonKind, DialogStyle, DotSize, EmptyPanel, EmptySize, FormErrors, ICON_BUTTON_CLASS, Icon,
-    ResizeSide, StatusDot, Tone, action_class, attached_badge, change_label_badge, chip,
-    column_resize, definition_list, details_panel_with_heading, dialog_close, dialog_with,
-    field_error, filter_chip, form_error, icon, icon_menu, persona_avatar, phone_profile_menu,
-    search_menu, section, section_marked, status_badge, status_dot, tone_badge,
+    ButtonKind, DotSize, EmptyPanel, EmptySize, ICON_BUTTON_CLASS, Icon, ResizeSide, StatusDot,
+    Tone, action_class, attached_badge, change_label_badge, chip, column_resize, definition_list,
+    deleted_marker, details_panel_with_heading, field_error, filter_chip, icon, icon_menu,
+    persona_avatar, phone_profile_menu, search_menu, section, section_marked, status_badge,
+    status_dot, task_link, task_link_class, tone_badge,
 };
 use crate::components::{
     Confirm, DIALOG_TEXT_CLASS, DialogFrame, MESSAGE_TEXTAREA_CLASS, ROUND_ACTION_CLASS,
-    ROUND_PILL_CLASS, ROUND_TOGGLE_CLASS, confirm_dialog, detail_head, message_box,
-    round_toggle_state,
+    ROUND_PILL_CLASS, confirm_dialog, detail_head, message_box,
 };
 use crate::htmx::Region;
 use crate::layout::{Shell, item_path};
 use crate::transcript::block_parts;
 use crate::transcript::webhook::summary;
 
-const CHIP_SELECT: &str =
-    "min-h-11 rounded-control border border-border bg-panel px-3 text-sm text-muted lg:min-h-8";
-/// The persona picker of the composer sits in the card without a border of its own.
-const PERSONA_SELECT: &str =
-    "min-h-11 rounded-full bg-transparent px-3 text-sm text-text lg:min-h-8";
 /// Ctrl/Cmd+Enter in the message box: Save while editing a queued message, otherwise the Send
 /// button that `#composer-action` holds at that moment.
 fn send_shortcut() -> String {
@@ -65,18 +59,21 @@ pub(crate) enum StatusFilter {
     Queued,
     /// Only reachable by link: running and rate limited.
     Running,
+    /// Only deleted tasks, top-level and subtasks alike, as flat rows (`task-retention` 7.2).
+    Deleted,
 }
 
 impl StatusFilter {
     /// The filters that have a chip.
-    pub(crate) const CHIPS: [Self; 3] = [Self::Active, Self::Done, Self::All];
-    const VALUES: [Self; 6] = [
+    pub(crate) const CHIPS: [Self; 4] = [Self::Active, Self::Done, Self::All, Self::Deleted];
+    const VALUES: [Self; 7] = [
         Self::Active,
         Self::Waiting,
         Self::Done,
         Self::All,
         Self::Queued,
         Self::Running,
+        Self::Deleted,
     ];
 
     /// Parses the `status` query parameter; unknown values mean the default.
@@ -95,6 +92,7 @@ impl StatusFilter {
             Self::All => "all",
             Self::Queued => "queued",
             Self::Running => "running",
+            Self::Deleted => "deleted",
         }
     }
 
@@ -106,6 +104,7 @@ impl StatusFilter {
             Self::All => "All",
             Self::Queued => "Queued",
             Self::Running => "Running",
+            Self::Deleted => "Deleted",
         }
     }
 
@@ -120,7 +119,7 @@ impl StatusFilter {
             Self::Active => Some(StatusSet::Active),
             Self::Waiting => Some(StatusSet::Waiting),
             Self::Done => Some(StatusSet::Done),
-            Self::All => None,
+            Self::All | Self::Deleted => None,
             Self::Queued => Some(StatusSet::Queued),
             Self::Running => Some(StatusSet::Running),
         }
@@ -179,6 +178,7 @@ impl Filters {
                 .lists_tree()
                 .then_some(df_db::task_views::ListScope::TopLevel),
             sort: self.sort,
+            only_deleted: self.status == StatusFilter::Deleted,
         }
     }
 
@@ -295,6 +295,7 @@ pub(super) fn empty_list(filters: &Filters) -> Markup {
         StatusFilter::Queued => "Tasks waiting for a run show up here.",
         StatusFilter::Running => "Running and rate-limited tasks show up here.",
         StatusFilter::All => "Create a task to get started.",
+        StatusFilter::Deleted => "Deleted tasks show up here.",
     };
     EmptyPanel {
         size: EmptySize::List,
@@ -395,8 +396,18 @@ pub(crate) fn list_column(
     }
 }
 
-/// Key, title with inline rename, status and the details button; updated live.
-pub(crate) fn head_region(task: &TaskDetail, error: Option<&str>, minion_on: bool) -> Markup {
+/// Key, title with inline rename, status and the details button; updated live. The task menu
+/// (Export, Reset workspace, Delete) sits at the right end (`task-retention` 7.1). A deleted
+/// task renders the plain header of its deleted page instead.
+pub(crate) fn head_region(
+    task: &TaskDetail,
+    error: Option<&str>,
+    minion_on: bool,
+    menu: &super::menu::TaskMenu,
+) -> Markup {
+    if task.deleted {
+        return super::deleted::deleted_head(task);
+    }
     let action = format!("/tasks/{}/title", task.key);
     let url = format!("/minion/tasks/{}/title-suggestion", task.key);
     // The button is disabled with the reason as its tooltip.
@@ -411,9 +422,10 @@ pub(crate) fn head_region(task: &TaskDetail, error: Option<&str>, minion_on: boo
         crate::minion_pages::Suggest::title(&url, crate::minion_pages::TITLE_ERROR, reason);
     html! {
         (detail_head(Region::TaskHead, &task.key, &task.title, html! {
-            div class="flex items-center gap-1" {
+            // The rename state (`editing`) spans the row, so the task menu can step aside on a phone.
+            div class="flex items-center gap-1" x-data=(suggest.x_data()) {
                 a href="/tasks" aria-label="Back to tasks" class={(ICON_BUTTON_CLASS) " md:hidden"} { (icon(Icon::ChevronLeft)) }
-                div class="min-w-0 flex-1" x-data=(suggest.x_data()) {
+                div class="min-w-0 flex-1" {
                     // Phone: only the open rename wraps. The form is `contents`, so key and input
                     // share the first row and Save and Cancel wrap to a second row at the right;
                     // the closed header truncates the title next to the key.
@@ -441,6 +453,7 @@ pub(crate) fn head_region(task: &TaskDetail, error: Option<&str>, minion_on: boo
                 }
                 (status_badge(task.status))
                 button type="button" aria-label="Details" "x-on:click"="details = true; sheet = 'half'" class={(ICON_BUTTON_CLASS) " xl:hidden"} { (icon(Icon::PanelRight)) }
+                div ":class"="editing && 'max-md:hidden'" { (super::menu::task_menu(task, menu)) }
             }
         }))
     }
@@ -664,8 +677,8 @@ pub(crate) fn details_region(
     cancel: &CancelNote,
     resume: &ResumeNote,
     error: Option<&str>,
+    retention: Option<&df_db::task_retention::RetentionStatus>,
 ) -> Markup {
-    let branch = task.branch.clone();
     let pr = task.pr_url.as_deref().map(|url| {
         (
             url,
@@ -692,37 +705,14 @@ pub(crate) fn details_region(
             html! { @if task.status_line.is_empty() { (status_name(task.status)) } @else { (task.status_line) } },
         ),
     };
-    let mut properties = vec![
-        ("Status", status_select(task, cancel)),
-        (
-            "Project",
-            html! { a href={"/projects/" (task.project_key)} class="text-accent-strong underline" { (task.project_name) " " (chip(&task.project_key)) } },
-        ),
-        ("Persona", persona_value(task)),
-    ];
-    // A read-only subtask holds no branch.
-    if !branch.is_empty() {
-        properties.push((
-            "Branch",
-            html! { span class="font-mono text-xs" { (branch) } },
-        ));
-    }
-    properties.push(("Created by", super::dependencies::creator(task)));
-    if let Some(parent) = parent_link(task) {
-        properties.push(("Parent", parent));
-    }
-    if let (Some(key), Some(title)) = (&task.base_task_key, &task.base_task_title) {
-        properties.push((
-            "Base task",
-            html! { a href={"/tasks/" (key)} class="text-accent-strong hover:underline" { (key) " · " (title) } },
-        ));
-    }
-    if resume.count > 0 {
-        properties.push((
-            "Resumes",
-            html! { (resume.count) " of " (resume.max) " automatic" },
-        ));
-    }
+    // A completed or cancelled task shows the plain status name without a menu (spec `task-ui`,
+    // "Mark done action"); only a task that can still change its status gets the select.
+    let status = if task.status.can_mark_done() || task.status.can_cancel() {
+        status_select(task, cancel)
+    } else {
+        html! { span { (status_name(task.status)) } }
+    };
+    let properties = properties(task, status, resume);
     html! {
         div id=(Region::TaskDetails.id()) class="md:shrink-0" {
             div class="ws-strip flex-col items-center gap-3 p-2" {
@@ -758,10 +748,68 @@ pub(crate) fn details_region(
                     (definition_list(&properties))
                     @if error.is_some() { div class="mt-3" { (field_error(error)) } }
                 }
+                @if let Some(status) = retention {
+                    (super::retention::retention_block(task, status, Timestamp::now()))
+                }
                 (description_section(&task.description))
             }
         }
     }
+}
+
+/// The rows of the properties list: status, project, persona, branch, creator, parent, base task
+/// and the automatic resumes.
+fn properties(
+    task: &TaskDetail,
+    status: Markup,
+    resume: &ResumeNote,
+) -> Vec<(&'static str, Markup)> {
+    let mut properties = vec![
+        ("Status", status),
+        (
+            "Project",
+            html! { a href={"/projects/" (task.project_key)} class="text-accent-strong underline" { (task.project_name) " " (chip(&task.project_key)) } },
+        ),
+        ("Persona", persona_value(task)),
+    ];
+    properties.extend(shared_properties(task));
+    if let (Some(key), Some(title)) = (&task.base_task_key, &task.base_task_title) {
+        // A deleted base task keeps its link with the "deleted" marker (`task-retention` 7.3).
+        properties.push((
+            "Base task",
+            task_link(
+                &item_path(key),
+                html! { (key) " · " (title) },
+                task.base_task_deleted,
+                "",
+            ),
+        ));
+    }
+    if resume.count > 0 {
+        properties.push((
+            "Resumes",
+            html! { (resume.count) " of " (resume.max) " automatic" },
+        ));
+    }
+    properties
+}
+
+/// The rows of the properties list shared by the live and the deleted details: branch, creator
+/// and parent.
+pub(crate) fn shared_properties(task: &TaskDetail) -> Vec<(&'static str, Markup)> {
+    let mut properties = Vec::new();
+    // A read-only subtask holds no branch.
+    if !task.branch.is_empty() {
+        properties.push((
+            "Branch",
+            html! { span class="font-mono text-xs" { (task.branch) } },
+        ));
+    }
+    properties.push(("Created by", super::dependencies::creator(task)));
+    if let Some(parent) = parent_link(task) {
+        properties.push(("Parent", parent));
+    }
+    properties
 }
 
 /// The persona of the task in the details: avatar, display name and `@handle`, linked to the
@@ -776,17 +824,27 @@ fn persona_value(task: &TaskDetail) -> Markup {
 }
 
 /// The parent of the task: its key and title linked to its page. A chat parent reads
-/// `<key> · <persona> · <topic>` and links to the chat page.
-fn parent_link(task: &TaskDetail) -> Option<Markup> {
+/// `<key> · <persona> · <topic>` and links to the chat page. A deleted parent keeps its link
+/// with the "deleted" marker and a muted title (`task-retention` 7.3).
+pub(crate) fn parent_link(task: &TaskDetail) -> Option<Markup> {
     let (key, title) = task.parent_key.as_ref().zip(task.parent_title.as_ref())?;
     let persona = task
         .parent_persona_display_name
         .as_ref()
         .filter(|_| df_core::is_chat_key(key));
     Some(if let Some(persona) = persona {
-        html! { a href=(item_path(key)) class="text-accent-strong hover:underline" { (key) " · " (persona) " · " (title) } }
+        task_link(
+            &item_path(key),
+            html! { (key) " · " (persona) " · " (title) },
+            task.parent_deleted,
+            "",
+        )
     } else {
-        html! { a href=(item_path(key)) class="text-accent-strong hover:underline" { (key) } " " span class="font-normal text-muted" { (title) } }
+        html! {
+            a href=(item_path(key)) class=(task_link_class(task.parent_deleted)) { (key) }
+            " " span class="font-normal text-muted" { (title) }
+            @if task.parent_deleted { (deleted_marker()) }
+        }
     })
 }
 
@@ -808,14 +866,14 @@ fn description_section(description: &str) -> Markup {
 }
 
 /// The status of the details list: a select like the project filter whose menu shows the current
-/// status (checked), "Mark done" (disabled while the task works), "Reset workspace…" (disabled
-/// while a run is active) and "Cancel task…"; the last two open their confirmation. A completed
-/// task offers only "Reset workspace…". Opening the menu makes the phone sheet full height, so
-/// the menu below the select fits on the screen.
+/// status (checked), "Mark done" (disabled while the task works), "Stop run" while a run can be
+/// stopped, and "Cancel task…", which opens its confirmation. A completed task shows the plain
+/// status name. "Reset workspace" lives in the task menu, not here (spec `task-ui`, "Reset
+/// workspace action"). Opening the menu makes the phone sheet full height, so the menu below the
+/// select fits on the screen.
 fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
     let name = status_name(task.status);
     let closed = !task.status.can_mark_done() && !task.status.can_cancel();
-    let active_run = cancel.run.is_some();
     let done = format!("/tasks/{}/done", task.key);
     let stop = format!("/tasks/{}/stop", task.key);
     let item = "flex min-h-11 w-full items-center rounded-lg px-2 text-left text-sm font-normal lg:min-h-9";
@@ -846,21 +904,6 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
                                 class={(item) " text-text hover:bg-sunk"} { "Stop run" }
                         }
                     }
-                    // A read-only workspace has no volume to reset.
-                    @if !task.read_only_workspace {
-                        li {
-                            @if active_run {
-                                button type="button" disabled
-                                    class="flex min-h-11 w-full cursor-not-allowed flex-col items-start justify-center rounded-lg px-2 py-1 text-left text-sm font-normal text-faint lg:min-h-9" {
-                                    "Reset workspace…"
-                                    span class="text-xs text-muted" { "Stop the run first" }
-                                }
-                            } @else {
-                                button type="button" "x-on:click"="open = false; $refs.resetDialog.showModal()"
-                                    class={(item) " text-text hover:bg-sunk"} { "Reset workspace…" }
-                            }
-                        }
-                    }
                     @if task.status.can_cancel() {
                         li {
                             button type="button" "x-on:click"="open = false; $refs.cancelDialog.showModal()"
@@ -869,37 +912,9 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
                     }
                 }
             }
-            @if !active_run && !task.read_only_workspace { (reset_dialog(task)) }
             @if task.status.can_cancel() { (cancel_dialog(task, cancel)) }
         }
     }
-}
-
-/// The confirmation of "Reset workspace…", built like [`cancel_dialog`]; it names what is lost
-/// (design D2).
-fn reset_dialog(task: &TaskDetail) -> Markup {
-    let action = format!("/tasks/{}/reset-workspace", task.key);
-    confirm_dialog(&Confirm {
-        frame: DialogFrame {
-            x_ref: "resetDialog",
-            title_id: "reset-title",
-            title: html! { "Reset workspace of " (task.key) "?" },
-            open_on_load: false,
-        },
-        body: html! {
-            p class=(DIALOG_TEXT_CLASS) {
-                "This deletes the task's volume with its clone and build caches. The next run clones the repository again and restores the WIP snapshot if there is one."
-            }
-            p class=(DIALOG_TEXT_CLASS) {
-                "Lost for good: commits that were not pushed and uncommitted changes without a WIP snapshot."
-            }
-        },
-        keep_label: "Keep workspace",
-        confirm: html! {
-            button type="button" hx-post=(action) hx-target=(Region::TaskDetails.selector()) hx-swap="outerMorph"
-                "x-on:click"="$refs.resetDialog.close()" class=(action_class(ButtonKind::Danger)) { "Reset workspace" }
-        },
-    })
 }
 
 /// The confirmation of "Cancel task…": a native modal `<dialog>`, centered from `md` and anchored
@@ -952,12 +967,15 @@ fn strip_link(url: &str, label: &str, glyph: Icon) -> Markup {
 
 /// The runs of the task as cards (`#n`, status, start time, one line of detail and the token
 /// table per model), then the card "Factory minion" with the usage of the minion's calls for the
-/// task, if there are any (also when the task has no runs yet); updated live.
+/// task, if there are any (also when the task has no runs yet); updated live. `deleted` is set
+/// on the deleted task page: no detail text, no stop button, and the Memory section without its
+/// counts and "Show block" (`task-retention` 7.1, 7.3).
 pub(crate) fn runs_region(
     task_key: &str,
     runs: &[RunView],
     persona_model: Option<&str>,
     minion: &MinionTaskUsage,
+    deleted: bool,
 ) -> Markup {
     let has_minion = !minion.usage.is_empty() || minion.unknown_usage_requests > 0;
     html! {
@@ -973,7 +991,7 @@ pub(crate) fn runs_region(
                     }
                     ul class="space-y-2 md:min-h-0 md:flex-1 md:overflow-y-auto" {
                         // The id keeps a card (and an open disclosure in it) with its run when morphing.
-                        @for run in runs { li id={"run-card-" (run.id)} class="space-y-2 rounded-lg border border-border p-3 text-sm" { (run_card(task_key, run, persona_model)) } }
+                        @for run in runs { li id={"run-card-" (run.id)} class="space-y-2 rounded-lg border border-border p-3 text-sm" { (run_card(task_key, run, persona_model, deleted)) } }
                     }
                     // Below the list, outside its scroll area, so it stays in view with many runs.
                     @if has_minion {
@@ -991,7 +1009,7 @@ pub(crate) fn runs_region(
 /// Longest detail shown without a disclosure, in characters.
 const DETAIL_LINE_CHARS: usize = 80;
 
-fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Markup {
+fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>, deleted: bool) -> Markup {
     html! {
         div class="flex items-center gap-2" {
             // The divider of the run in the transcript; the click also closes the details where
@@ -1001,14 +1019,14 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Marku
             (tone_badge(Tone::of_run(run.state), run.state.as_str()))
             @if let Some(outcome) = &run.outcome { span class="text-xs text-muted" { (outcome_text(outcome)) } }
             time datetime=(run.started_at.to_string()) class="ml-auto font-mono text-xs text-faint" { (short_time(run.started_at)) }
-            // A run that is already ending cannot be stopped again.
-            @if run.state.can_stop() {
+            // A run that is already ending cannot be stopped again; a deleted task takes no actions.
+            @if !deleted && run.state.can_stop() {
                 button type="button" hx-post={(item_path(task_key)) "/stop"} hx-swap="none"
                     class="inline-flex min-h-11 items-center justify-center rounded-control border border-border bg-panel px-3 text-sm font-medium text-text hover:bg-sunk lg:min-h-8" { "Stop run" }
             }
         }
         @if let Some(retry) = run.retry_after { p class="text-xs text-status-limited-fg" { "retry at " (format_time(retry)) } }
-        @if !run.detail.is_empty() { (run_detail(&run.detail)) }
+        @if !deleted && !run.detail.is_empty() { (run_detail(&run.detail)) }
         @if let Some(ended) = run.ended_at { p class="font-mono text-xs text-faint" { "ended " (format_time(ended)) } }
         @if run.usage.is_empty() && run.unknown_usage_requests == 0 {
             p class="text-xs text-muted" { (persona_model.unwrap_or("default model")) " · no token usage recorded" }
@@ -1016,15 +1034,16 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>) -> Marku
         (usage_blocks(&run.usage, run.unknown_usage_requests))
         @if let Some(context) = run.context { (context_bar(context)) }
         @if !run.mcp_calls.is_empty() { (mcp_calls(&run.mcp_calls)) }
-        (memory_section(task_key, run))
+        (memory_section(task_key, run, deleted))
     }
 }
 
 /// The section "Memory" of a run card (`agent-memory`, "Memory on the run view"): what the run
 /// got at its start, with the link that opens the stored block, the memories it created,
 /// replaced or deleted, and the link to the Memory tab filtered by this run. Nothing for a run
-/// without a record and without changes.
-fn memory_section(task_key: &str, run: &RunView) -> Markup {
+/// without a record and without changes. On a deleted task's run (`deleted`) the counts and
+/// "Show block" are dropped: the stored block is removed with the task (`task-retention` 7.3).
+fn memory_section(task_key: &str, run: &RunView, deleted: bool) -> Markup {
     let Some(memory) = &run.memory else {
         return html! {};
     };
@@ -1035,18 +1054,20 @@ fn memory_section(task_key: &str, run: &RunView) -> Markup {
         div id={"run-memory-" (run.number)} class="space-y-1.5 border-t border-border pt-2" {
             div class="flex items-center gap-2" {
                 p class=(SMALL_HEADING_CLASS) { "Memory" }
-                @if memory.has_block {
+                @if memory.has_block && !deleted {
                     button type="button" hx-get={(item_path(task_key)) "/runs/" (run.id) "/memory-block"}
                         hx-target=(Region::ComposerSlot.selector()) hx-swap="innerHTML"
                         class="ml-auto inline-flex min-h-11 items-center text-xs text-accent-strong hover:underline lg:min-h-8" { "Show block" }
                 }
             }
-            p class="text-xs text-muted" {
-                @if memory.has_block {
-                    (memory.pinned) " pinned, " (memory.indexed) " in index"
-                    @if memory.left_out > 0 { ", " (memory.left_out) " left out" }
-                } @else {
-                    "No memories loaded."
+            @if !deleted {
+                p class="text-xs text-muted" {
+                    @if memory.has_block {
+                        (memory.pinned) " pinned, " (memory.indexed) " in index"
+                        @if memory.left_out > 0 { ", " (memory.left_out) " left out" }
+                    } @else {
+                        "No memories loaded."
+                    }
                 }
             }
             @if !memory.changes.is_empty() {
@@ -1233,6 +1254,14 @@ pub(super) struct RunsData<'a> {
     pub(super) minion: &'a MinionTaskUsage,
 }
 
+/// The tab panels and the Retention block of the details column.
+#[derive(Clone, Copy)]
+pub(super) struct Panels<'a> {
+    pub(super) subtasks: &'a [df_db::task_views::SubtaskItem],
+    pub(super) artifacts: &'a [crate::artifacts::ArtifactCard],
+    pub(super) retention: Option<&'a df_db::task_retention::RetentionStatus>,
+}
+
 /// The details panel: bottom sheet, slide-over or column depending on the width.
 pub(super) fn details_column(
     task: &TaskDetail,
@@ -1240,8 +1269,11 @@ pub(super) fn details_column(
     RunsData { runs, minion }: RunsData<'_>,
     cancel: &CancelNote,
     resume: &ResumeNote,
-    subtasks: &[df_db::task_views::SubtaskItem],
-    artifacts: &[crate::artifacts::ArtifactCard],
+    Panels {
+        subtasks,
+        artifacts,
+        retention,
+    }: Panels<'_>,
 ) -> Markup {
     let tabbed = !artifacts.is_empty() || !subtasks.is_empty();
     details_panel_with_heading(
@@ -1250,145 +1282,11 @@ pub(super) fn details_column(
         html! {
             // The stylesheet hides this panel while another tab is open.
             div id="panel-overview" role=[tabbed.then_some("tabpanel")] aria-labelledby=[tabbed.then_some("tab-overview")] class="ws-overview" {
-                (details_region(task, cancel, resume, None)) (super::dependencies::dependencies_region(deps, task.status)) (runs_region(&task.key, runs, task.persona_model.as_deref(), minion))
+                (details_region(task, cancel, resume, None, retention)) (super::dependencies::dependencies_region(deps, task.status)) (runs_region(&task.key, runs, task.persona_model.as_deref(), minion, false))
             }
             (super::subtasks::tab_panel(subtasks))
             (crate::artifacts::tab_panel(&task.key, artifacts))
         },
-    )
-}
-
-/// Values of the composer form.
-#[derive(Debug, Default, Clone, serde::Deserialize)]
-#[serde(default)]
-pub(crate) struct TaskForm {
-    pub description: String,
-    pub project: String,
-    pub persona: String,
-    pub issue_number: String,
-    /// An existing branch to work on instead of a new `factory/task/<KEY>` branch.
-    pub branch: String,
-}
-
-/// Projects and personas to choose from, as `(id, label)`.
-pub(crate) struct Choices {
-    pub projects: Vec<(String, String)>,
-    pub personas: Vec<(String, String)>,
-}
-
-/// The composer form. The first project/persona of the lists apply unless the values or the
-/// browser's last choice say otherwise (`scripts/composer.ts`).
-pub(super) fn composer_form(values: &TaskForm, errors: &FormErrors, choices: &Choices) -> Markup {
-    let project = if values.project.is_empty() {
-        choices
-            .projects
-            .first()
-            .map_or_default(|(id, _)| id.as_str())
-    } else {
-        values.project.as_str()
-    };
-    let persona = if values.persona.is_empty() {
-        choices
-            .personas
-            .first()
-            .map_or_default(|(id, _)| id.as_str())
-    } else {
-        values.persona.as_str()
-    };
-    html! {
-        form id="composer-form" class="space-y-2" hx-post="/tasks" hx-target="this" hx-swap="outerHTML"
-            x-data={"composer(" (composer_args(values)) ")"}
-            "x-on:submit"="remember()"
-            "x-on:keydown.ctrl.enter.prevent"="$el.requestSubmit()" "x-on:keydown.meta.enter.prevent"="$el.requestSubmit()" {
-            (form_error(errors))
-            div class="flex flex-wrap items-center gap-2 px-1" {
-                (choice_select(CHIP_SELECT, "Project", "project", &choices.projects, project, !values.project.is_empty(), errors))
-                span x-show="issue" x-cloak class="inline-flex items-center gap-1 rounded-control bg-accent-soft pl-3 text-xs text-accent-strong" {
-                    "Issue " span class="font-mono" { "#" span x-text="issue" {} }
-                    button type="button" aria-label="Remove linked issue" "x-on:click"="issue = ''" class=(ICON_BUTTON_CLASS) { (icon(Icon::Close)) }
-                }
-                span x-show="branch" x-cloak class="inline-flex items-center gap-1 rounded-control bg-accent-soft pl-3 text-xs text-accent-strong" {
-                    (icon(Icon::Git)) "Branch " span class="font-mono" x-text="branch" {}
-                    button type="button" aria-label="Remove existing branch" "x-on:click"="branch = ''" class=(ICON_BUTTON_CLASS) { (icon(Icon::Close)) }
-                }
-                div class="ml-auto" { (dialog_close()) }
-            }
-            div class="relative rounded-2xl border border-border bg-panel p-3 shadow-lg focus-within:border-border-strong"
-                "x-on:click.outside"="linking = false"
-                "x-on:keydown.escape"="if (linking) { $event.preventDefault(); $event.stopPropagation(); linking = false }" {
-                label for="description" class="sr-only" { "Description" }
-                textarea id="description" name="description" rows="5" placeholder="What should the agent do?"
-                    class="w-full resize-none bg-transparent text-base text-text placeholder:text-faint focus-visible:outline-none" autofocus { (values.description) }
-                (field_error(errors.get("description")))
-                // The branch error stays visible with the popover closed.
-                (field_error(errors.get("branch")))
-                // The options: a popover below the card (inline on phones, where the sheet
-                // leaves no room below it) with the linked issue, then the existing branch. The
-                // field names are `issue_number` and `branch`.
-                div x-show="linking" x-cloak role="group" aria-label="Linked issue and branch"
-                    class="absolute top-[calc(100%-8px)] left-3 z-10 w-[280px] rounded-xl border border-border bg-panel p-3 shadow-lg max-md:static max-md:mt-2 max-md:w-full" {
-                    label for="issue_number" class="text-meta font-medium text-muted" { "Linked issue" }
-                    div class="mt-1.5 flex min-h-10 items-center overflow-hidden rounded-control border border-border-strong focus-within:ring-1 focus-within:ring-border-strong" {
-                        span aria-hidden="true" class="pr-1 pl-3 font-mono text-faint" { "#" }
-                        input id="issue_number" name="issue_number" type="text" inputmode="numeric" x-model="issue"
-                            class="min-w-0 flex-1 bg-transparent py-2 pr-3 font-mono text-sm text-text focus-visible:outline-none";
-                    }
-                    p class="mt-1.5 text-xs text-faint" {
-                        "An existing issue in "
-                        span x-text="($refs.project.options[$refs.project.selectedIndex]?.text ?? '').split(' - ').slice(1).join(' - ')" { (project_name(choices, project)) }
-                        "'s tracker that this task works on."
-                    }
-                    (field_error(errors.get("issue_number")))
-                    label for="branch" class="mt-3 block text-meta font-medium text-muted" { "Existing branch" }
-                    input id="branch" name="branch" type="text" x-model="branch" spellcheck="false" autocomplete="off"
-                        class="mt-1.5 min-h-10 w-full rounded-control border border-border-strong bg-transparent px-3 py-2 font-mono text-sm text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border-strong";
-                    p class="mt-1.5 text-xs text-faint" {
-                        "Work on this branch instead of a new factory/task branch. An open pull request from it is attached."
-                    }
-                }
-                div class="mt-2 flex items-center gap-2" {
-                    button type="button" "x-on:click"="linking = !linking" ":aria-expanded"="linking"
-                        ":class"=(round_toggle_state("linking"))
-                        aria-label="Task options" title="Task options"
-                        class=(ROUND_TOGGLE_CLASS) { (icon(Icon::Plus)) }
-                    div class="ml-auto" { (choice_select(PERSONA_SELECT, "Assignee", "persona", &choices.personas, persona, !values.persona.is_empty(), errors)) }
-                    button type="submit" aria-label="Create task" title="Create task"
-                        class=(ROUND_ACTION_CLASS) { (icon(Icon::ArrowUp)) }
-                }
-            }
-        }
-    }
-}
-
-/// The argument of `composer(...)` in `x-data`: the linked issue (digits only) and the existing
-/// branch of the form.
-fn composer_args(values: &TaskForm) -> String {
-    let issue: String = values
-        .issue_number
-        .trim()
-        .chars()
-        .filter(char::is_ascii_digit)
-        .collect();
-    serde_json::json!({ "issue": issue, "branch": values.branch.trim() }).to_string()
-}
-
-/// The composer as a dialog without frame (bottom sheet on phones), or a hint when nothing can
-/// be chosen yet.
-pub(super) fn composer_dialog(values: &TaskForm, errors: &FormErrors, choices: &Choices) -> Markup {
-    if choices.projects.is_empty() || choices.personas.is_empty() {
-        let body = html! {
-            div class="rounded-2xl border border-border bg-panel p-4 shadow-lg" {
-                div class="flex justify-end" { (dialog_close()) }
-                p class="py-2 text-sm text-muted" { "Create a project and a persona first." }
-            }
-        };
-        return dialog_with("composer", "New task", DialogStyle::Bare, body);
-    }
-    dialog_with(
-        "composer",
-        "New task",
-        DialogStyle::Bare,
-        composer_form(values, errors, choices),
     )
 }
 
@@ -1444,40 +1342,6 @@ fn issue_url(task: &TaskDetail) -> Option<String> {
 
 fn outcome_text(outcome: &str) -> String {
     outcome.replace('_', " ")
-}
-
-/// The name of the project with this id, from the `KEY - Name` labels of the choices.
-fn project_name<'a>(choices: &'a Choices, id: &str) -> &'a str {
-    choices
-        .projects
-        .iter()
-        .find(|(value, _)| value == id)
-        .and_then(|(_, label)| label.split_once(" - "))
-        .map_or("this project", |(_, name)| name)
-}
-
-fn choice_select(
-    class: &str,
-    label: &str,
-    name: &str,
-    options: &[(String, String)],
-    selected: &str,
-    explicit: bool,
-    errors: &FormErrors,
-) -> Markup {
-    html! {
-        div {
-            label for=(name) class="sr-only" { (label) }
-            // An explicit choice (query or submitted form) wins over the browser's last choice.
-            div class="relative" {
-                select id=(name) name=(name) x-ref=(name) data-explicit=[explicit.then_some("true")] class={(class) " " (SELECT_CLASS)} {
-                    @for (value, text) in options { option value=(value) selected[value == selected] { (text) } }
-                }
-                (select_chevron())
-            }
-            (field_error(errors.get(name)))
-        }
-    }
 }
 
 #[cfg(test)]

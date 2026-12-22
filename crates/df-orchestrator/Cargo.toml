@@ -22,6 +22,7 @@ df-proto.workspace = true
 futures.workspace = true
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }
+opentelemetry.workspace = true
 reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
@@ -43,5 +44,7 @@ df-telemetry = { workspace = true, features = ["test-util"] }
 df-test-postgres.workspace = true
 jiff-sqlx.workspace = true
 opentelemetry.workspace = true
+opentelemetry-prometheus.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
+prometheus.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

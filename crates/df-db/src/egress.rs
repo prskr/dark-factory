@@ -488,7 +488,7 @@ pub async fn allowlist_covers(
 /// audits it, publishes `egress_policy` and approves the pending `network-access` requests the
 /// entry covers, with `actor` as decider. `deciding` is the request whose approval creates the
 /// entry; it is not settled again. An identical entry is a [`DbError::Conflict`], an unknown
-/// project or task [`DbError::NotFound`].
+/// project or task [`DbError::NotFound`], a deleted task [`DbError::TaskDeleted`].
 pub async fn create_http_host_entry(
     tx: &mut Transaction<'_, Postgres>,
     scope: HostScope,
@@ -599,14 +599,20 @@ async fn scope_keys(
     };
     let (task, task_project) = match scope.task_id() {
         Some(id) => {
+            // FOR SHARE serializes with the tombstone's FOR UPDATE: the delete either commits
+            // first (and the rule is refused) or waits for this transaction.
             let row = sqlx::query!(
-                "SELECT t.key, p.key AS project_key FROM tasks t
-                 JOIN projects p ON p.id = t.project_id WHERE t.id = $1",
+                "SELECT t.key, p.key AS project_key, t.deleted_at IS NOT NULL AS \"deleted!\" FROM tasks t
+                 JOIN projects p ON p.id = t.project_id WHERE t.id = $1 FOR SHARE OF t",
                 id
             )
             .fetch_optional(&mut **tx)
             .await?
             .ok_or_else(|| DbError::NotFound(format!("task `{id}`")))?;
+            // A deleted task takes no new content (spec "No new content for deleted tasks").
+            if row.deleted {
+                return Err(DbError::TaskDeleted(row.key.parse()?));
+            }
             (Some(row.key), Some(row.project_key))
         }
         None => (None, None),

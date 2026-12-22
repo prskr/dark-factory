@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sb.key FROM stored_blobs sb\n           WHERE sb.created_at < $1\n             AND NOT EXISTS (SELECT 1 FROM task_artifacts a WHERE a.blob_key = sb.key)\n             AND NOT EXISTS (SELECT 1 FROM task_session_states s WHERE s.blob_key = sb.key)\n           ORDER BY sb.created_at, sb.key",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stored_blobs",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c2d52b425d5eb3f386f34dac8c13a93338f0a30a9a8c9f611903cca160616329"
+}

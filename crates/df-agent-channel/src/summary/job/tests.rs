@@ -74,6 +74,15 @@ impl Setup {
         &self.env.ctx.orch.pool
     }
 
+    /// Stores a summary, as the job does, in its own transaction.
+    async fn upsert_summary(&self, covers_through: i64, text: &str) {
+        let mut tx = self.pool().begin().await.unwrap();
+        task_summaries::upsert(&mut tx, self.task(), covers_through, text)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// An agent message of its own turn; its id is the item id.
     async fn say(&self, run: RunId, seq: u64, turn: &str, text: &str) -> i64 {
         self.store(run, seq, turn, text_message(text)).await
@@ -167,9 +176,7 @@ async fn the_next_job_sends_the_stored_summary_and_the_items_of_all_runs_after_i
     let s = setup(FakeModelCall::new(answers(1))).await;
     let covered = s.say(s.run, 1, "t1", "message of run one").await;
     s.end(s.run).await;
-    task_summaries::upsert(s.pool(), s.task(), covered, SUMMARY)
-        .await
-        .unwrap();
+    s.upsert_summary(covered, SUMMARY).await;
     let second = s.next_run(2).await;
     s.say(second, 1, "t1", "message of run two").await;
     s.end(second).await;
@@ -378,9 +385,7 @@ async fn a_job_without_new_items_ends_without_a_call() {
     let s = setup(FakeModelCall::new(answers(1))).await;
     let last = s.say(s.run, 1, "t1", "message").await;
     s.end(s.run).await;
-    task_summaries::upsert(s.pool(), s.task(), last, SUMMARY)
-        .await
-        .unwrap();
+    s.upsert_summary(last, SUMMARY).await;
 
     s.run_job().await.unwrap();
 
@@ -409,9 +414,7 @@ async fn a_provider_that_is_down_makes_the_job_retry_and_leaves_the_stored_summa
     let s = setup(FakeModelCall::new([down])).await;
     let covered = s.say(s.run, 1, "t1", "message of run one").await;
     s.end(s.run).await;
-    task_summaries::upsert(s.pool(), s.task(), covered - 1, SUMMARY)
-        .await
-        .unwrap();
+    s.upsert_summary(covered - 1, SUMMARY).await;
 
     let result = s.run_job().await;
 
@@ -448,9 +451,7 @@ async fn a_task_description_over_the_input_cap_still_sends_entries_and_keeps_the
         .unwrap();
     let covered = s.say(s.run, 1, "t1", "message of run one").await;
     s.end(s.run).await;
-    task_summaries::upsert(s.pool(), s.task(), covered, &"p".repeat(64 * 1024))
-        .await
-        .unwrap();
+    s.upsert_summary(covered, &"p".repeat(64 * 1024)).await;
     let second = s.next_run(2).await;
     let last = s.say(second, 1, "t1", "message of run two").await;
     s.end(second).await;

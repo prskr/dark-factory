@@ -9,7 +9,7 @@ use jiff_sqlx::ToSqlx;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::model_usage::Inserted;
+use crate::model_usage::{Inserted, RefusedRecord, refused_record_state};
 use crate::pool::DbError;
 
 /// A call record as stored. Arguments and results are never stored.
@@ -59,14 +59,16 @@ impl TryFrom<CallRow> for McpCallRecord {
 }
 
 /// Stores `record` unless its call id is already stored. A record is stored for a run in any
-/// state: records may arrive after the run ended.
+/// state: records may arrive after the run ended. A record of a deleted task is ignored, like
+/// usage records (`task-retention` D4, D9).
 pub async fn insert_mcp_call(pool: &PgPool, record: &McpCallRecord) -> Result<Inserted, DbError> {
     let inserted = sqlx::query!(
         "INSERT INTO mcp_calls (call_id, run_id, server_name, tool, outcome, started_at,
             duration_ms, request_bytes, response_bytes)
          SELECT $1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::timestamptz,
                 $7::bigint, $8::bigint, $9::bigint
-         WHERE EXISTS (SELECT 1 FROM runs WHERE id = $2)
+         WHERE EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id
+                       WHERE r.id = $2 AND t.deleted_at IS NULL)
          ON CONFLICT (call_id) DO NOTHING",
         record.call_id,
         record.run_id,
@@ -84,17 +86,14 @@ pub async fn insert_mcp_call(pool: &PgPool, record: &McpCallRecord) -> Result<In
     if inserted > 0 {
         return Ok(Inserted::New);
     }
-    let run_exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1) AS "exists!""#,
-        record.run_id
-    )
-    .fetch_one(pool)
-    .await?;
-    Ok(if run_exists {
-        Inserted::Duplicate
-    } else {
-        Inserted::UnknownRun
-    })
+    match refused_record_state(pool, record.run_id).await? {
+        RefusedRecord::UnknownRun => Ok(Inserted::UnknownRun),
+        RefusedRecord::DeletedTask => {
+            tracing::debug!(run_id = %record.run_id, "MCP call record of a deleted task ignored");
+            Ok(Inserted::DeletedTask)
+        }
+        RefusedRecord::Duplicate => Ok(Inserted::Duplicate),
+    }
 }
 
 /// The call records of each of `run_ids`, oldest first; runs without records are left out.

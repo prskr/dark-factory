@@ -261,6 +261,37 @@ pub fn chip(label: &str) -> Markup {
     html! { span class="inline-flex items-center rounded-full bg-sunk px-2.5 py-0.5 text-xs text-muted" { (label) } }
 }
 
+/// The "deleted" marker after the title of a link to a deleted task (`task-retention` 7.3): a
+/// grey pill. The link itself stays, muted instead of the link colour.
+pub fn deleted_marker() -> Markup {
+    html! { span class="inline-flex items-center rounded-full bg-sunk px-2 py-0.5 text-2xs text-faint" { "deleted" } }
+}
+
+/// The class of a link to a task page: the link colour, muted when the task was deleted
+/// (`task-retention` 7.3, spec `task-ui`, "Links to deleted tasks").
+pub fn task_link_class(deleted: bool) -> &'static str {
+    if deleted {
+        "text-muted hover:underline"
+    } else {
+        "text-accent-strong hover:underline"
+    }
+}
+
+/// A link to a task page that stays when the task was deleted: [`task_link_class`] plus the
+/// "deleted" marker after its title. `extra` carries site-specific classes (empty for most
+/// links).
+pub fn task_link(href: &str, title: Markup, deleted: bool, extra: &str) -> Markup {
+    let class = if extra.is_empty() {
+        task_link_class(deleted).to_string()
+    } else {
+        format!("{extra} {}", task_link_class(deleted))
+    };
+    html! {
+        a href=(href) class=(class) { (title) }
+        @if deleted { " " (deleted_marker()) }
+    }
+}
+
 /// A filter choice: a link that is marked as current when `active`.
 pub fn filter_chip(label: &str, href: &str, active: bool) -> Markup {
     let class = if active {

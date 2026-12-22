@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH RECURSIVE up AS (\n            SELECT t.id, t.key, t.parent_id, 0 AS depth\n            FROM tasks t WHERE t.id = $1\n            UNION ALL\n            SELECT p.id, p.key, p.parent_id, up.depth + 1\n            FROM tasks p JOIN up ON p.id = up.parent_id\n        )\n        SELECT id AS \"id!\", key AS \"key!\" FROM up ORDER BY depth DESC LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "752105a7db8640e7a781fcddacda87fc9362425fa6ab80abc584e01493ff94f8"
+}

@@ -292,6 +292,59 @@ async fn unknown_and_unrelated_tasks_give_the_same_error() {
     }
 }
 
+/// Task 5.4, spec `task-retention` "Agent reads of deleted tasks": the artifact tools fail for a
+/// deleted related task with an error that says the task was deleted, also before its content is
+/// purged.
+#[tokio::test]
+async fn artifact_tools_of_a_deleted_task_say_it_was_deleted() {
+    let (env, rc) = setup_run().await;
+    let child = child_with_artifact(&env, &rc, "findings.md", b"# f").await;
+    // Make the child deletable (closed, its run terminal) and delete it; the artifact row stays
+    // stored until the purge.
+    let child_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM tasks WHERE key = $1")
+        .bind(&child)
+        .fetch_one(&env.ctx.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE runs SET state = 'succeeded', ended_at = now() WHERE task_id = $1")
+        .bind(child_id)
+        .execute(&env.ctx.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET status = 'completed' WHERE id = $1")
+        .bind(child_id)
+        .execute(&env.ctx.pool)
+        .await
+        .unwrap();
+    let mut tx = env.ctx.pool.begin().await.unwrap();
+    df_db::delete_task(
+        &mut tx,
+        &child.parse().unwrap(),
+        &Principal::system("test"),
+        df_db::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    for tool in ["list_artifacts", "read_artifact"] {
+        let args = match tool {
+            "read_artifact" => json!({"task": child, "name": "findings.md"}),
+            _ => json!({"task": child}),
+        };
+        let result = execute(&env.ctx, &rc, call(tool, args)).await;
+        assert!(result.is_error, "{tool}: {}", message(&result));
+        assert_eq!(message(&result), format!("task {child} was deleted"));
+    }
+    // The artifact is still stored; the tools refuse to serve it.
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM task_artifacts WHERE task_id = $1")
+        .bind(child_id)
+        .fetch_one(&env.ctx.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 1, "the purge has not run");
+}
+
 #[tokio::test]
 async fn read_artifact_pages_text_and_names_the_next_offset() {
     let (env, rc) = setup_run().await;
@@ -415,6 +468,115 @@ async fn a_retried_image_read_returns_the_image_and_the_stored_result_has_no_ima
     let stored = stored.to_string();
     assert!(stored.contains(&df_db::sha256_hex(GIF)), "{stored}");
     assert!(!stored.contains("inline"), "{stored}");
+}
+
+// Scenario of `task-retention` 4.2 (design D6): purging a task that references the same blob
+// keeps the blob for the running task's stored tool result, and the retried call still
+// rehydrates it.
+#[tokio::test]
+async fn purging_a_task_keeps_the_blob_of_another_tasks_stored_tool_result() {
+    let (env, rc) = setup_run().await;
+    let pool = &env.ctx.pool;
+    let child = child_with_artifact(&env, &rc, "login.png", GIF).await;
+    let request = call(
+        "read_artifact",
+        json!({ "task": child, "name": "login.png" }),
+    );
+    let sha = df_db::sha256_hex(GIF);
+
+    let first = execute(&env.ctx, &rc, request.clone()).await;
+    assert!(!first.is_error, "{}", message(&first));
+    // The stored result refers to the blob by hash, and the reading task references it (D6).
+    let refs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM blob_refs WHERE task_id = $1 AND sha256 = $2")
+            .bind(rc.task.id.as_uuid())
+            .bind(&sha)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(refs, 1);
+
+    // Another task references the same blob, is deleted and purged.
+    let other = env.second_task().await;
+    let other_key: String = sqlx::query_scalar("SELECT key FROM tasks WHERE id = $1")
+        .bind(other.as_uuid())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO blob_refs (task_id, sha256) VALUES ($1, $2)")
+        .bind(other.as_uuid())
+        .bind(&sha)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET status = 'completed' WHERE id = $1")
+        .bind(other.as_uuid())
+        .execute(pool)
+        .await
+        .unwrap();
+    env.insert_run(other, 1, "succeeded").await;
+    let mut tx = pool.begin().await.unwrap();
+    df_db::delete_task(
+        &mut tx,
+        &other_key.parse().unwrap(),
+        &Principal::system("test"),
+        df_db::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let now = jiff::Timestamp::now() + jiff::SignedDuration::from_mins(20);
+    assert!(
+        df_db::task_retention::purge::claim_purge(pool, other, now)
+            .await
+            .unwrap()
+    );
+    df_db::task_retention::purge::purge_content(pool, other, || false)
+        .await
+        .unwrap();
+    df_db::task_retention::purge::purge_blob_refs(pool, other)
+        .await
+        .unwrap();
+    df_db::task_retention::purge::mark_purged(pool, other, now)
+        .await
+        .unwrap();
+
+    // The blob and the reading task's reference stay; the purged task's reference is gone.
+    let refs_of = |task: df_core::TaskId, sha: &str| {
+        let pool = pool.clone();
+        let sha = sha.to_owned();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM blob_refs WHERE task_id = $1 AND sha256 = $2",
+            )
+            .bind(task.as_uuid())
+            .bind(&sha)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(refs_of(other, &sha).await, 0);
+    assert_eq!(refs_of(rc.task.id, &sha).await, 1);
+    assert!(
+        df_db::blobs::TranscriptBlobs::new(pool.clone())
+            .get(&sha)
+            .await
+            .unwrap()
+            .is_some(),
+        "the blob stays"
+    );
+
+    // The retried call still rehydrates the image from the blob.
+    let again = execute(&env.ctx, &rc, request).await;
+    assert_eq!(first, again);
+    let content_block::Kind::Image(image) = blocks(&again)[1] else {
+        panic!("expected an image");
+    };
+    assert_eq!(
+        image.data.as_ref().unwrap().source,
+        Some(blob_data::Source::Inline(GIF.to_vec().into()))
+    );
 }
 
 #[tokio::test]

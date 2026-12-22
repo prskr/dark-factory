@@ -555,6 +555,24 @@ tests:
       - failedTemplate:
           errorPattern: maxDepth
 
+  - it: renders the task retention period with its default
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'taskRetention:\n  deleteAfterDays: 0\n'
+        documentIndex: 0
+
+  - it: renders the task retention period that is set
+    template: configmap.yaml
+    set:
+      taskRetention.deleteAfterDays: 30
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'taskRetention:\n  deleteAfterDays: 30\n'
+        documentIndex: 0
+
   - it: renders the scheduling waits with their defaults
     template: configmap.yaml
     asserts:

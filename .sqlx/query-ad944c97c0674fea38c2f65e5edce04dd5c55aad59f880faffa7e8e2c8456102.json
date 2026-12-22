@@ -1,0 +1,485 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT t.id, t.key, t.title, t.title_source, t.description, p.key AS project_key,\n            p.name AS project_name, p.repo_url, p.issue_tracker_url, ps.id AS persona_id,\n            ps.handle AS persona_handle, ps.display_name AS persona_display_name,\n            ps.harness AS persona_harness, ps.model AS persona_model,\n            ps.description AS persona_description, t.issue_number, t.status,\n            t.status_line, t.deleted_at IS NOT NULL AS \"deleted!\",\n            t.deleted_at, t.deleted_by,\n            t.pr_number, t.pr_url, t.pr_title, t.pr_attached,\n            t.read_only_workspace, t.archived_at,\n            EXISTS (SELECT 1 FROM agent_requests r\n                    WHERE r.task_id = t.id AND r.state = $2 AND r.kind = $3)\n                AS \"has_pending_approval!\",\n            t.branch,\n            t.resume_at, t.auto_resumes, t.created_by, creator.key AS \"creator_task_key?\",\n            EXISTS (SELECT 1 FROM routines r\n                    WHERE t.created_by->>'kind' = 'routine'\n                      AND r.id = (t.created_by->>'routine_id')::uuid)\n                AS \"creator_routine_exists!\",\n            parent.key AS \"parent_key?\", parent.title AS \"parent_title?\",\n            parent_persona.display_name AS \"parent_persona_display_name?\",\n            base.key AS \"base_task_key?\", base.title AS \"base_task_title?\",\n            COALESCE(parent.deleted_at IS NOT NULL, false) AS \"parent_deleted!\",\n            COALESCE(base.deleted_at IS NOT NULL, false) AS \"base_task_deleted!\"\n        FROM tasks t\n        JOIN projects p ON p.id = t.project_id\n        JOIN personas ps ON ps.id = t.persona_id\n        LEFT JOIN tasks creator ON creator.id =\n            CASE WHEN t.created_by->>'kind' = 'agent' THEN (t.created_by->>'task_id')::uuid END\n        LEFT JOIN tasks parent ON parent.id = t.parent_id\n        LEFT JOIN personas parent_persona ON parent_persona.id = parent.persona_id\n        LEFT JOIN tasks base ON base.id = t.base_task_id\n        WHERE t.key = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title_source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title_source"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "project_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "project_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "repo_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "repo_url"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "issue_tracker_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "issue_tracker_url"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "persona_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "persona_handle",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "handle"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "persona_display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "persona_harness",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "harness"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "persona_model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "persona_description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "issue_number",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "issue_number"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "status_line",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "status_line"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 19,
+        "name": "deleted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "deleted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "deleted_by",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "deleted_by"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "pr_number",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "pr_number"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "pr_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "pr_url"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "pr_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "pr_title"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "pr_attached",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "pr_attached"
+          }
+        }
+      },
+      {
+        "ordinal": 25,
+        "name": "read_only_workspace",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "read_only_workspace"
+          }
+        }
+      },
+      {
+        "ordinal": 26,
+        "name": "archived_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "archived_at"
+          }
+        }
+      },
+      {
+        "ordinal": 27,
+        "name": "has_pending_approval!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 28,
+        "name": "branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 29,
+        "name": "resume_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "resume_at"
+          }
+        }
+      },
+      {
+        "ordinal": 30,
+        "name": "auto_resumes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "auto_resumes"
+          }
+        }
+      },
+      {
+        "ordinal": 31,
+        "name": "created_by",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 32,
+        "name": "creator_task_key?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 33,
+        "name": "creator_routine_exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 34,
+        "name": "parent_key?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 35,
+        "name": "parent_title?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 36,
+        "name": "parent_persona_display_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personas",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 37,
+        "name": "base_task_key?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "ordinal": 38,
+        "name": "base_task_title?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 39,
+        "name": "parent_deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 40,
+        "name": "base_task_deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      null,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      null,
+      false,
+      true,
+      false,
+      false,
+      true,
+      null,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "ad944c97c0674fea38c2f65e5edce04dd5c55aad59f880faffa7e8e2c8456102"
+}

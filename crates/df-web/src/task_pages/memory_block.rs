@@ -1,6 +1,7 @@
 //! The modal that shows the memory block a run got at its start (`specs/agent-memory/spec.md`,
 //! "Memory on the run view"): the stored text as plain text, never rendered as Markdown. Served
-//! under `/tasks/{key}/runs/{run}/memory-block` and `/chats/{key}/runs/{run}/memory-block`.
+//! under `/tasks/{key}/runs/{run}/memory-block` and `/chats/{key}/runs/{run}/memory-block`; a
+//! deleted task answers `410 Gone` (design D9), also before the purge removed the block.
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -10,7 +11,7 @@ use df_db::memories::run_memory_context;
 use maud::html;
 use uuid::Uuid;
 
-use super::{Section, task_by_key};
+use super::{Section, content_task_by_key};
 use crate::WebState;
 use crate::components::{DialogStyle, dialog_with};
 use crate::layout::item_path;
@@ -26,7 +27,7 @@ pub(crate) async fn memory_block(
     if !crate::htmx::is_htmx(&headers) {
         return Redirect::to(&item_path(&key)).into_response();
     }
-    let task = match task_by_key(&state, section, &key).await {
+    let task = match content_task_by_key(&state, section, &key).await {
         Ok(task) => task,
         Err(response) => return *response,
     };

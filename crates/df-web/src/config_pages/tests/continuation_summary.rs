@@ -102,7 +102,7 @@ async fn the_new_project_form_shows_the_group_agent_runs() {
 
 // Scenario "Field on the settings page".
 #[tokio::test]
-async fn agent_runs_is_the_last_group_of_the_general_tab_after_forge_events() {
+async fn agent_runs_is_followed_by_the_task_retention_group_after_forge_events() {
     let app = TestApp::new().await;
     seed(&app.pool).await;
     minion_on(&app).await;
@@ -113,9 +113,10 @@ async fn agent_runs_is_the_last_group_of_the_general_tab_after_forge_events() {
     let general = &general[..general.find("id=\"panel-security\"").unwrap()];
     let forge = general.find(">Forge events</h3>").unwrap();
     let agent = general.find(">Agent runs</h3>").unwrap();
-    assert!(forge < agent, "{general}");
+    let retention = general.find(">Task retention</h3>").unwrap();
+    assert!(forge < agent && agent < retention, "{general}");
     assert!(
-        !general[agent..].contains("<section"),
+        !general[retention..].contains("<section"),
         "last group: {general}"
     );
     assert!(html.contains(">Continuation summary</label>"), "{html}");

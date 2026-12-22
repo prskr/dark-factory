@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT run_id AS \"run_id!\", SUM(n)::bigint AS \"count!\" FROM (\n            SELECT u.run_id, count(*) AS n FROM model_usage u JOIN runs r ON r.id = u.run_id\n            WHERE r.task_id = $1 AND NOT u.usage_known GROUP BY u.run_id\n            UNION ALL\n            SELECT t.run_id, t.unknown_requests AS n FROM model_usage_totals t\n            WHERE t.task_id = $1 AND t.run_id IS NOT NULL\n        ) u\n        GROUP BY run_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "8420ae311406e5df2cf870e75ddac276915a0ff0177768f7983529a93d14e00d"
+}

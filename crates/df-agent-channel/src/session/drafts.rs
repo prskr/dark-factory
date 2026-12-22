@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use df_db::transcript::Draft;
-use df_db::transcript::items::{ItemState, interrupts_open_items};
+use df_db::transcript::items::{BuiltItem, Fold, ItemState, fold_open};
 use df_proto::transcript::v1::Event;
 use tokio::time::Instant;
 
@@ -27,11 +27,14 @@ pub(super) enum Flush {
 }
 
 impl Flush {
-    pub(super) fn of_event(event: &Event) -> Self {
-        if interrupts_open_items(event) {
-            Self::Interrupt
-        } else {
-            Self::Close
+    /// The flush the next runtime event needs, given the open draft `open` (`None`: no draft is
+    /// open). The decision is the shared [`fold_open`], so the session and the transcript test
+    /// helper cannot drift apart; a chunk that joins keeps the draft open.
+    pub(super) fn of_event(open: Option<&BuiltItem>, event: &Event) -> Self {
+        match fold_open(open, event) {
+            Fold::Join => Self::Keep,
+            Fold::Close => Self::Close,
+            Fold::Interrupt => Self::Interrupt,
         }
     }
 }

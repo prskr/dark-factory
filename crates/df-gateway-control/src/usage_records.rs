@@ -62,7 +62,8 @@ impl GatewayUsage for UsageRecords {
                         to_count.push(record);
                     }
                 }
-                Ok(Inserted::Duplicate) => {}
+                // A deleted task takes no usage; logged in df-db (task-retention D4).
+                Ok(Inserted::Duplicate | Inserted::DeletedTask) => {}
                 Ok(Inserted::UnknownRun) => {
                     tracing::warn!(request_id = %record.request_id, "usage record dropped: unknown run");
                 }

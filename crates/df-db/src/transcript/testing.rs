@@ -1,12 +1,14 @@
-//! Stores transcript events as items for tests, the way a session without timers would: chunks
-//! join the run's open message, any other event closes it. Not for production code.
+//! Stores transcript events as items for tests, the way a session without timers would: the
+//! shared chunk-folding decision [`fold_open`] says whether a chunk joins the run's open
+//! message or thought and whether any other event closes or interrupts it. Not for production
+//! code.
 
 use df_core::{RunId, TaskId};
 use df_proto::transcript::v1::Event;
 use jiff::Timestamp;
 use sqlx::PgPool;
 
-use super::items::{BuiltItem, ItemState};
+use super::items::{BuiltItem, Fold, fold_open};
 use super::writer::{Draft, ItemRecord, StoredItem};
 use super::{ItemWriter, PreparedEvent, is_chunk, lock_run_and_task, runtime};
 use crate::pool::DbError;
@@ -39,43 +41,43 @@ pub async fn store_event(
     let lock = lock_run_and_task(&mut tx, run, task).await?;
     let mut writer = ItemWriter::new(&lock);
     let open = last_item(&mut tx, run).await?;
-    let id = if is_chunk(prepared.kind) {
-        let draft = match open {
-            Some(stored)
-                if stored.built.state == ItemState::Streaming
-                    && stored.built.accepts_chunk(&prepared.event) =>
-            {
-                if stored.built.last_seq >= seq {
-                    return Ok(None);
-                }
-                let mut draft = Draft {
-                    id: Some(stored.id),
-                    built: stored.built,
-                };
-                draft
-                    .built
-                    .push_chunk(seq, prepared.occurred_at, &prepared.event);
-                Some(draft)
-            }
-            other => {
-                close(&mut tx, &mut writer, other, false).await?;
-                BuiltItem::from_event(seq, prepared.occurred_at, &prepared.event)
-                    .map(|built| Draft { id: None, built })
-            }
+    let how = fold_open(open.as_ref().map(|stored| &stored.built), &prepared.event);
+    let id = if how == Fold::Join {
+        // `fold_open` joins only an open item that takes the chunk.
+        let Some(stored) = open else {
+            return Ok(None);
         };
-        match draft {
-            Some(mut draft) => {
-                writer
-                    .write_draft(&mut tx, &mut draft, super::SCHEMA_VERSION)
-                    .await?;
-                draft.id
-            }
-            None => None,
+        if stored.built.last_seq >= seq {
+            return Ok(None);
         }
+        let mut draft = Draft {
+            id: Some(stored.id),
+            built: stored.built,
+        };
+        draft
+            .built
+            .push_chunk(seq, prepared.occurred_at, &prepared.event);
+        writer
+            .write_draft(&mut tx, &mut draft, super::SCHEMA_VERSION)
+            .await?;
+        draft.id
     } else {
-        let interrupts = super::items::interrupts_open_items(&prepared.event);
-        close(&mut tx, &mut writer, open, interrupts).await?;
-        writer.append_runtime(&mut tx, &prepared).await?
+        close(&mut tx, &mut writer, open, how == Fold::Interrupt).await?;
+        if is_chunk(prepared.kind) {
+            let draft = BuiltItem::from_event(seq, prepared.occurred_at, &prepared.event)
+                .map(|built| Draft { id: None, built });
+            match draft {
+                Some(mut draft) => {
+                    writer
+                        .write_draft(&mut tx, &mut draft, super::SCHEMA_VERSION)
+                        .await?;
+                    draft.id
+                }
+                None => None,
+            }
+        } else {
+            writer.append_runtime(&mut tx, &prepared).await?
+        }
     };
     writer.finish(&mut tx).await?;
     tx.commit().await?;

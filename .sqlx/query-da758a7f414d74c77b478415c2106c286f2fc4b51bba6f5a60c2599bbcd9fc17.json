@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT CASE\n             WHEN NOT EXISTS (SELECT 1 FROM runs WHERE id = $1) THEN 'unknown'\n             WHEN EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id\n                          WHERE r.id = $1 AND t.deleted_at IS NOT NULL) THEN 'deleted'\n             ELSE 'duplicate' END AS \"state!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "da758a7f414d74c77b478415c2106c286f2fc4b51bba6f5a60c2599bbcd9fc17"
+}

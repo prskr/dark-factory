@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT p.key AS \"key!\" FROM tasks t JOIN projects p ON p.id = t.project_id\n        WHERE t.kind = 'chat' AND t.deleted_at IS NULL\n        ORDER BY task_last_activity(t.id, t.created_at) DESC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ea1b8858b8861de895d3f4d9b062ba40b33605ed313c7bf048db0f96cc8c6a2d"
+}

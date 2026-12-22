@@ -7,6 +7,7 @@ use df_db::artifacts::{
     ArtifactMeta, NewArtifact, WriteArtifactError, list_artifacts as db_list,
     read_artifact_content, readable_task, write_artifact as db_write,
 };
+use df_db::{DbError, deleted_key};
 use df_proto::transcript::v1::{BlobData, ContentBlock, ImageContent, blob_data, content_block};
 use serde_json::{Value, json};
 
@@ -68,6 +69,7 @@ pub(super) async fn write_artifact(
             return Ok(Outcome::error(rejected.to_string()));
         }
         Err(WriteArtifactError::Db(e)) => return Err(e.into()),
+        Err(WriteArtifactError::Store(e)) => return Err(DbError::from(e).into()),
     };
     let mut outcome = Outcome::ok(format!(
         "Artifact \"{}\" written: {}, {}, {} bytes.",
@@ -153,6 +155,8 @@ pub(super) async fn read_artifact(
 }
 
 /// The task a call acts on: its `task` key, default the run's task. `Err` is the uniform refusal.
+/// A deleted related task keeps its key, so the refusal names it (`task-retention` D9): its
+/// content is no longer served, also before the purge removed it.
 async fn resolve_task(
     ctx: &ChannelContext,
     rc: &RunContext,
@@ -164,7 +168,10 @@ async fn resolve_task(
         return Ok(Ok((key, rc.task.id)));
     }
     Ok(match readable_task(&ctx.pool, rc.task.id, &key).await? {
-        Some(task) => Ok((key, task)),
+        Some(task) => match deleted_key(&ctx.pool, task).await? {
+            Some(deleted) => Err(Outcome::error(format!("task {deleted} was deleted"))),
+            None => Ok((key, task)),
+        },
         None => Err(Outcome::error(NOT_RELATED)),
     })
 }

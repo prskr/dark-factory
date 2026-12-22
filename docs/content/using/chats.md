@@ -195,15 +195,44 @@ disabled and says why.
   message box.
 - **Unarchive** clears the record. If messages wait, the chat becomes `queued` and a run delivers
   them.
-- Chats are never deleted: transcripts, artifacts and the parent links of subtasks stay.
+- **Delete** (in the archive modal, see below) removes an archived chat like a closed task:
+  transcript, messages, artifacts, workspace and each run's detail text and summary are removed;
+  topic, persona, key, run numbers, outcomes and times, and usage stay as a tombstone, so the
+  parent links of its subtasks stay valid. A chat that is not archived offers no Delete; archive
+  it first.
 
 **Archived chats** at the end of the list opens the archive of the project: a searchable list (topic,
 persona and messages) with persona, topic, key, last message, number of artifacts and archive
-date. Selecting a chat turns the list into a sidebar next to the chat's **Transcript** (read-only)
-and **Artifacts** (cards, several per row; opening one shows it rendered, with a way back to the
-cards). **Unarchive** closes the modal and opens the chat. The stored session state of an archived
-chat stays, whatever `volumes.retainAfterCloseSeconds` says: that setting only concerns task
-volumes.
+date. Next to the count a toggle switches between **Archived** and **Deleted**; on **Deleted** the
+title reads "Deleted chats" and the list shows the project's deleted chats with persona, key and
+deletion date, each opening its deleted chat page; the search there covers topic and persona only,
+not messages, because a deleted chat's content is no longer served. Selecting an archived chat
+turns the list into a sidebar next to the chat's **Transcript** (read-only) and **Artifacts**
+(cards, several per row; opening one shows it rendered, with a way back to the cards), with a
+three-dot menu holding **Unarchive**, **Export** and **Delete**. A deleted chat has no pane in the
+modal: its tabs answer `410 Gone`, like every other content route of a deleted chat.
+**Unarchive** closes the modal and opens the chat. **Delete** is disabled with the reason when the
+chat is not deletable; otherwise it opens the confirmation "Delete `<KEY>`?", which names what is
+removed and what stays, lists the chat's subtasks under "Deleted with it" (absent when the chat
+has none), says that it cannot be undone, and offers **Export first** (downloads `<KEY>.zip`
+before you delete). The deletion takes the whole subtree: every subtask of the chat at
+every depth is deleted with it, each with its own audit entry. A deleted chat leaves the archived
+list and appears under **Deleted**. A deleted chat's page shows its topic, persona, key, archive
+date and the banner "Deleted on `<date>` by `<name>`; transcript, messages and artifacts were
+removed.", without actions; its actions (rename, stop, archive, unarchive) answer `410 Gone`. The
+stored session state of an archived chat stays, whatever `volumes.retainAfterCloseSeconds` says:
+that setting only concerns task volumes.
+
+## Export
+
+A board member downloads a chat as one zip archive: **Export** in the three-dot menu of the chat
+header (or of a selected chat in the archive modal) opens the warning and **Download** saves
+`<KEY>.zip`; the endpoint is `/chats/<KEY>/export`. The layout is the
+[export of a task](tasks.md#export): `manifest.json` with the chat's fields and runs,
+`transcript.jsonl` with every transcript item, the readable `conversation.md`, the artifacts under
+`artifacts/` and the blobs under `blobs/`. The archive may contain secrets from the transcript,
+and no import is promised. A deleted chat refuses the download (`410 Gone`); a download that makes
+no progress for 10 minutes is aborted, as for a task.
 
 ## Limits
 

@@ -1287,3 +1287,55 @@ async fn the_end_of_the_holding_run_clears_the_deadline_and_keeps_the_request_pe
     };
     assert!(published.contains(&changed), "{published:?}");
 }
+
+// Spec "No new content for deleted tasks": a task-scoped egress rule for a deleted task is
+// refused (`task-retention` D9) — a rule added after the delete would survive until the purge.
+#[tokio::test]
+async fn a_task_scoped_rule_for_a_deleted_task_is_refused() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let df7 = task(&pool, project(&pool, "DF").await).await;
+    // A deletable task: completed, no runs.
+    sqlx::query("UPDATE tasks SET status = 'completed' WHERE id = $1")
+        .bind(df7.id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    crate::task_retention::delete_task(
+        &mut tx,
+        &df7.key,
+        &human(),
+        crate::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let (principal, roles) = (human(), roles());
+    let actor = Actor {
+        principal: &principal,
+        roles: &roles,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    let error = create_http_host_entry(
+        &mut tx,
+        HostScope::Task(df7.id.as_uuid()),
+        "pypi.org",
+        443,
+        actor,
+        None,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, DbError::TaskDeleted(key) if *key == df7.key),
+        "{error}"
+    );
+    let rules: i64 = sqlx::query_scalar("SELECT count(*) FROM egress_allowlist WHERE task_id = $1")
+        .bind(df7.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rules, 0, "no rule is stored");
+}

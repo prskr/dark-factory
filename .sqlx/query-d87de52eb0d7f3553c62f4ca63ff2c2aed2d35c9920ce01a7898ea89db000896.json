@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT volume_provisioned_at IS NOT NULL AND volume_deleted_at IS NULL AS \"exists!\"\n           FROM tasks WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d87de52eb0d7f3553c62f4ca63ff2c2aed2d35c9920ce01a7898ea89db000896"
+}

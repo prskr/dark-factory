@@ -60,9 +60,11 @@ async fn finished_run(env: &Env, number: i64, messages: &[(&str, &str)]) -> i64 
 }
 
 async fn store_summary(env: &Env, covers_through: i64, text: &str) {
-    task_summaries::upsert(&env.ctx.pool, env.task.id, covers_through, text)
+    let mut tx = env.ctx.pool.begin().await.unwrap();
+    task_summaries::upsert(&mut tx, env.task.id, covers_through, text)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
 }
 
 /// `Assign.continuation.summary` of run `number`, which starts now.

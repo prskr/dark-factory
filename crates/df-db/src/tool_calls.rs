@@ -2,9 +2,9 @@
 //! runs and its result is stored once, so a re-sent call is answered, not executed again
 //! (`specs/factory-tools/spec.md`).
 
-use df_core::RunId;
+use df_core::{RunId, TaskId};
 use serde_json::Value;
-use sqlx::PgExecutor;
+use sqlx::{PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::pool::DbError;
@@ -21,13 +21,20 @@ pub struct StoredCall {
 }
 
 /// Claims `call_id` for `run_id`. Returns `true` for the first claim, `false` for a repeat.
+///
+/// The task row is locked `FOR SHARE` first and a deleted task is [`DbError::TaskDeleted`]:
+/// the claim-time check stops the forge call when the deletion committed first
+/// (`task-retention` D9). The caller commits the transaction right after, so no row lock is
+/// held while the tool runs.
 pub async fn claim(
-    executor: impl PgExecutor<'_>,
+    tx: &mut Transaction<'_, Postgres>,
     call_id: Uuid,
     run_id: RunId,
+    task_id: TaskId,
     tool_name: &str,
     arguments: &Value,
 ) -> Result<bool, DbError> {
+    crate::task_retention::lock_live_task(tx, task_id).await?;
     let claimed = sqlx::query!(
         r#"
         INSERT INTO tool_calls (call_id, run_id, tool_name, arguments)
@@ -39,24 +46,30 @@ pub async fn claim(
         tool_name,
         arguments
     )
-    .execute(executor)
+    .execute(&mut **tx)
     .await?;
     Ok(claimed.rows_affected() == 1)
 }
 
 /// Stores `result` for the call unless a result is already there: the first one is kept.
+///
+/// Like [`claim`], the task row is locked `FOR SHARE` first and a deleted task is refused, so
+/// the result and its blob writes stay in the caller's transaction under that lock
+/// (`task-retention` D9).
 pub async fn store_result(
-    executor: impl PgExecutor<'_>,
+    tx: &mut Transaction<'_, Postgres>,
     call_id: Uuid,
+    task_id: TaskId,
     result: &Value,
 ) -> Result<(), DbError> {
+    crate::task_retention::lock_live_task(tx, task_id).await?;
     sqlx::query!(
         "UPDATE tool_calls SET result = $2, completed_at = now()
          WHERE call_id = $1 AND result IS NULL",
         call_id,
         result
     )
-    .execute(executor)
+    .execute(&mut **tx)
     .await?;
     Ok(())
 }

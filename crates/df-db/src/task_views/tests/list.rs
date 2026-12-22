@@ -201,6 +201,7 @@ async fn the_sort_keeps_the_status_and_project_filters() {
         project_key: Some("DF".into()),
         scope: None,
         sort: TaskSort::UpdatedAsc,
+        only_deleted: false,
     };
     let keys: Vec<_> = list_task_items(&pool, &filter)
         .await
@@ -284,4 +285,216 @@ async fn narrower_sets_and_counts_per_project_and_status() {
     assert_eq!(counts.len(), 1);
     assert_eq!(counts[0].status, TaskStatus::RateLimited);
     assert_eq!(counts[0].count, 1);
+}
+
+// --- Section 7.2: deleted tasks are listed only under the Deleted filter ---
+
+/// A project with a persona and one completed task with a terminal run, deleted with
+/// `delete_task` as the board member Peter.
+async fn deleted_task(pool: &PgPool) -> crate::tasks::TaskRow {
+    let key: df_core::ProjectKey = "DF".parse().unwrap();
+    let (project, persona) = crate::tasks::tests::seed_project_and_persona(pool, &key, "Linus")
+        .await
+        .unwrap();
+    let task = crate::create_task(
+        pool,
+        crate::tasks::tests::new_task(project, persona, Some("T")),
+    )
+    .await
+    .unwrap()
+    .0;
+    crate::task_events::set_status_for_test(pool, task.id, TaskStatus::Completed).await;
+    sqlx::query("INSERT INTO runs (id, task_id, number, state, ended_at) VALUES ($1, $2, 1, 'succeeded', now())")
+        .bind(Uuid::now_v7())
+        .bind(task.id.as_uuid())
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    crate::task_retention::delete_task(
+        &mut tx,
+        &task.key,
+        &Principal::human(df_core::UserId::new(), "Peter"),
+        crate::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    task
+}
+
+// Scenario "All filter" and "Deleted filter" (`task-ui`): a deleted task is not listed by the
+// default filters; the Deleted filter lists it with its deletion date.
+#[tokio::test]
+async fn a_deleted_task_is_listed_only_under_the_deleted_filter() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let task = deleted_task(&pool).await;
+
+    let default = list_task_items(&pool, &TaskFilter::default())
+        .await
+        .unwrap();
+    assert!(default.is_empty(), "{default:?}");
+    let done = list_task_items(
+        &pool,
+        &TaskFilter {
+            group: Some(StatusSet::Done),
+            ..TaskFilter::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(done.is_empty(), "{done:?}");
+
+    let deleted = list_task_items(
+        &pool,
+        &TaskFilter {
+            only_deleted: true,
+            ..TaskFilter::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].key, task.key);
+    assert!(
+        deleted[0].deleted_at.is_some(),
+        "the row shows the deletion date"
+    );
+}
+
+// Scenario "Deleted subtask in the Deleted filter" and "Deleted subtasks in open rows"
+// (`task-ui`): the Deleted filter lists a deleted subtask as its own flat row; the subtasks of
+// an open row leave it out.
+#[tokio::test]
+async fn a_deleted_subtask_is_a_flat_row_only_under_the_deleted_filter() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let key: df_core::ProjectKey = "DF".parse().unwrap();
+    let (project, persona) = crate::tasks::tests::seed_project_and_persona(&pool, &key, "Linus")
+        .await
+        .unwrap();
+    let parent = crate::create_task(
+        &pool,
+        crate::tasks::tests::new_task(project, persona, Some("P")),
+    )
+    .await
+    .unwrap()
+    .0;
+    let mut input = crate::tasks::tests::new_task(project, persona, Some("S"));
+    input.parent_id = Some(parent.id);
+    let subtask = crate::create_task(&pool, input).await.unwrap().0;
+    for task in [&parent, &subtask] {
+        crate::task_events::set_status_for_test(&pool, task.id, TaskStatus::Completed).await;
+        sqlx::query("INSERT INTO runs (id, task_id, number, state, ended_at) VALUES ($1, $2, 1, 'succeeded', now())")
+            .bind(Uuid::now_v7())
+            .bind(task.id.as_uuid())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    // The subtask is deleted alone (design D7): its parent stays.
+    let mut tx = pool.begin().await.unwrap();
+    crate::task_retention::delete_task(
+        &mut tx,
+        &subtask.key,
+        &crate::tasks::tests::human(),
+        crate::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let open_row = list_task_items(
+        &pool,
+        &TaskFilter {
+            scope: Some(ListScope::SubtasksOf(parent.id)),
+            ..TaskFilter::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(open_row.is_empty(), "{open_row:?}");
+    let parent_row = list_task_items(&pool, &TaskFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(parent_row.len(), 1);
+    assert!(
+        !parent_row[0].has_subtasks,
+        "no disclosure control for a deleted subtask: {parent_row:?}"
+    );
+
+    let deleted = list_task_items(
+        &pool,
+        &TaskFilter {
+            only_deleted: true,
+            ..TaskFilter::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        deleted.iter().map(|t| t.key.clone()).collect::<Vec<_>>(),
+        vec![subtask.key.clone()]
+    );
+}
+
+// Scenario "Done counter after a deletion" (`task-ui`): the project counters leave out deleted
+// tasks.
+#[tokio::test]
+async fn the_project_counters_exclude_deleted_tasks() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let task = deleted_task(&pool).await;
+    let _ = task;
+
+    let counts = list_project_filter_items(&pool, None).await.unwrap();
+    assert_eq!(counts[0].task_count, 0, "{counts:?}");
+    let status_counts = project_status_counts(&pool).await.unwrap();
+    assert!(status_counts.is_empty(), "{status_counts:?}");
+}
+
+// The detail of a deleted task carries its deletion time and deleter, and a link to a deleted
+// parent is marked (`task-retention` 7.1, 7.3).
+#[tokio::test]
+async fn the_detail_of_a_deleted_task_names_the_deletion_and_marks_a_deleted_parent() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let key: df_core::ProjectKey = "DF".parse().unwrap();
+    let (project, persona) = crate::tasks::tests::seed_project_and_persona(&pool, &key, "Linus")
+        .await
+        .unwrap();
+    let parent = crate::create_task(
+        &pool,
+        crate::tasks::tests::new_task(project, persona, Some("P")),
+    )
+    .await
+    .unwrap()
+    .0;
+    let mut input = crate::tasks::tests::new_task(project, persona, Some("S"));
+    input.parent_id = Some(parent.id);
+    let subtask = crate::create_task(&pool, input).await.unwrap().0;
+    for task in [&parent, &subtask] {
+        crate::task_events::set_status_for_test(&pool, task.id, TaskStatus::Completed).await;
+        sqlx::query("INSERT INTO runs (id, task_id, number, state, ended_at) VALUES ($1, $2, 1, 'succeeded', now())")
+            .bind(Uuid::now_v7())
+            .bind(task.id.as_uuid())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let mut tx = pool.begin().await.unwrap();
+    crate::task_retention::delete_task(
+        &mut tx,
+        &parent.key,
+        &Principal::human(df_core::UserId::new(), "Peter"),
+        crate::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let detail = get_task_detail(&pool, subtask.id).await.unwrap().unwrap();
+    assert!(detail.deleted);
+    assert!(detail.deleted_at.is_some());
+    assert_eq!(detail.deleted_by_name.as_deref(), Some("Peter"));
+    assert!(detail.parent_deleted, "{detail:?}");
+    let parent_detail = get_task_detail(&pool, parent.id).await.unwrap().unwrap();
+    assert!(!parent_detail.parent_deleted);
 }

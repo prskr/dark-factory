@@ -64,6 +64,9 @@ pub struct TaskListItem {
     pub needs_you_below: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// When the task was deleted; set only under the Deleted filter, whose rows show the
+    /// deletion date instead of the update time (`task-retention` 7.2).
+    pub deleted_at: Option<Timestamp>,
 }
 
 /// A row of the task list as `query_as!` reads it.
@@ -87,6 +90,7 @@ struct TaskListRow {
     needs_you_below: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
+    deleted_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<TaskListRow> for TaskListItem {
@@ -115,6 +119,7 @@ impl TryFrom<TaskListRow> for TaskListItem {
             needs_you_below: row.needs_you_below,
             created_at: row.created_at,
             updated_at: row.updated_at,
+            deleted_at: row.deleted_at.map(Into::into),
         })
     }
 }
@@ -142,6 +147,10 @@ pub struct TaskFilter {
     pub scope: Option<ListScope>,
     /// The order of the rows.
     pub sort: TaskSort,
+    /// List only deleted tasks (`true`) or only tasks that are not deleted (`false`, the
+    /// default): deleted tasks appear only under the Deleted filter, and open rows and scoped
+    /// lists leave out deleted subtasks (`task-retention` 7.2, design D9).
+    pub only_deleted: bool,
 }
 
 /// What a [`TaskFilter`] binds in the list query.
@@ -154,6 +163,7 @@ struct Selection<'a> {
     key: Option<String>,
     /// Active also keeps a final top-level task while a task below it needs you.
     keeps_finished: bool,
+    only_deleted: bool,
 }
 
 impl TaskFilter {
@@ -163,15 +173,18 @@ impl TaskFilter {
         let by_filters = || Selection {
             statuses: self.group.map(statuses_of),
             project_key: self.project_key.as_deref(),
+            only_deleted: self.only_deleted,
             ..Selection::default()
         };
         match &self.scope {
             Some(ListScope::SubtasksOf(parent)) => Selection {
                 subtasks_of: Some(parent.as_uuid()),
+                only_deleted: self.only_deleted,
                 ..Selection::default()
             },
             Some(ListScope::Task(key)) => Selection {
                 key: Some(key.to_string()),
+                only_deleted: self.only_deleted,
                 ..Selection::default()
             },
             Some(ListScope::TopLevel) => Selection {
@@ -216,6 +229,12 @@ pub struct TaskDetail {
     pub issue_number: Option<i64>,
     pub status: TaskStatus,
     pub status_line: String,
+    /// The task was deleted (`task-retention`): a tombstone whose content is no longer served.
+    pub deleted: bool,
+    /// When the task was deleted, for the banner of its deleted page.
+    pub deleted_at: Option<Timestamp>,
+    /// The display name of who deleted the task (a board member or the retention policy).
+    pub deleted_by_name: Option<String>,
     pub pr_number: Option<i64>,
     pub pr_url: Option<String>,
     pub pr_title: Option<String>,
@@ -241,9 +260,13 @@ pub struct TaskDetail {
     pub parent_title: Option<String>,
     /// The persona of the parent, which a chat parent shows next to its key.
     pub parent_persona_display_name: Option<String>,
+    /// The parent was deleted; its link carries the "deleted" marker (`task-retention` 7.3).
+    pub parent_deleted: bool,
     /// The task whose branch this one builds on.
     pub base_task_key: Option<String>,
     pub base_task_title: Option<String>,
+    /// The base task was deleted; its link carries the "deleted" marker.
+    pub base_task_deleted: bool,
 }
 
 /// A task detail as `query_as!` reads it.
@@ -266,6 +289,9 @@ struct TaskDetailRow {
     issue_number: Option<i64>,
     status: String,
     status_line: String,
+    deleted: bool,
+    deleted_at: Option<jiff_sqlx::Timestamp>,
+    deleted_by: Option<serde_json::Value>,
     pr_number: Option<i64>,
     pr_url: Option<String>,
     pr_title: Option<String>,
@@ -282,8 +308,10 @@ struct TaskDetailRow {
     parent_key: Option<String>,
     parent_title: Option<String>,
     parent_persona_display_name: Option<String>,
+    parent_deleted: bool,
     base_task_key: Option<String>,
     base_task_title: Option<String>,
+    base_task_deleted: bool,
 }
 
 impl TryFrom<TaskDetailRow> for TaskDetail {
@@ -309,6 +337,12 @@ impl TryFrom<TaskDetailRow> for TaskDetail {
             issue_number: row.issue_number,
             status: row.status.parse()?,
             status_line: row.status_line,
+            deleted: row.deleted,
+            deleted_at: row.deleted_at.map(Into::into),
+            deleted_by_name: row
+                .deleted_by
+                .and_then(|value| serde_json::from_value::<Principal>(value).ok())
+                .map(|principal| principal.display_name().to_string()),
             pr_number: row.pr_number,
             pr_url: row.pr_url,
             pr_title: row.pr_title,
@@ -325,8 +359,10 @@ impl TryFrom<TaskDetailRow> for TaskDetail {
             parent_key: row.parent_key,
             parent_title: row.parent_title,
             parent_persona_display_name: row.parent_persona_display_name,
+            parent_deleted: row.parent_deleted,
             base_task_key: row.base_task_key,
             base_task_title: row.base_task_title,
+            base_task_deleted: row.base_task_deleted,
         })
     }
 }
@@ -338,6 +374,8 @@ pub struct DependencyView {
     pub title: String,
     pub kind: DependencyKind,
     pub satisfied: bool,
+    /// The task was deleted; its link carries the "deleted" marker (`task-retention` 7.3).
+    pub deleted: bool,
 }
 
 /// A task that waits for this task.
@@ -347,6 +385,8 @@ pub struct DependantView {
     pub title: String,
     pub kind: DependencyKind,
     pub status: TaskStatus,
+    /// The task was deleted; its link carries the "deleted" marker.
+    pub deleted: bool,
 }
 
 /// The dependencies of a task and the tasks that depend on it, ordered by task number.
@@ -455,7 +495,7 @@ pub async fn list_task_items(
                COALESCE(sub.done, 0) AS "subtasks_done!", COALESCE(sub.total, 0) AS "subtasks_total!",
                COALESCE(sub.all_subtasks, 0) > 0 AS "has_subtasks!",
                COALESCE(nb.own, 0) > 0 AS "needs_you!", COALESCE(nb.below, 0) AS "needs_you_below!",
-               t.created_at, t.updated_at
+               t.created_at, t.updated_at, t.deleted_at
         FROM tasks t
         JOIN projects p ON p.id = t.project_id
         JOIN personas ps ON ps.id = t.persona_id
@@ -464,7 +504,7 @@ pub async fn list_task_items(
             SELECT count(*) FILTER (WHERE s.status = ANY($4)) AS done,
                    count(*) FILTER (WHERE s.status <> 'cancelled') AS total,
                    count(*) AS all_subtasks
-            FROM tasks s WHERE s.parent_id = t.id
+            FROM tasks s WHERE s.parent_id = t.id AND s.deleted_at IS NULL
         ) sub ON true
         LEFT JOIN LATERAL (
             WITH RECURSIVE tree AS (
@@ -491,6 +531,7 @@ pub async fn list_task_items(
                                         AND xparent.status <> ALL($7), false)))
         ) nb ON true
         WHERE t.kind = 'task'
+          AND (t.deleted_at IS NOT NULL) = $12
           AND ($8::uuid IS NULL OR t.parent_id = $8)
           AND ($11::text IS NULL OR t.key = $11)
           AND (NOT $9 OR t.parent_id IS NULL OR tp.kind = 'chat')
@@ -513,7 +554,8 @@ pub async fn list_task_items(
         selection.subtasks_of,
         selection.top_level,
         selection.keeps_finished,
-        selection.key
+        selection.key,
+        selection.only_deleted
     )
     .fetch_all(pool)
     .await?
@@ -581,6 +623,7 @@ const fn order_key(sort: TaskSort) -> &'static str {
 }
 
 /// All projects by name with their number of tasks in `group` (all tasks without a group).
+/// Deleted tasks are never counted (`task-retention` 7.2).
 pub async fn list_project_filter_items(
     pool: &PgPool,
     group: Option<StatusSet>,
@@ -593,7 +636,7 @@ pub async fn list_project_filter_items(
                count(t.id) FILTER (WHERE $1::text[] IS NULL OR t.status = ANY($1))
                    AS "task_count!"
         FROM projects p
-        LEFT JOIN tasks t ON t.project_id = p.id AND t.kind = 'task'
+        LEFT JOIN tasks t ON t.project_id = p.id AND t.kind = 'task' AND t.deleted_at IS NULL
         GROUP BY p.id
         ORDER BY p.name, p.key
         "#,
@@ -615,7 +658,9 @@ pub async fn get_task_detail_by_key(
             ps.handle AS persona_handle, ps.display_name AS persona_display_name,
             ps.harness AS persona_harness, ps.model AS persona_model,
             ps.description AS persona_description, t.issue_number, t.status,
-            t.status_line, t.pr_number, t.pr_url, t.pr_title, t.pr_attached,
+            t.status_line, t.deleted_at IS NOT NULL AS "deleted!",
+            t.deleted_at, t.deleted_by,
+            t.pr_number, t.pr_url, t.pr_title, t.pr_attached,
             t.read_only_workspace, t.archived_at,
             EXISTS (SELECT 1 FROM agent_requests r
                     WHERE r.task_id = t.id AND r.state = $2 AND r.kind = $3)
@@ -628,7 +673,9 @@ pub async fn get_task_detail_by_key(
                 AS "creator_routine_exists!",
             parent.key AS "parent_key?", parent.title AS "parent_title?",
             parent_persona.display_name AS "parent_persona_display_name?",
-            base.key AS "base_task_key?", base.title AS "base_task_title?"
+            base.key AS "base_task_key?", base.title AS "base_task_title?",
+            COALESCE(parent.deleted_at IS NOT NULL, false) AS "parent_deleted!",
+            COALESCE(base.deleted_at IS NOT NULL, false) AS "base_task_deleted!"
         FROM tasks t
         JOIN projects p ON p.id = t.project_id
         JOIN personas ps ON ps.id = t.persona_id
@@ -658,7 +705,9 @@ pub async fn get_task_detail(pool: &PgPool, id: TaskId) -> Result<Option<TaskDet
             ps.handle AS persona_handle, ps.display_name AS persona_display_name,
             ps.harness AS persona_harness, ps.model AS persona_model,
             ps.description AS persona_description, t.issue_number, t.status,
-            t.status_line, t.pr_number, t.pr_url, t.pr_title, t.pr_attached,
+            t.status_line, t.deleted_at IS NOT NULL AS "deleted!",
+            t.deleted_at, t.deleted_by,
+            t.pr_number, t.pr_url, t.pr_title, t.pr_attached,
             t.read_only_workspace, t.archived_at,
             EXISTS (SELECT 1 FROM agent_requests r
                     WHERE r.task_id = t.id AND r.state = $2 AND r.kind = $3)
@@ -671,7 +720,9 @@ pub async fn get_task_detail(pool: &PgPool, id: TaskId) -> Result<Option<TaskDet
                 AS "creator_routine_exists!",
             parent.key AS "parent_key?", parent.title AS "parent_title?",
             parent_persona.display_name AS "parent_persona_display_name?",
-            base.key AS "base_task_key?", base.title AS "base_task_title?"
+            base.key AS "base_task_key?", base.title AS "base_task_title?",
+            COALESCE(parent.deleted_at IS NOT NULL, false) AS "parent_deleted!",
+            COALESCE(base.deleted_at IS NOT NULL, false) AS "base_task_deleted!"
         FROM tasks t
         JOIN projects p ON p.id = t.project_id
         JOIN personas ps ON ps.id = t.persona_id
@@ -692,6 +743,45 @@ pub async fn get_task_detail(pool: &PgPool, id: TaskId) -> Result<Option<TaskDet
     .transpose()
 }
 
+/// A task of the subtree a delete removes, a row of the delete confirmation (design D7, D8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletionSubtreeItem {
+    pub key: String,
+    pub title: String,
+    /// The depth below the deleted task: 1 for a direct subtask, 2 for a grandchild, …
+    pub depth: i32,
+}
+
+/// The whole subtree a delete of the task `key` tombstones (spec "Subtasks are deleted with
+/// their parent", design D7): its descendants at any depth that are not deleted yet, direct
+/// subtasks first. The delete confirmation lists them (design D8); the delete itself re-reads
+/// the subtree under the row locks ([`crate::task_retention::delete_task`]).
+pub async fn deletion_subtree(
+    pool: &PgPool,
+    key: &TaskKey,
+) -> Result<Vec<DeletionSubtreeItem>, DbError> {
+    Ok(sqlx::query_as!(
+        DeletionSubtreeItem,
+        r#"
+        WITH RECURSIVE sub AS (
+            SELECT t.id, t.key, t.title, t.number, t.deleted_at, 1 AS depth
+            FROM tasks t JOIN tasks parent ON parent.id = t.parent_id
+            WHERE parent.key = $1
+            UNION ALL
+            SELECT t.id, t.key, t.title, t.number, t.deleted_at, sub.depth + 1
+            FROM tasks t JOIN sub ON t.parent_id = sub.id
+        )
+        SELECT key AS "key!", title AS "title!", depth AS "depth!"
+        FROM sub
+        WHERE deleted_at IS NULL
+        ORDER BY depth, number, id
+        "#,
+        key.to_string()
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
 /// A direct subtask of a task, a row of its Subtasks tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubtaskItem {
@@ -699,6 +789,8 @@ pub struct SubtaskItem {
     pub title: String,
     pub title_source: TitleSource,
     pub status: TaskStatus,
+    /// The subtask was deleted; its row carries the "deleted" marker (`task-retention` 7.3).
+    pub deleted: bool,
     /// The subtask's own subtasks.
     pub subtasks: SubtaskProgress,
 }
@@ -708,6 +800,7 @@ struct SubtaskRecord {
     title: String,
     title_source: String,
     status: String,
+    deleted: bool,
     subtasks_done: i64,
     subtasks_total: i64,
 }
@@ -718,6 +811,7 @@ pub async fn list_subtasks(pool: &PgPool, parent: TaskId) -> Result<Vec<SubtaskI
         SubtaskRecord,
         r#"
         SELECT s.key, s.title, s.title_source, s.status,
+               s.deleted_at IS NOT NULL AS "deleted!",
                count(g.id) FILTER (WHERE g.status = ANY($2)) AS "subtasks_done!",
                count(g.id) FILTER (WHERE g.status <> 'cancelled') AS "subtasks_total!"
         FROM tasks s LEFT JOIN tasks g ON g.parent_id = s.id
@@ -737,6 +831,7 @@ pub async fn list_subtasks(pool: &PgPool, parent: TaskId) -> Result<Vec<SubtaskI
             title: r.title,
             title_source: r.title_source.parse()?,
             status: r.status.parse()?,
+            deleted: r.deleted,
             subtasks: SubtaskProgress {
                 done: r.subtasks_done,
                 total: r.subtasks_total,
@@ -751,6 +846,7 @@ struct DependencyRecord {
     title: String,
     kind: String,
     status: String,
+    deleted: bool,
     first_completed_at: Option<jiff_sqlx::Timestamp>,
     first_done_at: Option<jiff_sqlx::Timestamp>,
 }
@@ -759,7 +855,8 @@ struct DependencyRecord {
 pub async fn list_dependencies(pool: &PgPool, task_id: TaskId) -> Result<Dependencies, DbError> {
     let waits_for = sqlx::query_as!(
         DependencyRecord,
-        "SELECT t.key, t.title, d.kind, t.status, t.first_completed_at, t.first_done_at
+        "SELECT t.key, t.title, d.kind, t.status, t.deleted_at IS NOT NULL AS \"deleted!\",
+                t.first_completed_at, t.first_done_at
          FROM task_dependencies d JOIN tasks t ON t.id = d.depends_on_task_id
          WHERE d.task_id = $1 ORDER BY t.number",
         task_id.as_uuid()
@@ -768,7 +865,8 @@ pub async fn list_dependencies(pool: &PgPool, task_id: TaskId) -> Result<Depende
     .await?;
     let needed_by = sqlx::query_as!(
         DependencyRecord,
-        "SELECT t.key, t.title, d.kind, t.status, t.first_completed_at, t.first_done_at
+        "SELECT t.key, t.title, d.kind, t.status, t.deleted_at IS NOT NULL AS \"deleted!\",
+                t.first_completed_at, t.first_done_at
          FROM task_dependencies d JOIN tasks t ON t.id = d.task_id
          WHERE d.depends_on_task_id = $1 ORDER BY t.number",
         task_id.as_uuid()
@@ -789,6 +887,7 @@ pub async fn list_dependencies(pool: &PgPool, task_id: TaskId) -> Result<Depende
                     key: r.key,
                     title: r.title,
                     kind,
+                    deleted: r.deleted,
                 })
             })
             .collect::<Result<_, DbError>>()?,
@@ -800,6 +899,7 @@ pub async fn list_dependencies(pool: &PgPool, task_id: TaskId) -> Result<Depende
                     status: r.status.parse()?,
                     key: r.key,
                     title: r.title,
+                    deleted: r.deleted,
                 })
             })
             .collect::<Result<_, DbError>>()?,
@@ -807,7 +907,8 @@ pub async fn list_dependencies(pool: &PgPool, task_id: TaskId) -> Result<Depende
 }
 
 /// Runs of a task, newest first, with token usage summed per model from the gateway's records
-/// and the count of requests with unknown usage.
+/// and the count of requests with unknown usage. The records of a deleted task are purged into
+/// `model_usage_totals` (D4); the query reads both tables, so the values stay the same.
 pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, DbError> {
     let runs = sqlx::query_as!(
         RunRow,
@@ -821,15 +922,25 @@ pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, D
     let usage = sqlx::query_as!(
         RunUsageRow,
         r#"
-        SELECT u.run_id AS "run_id!", COALESCE(u.model, 'unknown') AS "model_id!",
-               COALESCE(SUM(u.input_tokens), 0)::bigint AS "input_tokens!",
-               COALESCE(SUM(u.output_tokens), 0)::bigint AS "output_tokens!",
-               COALESCE(SUM(u.cache_read_tokens), 0)::bigint AS "cache_read_tokens!",
-               COALESCE(SUM(u.cache_write_tokens), 0)::bigint AS "cache_write_tokens!"
-        FROM model_usage u JOIN runs r ON r.id = u.run_id
-        WHERE r.task_id = $1 AND u.usage_known
-        GROUP BY u.run_id, u.model
-        ORDER BY u.run_id, 2
+        SELECT run_id AS "run_id!", model_id AS "model_id!",
+               COALESCE(SUM(input_tokens), 0)::bigint AS "input_tokens!",
+               COALESCE(SUM(output_tokens), 0)::bigint AS "output_tokens!",
+               COALESCE(SUM(cache_read_tokens), 0)::bigint AS "cache_read_tokens!",
+               COALESCE(SUM(cache_write_tokens), 0)::bigint AS "cache_write_tokens!"
+        FROM (
+            SELECT u.run_id, COALESCE(NULLIF(u.model, ''), 'unknown') AS model_id,
+                   u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens
+            FROM model_usage u JOIN runs r ON r.id = u.run_id
+            WHERE r.task_id = $1 AND u.usage_known
+            UNION ALL
+            SELECT t.run_id, COALESCE(NULLIF(t.model, ''), 'unknown') AS model_id,
+                   t.input_tokens, t.output_tokens, t.cache_read_tokens, t.cache_write_tokens
+            FROM model_usage_totals t
+            WHERE t.task_id = $1 AND t.run_id IS NOT NULL
+              AND t.requests > t.unknown_requests
+        ) u
+        GROUP BY run_id, model_id
+        ORDER BY run_id, 2
         "#,
         task_id.as_uuid()
     )
@@ -837,8 +948,14 @@ pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, D
     .await?;
     let unknown = sqlx::query!(
         r#"
-        SELECT u.run_id AS "run_id!", count(*) AS "count!" FROM model_usage u JOIN runs r ON r.id = u.run_id
-        WHERE r.task_id = $1 AND NOT u.usage_known GROUP BY u.run_id
+        SELECT run_id AS "run_id!", SUM(n)::bigint AS "count!" FROM (
+            SELECT u.run_id, count(*) AS n FROM model_usage u JOIN runs r ON r.id = u.run_id
+            WHERE r.task_id = $1 AND NOT u.usage_known GROUP BY u.run_id
+            UNION ALL
+            SELECT t.run_id, t.unknown_requests AS n FROM model_usage_totals t
+            WHERE t.task_id = $1 AND t.run_id IS NOT NULL
+        ) u
+        GROUP BY run_id
         "#,
         task_id.as_uuid()
     )
@@ -1070,10 +1187,12 @@ struct StatusCountRow {
 }
 
 /// Tasks per project and status in one grouped query; the UI folds them into its columns.
+/// Deleted tasks are never counted (`task-retention` 7.2).
 pub async fn project_status_counts(pool: &PgPool) -> Result<Vec<ProjectStatusCount>, DbError> {
     sqlx::query_as!(
         StatusCountRow,
-        r#"SELECT project_id, status, count(*) AS "count!" FROM tasks GROUP BY project_id, status"#
+        r#"SELECT project_id, status, count(*) AS "count!" FROM tasks
+           WHERE deleted_at IS NULL GROUP BY project_id, status"#
     )
     .fetch_all(pool)
     .await?

@@ -23,7 +23,9 @@ mod runtime;
 pub mod testing;
 mod writer;
 
-pub use runtime::{PreparedEvent, allowed_from_runtime, externalize_block, is_chunk, prepare};
+pub use runtime::{
+    PreparedEvent, allowed_from_runtime, externalize_block, externalize_block_in, is_chunk, prepare,
+};
 pub use writer::{Draft, ItemWriter, StoredItem, open_draft};
 
 /// The `transcript_items.kind` values, which also name the kinds of the events they come from.
@@ -97,6 +99,11 @@ impl RunTaskLock {
 /// transcript items holds the task row; one that also locks a run row takes that first,
 /// otherwise two of them can deadlock. A caller that updates the task row itself locks before
 /// that update.
+///
+/// A deleted task is [`DbError::TaskDeleted`]: deleted tasks take no new content, so every
+/// writer that takes its lock here — the transcript item writer (runtime items, drafts and
+/// control-plane items), artifact writes, session snapshot writes, Git push records — is
+/// refused (`task-retention` D9).
 pub async fn lock_run_and_task(
     tx: &mut Transaction<'_, Postgres>,
     run_id: RunId,
@@ -108,12 +115,17 @@ pub async fn lock_run_and_task(
     )
     .fetch_optional(&mut **tx)
     .await?;
-    sqlx::query!(
-        "SELECT 1 AS one FROM tasks WHERE id = $1 FOR UPDATE",
+    let task = sqlx::query!(
+        r#"SELECT key, deleted_at IS NOT NULL AS "deleted!" FROM tasks WHERE id = $1 FOR UPDATE"#,
         task_id.as_uuid()
     )
     .fetch_optional(&mut **tx)
     .await?;
+    if let Some(task) = task
+        && task.deleted
+    {
+        return Err(DbError::TaskDeleted(task.key.parse()?));
+    }
     Ok(RunTaskLock { run_id, task_id })
 }
 

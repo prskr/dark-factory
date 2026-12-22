@@ -17,6 +17,7 @@ mod persona_page;
 mod personas;
 mod project_page;
 mod projects;
+mod retention;
 mod routines;
 mod signing_key;
 mod skill_assignment;

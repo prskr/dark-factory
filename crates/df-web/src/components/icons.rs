@@ -40,6 +40,8 @@ pub enum Icon {
     Link,
     /// Delete (Lucide `trash`).
     Trash,
+    /// Download an export archive (Lucide `download`).
+    Download,
     /// Row actions menu (Lucide `ellipsis`).
     Ellipsis,
     /// A sandbox (Lucide `box`).
@@ -147,6 +149,7 @@ impl Icon {
         Self::ArrowUp,
         Self::Link,
         Self::Trash,
+        Self::Download,
         Self::Ellipsis,
         Self::Box,
         Self::Server,
@@ -251,6 +254,7 @@ impl Icon {
             Self::Webhook => include_str!("icons/webhook.svg"),
             Self::PullRequestDraft => include_str!("icons/pull_request_draft.svg"),
             Self::Trash => include_str!("icons/trash.svg"),
+            Self::Download => include_str!("icons/download.svg"),
             Self::Ellipsis => include_str!("icons/ellipsis.svg"),
             Self::Box => include_str!("icons/box.svg"),
             Self::Server => include_str!("icons/server.svg"),

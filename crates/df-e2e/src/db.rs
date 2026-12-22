@@ -430,6 +430,17 @@ pub async fn wait_for_status(pool: &PgPool, key: &str, status: TaskStatus) -> Re
     .await
 }
 
+/// Waits until task `key` has no run in flight and is `waiting`: every run has an outcome.
+pub async fn wait_idle(pool: &PgPool, key: &str) -> Result<()> {
+    eventually(&format!("task {key} to be idle"), RUN_TIMEOUT, || async {
+        let runs = runs(pool, key).await?;
+        let ended = runs.iter().all(|run| run.outcome.is_some());
+        let waiting = task_status(pool, key).await? == TaskStatus::Waiting;
+        Ok((ended && waiting).then_some(()))
+    })
+    .await
+}
+
 /// The id of task `key`.
 pub async fn task_id(pool: &PgPool, key: &str) -> Result<Uuid> {
     sqlx::query_scalar!("SELECT id FROM tasks WHERE key = $1", key)

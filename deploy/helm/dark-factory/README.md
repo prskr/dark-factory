@@ -180,6 +180,7 @@ Every key in `values.yaml` is documented below:
 | `scheduling.forgeRetryBaseSeconds` | `int` | `30` | Seconds until the first retry of a failed pull request action; the delay doubles up to 10 minutes, and an action is given up after an hour (`scheduling.forgeRetryBaseSeconds` of the instance config). 1 to `600`. |
 | `tasks.maxDepth` | `int` | `5` | Most ancestors a task created by an agent may have (`tasks.maxDepth` of the instance config): a task with this many ancestors cannot create subtasks. At least `1`. |
 | `tasks.maxOpenSubtasks` | `int` | `10` | Open subtasks a task may have at once (`tasks.maxOpenSubtasks` of the instance config); subtasks that are finished do not count. At least `1`. |
+| `taskRetention.deleteAfterDays` | `int` | `0` | The task retention period in days (`taskRetention.deleteAfterDays` of the instance config): a closed task or archived chat becomes due this many days after its closed time. `0` (the default) turns automatic deletion off. Turning retention on or shortening the period starts a 7-day grace: nothing is deleted earlier than 7 days after the change. |
 | `artifacts.maxTextBytes` | `int` | `1048576` | Largest text artifact in bytes (`artifacts.maxTextBytes` of the instance config). At most `8388608`. |
 | `artifacts.maxImageBytes` | `int` | `3932160` | Largest image artifact in bytes (`artifacts.maxImageBytes` of the instance config). At most `8388608`. |
 | `artifacts.maxPerTask` | `int` | `50` | Artifacts per task (`artifacts.maxPerTask` of the instance config); replacing one does not count. |

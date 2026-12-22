@@ -1,9 +1,10 @@
-//! Content-addressed PostgreSQL blob store (`blobs` table, keyed by SHA-256).
+//! Content-addressed PostgreSQL blob store (`blobs` table, keyed by SHA-256) for transcript
+//! items and stored tool results.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 use crate::pool::DbError;
 
@@ -23,20 +24,38 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex::encode(digest)
 }
 
-/// Content-addressed blob store backed by PostgreSQL (`blobs` table).
+/// Content-addressed blob store backed by PostgreSQL (`blobs` table), keyed by SHA-256. The
+/// transcript blobs stay out of the `BlobStore` seam (design D13): their safety rests on the
+/// foreign key between `blob_refs` and `blobs` in one database.
 #[derive(Clone)]
-pub struct PgBlobStore {
+pub struct TranscriptBlobs {
     pool: PgPool,
 }
 
-impl PgBlobStore {
+impl TranscriptBlobs {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// The pool this store writes to, for [`Self::put_in`] callers that hold no transaction.
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
     }
 
     /// Stores `data` with `mime_type` keyed by its SHA-256 digest.
     /// Idempotent: storing identical bytes a second time is a no-op and returns the same digest.
     pub async fn put(&self, mime_type: &str, data: &[u8]) -> Result<String, DbError> {
+        self.put_in(&self.pool, mime_type, data).await
+    }
+
+    /// [`Self::put`] inside the caller's transaction, so the write shares its row locks (a tool
+    /// result's blob write sits under the task row lock, `task-retention` D9).
+    pub async fn put_in(
+        &self,
+        executor: impl PgExecutor<'_>,
+        mime_type: &str,
+        data: &[u8],
+    ) -> Result<String, DbError> {
         let sha256 = sha256_hex(data);
         let size = i64::try_from(data.len()).unwrap_or(i64::MAX);
 
@@ -51,7 +70,7 @@ impl PgBlobStore {
             size,
             data
         )
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
 
         Ok(sha256)
@@ -85,9 +104,9 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn blob_store_put_and_get_are_idempotent_and_content_addressed() {
+    async fn transcript_blobs_put_and_get_are_idempotent_and_content_addressed() {
         let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
-        let store = PgBlobStore::new(pool);
+        let store = TranscriptBlobs::new(pool);
         let payload = b"\x89PNG\r\n\x1a\nfake-image-bytes";
 
         let hash1 = store.put("image/png", payload).await.unwrap();

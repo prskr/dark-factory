@@ -218,3 +218,20 @@ async fn the_list_has_no_chat_when_no_project_exists() {
         "{html}"
     );
 }
+
+// A deleted chat is left out of the chat list (`task-retention` 7.5).
+#[tokio::test]
+async fn a_deleted_chat_is_left_out_of_the_chat_list() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let (seed, live) = idle_chat(&app).await;
+    let deleted = super::deleted_chat(&app, &seed).await;
+
+    let html = text(app.get("/chats", &cookie).await).await;
+
+    assert!(html.contains(&live.key.to_string()), "{html}");
+    assert!(
+        !html.contains(&deleted.key.to_string()),
+        "a deleted chat is not listed: {html}"
+    );
+}

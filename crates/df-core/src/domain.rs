@@ -622,12 +622,14 @@ pub mod system_reason {
     /// The message a task gets when the issue of an approved `create-issue` request exists, or
     /// could not be created.
     pub const ISSUE_CREATED: &str = "issue.created";
+    /// The principal that deletes a task by the retention policy (`task-retention` D10).
+    pub const RETENTION: &str = "retention";
 
     /// The name shown for a system reason that is not in [`NAMES`].
     pub const FALLBACK_NAME: &str = "Dark Factory";
 
     /// Every reason above with the author name shown for it.
-    pub const NAMES: [(&str, &str); 8] = [
+    pub const NAMES: [(&str, &str); 9] = [
         (TASK_ASSIGNED, "Task assignment"),
         (RUN_RESUMED, "Resume"),
         (REQUEST_DECIDED, "Request decision"),
@@ -636,6 +638,7 @@ pub mod system_reason {
         (CHILD_ENDED, "Subtask update"),
         (QUESTION_ASKED, "Subtask question"),
         (ISSUE_CREATED, "Issue"),
+        (RETENTION, "Task retention"),
     ];
 }
 

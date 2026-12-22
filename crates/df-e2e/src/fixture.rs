@@ -20,7 +20,7 @@ use tokio::task::JoinError;
 use uuid::Uuid;
 
 use crate::E2eEnv;
-use crate::browser::{Session, cancel_task_over_new_connection, report};
+use crate::browser::{STATUS_BUTTON, Session, button, cancel_task_over_new_connection, report};
 use crate::forgejo::Forgejo;
 use crate::wait::{UI_TIMEOUT, eventually};
 use crate::{data, db};
@@ -81,6 +81,23 @@ impl World {
     /// Waits until task `key` has `status`; see [`db::wait_for_status`].
     pub async fn wait_for_status(&self, key: &str, status: df_core::TaskStatus) -> Result<()> {
         db::wait_for_status(&self.pool, key, status).await
+    }
+
+    /// Marks task `key` done through the status select of its page and waits for the status in the
+    /// database.
+    pub async fn mark_done(&self, key: &str) -> Result<()> {
+        let page = &self.session.page;
+        self.session.open_task(&self.env, key).await?;
+        page.locator(STATUS_BUTTON)
+            .click(None)
+            .await
+            .with_context(|| format!("open the status menu of {key}"))?;
+        button(page, "Mark done")
+            .click(None)
+            .await
+            .with_context(|| format!("mark {key} done"))?;
+        self.wait_for_status(key, df_core::TaskStatus::Completed)
+            .await
     }
 
     /// Waits until `coordinator` has created the child that `marker` identifies (the marker of

@@ -355,17 +355,58 @@ async fn an_archived_chat_page_has_no_message_box_but_an_unarchive_action() {
     );
 }
 
+// Scenario "Export an active chat" (spec `chat-ui`, "Export a chat"): the header menu offers
+// Export; a chat that is not archived offers no Delete.
 #[tokio::test]
-async fn there_is_no_way_to_delete_a_chat() {
+async fn the_chat_page_offers_export_in_its_menu_but_no_delete() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
     idle_chat(&app).await;
 
     let page = text(app.get("/chats/DF-1-CHAT", &cookie).await).await;
+    assert!(page.contains("aria-label=\"Chat menu\""), "{page}");
     assert!(
-        !page.to_lowercase().contains("delete chat")
-            && !page.contains("hx-delete=\"/chats/DF-1-CHAT\"")
+        page.contains("$refs.chatExportDialog.showModal()"),
+        "the menu item opens the export warning: {page}"
     );
-    let delete = app.delete("/chats/DF-1-CHAT", &cookie).await;
-    assert_eq!(delete.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert!(
+        page.contains("href=\"/chats/DF-1-CHAT/export\""),
+        "the warning downloads the archive: {page}"
+    );
+    let menu = between(&page, "aria-label=\"Chat menu\"", "</ul>");
+    assert!(
+        !menu.contains("Delete"),
+        "no Delete on an active chat: {menu}"
+    );
+}
+
+// Scenario "Link to a deleted chat" (spec `chat-ui`, "Deleted chat page"): the page shows the
+// topic, persona, key, archive date and the banner with the deletion date and deleter; no
+// actions.
+#[tokio::test]
+async fn a_deleted_chat_renders_its_tombstone_page_without_actions() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = crate::testkit::seed(&app.pool).await;
+    let chat = super::deleted_chat(&app, &seed).await;
+
+    let response = app.get(&format!("/chats/{}", chat.key), &cookie).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = text(response).await;
+    assert!(page.contains("Plan the Helm chart release"), "{page}");
+    assert!(page.contains("Linus"), "{page}");
+    assert!(page.contains(&chat.key.to_string()), "{page}");
+    assert!(page.contains("archived "), "the archive date: {page}");
+    assert!(
+        page.contains("Deleted on ") && page.contains(" by Peter;"),
+        "the deletion date and deleter: {page}"
+    );
+    assert!(
+        page.contains("transcript, messages and artifacts were removed"),
+        "{page}"
+    );
+    assert!(!page.contains("Unarchive"), "no actions: {page}");
+    assert!(!page.contains("id=\"message-box\""), "{page}");
+    assert!(!page.contains("aria-label=\"Chat menu\""), "{page}");
 }

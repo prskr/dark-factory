@@ -136,14 +136,20 @@ async fn message_form_keeps_the_draft_outside_the_streamed_regions() {
         .unwrap()
         .unwrap();
     for region in [
-        head_region(&detail, None, false),
+        head_region(
+            &detail,
+            None,
+            false,
+            &crate::task_pages::menu::TaskMenu::default(),
+        ),
         details_region(
             &detail,
             &crate::task_pages::CancelNote::default(),
             &crate::task_pages::ResumeNote::new(&detail, &[], 3),
             None,
+            None,
         ),
-        runs_region("DF-1", &[], None, &MinionTaskUsage::default()),
+        runs_region("DF-1", &[], None, &MinionTaskUsage::default(), false),
         pending_region(
             "DF-1",
             "Linus",

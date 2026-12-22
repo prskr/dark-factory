@@ -137,8 +137,8 @@ impl Fixture {
         .unwrap();
     }
 
-    async fn keys(&self, archived: bool, search: Option<&str>) -> Vec<String> {
-        list_chats(&self.pool, "DF", archived, search)
+    async fn keys(&self, filter: ChatFilter, search: Option<&str>) -> Vec<String> {
+        list_chats(&self.pool, "DF", filter, search)
             .await
             .unwrap()
             .into_iter()
@@ -159,7 +159,9 @@ async fn chat_views_list_a_chat_that_needs_you_first_and_the_others_by_last_acti
     // `quiet` was touched last, so by activity alone it would be first.
     f.user_says(quiet, "Newest word").await;
 
-    let listed = list_chats(&f.pool, "DF", false, None).await.unwrap();
+    let listed = list_chats(&f.pool, "DF", ChatFilter::Active, None)
+        .await
+        .unwrap();
 
     let order: Vec<_> = listed
         .iter()
@@ -185,7 +187,9 @@ async fn chat_views_show_the_last_visible_message_of_the_board_member_or_the_age
     f.agent_says(agent, "m1", &["Here is ", "the plan."]).await;
     f.agent_says(agent, "m2", &["Second ", "message."]).await;
 
-    let listed = list_chats(&f.pool, "DF", false, None).await.unwrap();
+    let listed = list_chats(&f.pool, "DF", ChatFilter::Active, None)
+        .await
+        .unwrap();
 
     let message = |key: &str| {
         listed
@@ -199,7 +203,7 @@ async fn chat_views_show_the_last_visible_message_of_the_board_member_or_the_age
 }
 
 async fn last_message_and_activity(f: &Fixture, key: &str) -> (String, Timestamp) {
-    list_chats(&f.pool, "DF", false, None)
+    list_chats(&f.pool, "DF", ChatFilter::Active, None)
         .await
         .unwrap()
         .into_iter()
@@ -320,18 +324,25 @@ async fn chat_views_keep_archived_chats_out_of_the_list_and_search_them() {
         .await;
     f.user_says(user_text, "Mind the HELM values").await;
 
-    assert_eq!(f.keys(false, None).await, ["DF-4-CHAT"]);
+    assert_eq!(f.keys(ChatFilter::Active, None).await, ["DF-4-CHAT"]);
     assert_eq!(
-        f.keys(true, None).await,
+        f.keys(ChatFilter::Archived, None).await,
         ["DF-3-CHAT", "DF-2-CHAT", "DF-1-CHAT"]
     );
     // Topic, agent text split over chunks and text of the board member all count.
-    let found = f.keys(true, Some("helm")).await;
+    let found = f.keys(ChatFilter::Archived, Some("helm")).await;
     assert_eq!(found.len(), 3, "{found:?}");
-    assert_eq!(f.keys(true, Some("upgrade")).await, ["DF-2-CHAT"]);
-    assert_eq!(f.keys(true, Some("GRACE")).await.len(), 3, "persona");
+    assert_eq!(
+        f.keys(ChatFilter::Archived, Some("upgrade")).await,
+        ["DF-2-CHAT"]
+    );
+    assert_eq!(
+        f.keys(ChatFilter::Archived, Some("GRACE")).await.len(),
+        3,
+        "persona"
+    );
     assert!(
-        f.keys(true, Some("100%")).await.is_empty(),
+        f.keys(ChatFilter::Archived, Some("100%")).await.is_empty(),
         "wildcards are literal"
     );
 }
@@ -373,4 +384,119 @@ async fn chat_views_find_the_project_of_the_chat_active_last() {
 #[test]
 fn like_patterns_escape_wildcards() {
     assert_eq!(like_pattern("100%_a\\b"), "%100\\%\\_a\\\\b%");
+}
+
+/// Archives and deletes the chat (`task-retention` 7.5): a deletable chat is archived and has no
+/// active run.
+async fn delete_chat(f: &Fixture, chat: TaskId) {
+    archive_chat(&f.pool, chat, Principal::human(UserId::new(), "Ada"))
+        .await
+        .unwrap();
+    let key: String = sqlx::query_scalar("SELECT key FROM tasks WHERE id = $1")
+        .bind(chat.as_uuid())
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    let mut tx = f.pool.begin().await.unwrap();
+    crate::task_retention::delete_task(
+        &mut tx,
+        &key.parse().unwrap(),
+        &Principal::human(UserId::new(), "Ada"),
+        crate::task_retention::DeletePolicy::Manual,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+// A deleted chat is left out of the chat list and the archive and listed under "Deleted" with
+// its deletion date (`task-retention` 7.5).
+#[tokio::test]
+async fn a_deleted_chat_is_listed_only_under_deleted() {
+    let f = Fixture::new().await;
+    f.chat("Live").await;
+    let archived = f.chat("Archived").await;
+    archive_chat(&f.pool, archived, Principal::human(UserId::new(), "Ada"))
+        .await
+        .unwrap();
+    let deleted = f.chat("Deleted").await;
+    delete_chat(&f, deleted).await;
+
+    assert_eq!(f.keys(ChatFilter::Active, None).await, ["DF-1-CHAT"]);
+    assert_eq!(f.keys(ChatFilter::Archived, None).await, ["DF-2-CHAT"]);
+    let listed = list_chats(&f.pool, "DF", ChatFilter::Deleted, None)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].key, "DF-3-CHAT");
+    assert!(listed[0].deleted_at.is_some(), "the deletion date is read");
+    assert!(listed[0].archived_at.is_some(), "it was archived");
+}
+
+// The project counts leave out deleted chats and count them as deleted.
+#[tokio::test]
+async fn the_project_counts_exclude_deleted_chats() {
+    let f = Fixture::new().await;
+    f.chat("Live").await;
+    let archived = f.chat("Archived").await;
+    archive_chat(&f.pool, archived, Principal::human(UserId::new(), "Ada"))
+        .await
+        .unwrap();
+    let deleted = f.chat("Deleted").await;
+    delete_chat(&f, deleted).await;
+
+    let projects = list_chat_projects(&f.pool).await.unwrap();
+    let df = projects.iter().find(|p| p.key == "DF").unwrap();
+    assert_eq!(df.chats, 1, "{df:?}");
+    assert_eq!(df.archived, 1, "{df:?}");
+    assert_eq!(df.deleted, 1, "{df:?}");
+}
+
+// A deleted chat is not the project of the chat active last.
+#[tokio::test]
+async fn a_deleted_chat_is_not_the_latest_active_chat() {
+    let f = Fixture::new().await;
+    let deleted = f.chat("Deleted").await;
+    delete_chat(&f, deleted).await;
+
+    assert_eq!(latest_chat_project(&f.pool).await.unwrap(), None);
+}
+
+// Spec "Manual delete": the content of a deleted chat is no longer served, also before the
+// purge — the Deleted search matches the topic and the persona, never the transcript text.
+#[tokio::test]
+async fn the_deleted_search_matches_the_topic_and_persona_but_never_the_transcript() {
+    let f = Fixture::new().await;
+    let deleted = f.chat("unrelated opener").await;
+    f.user_says(deleted, "xylophone lessons").await;
+    sqlx::query("UPDATE tasks SET title = 'Release plan' WHERE id = $1")
+        .bind(deleted.as_uuid())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    delete_chat(&f, deleted).await;
+    // The transcript still holds the term (the purge has not run).
+    let items: i64 = sqlx::query_scalar("SELECT count(*) FROM transcript_items WHERE task_id = $1")
+        .bind(deleted.as_uuid())
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    assert!(items > 0, "the transcript is not purged yet");
+
+    assert!(
+        f.keys(ChatFilter::Deleted, Some("xylophone"))
+            .await
+            .is_empty(),
+        "the transcript text of a deleted chat is never searched"
+    );
+    assert_eq!(
+        f.keys(ChatFilter::Deleted, Some("Release plan")).await,
+        ["DF-1-CHAT"],
+        "the topic matches"
+    );
+    assert_eq!(
+        f.keys(ChatFilter::Deleted, Some("Grace")).await,
+        ["DF-1-CHAT"],
+        "the persona matches"
+    );
 }

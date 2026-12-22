@@ -27,6 +27,7 @@ fn list_item(key: &str) -> TaskListItem {
         needs_you_below: 0,
         created_at: at,
         updated_at: at,
+        deleted_at: None,
     }
 }
 
@@ -359,33 +360,6 @@ fn filters_parse_and_serialize_without_defaults() {
 }
 
 #[test]
-fn composer_remembers_the_issue_and_names_every_control() {
-    let choices = Choices {
-        projects: vec![("p1".into(), "DF - Dark Factory".into())],
-        personas: vec![("u1".into(), "Linus".into())],
-    };
-    let values = TaskForm {
-        issue_number: "7".into(),
-        ..TaskForm::default()
-    };
-    let html = composer_form(&values, &FormErrors::default(), &choices).into_string();
-    assert!(html.contains("&quot;issue&quot;:&quot;7&quot;"), "{html}");
-    for name in [
-        "Project",
-        "Description",
-        "Assignee",
-        "Linked issue",
-        "Remove linked issue",
-    ] {
-        assert!(html.contains(name), "{name}");
-    }
-    assert!(
-        html.contains("x-on:keydown.ctrl.enter.prevent")
-            && html.contains("x-on:keydown.meta.enter.prevent")
-    );
-}
-
-#[test]
 fn a_run_detail_needs_a_disclosure_only_beyond_one_short_line() {
     let long_line = "x".repeat(120);
     let long = run_detail(&long_line).into_string();
@@ -410,7 +384,13 @@ fn runs_region_without_minion(
     runs: &[RunView],
     persona_model: Option<&str>,
 ) -> Markup {
-    runs_region(task_key, runs, persona_model, &MinionTaskUsage::default())
+    runs_region(
+        task_key,
+        runs,
+        persona_model,
+        &MinionTaskUsage::default(),
+        false,
+    )
 }
 
 fn run(number: i64) -> RunView {
@@ -646,7 +626,7 @@ fn queued_stack_skips_messages_with_only_hidden_blocks_unless_the_option_is_on()
 fn context_card(used: u64, size: u64) -> String {
     let mut r = run(3);
     r.context = Some(ContextUsage { used, size });
-    run_card("DF-1", &r, None).into_string()
+    run_card("DF-1", &r, None, false).into_string()
 }
 
 // Scenarios "Value shown" and "Meter for assistive technology".
@@ -669,7 +649,7 @@ fn the_run_card_shows_the_context_text_bar_width_tooltip_and_meter_values() {
 // Scenario "No value".
 #[test]
 fn a_run_card_without_a_context_value_shows_no_bar() {
-    let html = run_card("DF-1", &run(3), None).into_string();
+    let html = run_card("DF-1", &run(3), None, false).into_string();
     assert!(
         !html.contains("Context") && !html.contains("meter"),
         "{html}"
@@ -696,7 +676,7 @@ fn an_ended_run_keeps_its_context_bar() {
         used: 180_000,
         size: 200_000,
     });
-    let html = run_card("DF-1", &r, None).into_string();
+    let html = run_card("DF-1", &r, None, false).into_string();
     assert!(html.contains("180k / 200k, 90%"), "{html}");
 }
 
@@ -754,7 +734,7 @@ fn counts_are_compact_from_1000() {
 fn requests_without_usage_are_counted_below_the_token_table() {
     let mut r = run(3);
     r.unknown_usage_requests = 2;
-    let html = run_card("DF-1", &r, None).into_string();
+    let html = run_card("DF-1", &r, None, false).into_string();
     assert!(html.contains("2 requests without usage"), "{html}");
     assert!(
         !html.contains("no token usage recorded"),
@@ -762,13 +742,13 @@ fn requests_without_usage_are_counted_below_the_token_table() {
     );
     r.unknown_usage_requests = 1;
     assert!(
-        run_card("DF-1", &r, None)
+        run_card("DF-1", &r, None, false)
             .into_string()
             .contains("1 request without usage")
     );
     r.unknown_usage_requests = 0;
     assert!(
-        !run_card("DF-1", &r, None)
+        !run_card("DF-1", &r, None, false)
             .into_string()
             .contains("without usage")
     );
@@ -784,7 +764,7 @@ fn run_card_links_to_the_divider_and_lists_usage_in_three_columns() {
         cache_read_tokens: 1_234_567,
         cache_write_tokens: 12,
     }];
-    let html = run_card("DF-1", &r, None).into_string();
+    let html = run_card("DF-1", &r, None, false).into_string();
     assert!(html.contains("<a href=\"#run-3\""), "{html}");
     assert!(
         html.contains("details = false"),
@@ -848,7 +828,7 @@ fn a_second_send_while_one_is_in_flight_is_dropped() {
 }
 
 #[test]
-fn send_save_and_create_use_the_round_action_classes() {
+fn send_and_save_use_the_round_action_classes() {
     let area = message_area("DF-1", "Linus", TaskStatus::Queued, &[], &[], false).into_string();
     assert!(
         area.contains(&format!("class=\"{ROUND_ACTION_CLASS}\"")),
@@ -858,64 +838,19 @@ fn send_save_and_create_use_the_round_action_classes() {
         area.contains(&format!("class=\"{ROUND_PILL_CLASS}\"")),
         "{area}"
     );
-    let choices = Choices {
-        projects: vec![("p".into(), "DF".into())],
-        personas: vec![("u".into(), "Linus".into())],
-    };
-    let composer =
-        composer_form(&TaskForm::default(), &FormErrors::default(), &choices).into_string();
-    assert!(
-        composer.contains(&format!("class=\"{ROUND_ACTION_CLASS}\"")),
-        "{composer}"
-    );
-}
-
-#[test]
-fn composer_without_projects_says_what_to_do() {
-    let none = Choices {
-        projects: vec![],
-        personas: vec![],
-    };
-    let html = composer_dialog(&TaskForm::default(), &FormErrors::default(), &none).into_string();
-    assert!(html.contains("Create a project and a persona first."));
-    assert!(!html.contains("<form id=\"composer-form\""));
-}
-
-#[test]
-fn composer_keeps_the_branch_as_a_json_string_and_shows_the_error_outside_the_popover() {
-    let choices = Choices {
-        projects: vec![("p1".into(), "DF - Dark Factory".into())],
-        personas: vec![("u1".into(), "Linus".into())],
-    };
-    let values = TaskForm {
-        branch: " renovate/\"x\" ".into(),
-        ..TaskForm::default()
-    };
-    let mut errors = FormErrors::default();
-    errors.add("branch", "renovate/x is held by DF-13.");
-
-    let html = composer_form(&values, &errors, &choices).into_string();
-
-    assert!(
-        html.contains("&quot;branch&quot;:&quot;renovate/\\&quot;x\\&quot;&quot;"),
-        "{html}"
-    );
-    assert!(
-        html.contains("aria-label=\"Remove existing branch\""),
-        "{html}"
-    );
-    let error = html.find("renovate/x is held by DF-13.").unwrap();
-    assert!(
-        error < html.find("aria-label=\"Linked issue and branch\"").unwrap(),
-        "{html}"
-    );
 }
 
 #[test]
 fn the_task_head_is_a_focus_target_named_by_a_screen_reader_only_heading() {
     let task = crate::testkit::task_detail("DF-21");
 
-    let html = head_region(&task, None, false).into_string();
+    let html = head_region(
+        &task,
+        None,
+        false,
+        &crate::task_pages::menu::TaskMenu::default(),
+    )
+    .into_string();
 
     // The frame is tested once, in `components::detail_head`.
     assert!(

@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::*;
-use crate::blobs::PgBlobStore;
+use crate::blobs::TranscriptBlobs;
 use crate::tasks::tests::seed_project_and_persona;
 
 mod continuation_range;
@@ -388,9 +388,14 @@ impl Fixture {
             kind: Some(kind),
             ..Default::default()
         };
-        prepare(&PgBlobStore::new(self.pool.clone()), seq, event)
-            .await
-            .unwrap()
+        prepare(
+            &TranscriptBlobs::new(self.pool.clone()),
+            self.task,
+            seq,
+            event,
+        )
+        .await
+        .unwrap()
     }
 
     /// Appends `events` (runtime) of `run` in one transaction with one writer and finishes it.

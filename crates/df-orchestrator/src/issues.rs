@@ -66,6 +66,14 @@ impl IssueCreateHandler {
         else {
             return Ok(());
         };
+        // A deleted task takes no new content; the job is done, not retried (D9).
+        if df_db::deleted_key(&self.pool, request.task_id)
+            .await
+            .map_err(retry)?
+            .is_some()
+        {
+            return Ok(());
+        }
         let new = NewIssue {
             title: payload.title,
             body: payload.body,
