@@ -246,6 +246,28 @@ _Avoid_: Inline comment, line comment
 A review comment together with its replies; it can be resolved.
 _Avoid_: Conversation, discussion
 
+### Humans and permissions
+
+**Role**:
+A name the identity provider gives a human, which stands for a set of permissions in Dark Factory. A human can have several roles and has the permissions of all of them. Agents have a persona, never a role.
+_Avoid_: Group, user type
+
+**Permission**:
+The right to do one kind of thing in one area, named `<area>:<verb>`, such as `task:create` or `credential:manage`.
+_Avoid_: Privilege, scope, capability
+
+**Board member**:
+A human with the role `board-member`: creates tasks and chats, steers agents, answers their questions and decides approval requests.
+_Avoid_: User, operator
+
+**Admin**:
+A human with the role `admin`: manages what the whole instance shares, such as personas, credential references and instance-wide egress rules, and the security settings of projects. An admin is not a board member unless they have that role too.
+_Avoid_: Superuser, owner
+
+**Controller**:
+A human with the role `controller`: sees everything except secret values and changes nothing.
+_Avoid_: Viewer, auditor, read-only user
+
 ### Personas
 
 **Persona**:
@@ -267,7 +289,7 @@ _Avoid_: GPG key, commit key, bot key
 ### Skills
 
 **Skill**:
-Markdown instructions with a name and a description that an agent loads when it needs them, plus optional supporting text files. A board member creates and edits instance skills, every save makes a new version, and a persona or a project gets them by assignment. Skills in the repository are not skills of Dark Factory.
+Markdown instructions with a name and a description that an agent loads when it needs them, plus optional supporting text files. An admin creates and edits instance skills, every save makes a new version, and a persona or a project gets them by assignment. Skills in the repository are not skills of Dark Factory.
 _Avoid_: Prompt, playbook entry, plugin
 
 **Built-in skill**:
@@ -329,7 +351,7 @@ _Avoid_: Buffer, inbox, webhook queue
 ### Network
 
 **Egress rule**:
-A board member's decision about which external hosts sandboxes may reach. It is either an allow rule or a deny rule.
+A human's decision about which external hosts sandboxes may reach: a board member's for a project or task, an admin's for the instance. It is either an allow rule or a deny rule.
 _Avoid_: Allowlist entry, firewall rule
 
 **Allow rule**:
@@ -351,7 +373,7 @@ The dialect a model provider speaks next to its wire API: `generic` (the plain w
 _Avoid_: Provider type, provider mode, provider flavor
 
 **Factory minion**:
-The control plane's own optional model call: no tools, one text answer, off until a board member selects one model of a model provider. It writes task titles, persona descriptions, skill descriptions and, where a project chooses it, continuation summaries. Its calls go through the gateway and count as usage.
+The control plane's own optional model call: no tools, one text answer, off until an admin selects one model of a model provider. It writes task titles, persona descriptions, skill descriptions and, where a project chooses it, continuation summaries. Its calls go through the gateway and count as usage.
 _Avoid_: Assistant, helper agent, summarizer
 
 **Minion job**:
@@ -381,7 +403,7 @@ The name of one secret value in a secret store. It says which secret store holds
 _Avoid_: Secret key ref, secret name and key, secret path
 
 **Credential reference**:
-A named credential that board members manage, so that projects, model providers and MCP servers can use it by its name. Its credential kind says what it holds; it never holds a secret value itself.
+A named credential that admins manage, so that projects, model providers and MCP servers can use it by its name. Its credential kind says what it holds; it never holds a secret value itself.
 _Avoid_: Credential, secret, credential ref
 
 **Credential kind**:
@@ -413,11 +435,11 @@ The access token, and the refresh token if there is one, that Dark Factory got f
 _Avoid_: OAuth token, OAuth credential, session
 
 **Connect**:
-What a board member does to give a credential reference of kind `oauth` its OAuth grant by signing in: authorize Dark Factory at the OAuth server, logged in as the account Dark Factory shall act as. Client credentials need no connect. A credential reference that lost its grant without a person asking for it needs authorization until someone connects it again or disconnects it.
+What an admin does to give a credential reference of kind `oauth` its OAuth grant by signing in: authorize Dark Factory at the OAuth server, logged in as the account Dark Factory shall act as. Client credentials need no connect. A credential reference that lost its grant without a person asking for it needs authorization until someone connects it again or disconnects it.
 _Avoid_: Link, log in, install
 
 **Board alert**:
-A message shown to every board member on every page while something of the instance needs a person, such as a credential reference that needs authorization. It disappears when the cause is gone, not when someone dismisses it.
+A message shown on every page to those who can act on it, while something of the instance needs a person, such as a credential reference that needs authorization. It disappears when the cause is gone, not when someone dismisses it.
 _Avoid_: Notice (that is a transcript item), notification, banner, warning
 
 **Data key**:
