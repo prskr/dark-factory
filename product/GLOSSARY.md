@@ -11,7 +11,7 @@ The agent's declaration that its work on a task is finished for now; the task th
 _Avoid_: Done, finished
 
 **Done**:
-The final state of a task whose pull request was merged, that a board member marked done, or of a subtask whose Completion makes it Done at once (see **Completion**) and that has no message waiting.
+The final state of a task whose pull request was merged, that a board member marked done, of a subtask whose Completion makes it Done at once (see **Completion**) and that has no message waiting, or of a subtask in review without a pull request whose parent task, or a task above it, became Done by a merge or by a board member.
 _Avoid_: Completed, merged
 
 **Closed task**:
@@ -225,7 +225,7 @@ Ending a run early on a human's request. The agent's work so far is kept and the
 _Avoid_: Cancel, interrupt, kill
 
 **Cancel**:
-Ending a task for good on a human's request: its run stops and undelivered messages are discarded.
+Ending a task for good, on a human's request or because a task above it was cancelled or became Done while this one was unfinished or its pull request was closed without a merge: its run stops and undelivered messages are discarded.
 _Avoid_: Stop, abort, delete
 
 ### Transcript
