@@ -1327,7 +1327,7 @@ fn default_opencode_adapter_command() -> Vec<String> {
 
 /// The Vibe version is the tag of the harness image (`deploy/images/mistral-vibe-harness`).
 fn default_mistral_vibe_image() -> String {
-    "ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.4".to_string()
+    "ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.7".to_string()
 }
 
 fn default_mistral_vibe_adapter_command() -> Vec<String> {
