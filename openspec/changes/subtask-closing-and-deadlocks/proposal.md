@@ -30,8 +30,9 @@ Agents that delegate can block themselves for good, their subtasks can stay open
 
   Peter Kurfer decided this on 2026-12-22 ("Close by state") and 2026-12-23 (ask the forge). Design D4 lists the cases beyond the table.
 - **"Mark done" asks first** when it would cancel subtasks, or when the forge gives no answer about a subtask's pull request. The confirmation lists what is cancelled, what becomes done, what stays open and what is unknown. Otherwise "Mark done" works at once, as today.
-- **BREAKING: subtasks on the creator's own branch start after the turn.** A subtask whose `base_task` is the task that creates it starts its first run when the creator's current turn has ended and its commits are pushed. A message from the parent to such a subtask, for example for a second review round, waits in the same way. There is no new parameter, dependency kind or status. The task page says what the subtask waits for, and a board member's message starts it at once. Subtasks that are not based on the creator's branch start at once, as today.
-- **Agents are taught the new way, not only refused the wrong one.** The base skill, the playbook and the `create_task` description get the same recipe for a review of the agent's own work: commit, create a read-only subtask on the own branch without `depends_on`, end the turn, fix the findings, ask for the next round, and complete when none are left (design D10). The rule in the base skill that allows subtasks on the own branch only for iterations is corrected. The `create_task` description also names the refused dependencies and no longer leads into the deadlock.
+- **`create_task` and `send_message` push the agent's commits first.** A subtask whose `base_task` is the task that creates it, and a message to such a subtask, for example for a second review round, find every commit made before the call. The subtask starts at once. If the push fails, the agent gets an error that names the reason, and nothing is created or sent. Calls for other subtasks are not affected by a failed push. Commits made later in the same turn are not in the first checkout. Peter Kurfer decided this on 2026-12-23.
+- **An accepted push discards a `push.rejected` message** that the agent did not get yet, so it is not told about findings it has already fixed.
+- **Agents are taught the new way, not only refused the wrong one.** The base skill, the playbook and the `create_task` description get the same recipe for a review of the agent's own work: commit, create a read-only subtask on the own branch without `depends_on` (the call pushes the commits), end the turn, fix the findings, ask for the next round, and complete when none are left (design D10). The rule in the base skill that allows subtasks on the own branch only for iterations is corrected. The `create_task` description also names the refused dependencies and no longer leads into the deadlock.
 - **Unchanged:** `complete_task` still fails while subtasks are open (`task-tree` "Completion blocked by open subtasks", ADR-0034). Archiving a chat still leaves its subtasks alone.
 
 ## Out of Scope
@@ -44,12 +45,13 @@ Agents that delegate can block themselves for good, their subtasks can stay open
 - **Closing subtasks when a chat is archived:** rejected; a chat's subtasks are top-level tasks.
 - **Repairing existing data** (tasks that are deadlocked, or left open below a Done parent): rejected; pre-MVP, a board member cancels them or marks them done.
 
-Tech debt (`cargo xtask tech-debt for --change openspec/changes/subtask-closing-and-deadlocks`, run on 2026-12-23; all entries stay):
+Tech debt (`cargo xtask tech-debt for --change openspec/changes/subtask-closing-and-deadlocks`, run on 2026-12-23; every entry stays, TD-7 gets shorter):
 
-- TD-68 (keep-alive tests wait on real deadlines, `crates/df-agent-channel/src/session/tests.rs`): out of scope. The new session tests wait on conditions or a paused clock and add no real deadline.
-- TD-142 (a teardown aborted at shutdown leaves the sandbox, `crates/df-agent-channel/src/session.rs`): out of scope. This change only handles one more agent message there and doesn't touch the teardown.
+- TD-7 (behaviors without a test, `crates/factory-agent/src/tests/`): fixed in part. This change moves the last pushed commit into one owner, so task 5.2 writes the two missing tests about it and removes their lines from the entry. The other behaviors are out of scope.
+- TD-68 (keep-alive tests wait on real deadlines, `crates/factory-agent/src/tests/runner_idle.rs`): out of scope. The new runtime tests use a paused clock and don't touch the keep-alive tests.
+- TD-89 (the check enum exists three times, `crates/df-db/src/push_checks.rs`): out of scope. This change adds no check; it only discards a message there.
 - TD-147 (the base-branch rule exists twice in SQL, `crates/df-db/src/tasks/tree.rs`): out of scope. This change edits the subtree query and the locks in that file, not the base-branch rule.
-- TD-115 (a failed webhook delivery is lost, `crates/dark-factory/src/forge.rs`): out of scope. Closing reads the state itself, so it does not depend on the lost delivery; the periodic reconcile that the entry proposes stays open.
+- TD-115 (a failed webhook delivery is lost, `crates/dark-factory/src/forge.rs`): out of scope. The time budget of design D7 limits how much closing can delay a delivery; the periodic reconcile that the entry proposes stays open.
 
 ## Capabilities
 
@@ -60,22 +62,21 @@ None.
 ### Modified Capabilities
 
 - `task-dependencies`: dependencies that can never be satisfied are refused; what "waits for" means; a `done` dependency is satisfied however its target became Done.
-- `task-tree`: closing subtasks with their parent; subtasks on the parent's branch wait for its push; the scenario "Board member marks done".
+- `task-tree`: closing subtasks with their parent; subtasks on the parent's branch see its commits; the scenario "Board member marks done".
 - `task-management`: "Mark a task done" and "Merged PR completes the task" close the subtasks.
-- `workspace-lifecycle`: the runtime reports after every turn whether the branch is pushed.
+- `factory-mcp-server`: the runtime pushes before `create_task` and `send_message`; one push at a time; time limit and interrupt.
+- `workspace-lifecycle`: a push before a tool call is no retry of a rejected push.
+- `push-checks`: an accepted push discards an obsolete `push.rejected` message.
 - `factory-tools`: errors, results and descriptions of `create_task` and `send_message`.
-- `task-ui`: the confirmation of "Mark done"; the reason why a subtask waits; the scenario "Done parent with a waiting subtask".
-
-Not changed:
-- `task-delegation`: "Final parents are not woken" already covers a parent that is closed in the same transaction, and the message texts stay.
-- `run-orchestration`: the wait is an exception to "Runs start for queued tasks" and "Prompts during a run", and `task-tree` states it, as "Runs wait for the project image" does for its case. `run-job-tool` modifies "Prompts during a run", so this change does not modify it as well.
+- `task-delegation`: a message to a child on the agent's branch is refused if the agent's commits are not pushed.
+- `task-ui`: the confirmation of "Mark done"; the scenario "Done parent with a waiting subtask".
 
 ## Impact
 
-- **Code:** `crates/df-core/src/task_transition.rs`, `crates/df-core/src/forge.rs`, a new module `crates/df-core/src/task_waits.rs`; `crates/df-db/src/tasks.rs`, `crates/df-db/src/tasks/tree.rs`, `crates/df-db/src/task_events.rs`, `crates/df-db/src/runs.rs`, `crates/df-db/src/pool.rs`; `crates/df-orchestrator/src/webhooks.rs`; `crates/df-agent-channel/src/session.rs`, `crates/df-agent-channel/src/tools/delegation.rs`, `crates/df-agent-channel/src/tools/delegation/merge.rs`; `crates/df-web/src/task_pages.rs`, `crates/df-web/src/task_pages/view.rs`; `crates/factory-agent/src/runner/turns.rs`; `contract/mcp/factory-tools.v2.json` (descriptions only).
-- **Protocol:** `contract/proto/darkfactory/agent/v1/agent.proto`: new message `TaskBranchState` as `AgentMessage.task_branch_state = <n1>`. Additive; the final number is assigned when the change is implemented.
-- **Database:** two nullable columns on `tasks` and one SQL function (design D9). No configuration key, no new dependency.
-- **Domain model:** glossary terms **Done** and **Cancel** changed. ADR-0034 (subtasks close with their parent), ADR-0041 (subtasks on the parent's branch start after its push) and ADR-0052 (dependency cycles through the completion gate; one read is not polling) amended. No new ADR: each extends an existing decision.
+- **Code:** `crates/df-core/src/task_transition.rs`, `crates/df-core/src/forge.rs`, a new module `crates/df-core/src/task_waits.rs`; `crates/df-db/src/tasks.rs`, `crates/df-db/src/tasks/tree.rs`, `crates/df-db/src/task_events.rs`, `crates/df-db/src/push_checks.rs`, `crates/df-db/src/pool.rs`; `crates/df-orchestrator/src/webhooks.rs`; `crates/df-agent-channel/src/tools/delegation.rs`, `crates/df-agent-channel/src/tools/delegation/merge.rs`; `crates/df-web/src/task_pages.rs`, `crates/df-web/src/task_pages/view.rs`; `crates/factory-agent/src/runtime_handler.rs`, `crates/factory-agent/src/workspace.rs`, `crates/factory-agent/src/runner.rs`, `crates/factory-agent/src/runner/turns.rs`; `contract/mcp/factory-tools.v2.json` (descriptions only).
+- **Protocol:** `contract/proto/darkfactory/agent/v1/agent.proto`: new message `TaskBranchCheck` as `ToolCallRequest.task_branch = <n1>`. Additive; the final number is assigned when the change is implemented.
+- **Database:** no migration. No configuration key, no new dependency.
+- **Domain model:** glossary terms **Done** and **Cancel** changed. ADR-0034 (subtasks close with their parent), ADR-0041 (delegating pushes the parent's commits first), ADR-0052 (dependency cycles through the completion gate; one read is not polling) and ADR-0055 (order of effects for a list of events) amended. No new ADR: each extends an existing decision.
 - **Docs:** `docs/content/using/delegation.md`, `docs/content/using/build-a-feature.md`, `docs/content/using/tasks.md`, `docs/content/architecture/agent-runs.md`; `product/agent-playbook.md` and its runtime form `crates/df-core/skills/dark-factory-basics/SKILL.md`; `crates/df-core/docs/task-transitions.md`; `design/agent-run.md`.
 
 ### Relation to other changes
@@ -86,6 +87,5 @@ Not changed:
   - A subtask that pushed but never got a pull request stays `in_review` at its Completion there, and becomes Done here once a human accepted the parent. These are two moments, not a contradiction.
   - Its proposal rejects "Completing a parent's subtasks when the parent becomes Done", because that would close subtasks whose own pull request is not merged. Subtasks with an open pull request stay open here, so that reason no longer applies; its author should drop the item.
   - Both change the glossary entry **Done**. The second to merge keeps both additions.
-- **`project-links-delegation`** excludes delegated tasks from cancelling a subtree. Closing must exclude them too, together with everything below them. Both walks use one query (design D5), so the exclusion is written once; task 3.8 covers the order in which this change comes second. Both changes modify `task-ui` "Top-level tasks in the task list"; the one archived second merges the texts.
+- **`project-links-delegation`** excludes delegated tasks from cancelling a subtree. Closing must exclude them too, together with everything below them. Both walks use one query (design D5), so the exclusion is written once. A delegated task also must not count as something its parent waits for (design D1). Task 3.8 covers the order in which this change comes second. Both changes modify `task-ui` "Top-level tasks in the task list", `task-delegation` "Messages from a parent to its children" and `factory-tools` "send_message"; the one archived second merges the texts.
 - **`task-retention`** is built. Its closed time is set for every status change, so closed subtasks count from the moment their parent became Done. A subtask that stays open keeps its tree from being deleted, which is wanted. Deleted tasks are final, so closing does not change them and does not ask the forge about them.
-- **`run-job-tool`** keeps a run open after a turn while a job runs. The push state is reported after every turn, so a subtask does not wait for the job. Its run state `awaiting_job` counts as "not in a turn", like `awaiting_input`.

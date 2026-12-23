@@ -17,6 +17,29 @@ With a status chip selected (Active, Done or All), the task list SHALL list only
 - **WHEN** `/tasks?status=waiting` is opened and subtask `DF-31` is `waiting`
 - **THEN** `DF-31` is listed as its own row
 
+### Requirement: Mark done action
+The details pane SHALL show the task status as a select above Project. Its menu SHALL list "Mark done" for every task except a `completed` or deleted one, disabled while the task is `queued` or `running`; a `completed` or deleted task shows the plain status name. Using it, and accepting the confirmation if one is needed, SHALL set the task to `completed` without a reload; the badge and the task list row update live. Tasks in `in_review` SHALL show an "In review" badge.
+
+#### Scenario: Mark done from the status select
+- **WHEN** a board member presses "Mark done" on a `waiting` task
+- **THEN** the badge shows "Completed", the action disappears and the task moves to the "Done" filter
+
+#### Scenario: Disabled while working
+- **WHEN** the task is `running`
+- **THEN** the status menu shows "Mark done" disabled
+
+#### Scenario: Plain status when completed
+- **WHEN** the task is `completed`
+- **THEN** the details pane shows the status without a menu
+
+#### Scenario: Deleted failed task
+- **WHEN** a board member opens deleted `DF-4`, whose final status is `failed`
+- **THEN** the details pane shows "Failed" without a menu
+
+#### Scenario: Task started meanwhile
+- **WHEN** the page of `DF-30` still offers "Mark done", `DF-30` has become `running`, its subtask `DF-33` is `waiting` with a PR, and a board member presses "Mark done"
+- **THEN** the request is refused without a confirmation and without a request to the forge, and the pane shows `DF-30` as running
+
 ## ADDED Requirements
 
 ### Requirement: Mark done asks before it cancels subtasks
@@ -59,18 +82,3 @@ Rendering or live-updating the details pane SHALL NOT read PR states from the fo
 #### Scenario: Live updates
 - **WHEN** the page of `DF-30`, whose subtask `DF-31` has a PR, is open and `DF-31` changes its status five times
 - **THEN** the forge gets no request for the PR of `DF-31`
-
-### Requirement: Reason for the wait for the parent's push
-While a subtask waits for its parent's push (`task-tree`), the "Now" section of its details SHALL show below the status what it waits for, with a link to the parent, and that a message from a board member starts it now. The text SHALL differ between a parent whose turn is still running and one that has commits that are not pushed.
-
-#### Scenario: Parent still in its turn
-- **WHEN** `DF-21` waits and the agent of `DF-20` is in a turn
-- **THEN** the page of `DF-21` shows "Waits for DF-20 to end its turn and push its commits. A message from you starts it now." below "queued", with "DF-20" as a link
-
-#### Scenario: Push failed
-- **WHEN** `DF-21` waits, the push of `DF-20` was rejected and `DF-20` is in no turn
-- **THEN** the line reads "Waits for DF-20: its commits are not pushed. A message from you starts it now."
-
-#### Scenario: Wait over
-- **WHEN** the push of `DF-20` succeeds while the page of `DF-21` is open
-- **THEN** the line disappears without a reload
