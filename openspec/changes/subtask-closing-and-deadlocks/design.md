@@ -71,7 +71,7 @@ Alternatives:
 | `WaitsForCaller` | "it waits, directly or through other tasks, for your task or a task above it, so both would wait forever. Create the new task without this dependency, or leave the work to your parent and say so in your completion summary." |
 | `Chat` | "a chat never completes. Create the task without this dependency." |
 
-The descriptions of `create_task` in `contract/mcp/factory-tools.v2.json` change in three places:
+The description of `create_task` in `contract/mcp/factory-tools.v2.json` gets the short recipe of D10, and three of its arguments change:
 - `depends_on` states what is refused.
 - `base_task` says: with your own key, commit first and end your turn; the task starts when the turn has ended and your commits are pushed. The general text "Without depends_on it starts at once" names this exception.
 - `read_only` keeps "add the base task to `depends_on`" only for a base task that is another task.
@@ -221,6 +221,29 @@ Alternatives:
 - **Wait until the parent is idle** (read its run state, no signal): waits through every following turn and can't see a failed push. Rejected.
 - **The parent's session clears a flag on each subtask:** locks parent and then child, against the order of a child that ends (child, then parent). Rejected.
 - **Push inside `create_task`:** the tool runs in the control plane, which can't push, and commits made later in the turn would be missing. Rejected.
+
+### D10: Agents are taught the new way, in three texts that say the same
+
+A rule that only forbids the dependency on the own task leaves the agent without a way to get a review. So the recipe for it stands where an agent looks: in the base skill, in the playbook the skill comes from, and in short form in the `create_task` description, which the agent sees at the moment of the call. All three change in one task of the same group as D9 (task 5.9), because they describe behavior that exists only with D9.
+
+**Base skill and playbook, section "Delegating".** The rule "Base subtasks on your own branch … only when their work belongs into it (iterations of a feature)" forbids the review if it is read literally. It becomes:
+
+> Base a subtask on your own branch (`base_task`: your own key) only when it needs your commits: an iteration of a feature, whose PR goes into your branch, or a review of your own work. Other work targets the default branch.
+
+The recipe follows it:
+
+> To have your own work reviewed:
+> 1. Commit your work.
+> 2. Call `create_task` with a reviewer persona, `base_task` set to your own key and `read_only: true`. Leave `depends_on` out: a dependency on your own task is refused.
+> 3. End your turn. The review starts when your commits are pushed, and you are woken when it completes.
+> 4. If there are findings, fix them, commit, ask for the next round with `send_message`, and end your turn.
+> 5. Call `complete_task` when no findings are left, not before the review: it fails while the review is open.
+
+**`create_task` description**, added to the general text (the argument texts of D2 stay short):
+
+> To have your own work reviewed: commit, create the review with base_task set to your own key and read_only true, without depends_on, and end your turn. It starts when your commits are pushed, and you are woken when it completes. Fix the findings, commit, ask for the next round with send_message and end your turn. Call complete_task when no findings are left: it fails while the review is open.
+
+The `send_message` description says that a message to a subtask on the own branch is delivered after the turn, once the commits are pushed. Today it says "delivered between turns".
 
 ## Risks / Trade-offs
 
