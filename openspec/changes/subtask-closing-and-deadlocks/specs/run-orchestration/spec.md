@@ -54,7 +54,7 @@ The read-only subtask instructions SHALL state that the checkout is read-only an
 ## ADDED Requirements
 
 ### Requirement: Subtasks on the parent's branch wait for the parent's turn
-A subtask whose base task is its parent SHALL NOT be started while the parent is at work, if it has undelivered messages and all of them, its assignment included, were written by the parent's agent. The parent is at work while its run is `pending`, `provisioning`, `connecting`, `preparing`, `running` or `finalizing`, or `awaiting_input` with an undelivered message. The subtask SHALL keep its status. Subtasks with another base task or none SHALL NOT wait.
+A subtask whose base task is its parent SHALL NOT be started while the parent is at work, if it has undelivered messages and each of them is its assignment or was written by the parent's agent. The parent is at work while its run is `pending`, `provisioning`, `connecting`, `preparing`, `running` or `finalizing`, or `awaiting_input` with an undelivered message. The subtask SHALL keep its status. Subtasks with another base task or none SHALL NOT wait.
 
 #### Scenario: Review of the agent's own work
 - **WHEN** the agent of `DF-20` creates `DF-21` with `base_task: "DF-20"` and `read_only: true`, commits after that in the same turn, and ends the turn

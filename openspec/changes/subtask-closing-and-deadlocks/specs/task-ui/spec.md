@@ -68,10 +68,3 @@ If "Mark done" would cancel subtasks, or if the forge gives no answer about the 
 #### Scenario: Subtask changed while the dialog is open
 - **WHEN** the dialog listed only `DF-33` (unfinished), `DF-33` became `in_review` without a PR and the PR of `DF-31` was closed without a merge meanwhile, and the board member accepts
 - **THEN** `DF-30` and `DF-33` are `completed` and `DF-31` is `cancelled`, without another dialog
-
-### Requirement: Details rendering does not ask the forge
-Rendering or live-updating the details pane SHALL NOT read PR states from the forge; only pressing "Mark done" and accepting its confirmation SHALL.
-
-#### Scenario: Live updates
-- **WHEN** the page of `DF-30`, whose subtask `DF-31` has a PR, is open and `DF-31` changes its status five times
-- **THEN** the forge gets no request for the PR of `DF-31`
