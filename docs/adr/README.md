@@ -14,7 +14,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0008](0008-configuration-split-provisioning-protocol.md) | Configuration split between provisioning and protocol | Accepted |
 | [ADR-0009](0009-agent-managed-workspaces-git-durable.md) | Agent-managed workspaces with Git as the only durable state | Accepted |
 | [ADR-0010](0010-credentials-in-the-sandbox.md) | Credentials in the sandbox | Accepted (amended by ADR-0050) |
-| [ADR-0011](0011-authentication-authorization-personas.md) | Authentication, authorization and agent personas | Accepted (amended on 2026-11-26: `project:context:write` dropped) |
+| [ADR-0011](0011-authentication-authorization-personas.md) | Authentication, authorization and agent personas | Accepted (amended on 2026-11-26: `project:context:write` dropped; amended by change `iter4-permissions`) |
 | [ADR-0012](0012-postgresql-and-blob-store.md) | PostgreSQL plus a blob store abstraction | Accepted (amended by ADR-0079) |
 | [ADR-0013](0013-single-tenant-instances.md) | Single-tenant instances | Accepted |
 | [ADR-0014](0014-tasks-authoritative-issues-linked.md) | Tasks are authoritative; issues are linked | Accepted |
