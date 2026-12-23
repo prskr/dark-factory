@@ -15,7 +15,7 @@ Read-only subtasks already avoid this: their Completion is Done at once (`task_t
 Out of scope:
 - **Subtasks that are `in_review` without a PR today** (for example HOME-77): rejected; pre-MVP, a board member marks them done. No migration.
 - **Subtasks that pushed but whose PR was never opened** (a branch pushed without commits ahead of its base, or a `pr.sync` job that gave up): they stay `in_review`, because their branch may hold work a human must see. A failing `pr.sync` (`invalid input: Validation Failed` on GitHub) is a separate bug: backlog (proposed at archive).
-- **Completing a parent's subtasks when the parent becomes Done:** rejected; it would close subtasks whose own PR is not merged yet.
+- **Closing a parent's subtasks when the parent becomes Done:** change `subtask-closing-and-deadlocks` (decided by the board on 2026-12-22); a subtask with an open PR stays open there.
 
 ## Capabilities
 
