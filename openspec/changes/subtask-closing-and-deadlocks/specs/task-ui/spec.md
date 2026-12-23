@@ -82,3 +82,10 @@ Rendering or live-updating the details pane SHALL NOT read PR states from the fo
 #### Scenario: Live updates
 - **WHEN** the page of `DF-30`, whose subtask `DF-31` has a PR, is open and `DF-31` changes its status five times
 - **THEN** the forge gets no request for the PR of `DF-31`
+
+### Requirement: Delegation row of create_subtask_on_my_branch
+The transcript SHALL show a call of `create_subtask_on_my_branch` that created a task like one of `create_task`: with the created task's key, title and persona.
+
+#### Scenario: Review created
+- **WHEN** the agent of `DF-20` created `DF-21` "Review the login fix" for `reviewer` with `create_subtask_on_my_branch`
+- **THEN** the transcript of `DF-20` shows the row "Created DF-21 · Review the login fix · reviewer"

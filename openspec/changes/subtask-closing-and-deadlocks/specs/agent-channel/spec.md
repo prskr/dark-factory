@@ -10,5 +10,5 @@ The runtime SHALL send an `AgentMessage` with a `RuntimeTiming` body (`operation
 - **THEN** the runtime sends two `RuntimeTiming` messages with operation `turn`
 
 #### Scenario: Push before a tool call
-- **WHEN** the push before a `create_task` call finishes
+- **WHEN** the push before a `create_subtask_on_my_branch` call finishes
 - **THEN** the runtime sends a `RuntimeTiming` with operation `push`, as after a turn
