@@ -24,6 +24,20 @@ The description of `create_task` SHALL say that a dependency on the caller's own
 - **WHEN** an agent reads the `create_task` description to create a read-only subtask with its own task as `base_task`
 - **THEN** the description says to commit, not to add its own task to `depends_on`, and to end the turn, after which the subtask starts
 
+### Requirement: create_task describes a review of the agent's own work
+The description of `create_task` SHALL contain the steps for a review of the caller's own work: commit, create a read-only subtask with the caller's own task as base task and without `depends_on`, end the turn, fix the findings, ask for the next round with `send_message`, and call `complete_task` only when no findings are left.
+
+#### Scenario: Steps in the description
+- **WHEN** the tool set is listed
+- **THEN** the description of `create_task` names `base_task` with the caller's own key, `read_only`, leaving out `depends_on`, ending the turn, `send_message` for the next round, and that `complete_task` fails while the review is open
+
+### Requirement: send_message describes the wait for the push
+The description of `send_message` SHALL say that a message to a subtask based on the caller's own task is delivered after the caller's turn, once its commits are pushed.
+
+#### Scenario: Delivery in the send_message description
+- **WHEN** the tool set is listed
+- **THEN** the description of `send_message` says when a message to a subtask on the caller's own branch is delivered
+
 ### Requirement: Results name the wait for the push
 If a subtask waits for the caller's push (`task-tree`), the results of `create_task` and `send_message` SHALL say that it goes on when the caller's turn has ended and its commits are pushed.
 
