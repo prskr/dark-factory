@@ -172,7 +172,7 @@ Alternative: rely on "the scheduler only sees committed rows" and cancel the rel
 
 - `mark_task_done` and the webhook path start with it.
 - **`record_merge` must change.** It calls `lock_task_status`, which locks the subtask's own run and task rows, before `complete_on_merge_as_tx`. Locking run rows of tasks below afterwards would break the order and could deadlock with a run end. `lock_task_status` therefore locks the subtree.
-- **`create_task` locks in the same order.** Today `create_task_on_tx` locks the parent and later the dependency targets. With a target that is older than the parent, a concurrent closing or cancelling, which locks tasks by id, can deadlock, and PostgreSQL aborts one side. One statement now locks the parent and the targets together (`ORDER BY id FOR SHARE`), at the place where the parent is locked today. This also closes the gap that cancelling has now.
+- **`create_task` locks in the same order.** Today `create_task_on_tx` locks the parent, later the dependency targets, and at the insert the base task (`tasks.base_task_id` is a foreign key, so PostgreSQL takes `FOR KEY SHARE` on it). If a target or the base task is older than the parent, a concurrent closing or cancelling, which locks tasks by id, can deadlock, and PostgreSQL aborts one side. One statement now locks the parent, the base task and the targets together (`ORDER BY id FOR SHARE`), at the place where the parent is locked today. These are all the existing task rows that a creation locks, so the same deadlock between a creation and a cancelling, which is possible today, goes away as well.
 - A concurrent `pr.sync` job can't slip through: `record_pr` updates the task row and waits for the lock, and until it has written the number its job is still pending.
 
 ### D8: "Mark done" asks when it cancels something or does not know
@@ -200,42 +200,54 @@ The code allows it: `DriverRuntimeHandler::handle_mcp_call_tool` (`crates/factor
 
 ```text
 ToolCallRequest.task_branch = <n1>          # the final number is assigned when the change is implemented
-TaskBranchCheck { string push_failure = 1; bool uncommitted_changes = 2; }
+TaskBranchCheck { string push_failure = 1; bool uncommitted_changes = 2; bool diverged = 3; }
 ```
 
-- `push_failure` is empty if HEAD is the last pushed commit, else the reason.
+- `push_failure` is empty if HEAD is the last pushed commit, else the reason. `diverged` says that the reason is a diverged workspace.
 - The control plane knows the base task. If `push_failure` is set, it refuses `create_task` with the caller's own task as `base_task`, and `send_message` to a subtask whose base task is the caller's task. Nothing is created or sent.
 - Every other call goes through, so an agent with a diverged workspace can still message an unrelated subtask.
 - Without `task_branch` (read-only workspace, chat, a run that started before the upgrade) nothing is refused.
 
-The push before an unrelated `create_task` is not needed, but it does no harm: the turn end would push the same commits. One rule for both tools is simpler than comparing keys in the runtime.
+The push before an unrelated `create_task` is not needed, but it does no harm: the turn end would push the same commits. One rule for both tools is simpler than comparing keys in the runtime. No other tool pushes, also not `answer_question`: the decision covers only `create_task` and `send_message`.
 
 **One owner of the push.** A new `BranchPusher` in `crates/factory-agent/src/workspace.rs` holds `last_pushed_sha` and `diverged` behind one async lock, which is held during a push. The turn end, the tool handler and finalize all push through it. So two pushes never run at the same time, and the second one finds the commit already pushed. It also sends the `PushReport` and the timing and stores `last_pushed_sha` in the outbox state, as `push_new_commits` does today. A diverged workspace is not pushed and gives a `push_failure`.
 
 **Order in the handler:**
 
 ```text
-1. register the call with a new call_id, or answer "cancelled" if the turn is interrupted
-2. push through BranchPusher in a spawned task; wait at most 2 minutes for it
-3. if the call is no longer registered, or the run is cancelled: answer "cancelled", send nothing
+1. register the call with a new call_id as "not sent", or answer "cancelled" if the turn is interrupted
+2. push through BranchPusher, until the first of:
+     the push has finished
+     30 seconds are over           -> end the push, push_failure = "the push did not finish within 30 seconds"
+     the call was dropped          -> end the push, answer the call, send nothing
+3. mark the call as "sent" if it is still registered, else answer it and send nothing
 4. send ToolCallRequest with task_branch
 ```
 
 - **Order on the wire:** the `PushReport` goes into the outbox before the request, so the control plane has stored the push when it executes the call. The draft pull request can open earlier than today, which helps the reviewer.
 - **Reconnect:** only step 4 creates the request. It is sent again from the outbox with the same `call_id`, and the control plane executes a `call_id` once. The push is not repeated and no second task is created.
-- **Time:** a push normally takes seconds; the retries after connection errors wait 21 seconds in total. After 2 minutes the call goes on with the `push_failure` "the push did not finish within 2 minutes". The push itself is not killed. It ends in the background within its own limit (`DF_GIT_NETWORK_TIMEOUT_SECONDS`), and the next push waits for it.
-- **Interrupt:** the call is registered before the push, so an interrupt answers it at once with "Interrupted by …", like every open call. The push ends in the background, and step 3 sends nothing, also when the turn is over by then. A stop of the run is caught by the same check.
+- **Time: 30 seconds**, including the wait for another push. The harness must still be waiting when the result comes, or the agent sees an error for a call that is executed, calls again and creates a duplicate. The shortest limit of a supported harness is 60 seconds per tool call: Mistral Vibe 3.2.7, `tool_timeout_sec` in `vibe/core/config/models.py`. That leaves 30 seconds for the control plane. A push normally takes seconds. The retries after connection errors (1, 5 and 15 seconds) may not all fit; the push after the turn has them again.
+- **Ending a push:** dropping the future ends the git process, because every git command of the runtime has `kill_on_drop` (`crates/factory-agent/src/git.rs`). Only the git command is ended. If it has finished, `BranchPusher` always completes the bookkeeping (last pushed commit, `PushReport`, timing). An ended push sends a timing with `ok = false` and no `PushReport`, as a git command over its time limit does today. The lock is free at once, so no later push waits for it. If the ended push reached the forge after all, the next push of the same commit reports "up to date" and counts as pushed.
+- **Dropped calls:** an interrupt answers every open call at once, as today, with "Interrupted by …". A stop of the run (`Cancel`) and every other end of the turn (wall-clock budget, harness crash) drop the calls that are not sent yet and answer them with "the turn has ended; nothing was sent". Calls that were sent stay as today. Step 3 checks and marks under one lock, so a call is either dropped or sent, never both.
+- **Stop:** the push is ended when the `Cancel` arrives, so finalize does not wait for it. A stop takes as long as today and stays within `STOP_TIMEOUT_SECONDS` (120 seconds, `crates/df-core/src/run_transition.rs`) in the same cases as today.
 
-**Error texts** (`crates/df-agent-channel/src/tools/delegation.rs`): "Nothing was created" or "Nothing was sent", then that the latest commits are not on the forge and the subtask would not see them, then the reason, then what to do:
+**Error texts** (`crates/df-agent-channel/src/tools/delegation.rs`): "Nothing was created" or "Nothing was sent", then that the latest commits are not on the forge and the subtask would not see them, then the reason, then what to do. The prefix `df:` alone does not mean a finding, so the advice depends on the code, the first word of the reason (`crates/df-proto/src/push_reasons.rs`):
 
 | Reason | What to do |
 |---|---|
-| starts with `df:` (push checks) | "Remove the findings from your unpushed commits (amend or rebase) and call again. If a human was asked to approve them, end your turn and call again after the approval." |
-| anything else (remote moved, diverged, forge down, not finished in time) | "Fix the cause if you can and call again. Otherwise ask a human with `ask_question`." |
+| a push check: `PushCheck::from_reason_code` knows the code | "Fix the findings in your unpushed commits (amend or rebase) and call again. If a human was asked to approve them, end your turn and call again after the approval." |
+| `df:non-fast-forward` | "The forge has commits that your branch does not have, or you rewrote commits that are already pushed. Run `git fetch origin`, go back to the pushed commits (`origin/<branch>`), add your changes as new commits and call again." |
+| `df:audit-unavailable`, `df:check-failed` | "This is no finding in your commits: the push could not be checked. Call again in a moment." |
+| `df:push-too-large` | "Make the push smaller: remove large files from your unpushed commits, or push fewer commits at a time, and call again." |
+| `diverged` is set | "The workspace diverged from the forge before this run started, and this run can't push any more. A push is possible again only in a new run. Ask a human with `ask_question`." |
+| not finished within 30 seconds | "Call again. If it happens again, push by hand with `git push origin HEAD:<branch>` and then call again." |
+| anything else, for example the forge is down | "Call again in a moment. If it still fails, ask a human with `ask_question`." |
+
+The runtime uses the code `df:non-fast-forward` also when git itself rejects the push for this reason (`PushStatus::RejectedNonFastForward`), so the control plane does not read git's output.
 
 **`push.rejected`:** for a rejection by a push check the control plane also queues this message, and the agent gets it at the start of its next turn. Both texts carry the same `df:` findings; the message adds whether a human was asked. If the agent fixes the commits in the same turn, the message would report a problem that no longer exists. So an accepted push of the task branch also discards a `push.rejected` message that was not forwarded yet, where it closes the exception requests today (`push_accepted` in `crates/df-db/src/push_checks.rs`). If the push at the turn end is rejected again, no second message is queued while the first is undelivered, as today.
 
-**Uncommitted changes:** a successful call that concerns a subtask on the caller's branch gets one more sentence if `git status --porcelain` is not empty: "Your workspace has uncommitted changes; DF-21 does not see them." It is a note and not an error, because leftover files are common. New files that Git does not ignore count too, because a forgotten `git add` is the likely mistake.
+**Uncommitted changes:** a successful call that concerns a subtask on the caller's branch gets one more sentence if `git --no-optional-locks status --porcelain` is not empty (without the option, the check could take the index lock and disturb a `git add` of the agent): "Your workspace has uncommitted changes; DF-21 does not see them." It is a note and not an error, because leftover files are common. New files that Git does not ignore count too, because a forgotten `git add` is the likely mistake.
 
 **Open run of the subtask (keep-alive):** as today, the message reaches the open run and the agent fetches by itself (`run-orchestration` "Read-only subtask instructions"). The commits are on the forge when the message arrives.
 
@@ -278,7 +290,8 @@ The `send_message` description says that the call pushes the caller's commits fi
 - [Without webhooks, a merged pull request of a subtask on the parent's branch also blocks the parent's `complete_task`, until a board member marks the subtask done] → Known to Peter Kurfer; handled separately: backlog (proposed at archive). TD-115 describes the related reconcile for missed webhooks.
 - [`create_task` in flight while the parent becomes Done] → The new subtask can appear right after the closing and then runs below a Done parent. The same gap exists for cancelling today. The parent's run is stopped or idle at that moment, so it is rare; a board member cancels the subtask.
 - [Commits made after the call are missing in the first checkout] → Accepted. The descriptions say to commit first; a later `send_message` pushes and starts the next round.
-- [A push now runs inside a tool call] → It normally takes seconds, and the call waits at most 2 minutes.
+- [A push now runs inside a tool call] → It normally takes seconds, and it is ended after 30 seconds.
+- [An ended push reached the forge, and the agent then rewrites that commit] → The lease still expects the older commit, so the next push is rejected as `df:non-fast-forward`. The error tells the agent to go back to the pushed commits. Pushing the same or newer commits works.
 - [An agent whose branch can't be pushed can't message its subtasks on that branch at all] → Intended: they would work on old commits. The error says what to do, and a board member can still message them.
 - [A run that started before the upgrade sends no `task_branch`] → Its calls behave as today until the run ends.
 - [A subtask that stays open has a Done parent] → As today for "Mark done": its end wakes nobody, its questions go to humans, and with `subtask_merge: parent-agent` it needs a human once in review ("Needs you", "Parent agent gone").

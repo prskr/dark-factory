@@ -26,6 +26,14 @@ If a call says that not all commits of the caller's task branch are on the remot
 - **WHEN** the agent of `DF-20` calls `send_message` for `DF-21`, whose base task is `DF-20`, and the forge could not be reached for the push
 - **THEN** the result has `is_error: true`, says that nothing was sent and names the reason; no message is queued on `DF-21`
 
+#### Scenario: Reason that is no finding
+- **WHEN** the agent of `DF-20` calls `create_task` with `base_task: "DF-20"`, and the push before the call was rejected with `df:audit-unavailable`
+- **THEN** the result has `is_error: true`, says that this is no finding in the commits and says to call again in a moment
+
+#### Scenario: Diverged workspace
+- **WHEN** the workspace of `DF-20` is diverged, and its agent calls `create_task` with `base_task: "DF-20"`
+- **THEN** the result has `is_error: true`, says that a push is possible again only in a new run and points to `ask_question`
+
 #### Scenario: Unrelated subtask
 - **WHEN** the workspace of `DF-20` is diverged, and its agent calls `send_message` for `DF-22`, which has no base task
 - **THEN** the message is queued on `DF-22`
