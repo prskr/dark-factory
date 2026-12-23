@@ -306,7 +306,7 @@ repository, so the build is kept away from what the factory protects:
 | How an agent changes the Containerfile | Through a push to its task branch, which the Git proxy holds as a change to the protected path `.dark-factory/**` until a board member approves it ([push checks](git-proxy.md#push-checks)); the change reaches the base branch only through the pull request. A project that removes the glob accepts that its agents change the file without approval. |
 | Credentials in the build | The builder container gets only the context: no Secret, no service account token. Only the pusher, which starts after the builder succeeded, mounts the push Secret. |
 | What the build can reach | A build pod runs in the build namespace under a NetworkPolicy: no ingress; egress to DNS, to the internet and to listed in-cluster destinations only. The cloud metadata and link-local ranges and the cluster's pod and service ranges (`buildNamespace.excludedCidrs`) are blocked. `RUN` steps can reach any public host. |
-| The control plane in the build namespace | Pods, pod logs, ConfigMaps and events; no Secrets, no `pods/exec` or `pods/attach`. |
+| The control plane in the build namespace | Pods, pod logs, ConfigMaps and events, and `get` on the push Secret by name (`resourceNames`): build retention reads the push credential once per scan to delete replaced images, holds it in memory and never logs it. No other Secrets, no `pods/exec` or `pods/attach`. |
 | The built image | Pushed under the operator's registry prefix, pinned by digest at provisioning. Runs use it under the same confinement as any project image. |
 
 ## Limits

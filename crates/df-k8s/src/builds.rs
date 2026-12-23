@@ -14,7 +14,7 @@ use df_core::{
 };
 use futures::stream::{BoxStream, Stream};
 use futures::{AsyncBufReadExt as _, StreamExt as _, future};
-use k8s_openapi::api::core::v1::{ConfigMap, Event, Pod};
+use k8s_openapi::api::core::v1::{ConfigMap, Event, Pod, Secret};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::Client;
 use kube::api::{Api, DeleteParams, ListParams, LogParams, PostParams};
@@ -187,6 +187,19 @@ fn already_exists(err: &kube::Error) -> bool {
 
 #[async_trait]
 impl BuildProvider for K8sBuildProvider {
+    async fn push_credentials(&self) -> Result<Option<Vec<u8>>, ProviderError> {
+        let secrets: Api<Secret> = Api::namespaced(self.client.clone(), &self.config.namespace);
+        let secret = api_call(
+            "read the push Secret",
+            secrets.get_opt(&self.config.push_secret),
+        )
+        .await?;
+        Ok(secret
+            .and_then(|secret| secret.data)
+            .and_then(|mut data| data.remove(".dockerconfigjson"))
+            .map(|bytes| bytes.0))
+    }
+
     async fn create(&self, spec: &BuildPodSpec) -> Result<(), ProviderError> {
         let invalid = |e: BuildRenderError| ProviderError::InvalidSpec(e.to_string());
         let pod = render_pod(spec, &self.config, &self.instance).map_err(invalid)?;
@@ -323,6 +336,9 @@ impl BuildProvider for K8sBuildProvider {
             .boxed())
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 impl K8sBuildProvider {
     /// The name of the pod once `container` runs or has run; `None` when it never will: the pod is

@@ -11,6 +11,12 @@ use super::{ConfigError, SandboxResources, SandboxToleration, sandbox_pod};
 
 const DEFAULT_DEADLINE_SECONDS: u64 = 1800;
 
+/// Default build retention: seven days.
+const DEFAULT_RETENTION_SECONDS: u64 = 604_800;
+
+/// Shortest build retention: one scan interval.
+const MIN_RETENTION_SECONDS: u64 = 3600;
+
 const DEFAULT_BUILDER_ARGS: &[&str] = &[
     "--context=dir://$(DF_CONTEXT_DIR)",
     "--dockerfile=$(DF_CONTAINERFILE)",
@@ -60,6 +66,8 @@ pub struct ImageBuildConfig {
     pub pusher: BuildContainerConfig,
     /// Longest run of a build pod.
     pub deadline_seconds: u64,
+    /// Seconds a finished build keeps its log and image before build retention deletes them.
+    pub retention_seconds: u64,
     /// Builds that run at the same time across projects; unset means no limit.
     pub max_concurrent: Option<u32>,
     /// Requests and limits of both build containers.
@@ -79,6 +87,7 @@ impl Default for ImageBuildConfig {
             builder: BuildContainerConfig::default(),
             pusher: BuildContainerConfig::default(),
             deadline_seconds: DEFAULT_DEADLINE_SECONDS,
+            retention_seconds: DEFAULT_RETENTION_SECONDS,
             max_concurrent: None,
             resources: SandboxResources::default(),
             node_selector: BTreeMap::new(),
@@ -123,6 +132,12 @@ impl ImageBuildConfig {
             |key: &str, why: &str| Err(ConfigError::Invalid(format!("`imageBuild.{key}` {why}")));
         if self.deadline_seconds == 0 {
             return invalid("deadlineSeconds", "must be at least 1");
+        }
+        if self.retention_seconds < MIN_RETENTION_SECONDS {
+            return invalid(
+                "retentionSeconds",
+                &format!("must be at least {MIN_RETENTION_SECONDS}"),
+            );
         }
         if self.max_concurrent == Some(0) {
             return invalid(

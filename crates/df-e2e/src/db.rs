@@ -330,6 +330,42 @@ pub async fn run_image(pool: &PgPool, key: &str) -> Result<Option<String>> {
     Ok(df_db::runs::run_image(pool, df_core::RunId::from_uuid(run)).await?)
 }
 
+/// The fixed time `seed_retained_build` records on a build, so the test names the text the build
+/// page shows for it (`short_time` reads "Dec 20 04:05").
+pub const RETENTION_DELETED_AT: &str = "2026-12-20 04:05:06+00";
+
+/// Marks build `number` of project `key` as retained away (change `image-build-retention`, design
+/// D8): its stored log is deleted and its log and image are recorded as deleted at
+/// `RETENTION_DELETED_AT`, so the build page shows the retention notes. Bypasses the retention
+/// scan, which the e2e environment cannot trigger (design D9).
+pub async fn seed_retained_build(pool: &PgPool, key: &str, number: i64) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM image_build_logs WHERE build_id = (
+             SELECT b.id FROM image_builds b JOIN projects p ON p.id = b.project_id
+             WHERE p.key = $1 AND b.number = $2)",
+    )
+    .bind(key)
+    .bind(number)
+    .execute(pool)
+    .await
+    .with_context(|| format!("delete the stored log of build {key}#{number}"))?;
+    let updated = sqlx::query(
+        "UPDATE image_builds b SET log_deleted_at = $3::timestamptz,
+             image_deleted_at = $3::timestamptz
+         FROM projects p WHERE p.id = b.project_id AND p.key = $1 AND b.number = $2",
+    )
+    .bind(key)
+    .bind(number)
+    .bind(RETENTION_DELETED_AT)
+    .execute(pool)
+    .await
+    .with_context(|| format!("record the retention of build {key}#{number}"))?;
+    if updated.rows_affected() != 1 {
+        anyhow::bail!("build {key}#{number} not found");
+    }
+    Ok(())
+}
+
 /// The description of the persona with `handle`.
 pub async fn persona_description(pool: &PgPool, handle: &str) -> Result<String> {
     sqlx::query_scalar("SELECT description FROM personas WHERE handle = $1")

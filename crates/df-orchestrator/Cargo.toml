@@ -16,6 +16,7 @@ test-util = ["df-core/test-util", "dep:jiff-sqlx"]
 
 [dependencies]
 async-trait.workspace = true
+base64.workspace = true
 df-core.workspace = true
 df-db.workspace = true
 df-proto.workspace = true

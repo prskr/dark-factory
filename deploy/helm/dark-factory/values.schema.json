@@ -273,6 +273,7 @@
         "enabled": { "type": "boolean" },
         "registryPrefix": { "type": "string" },
         "pushSecret": { "type": "string" },
+        "retentionSeconds": { "type": "integer", "minimum": 3600 },
         "builder": { "$ref": "#/$defs/buildContainer" },
         "pusher": { "$ref": "#/$defs/buildContainer" },
         "deadlineSeconds": { "type": "integer", "minimum": 1 },

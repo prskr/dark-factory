@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use df_core::{BuildContainer, BuildProvider, ImageBuildId, ImageBuildState, ProviderError};
-use df_db::image_builds::{append_log, delete_log, get_build, try_follow};
+use df_db::image_builds::{append_log, get_build, reset_log, try_follow};
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use sqlx::PgPool;
@@ -30,7 +30,7 @@ pub async fn follow_build(
     };
     // The follower reads from the start of the containers: what another follower stored is
     // replaced, so the log is complete again within the log retention of the containers.
-    delete_log(pool, build).await?;
+    reset_log(pool, build).await?;
     for container in [BuildContainer::Builder, BuildContainer::Pusher] {
         let lines = open(pool, provider, build, container).await?;
         if !store(pool, build, container, lines).await? {

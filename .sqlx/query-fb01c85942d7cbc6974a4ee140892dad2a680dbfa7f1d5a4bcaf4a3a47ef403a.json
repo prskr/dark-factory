@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT b.id, b.project_id, p.key AS project_key, b.number, b.state, b.commit_sha,\n                  b.base_branch, b.context_hash, b.image_ref, b.digest, b.failure_reason,\n                  b.created_by, b.created_at AS \"created_at: jiff_sqlx::Timestamp\",\n                  b.started_at AS \"started_at: jiff_sqlx::Timestamp\",\n                  b.heartbeat_at AS \"heartbeat_at: jiff_sqlx::Timestamp\",\n                  b.finished_at AS \"finished_at: jiff_sqlx::Timestamp\", b.log_dropped_bytes\n           FROM image_builds b JOIN projects p ON p.id = b.project_id\n           WHERE b.project_id = $1 ORDER BY b.number DESC",
+  "query": "SELECT b.id, b.project_id, p.key AS project_key, b.number, b.state, b.commit_sha,\n                  b.base_branch, b.context_hash, b.image_ref, b.digest, b.failure_reason,\n                  b.created_by, b.created_at AS \"created_at: jiff_sqlx::Timestamp\",\n                  b.started_at AS \"started_at: jiff_sqlx::Timestamp\",\n                  b.heartbeat_at AS \"heartbeat_at: jiff_sqlx::Timestamp\",\n                  b.finished_at AS \"finished_at: jiff_sqlx::Timestamp\", b.log_dropped_bytes,\n                  b.log_deleted_at AS \"log_deleted_at: jiff_sqlx::Timestamp\",\n                  b.image_deleted_at AS \"image_deleted_at: jiff_sqlx::Timestamp\",\n                  b.image_delete_error\n           FROM image_builds b JOIN projects p ON p.id = b.project_id\n           WHERE build_retention_due(b.id, $1, $2, $3)\n             AND (b.log_deleted_at IS NULL\n                  OR (b.digest IS NOT NULL AND b.image_deleted_at IS NULL\n                      AND b.image_delete_error IS NULL))\n           ORDER BY b.finished_at, b.number",
   "describe": {
     "columns": [
       {
@@ -189,11 +189,46 @@
             "name": "log_dropped_bytes"
           }
         }
+      },
+      {
+        "ordinal": 17,
+        "name": "log_deleted_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "log_deleted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "image_deleted_at: jiff_sqlx::Timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "image_deleted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "image_delete_error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_builds",
+            "name": "image_delete_error"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "TextArray",
+        "Timestamptz",
+        "Int8"
       ]
     },
     "nullable": [
@@ -213,8 +248,11 @@
       true,
       true,
       true,
-      false
+      false,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "45effc124befefb9ddd1e34c4d419e1ffe5508d0202882bcd4e3f55b03ea2f2e"
+  "hash": "fb01c85942d7cbc6974a4ee140892dad2a680dbfa7f1d5a4bcaf4a3a47ef403a"
 }

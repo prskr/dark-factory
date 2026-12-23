@@ -28,6 +28,7 @@ struct BuildState {
     pods: BTreeSet<ImageBuildId>,
     create_results: VecDeque<Result<(), ProviderError>>,
     logs: HashMap<(ImageBuildId, BuildContainer), Vec<String>>,
+    push_credentials: Option<Result<Option<Vec<u8>>, ProviderError>>,
 }
 
 /// In-memory fake [`BuildProvider`].
@@ -86,6 +87,11 @@ impl FakeBuildProvider {
         });
     }
 
+    /// Sets what `push_credentials` returns; unset means `Ok(None)` (no push Secret).
+    pub fn set_push_credentials(&self, result: Result<Option<Vec<u8>>, ProviderError>) {
+        self.with(|state| state.push_credentials = Some(result));
+    }
+
     /// Reports the end of the pod of `build`.
     pub fn end_pod(&self, build: ImageBuildId, outcome: BuildPodOutcome) {
         // No subscriber means nobody watches yet.
@@ -100,6 +106,10 @@ impl FakeBuildProvider {
 
 #[async_trait]
 impl BuildProvider for FakeBuildProvider {
+    async fn push_credentials(&self) -> Result<Option<Vec<u8>>, ProviderError> {
+        self.with(|state| state.push_credentials.clone().unwrap_or(Ok(None)))
+    }
+
     async fn create(&self, spec: &BuildPodSpec) -> Result<(), ProviderError> {
         self.with(|state| {
             state.calls.push(BuildCall::Create(spec.clone()));

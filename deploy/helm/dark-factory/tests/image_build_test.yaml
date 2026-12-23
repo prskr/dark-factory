@@ -167,7 +167,7 @@ tests:
           count: 4
         documentIndex: 0
 
-  - it: grants the control plane pods, pod logs, ConfigMaps and events in the build namespace, no Secrets
+  - it: grants the control plane pods, pod logs, ConfigMaps, events and the push Secret in the build namespace, no other Secrets
     template: build-namespace.yaml
     set:
       imageBuild.enabled: true
@@ -208,6 +208,10 @@ tests:
             - apiGroups: [""]
               resources: ["events"]
               verbs: ["get", "list", "watch"]
+            - apiGroups: [""]
+              resources: ["secrets"]
+              resourceNames: ["df-push"]
+              verbs: ["get"]
         documentIndex: 3
       - isKind:
           of: RoleBinding
@@ -303,6 +307,42 @@ tests:
           effects: NoSchedule
     asserts:
       - failedTemplate: {}
+
+  - it: renders the default retention into the instance configuration
+    template: configmap.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  retentionSeconds: 604800$'
+        documentIndex: 0
+
+  - it: renders a large retention as a whole number, not in scientific notation
+    template: configmap.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+      imageBuild.retentionSeconds: 2592000
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '(?m)^  retentionSeconds: 2592000$'
+        documentIndex: 0
+
+  - it: rejects a retention below one hour on the schema, naming imageBuild.retentionSeconds
+    template: configmap.yaml
+    set:
+      imageBuild.enabled: true
+      imageBuild.registryPrefix: registry.example.org/df
+      imageBuild.pushSecret: df-push
+      imageBuild.retentionSeconds: 60
+    asserts:
+      - failedTemplate:
+          errorPattern: imageBuild[./]retentionSeconds
 
   - it: renders no image build section while image builds are off
     template: configmap.yaml

@@ -188,7 +188,11 @@ turns on again. **Wrap lines** wraps long lines instead of scrolling them sidewa
 line has a number, and lines that start a Containerfile instruction (`FROM`, `RUN`, `COPY`, …) are
 bold. The log keeps the last 10 MiB of output and says how
 much earlier output was dropped. A failed build says why at the top, for example
-`.dark-factory/Containerfile is missing at commit 9e3d1aa.`
+`.dark-factory/Containerfile is missing at commit 9e3d1aa.` Once
+[build retention](../operations/image-builds.md#retention) deleted the log, the log section reads
+`Log deleted on <time>.` instead, without **Wrap lines**; the Image row in **Details** keeps the
+image name and shows `Deleted on <time>` below it, or `Not deleted: <error>` when the registry
+refused the delete.
 
 **Runs wait for the build.** The tasks of a project that builds its image start once the latest
 build that was not cancelled has succeeded. While the latest build is queued, preparing, running or

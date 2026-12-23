@@ -5,6 +5,7 @@
 mod follow;
 mod manager;
 pub mod prepare;
+pub mod registry;
 
 pub use follow::follow_build;
 pub use manager::BuildManager;

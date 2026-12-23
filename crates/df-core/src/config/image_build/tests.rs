@@ -44,7 +44,17 @@ fn image_build_is_disabled_without_its_section() {
     assert!(!cfg.image_build.enabled());
     assert_eq!(cfg.image_build.deadline_seconds, 1800);
     assert_eq!(cfg.image_build.max_concurrent, None);
+    assert_eq!(cfg.image_build.retention_seconds, 604_800);
     assert_eq!(cfg.sandbox.provisioning.default_image, None);
+}
+
+#[test]
+fn retention_seconds_defaults_to_seven_days_and_is_overridable() {
+    let cfg = parse(COMPLETE).unwrap();
+    assert_eq!(cfg.image_build.retention_seconds, 604_800);
+
+    let cfg = parse("imageBuild:\n  retentionSeconds: 86400\n").unwrap();
+    assert_eq!(cfg.image_build.retention_seconds, 86_400);
 }
 
 #[test]
@@ -115,6 +125,7 @@ fn invalid_image_build_settings_are_rejected_naming_the_key() {
     for (body, key) in [
         ("deadlineSeconds: 0", "imageBuild.deadlineSeconds"),
         ("maxConcurrent: 0", "imageBuild.maxConcurrent"),
+        ("retentionSeconds: 60", "imageBuild.retentionSeconds"),
         (
             "registryPrefix: \"registry.example.org/DF\"",
             "imageBuild.registryPrefix",

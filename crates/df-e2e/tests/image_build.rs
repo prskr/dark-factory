@@ -3,8 +3,9 @@
 //! run on the built image by digest. The builder and the pusher of the cluster are the script
 //! `deploy/e2e/fake-build.sh`: it prints the Containerfile, fails when it contains `FAIL`, waits
 //! while it contains `SLOW`, and "pushes" the preloaded test project image. Each test has a project
-//! and a repository of its own (`data::IMAGE_BUILD_PROJECTS`). Needs the environment of
-//! `E2eEnv`, so the tests are ignored by default.
+//! and a repository of its own (`data::IMAGE_BUILD_PROJECTS`). One test checks the RBAC of the
+//! build namespace with `SubjectAccessReview`s (`helm-deployment`, "Build RBAC"). Needs the
+//! environment of `E2eEnv`, so the tests are ignored by default.
 
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use df_e2e::browser::{PHONE, assert_no_sideways_scroll, button};
 use df_e2e::data::ImageBuildProject;
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT, eventually};
-use df_e2e::{data, db};
+use df_e2e::{data, db, kube};
 use playwright_rs::expect;
 
 const GOOD: &str = "FROM docker.io/library/debian:12\nRUN echo building\n";
@@ -257,6 +258,97 @@ async fn cancelling_a_running_build_ends_it_and_keeps_the_tasks_queued() -> Resu
                     UI_TIMEOUT,
                 )
                 .await?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// `image-builds`, "Retention on the build page", scenario "Deleted log and image": a finished
+/// build seeded with a deleted log and image (design D9: the scan cannot be triggered here)
+/// shows "Log deleted on <time>." instead of its log and "Deleted on <time>" below the image
+/// name; the Digest row stays.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn build_page_shows_deleted_log_and_image() -> Result<()> {
+    fixture::run(
+        "build_page_shows_deleted_log_and_image",
+        |world: Arc<World>| async move {
+            let project = data::IMAGE_BUILD_RETENTION_PROJECT;
+            db::reset_image_source(&world.pool, project.key).await?;
+            write_containerfile(&world, &project, GOOD).await?;
+            let before = switch_to_build(&world, &project).await?;
+            let build =
+                db::wait_for_build(&world.pool, project.key, before, ImageBuildState::Succeeded)
+                    .await?;
+            db::seed_retained_build(&world.pool, project.key, build).await?;
+
+            world
+                .session
+                .open_path(
+                    &world.env,
+                    &format!("/projects/{}/builds/{build}", project.key),
+                    "Log deleted on Dec 20 04:05.",
+                )
+                .await?;
+            world
+                .session
+                .expect_region_text("#build-log", "Log deleted on Dec 20 04:05.", UI_TIMEOUT)
+                .await?;
+            // The stored lines of the fake builder are gone.
+            let log = world.session.region_text("#build-log").await?;
+            assert!(!log.contains("RUN echo building"), "{log}");
+            // The Image row keeps the image name with the note below it; the Digest row stays.
+            world
+                .session
+                .expect_region_text("#build-details", "Deleted on Dec 20 04:05", UI_TIMEOUT)
+                .await?;
+            world
+                .session
+                .expect_region_text("#build-details", "sha256:", UI_TIMEOUT)
+                .await?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// `helm-deployment`, "Build RBAC", scenarios "No Secret access" and "Push Secret readable": a
+/// `SubjectAccessReview` for the control plane's `ServiceAccount` in the build namespace answers
+/// no to `get secrets` in general, yes to `get` on the push Secret, and no to `list secrets` and
+/// to `get` on any other Secret.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn control_plane_reads_only_the_push_secret() -> Result<()> {
+    fixture::run(
+        "control_plane_reads_only_the_push_secret",
+        |world: Arc<World>| async move {
+            let env = &world.env;
+            let sa = kube::control_plane_service_account(env).await?;
+            let ns = data::IMAGE_BUILD_NAMESPACE;
+            assert!(
+                !kube::can_i(env, ns, &sa, "get", "secrets").await?,
+                "get secrets without a name is denied"
+            );
+            assert!(
+                kube::can_i(
+                    env,
+                    ns,
+                    &sa,
+                    "get",
+                    &format!("secrets/{}", data::IMAGE_BUILD_PUSH_SECRET)
+                )
+                .await?,
+                "get on the push Secret is allowed"
+            );
+            assert!(
+                !kube::can_i(env, ns, &sa, "list", "secrets").await?,
+                "list secrets is denied"
+            );
+            assert!(
+                !kube::can_i(env, ns, &sa, "get", "secrets/other").await?,
+                "get on another Secret is denied"
+            );
             Ok(())
         },
     )

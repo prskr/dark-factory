@@ -213,6 +213,13 @@ pub trait BuildProvider: Send + Sync {
     /// exists already (another replica created it) counts as created.
     async fn create(&self, spec: &BuildPodSpec) -> Result<(), ProviderError>;
 
+    /// The `.dockerconfigjson` content of the push Secret in the build namespace, read on every
+    /// call so a rotated Secret takes effect at the next read; `Ok(None)` when the Secret does not
+    /// exist or has no `.dockerconfigjson` key. Build retention reads it to delete images from
+    /// the registry (change `image-build-retention`, design D4); the credential never appears in
+    /// a log.
+    async fn push_credentials(&self) -> Result<Option<Vec<u8>>, ProviderError>;
+
     /// Deletes the pod of the build; its `ConfigMap` goes with it. A pod that doesn't exist counts as
     /// deleted.
     async fn delete(&self, build: ImageBuildId) -> Result<(), ProviderError>;

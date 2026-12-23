@@ -19,23 +19,23 @@
 - `ResourceQuota` (storage, PVC count, pods, CPU/memory). No `LimitRange`: every sandbox pod carries its own size (`sandbox.resources`), the chart rejects a size the quota cannot admit.
 - No Secrets except the image pull secrets the operator places here for `sandbox.imagePullSecrets` (never mounted into a sandbox, never readable by the control plane): harness credentials are delivered over the agent stream, never stored in this namespace.
 
-### 2.1 Build namespace (image builds, ADR-0060)
+### 2.1 Build namespace (image builds, ADR-0060 as amended by ADR-0076)
 - Only with `imageBuild.enabled`; the chart creates it with `buildNamespace.create` (Pod Security Admission `baseline`: the builder runs as root), otherwise the operator provides it. The control plane never creates it and refuses to start when it is missing.
 - One `NetworkPolicy` for all build pods: no ingress; egress to DNS, to every address outside `buildNamespace.excludedCidrs` and the link-local ranges (`169.254.0.0/16`, `fe80::/10`), and to `buildNamespace.clusterTargets`.
-- The only Secret is the push Secret the operator creates (`imageBuild.pushSecret`); only the pusher container mounts it, the builder never. The control plane cannot read Secrets there.
+- The only Secret is the push Secret the operator creates (`imageBuild.pushSecret`); only the pusher container mounts it, the builder never. The control plane may `get` that one Secret by name (`resourceNames`, ADR-0076): build retention reads its credential once per scan to delete replaced images. No other Secret is readable there.
 
 ## 3. Kubernetes RBAC
 
 | Component | Where | Permissions |
 |---|---|---|
-| Control plane | Role in the **build namespace** (`imageBuild.enabled`) | `pods` create/get/list/watch/delete · `pods/log` get · `configmaps` create/get/delete (the context of a build) · `events` get/list/watch (`FailedMount` of the push Secret); a ClusterRole lets it `get` that one namespace |
+| Control plane | Role in the **build namespace** (`imageBuild.enabled`) | `pods` create/get/list/watch/delete · `pods/log` get · `configmaps` create/get/delete (the context of a build) · `events` get/list/watch (`FailedMount` of the push Secret) · `secrets` get on `imageBuild.pushSecret` only, limited by `resourceNames` (build retention deletes replaced images with its credential); a ClusterRole lets it `get` that one namespace |
 | Control plane | Role in the **sandbox namespace** | `persistentvolumeclaims` create/get/list/watch/delete · `networkpolicies` (`networking.k8s.io`) create/get/list/watch/update/patch/delete · `ciliumnetworkpolicies` (`cilium.io`, Cilium mode only) same · `pods` create/get/list/watch/delete · `events` get/list/watch (sandbox pod failure reasons) |
 | Control plane | Role in the **instance namespace** | `leases` (`coordination.k8s.io`) get/create/update · `secrets` get, create, update, delete (credential references, generated secrets: persona keys, webhook secrets, data keys of OAuth grants; `delete` only to discard a lost data key; no `patch`/`list`/`watch`; `create` and `delete` cannot be limited by `resourceNames`) · `endpointslices` (`discovery.k8s.io`) get/list/watch (gateway pod discovery) |
 | Control plane | Role per **cluster-target namespace** (listed in values), or a read-only ClusterRole if `clusterTargets.anyNamespace: true` | `services`, `endpointslices` get/list/watch |
 | Gateway | — | None; `automountServiceAccountToken: false`. Everything comes from the control plane (`PolicyWatch`). |
 | Sandboxes | — | Dedicated ServiceAccount without permissions; `automountServiceAccountToken: false`. |
 
-Never granted: `pods/exec`, `pods/attach`, `namespaces` create/delete, Secrets in the sandbox namespace, write access outside the two namespaces. Cluster-scoped objects (ClusterRoles/-Bindings, if used) are prefixed with the release name so several instances can coexist.
+Never granted: `pods/exec`, `pods/attach`, `namespaces` create/delete, Secrets in the sandbox namespace, Secrets in the build namespace other than the push Secret, write access outside the two namespaces. Cluster-scoped objects (ClusterRoles/-Bindings, if used) are prefixed with the release name so several instances can coexist.
 
 ## 4. PostgreSQL roles
 

@@ -1,6 +1,6 @@
 # ADR-0060: Project image builds
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR-0076](0076-control-plane-deletes-replaced-project-images.md))
 - **Date:** 2026-11-16
 - **Related:** [ADR-0022](0022-project-images-runtime-volume-no-warm-pools.md), [ADR-0029](0029-egress-gateway-and-generated-network-policies.md), [ADR-0030](0030-kubernetes-only-with-sandbox-provider-seam.md), [ADR-0039](0039-repository-configuration-activated-by-approval.md), [ADR-0059](0059-repository-file-reads-through-the-forge-plugin.md)
 

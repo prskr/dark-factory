@@ -19,9 +19,9 @@ Out of scope:
 - **Deleting images on GHCR and Docker Hub** through their own APIs: backlog DF-219.
 - **Deleting the builds themselves** (rows in `image_builds`): rejected. A row is small and keeps the history of who built what.
 - **A retention value per project:** rejected. One instance value is enough until a project asks for another.
-- **Images of builds without a recorded digest** (cancelled while pushing, or failed after the push): they stay in the registry. Backlog (proposed at archive).
-- **Registries served only over plain `http`:** not supported, documented. Backlog (proposed at archive).
-- **Images of deleted projects:** the builds of a deleted project are deleted with it (`ON DELETE CASCADE`), and their images stay in the registry. Backlog (proposed at archive).
+- **Images of builds without a recorded digest** (cancelled while pushing, or failed after the push): they stay in the registry. Backlog DF-234.
+- **Registries served only over plain `http`:** not supported, documented. Backlog DF-235.
+- **Images of deleted projects:** the builds of a deleted project are deleted with it (`ON DELETE CASCADE`), and their images stay in the registry. Backlog DF-236.
 - **Images that registries keep after a manifest delete** (blobs until the registry's garbage collection): the operator's registry settings.
 - **TD-20, TD-34, TD-127** (`deploy/helm/dark-factory/values.yaml`): this change adds one key there and changes none of the values those entries are about.
 

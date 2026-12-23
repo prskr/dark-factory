@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (EXISTS (\n               SELECT 1 FROM runs r\n               WHERE r.ended_at IS NULL\n                 AND right(r.image, char_length($3) + 1) = '@' || $3\n                 AND (left(r.image, char_length($2) + 1) = $2 || ':'\n                      OR r.image = $2 || '@' || $3)\n           ) OR EXISTS (\n               SELECT 1 FROM image_builds k\n               WHERE k.project_id = $1 AND k.digest = $3\n                 AND NOT build_retention_due(k.id, $4, $5, $6)\n           )) AS \"in_use!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "in_use!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "TextArray",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "cc01f089a5528fc3bdf01c57ffc1f5183a1f9f4b6076d65940077b2244b9c34e"
+}

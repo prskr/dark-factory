@@ -309,12 +309,20 @@ pub const IMAGE_BUILD_PHONE_PROJECT: ImageBuildProject = ImageBuildProject {
     repository: "image-build-phone",
 };
 
+/// A finished build is seeded with a deleted log and image; its page shows the retention notes.
+pub const IMAGE_BUILD_RETENTION_PROJECT: ImageBuildProject = ImageBuildProject {
+    key: "IR",
+    name: "Image Build Retention",
+    repository: "image-build-retention",
+};
+
 /// The projects of the image build tests.
-pub const IMAGE_BUILD_PROJECTS: [ImageBuildProject; 4] = [
+pub const IMAGE_BUILD_PROJECTS: [ImageBuildProject; 5] = [
     IMAGE_BUILD_RUN_PROJECT,
     IMAGE_BUILD_FAILED_PROJECT,
     IMAGE_BUILD_CANCEL_PROJECT,
     IMAGE_BUILD_PHONE_PROJECT,
+    IMAGE_BUILD_RETENTION_PROJECT,
 ];
 
 /// Third repository of the owner, only for the sidecar projects with file entries: its base
@@ -356,7 +364,7 @@ pub const SIDECAR_DENIED_HOST: &str = "sidecar-denied.example.org";
 pub const SIDECAR_LOGGED_HOST: &str = "agent-denied.example.org";
 
 /// The repositories of the suite, created by `setup forgejo`.
-pub const FORGE_REPOSITORIES: [&str; 7] = [
+pub const FORGE_REPOSITORIES: [&str; 8] = [
     FORGE_REPO,
     FORGE_EXISTING_BRANCH_REPO,
     FORGE_SIDECAR_REPO,
@@ -364,6 +372,7 @@ pub const FORGE_REPOSITORIES: [&str; 7] = [
     IMAGE_BUILD_FAILED_PROJECT.repository,
     IMAGE_BUILD_CANCEL_PROJECT.repository,
     IMAGE_BUILD_PHONE_PROJECT.repository,
+    IMAGE_BUILD_RETENTION_PROJECT.repository,
 ];
 
 /// The build namespace of the cluster (`deploy/e2e/build-namespace.yaml`), the push Secret in it

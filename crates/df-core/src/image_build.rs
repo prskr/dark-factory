@@ -194,6 +194,10 @@ impl ImageBuildState {
     /// (`state = ANY($n)`): picked up by a worker and not over.
     pub const OCCUPYING_A_SLOT: &'static [&'static str] = &["preparing", "running"];
 
+    /// The states of a build that is over, for SQL (`state = ANY($n)`); pinned against
+    /// [`Self::is_terminal`].
+    pub const TERMINAL: &'static [&'static str] = &["succeeded", "failed", "cancelled"];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Queued => "queued",
@@ -244,6 +248,16 @@ mod tests {
             .map(|s| s.as_str())
             .collect();
         assert_eq!(active, ImageBuildState::ACTIVE);
+    }
+
+    #[test]
+    fn terminal_list_matches_the_terminal_states() {
+        let terminal: Vec<&str> = ImageBuildState::ALL
+            .iter()
+            .filter(|s| s.is_terminal())
+            .map(|s| s.as_str())
+            .collect();
+        assert_eq!(terminal, ImageBuildState::TERMINAL);
     }
 
     #[test]
