@@ -1,4 +1,5 @@
-//! Reads what the control plane created in the sandbox namespace, through `kubectl`. Read only.
+//! Reads what the control plane created in the cluster, through `kubectl`. Read only: volume
+//! claims of the sandbox namespace and `SubjectAccessReview`s of the build namespace RBAC.
 
 use std::process::Stdio;
 
@@ -107,4 +108,73 @@ pub async fn volume_claims_of(env: &E2eEnv, task_key: &str) -> Result<Vec<String
         .lines()
         .map(str::to_string)
         .collect())
+}
+
+/// The name of the control plane's `ServiceAccount` in the release namespace, found by the label
+/// `app.kubernetes.io/component=control-plane` the chart gives it.
+pub async fn control_plane_service_account(env: &E2eEnv) -> Result<String> {
+    let output = tokio::time::timeout(
+        KUBECTL_TIMEOUT,
+        tokio::process::Command::new("kubectl")
+            .args(["--context", &env.kube_context, "-n", &env.namespace])
+            .args(["--request-timeout", "20s", "get", "serviceaccount", "-l"])
+            .arg("app.kubernetes.io/component=control-plane")
+            .args(["-o", "jsonpath={.items[0].metadata.name}"])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("kubectl get serviceaccount did not answer in time")?
+    .context("run kubectl")?;
+    ensure!(
+        output.status.success(),
+        "kubectl get serviceaccount: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    ensure!(
+        !name.is_empty(),
+        "no ServiceAccount labelled app.kubernetes.io/component=control-plane in {}",
+        env.namespace
+    );
+    Ok(name)
+}
+
+/// Whether the `ServiceAccount` `sa` of the release namespace may `verb` `resource` in `namespace`,
+/// asked with a `SubjectAccessReview` (`kubectl auth can-i --as`; `resource` names one object as
+/// `secrets/<name>`).
+pub async fn can_i(
+    env: &E2eEnv,
+    namespace: &str,
+    sa: &str,
+    verb: &str,
+    resource: &str,
+) -> Result<bool> {
+    let output = tokio::time::timeout(
+        KUBECTL_TIMEOUT,
+        tokio::process::Command::new("kubectl")
+            .args([
+                "--context",
+                &env.kube_context,
+                "auth",
+                "can-i",
+                verb,
+                resource,
+            ])
+            .args(["-n", namespace, "--as"])
+            .arg(format!("system:serviceaccount:{}:{sa}", env.namespace))
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("kubectl auth can-i did not answer in time")?
+    .context("run kubectl")?;
+    match String::from_utf8_lossy(&output.stdout).trim() {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        answer => Err(anyhow::anyhow!(
+            "kubectl auth can-i {verb} {resource} -n {namespace} --as {sa}: {answer} {}",
+            String::from_utf8_lossy(&output.stderr)
+        )),
+    }
 }

@@ -194,9 +194,13 @@ async fn start_builds(
     if !cfg.image_build.enabled() {
         return Ok((None, None));
     }
-    df_k8s::verify_build_namespace(client, &cfg.image_build.namespace)
-        .await
-        .context("startup check of the build namespace failed")?;
+    df_k8s::verify_build_namespace(
+        client,
+        &cfg.image_build.namespace,
+        &cfg.image_build.push_secret,
+    )
+    .await
+    .context("startup check of the build namespace failed")?;
     let (provider, task) = df_k8s::K8sBuildProvider::start(
         client.clone(),
         cfg.image_build.clone(),

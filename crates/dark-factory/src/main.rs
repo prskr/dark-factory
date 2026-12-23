@@ -34,7 +34,7 @@ use kube::Client;
 use policy_watch::{PolicyWatchContext, serve_policy_watch};
 #[cfg(any(test, feature = "dev-tools"))]
 use sandbox::UnconfiguredBackend;
-use sandbox::{KubernetesBackend, RelayFlows, SandboxBackend};
+use sandbox::{KubernetesBackend, RelayFlows, SandboxBackend, SandboxWiring};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -392,7 +392,7 @@ where
         .start(&cfg, &pool, &notifier, stop_rx.clone())
         .await?;
     let provider = wiring.provider.clone();
-    let secrets = secret_store::build(&cfg, &plugin_engine, wiring.kubernetes_secrets)?;
+    let secrets = secret_store::build(&cfg, &plugin_engine, wiring.kubernetes_secrets.clone())?;
     let oauth = oauth_grants(&cfg, &pool, &secrets).await?;
     // Webhook secrets are generated and read at startup: never from the cache.
     forge_plugins
@@ -426,7 +426,7 @@ where
         },
         EgressDeps {
             flows,
-            services: wiring.services,
+            services: wiring.services.clone(),
         },
         approval_types.clone(),
         &delivery,
@@ -458,7 +458,7 @@ where
     spawn_leader_tasks(
         &mut listeners,
         &orch,
-        wiring.is_leader,
+        &wiring,
         &stop_rx,
         (delivery, oauth.refresh_sweep, minion),
     )?;
@@ -651,13 +651,14 @@ async fn oauth_grants(
     })
 }
 
-/// Background work only the leader replica does: the volume and task retention, the storage
-/// metrics, the outbox dispatcher and the OAuth refresh sweep. Each task waits for `is_leader`
-/// itself; a backend without leader election (`None`) has none of them.
+/// Background work only the leader replica does: the volume, task and build retention, the
+/// storage metrics, the outbox dispatcher and the OAuth refresh sweep. Each task waits for
+/// `is_leader` itself; a backend without leader election (`None`) has none of them. Build
+/// retention runs only while image builds are enabled: the build provider exists only then.
 fn spawn_leader_tasks(
     listeners: &mut JoinSet<()>,
     ctx: &OrchestratorContext,
-    is_leader: Option<watch::Receiver<bool>>,
+    wiring: &SandboxWiring,
     stop: &watch::Receiver<bool>,
     (delivery, refresh_sweep, minion): (
         lifecycle_events::Delivery,
@@ -665,7 +666,7 @@ fn spawn_leader_tasks(
         Arc<df_minion::Minion>,
     ),
 ) -> anyhow::Result<()> {
-    let Some(is_leader) = is_leader else {
+    let Some(is_leader) = wiring.is_leader.clone() else {
         return Ok(());
     };
     let meter = opentelemetry::global::meter("dark-factory");
@@ -699,7 +700,26 @@ fn spawn_leader_tasks(
     });
     let task_retention = df_orchestrator::TaskRetention::new(ctx.clone());
     let task_retention_stop = stop.clone();
-    listeners.spawn(async move { task_retention.run(is_leader, task_retention_stop).await });
+    let task_retention_leader = is_leader.clone();
+    listeners.spawn(async move {
+        task_retention
+            .run(task_retention_leader, task_retention_stop)
+            .await;
+    });
+    if let Some(builds) = wiring.builds.clone() {
+        let registry = df_orchestrator::image_builds::registry::client::OciRegistryClient::new()
+            .context("build the OCI registry client")?;
+        let build_retention = df_orchestrator::BuildRetention::new(
+            ctx.pool.clone(),
+            builds,
+            Arc::new(registry),
+            Arc::new(ctx.config.image_build.clone()),
+        );
+        let build_retention_stop = stop.clone();
+        listeners.spawn(async move {
+            build_retention.run(is_leader, build_retention_stop).await;
+        });
+    }
     Ok(())
 }
 

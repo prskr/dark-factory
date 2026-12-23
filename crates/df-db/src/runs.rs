@@ -282,7 +282,9 @@ pub(crate) fn state_list(states: &[&str]) -> Vec<String> {
     states.iter().map(ToString::to_string).collect()
 }
 
-fn interval_seconds(seconds: u64) -> Option<i64> {
+/// Seconds as an optional `bigint` bind of an interval comparison: `None` binds SQL NULL,
+/// which makes the comparison it stands in untrue (no deadline, nothing due).
+pub(crate) fn interval_seconds(seconds: u64) -> Option<i64> {
     i64::try_from(seconds)
         .ok()
         .filter(|seconds| *seconds <= MAX_INTERVAL_SECONDS)

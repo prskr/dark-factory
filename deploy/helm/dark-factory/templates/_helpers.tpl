@@ -360,6 +360,7 @@ imageBuild:
   namespace: {{ $.Values.buildNamespace.name | quote }}
   registryPrefix: {{ required "imageBuild.registryPrefix is required with imageBuild.enabled" .registryPrefix | quote }}
   pushSecret: {{ required "imageBuild.pushSecret is required with imageBuild.enabled" .pushSecret | quote }}
+  retentionSeconds: {{ .retentionSeconds | int }}
   builder:
     image: {{ .builder.image | quote }}
     {{- with .builder.args }}

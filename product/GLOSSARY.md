@@ -182,6 +182,10 @@ _Avoid_: Docker context, Dockerfile directory
 Deleting the log and the image of a replaced image build some time after it finished. A project's latest successful build, its latest finished build and every image a run still uses are kept; the build itself stays in the project's build list.
 _Avoid_: Build cleanup, image pruning, garbage collection
 
+**Push Secret**:
+The push credential an operator gives an instance for its image builds, kept in the build namespace: the pusher of a build pod pushes built images with it, and build retention deletes replaced images with it. Only the pusher mounts it; the control plane reads it by name and never any other Secret there.
+_Avoid_: Registry credential, push token, docker config Secret
+
 **Sidecar**:
 A service container an admin defines for a project, which runs next to the agent in every task run's sandbox and keeps no state from one run to the next, for example a browser or a database.
 _Avoid_: Service container, helper container, side service

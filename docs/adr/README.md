@@ -63,7 +63,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0057](0057-factory-activity-in-the-transcript.md) | Factory activity in the transcript | Accepted |
 | [ADR-0058](0058-hermetic-c-toolchain.md) | Hermetic C toolchain for Linux exec tools and remote execution | Accepted |
 | [ADR-0059](0059-repository-file-reads-through-the-forge-plugin.md) | Repository file reads through the forge plugin | Accepted |
-| [ADR-0060](0060-project-image-builds.md) | Project image builds | Accepted |
+| [ADR-0060](0060-project-image-builds.md) | Project image builds | Accepted (amended by ADR-0076) |
 | [ADR-0061](0061-run-transitions-through-one-transition-function.md) | Run transitions through one transition function | Accepted |
 | [ADR-0062](0062-persona-identity.md) | Persona identity with a shared forge bot account | Accepted |
 | [ADR-0063](0063-generated-per-persona-signing-keys.md) | Generated per-persona signing keys | Accepted |
@@ -79,7 +79,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0073](0073-scope-prefixed-commits-with-type-and-breaking-trailers.md) | Scope-prefixed commits with type and breaking trailers | Accepted (change `scope-prefixed-commits`) |
 | [ADR-0074](0074-edge-webhook-receiver.md) | Edge webhook receiver | Proposed (change `webhook-receiver`) |
 | [ADR-0075](0075-project-links-give-runs-read-only-clones.md) | Project links give runs read-only clones, protected at the Git proxy | Proposed (change `project-links-read-only-repos`) |
-| [ADR-0076](0076-control-plane-deletes-replaced-project-images.md) | The control plane deletes replaced project images with the push Secret | Proposed (change `image-build-retention`) |
+| [ADR-0076](0076-control-plane-deletes-replaced-project-images.md) | The control plane deletes replaced project images with the push Secret | Accepted |
 | [ADR-0078](0078-jobs-owned-by-the-runtime-end-in-a-message.md) | Jobs are owned by the runtime and end in a message | Proposed (change `run-job-tool`) |
 | [ADR-0079](0079-the-transcript-stores-items-chunks-are-only-live.md) | The transcript stores items; chunks are only live | Accepted |
 | [ADR-0082](0082-project-hooks-run-as-the-harness-and-are-board-settings.md) | Project hooks run as the harness and are board settings | Proposed (change `project-hooks`) |

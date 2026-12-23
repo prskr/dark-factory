@@ -16,257 +16,305 @@ pub const ALL_NAMESPACES: &str = "*";
 
 /// Required permission attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RequiredPermission {
-    pub group: &'static str,
-    pub resource: &'static str,
-    pub verb: &'static str,
+pub struct RequiredPermission<'a> {
+    pub group: &'a str,
+    pub resource: &'a str,
+    pub verb: &'a str,
+    /// One resource name the verb must hold for (`resourceNames`); `None`: any name.
+    pub name: Option<&'a str>,
 }
 
 /// Required permissions checked in the sandbox namespace at startup.
-pub const SANDBOX_PERMISSIONS: &[RequiredPermission] = &[
+pub const SANDBOX_PERMISSIONS: &[RequiredPermission<'static>] = &[
     RequiredPermission {
         group: "",
         resource: "persistentvolumeclaims",
         verb: "create",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "persistentvolumeclaims",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "persistentvolumeclaims",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "persistentvolumeclaims",
         verb: "watch",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "persistentvolumeclaims",
         verb: "patch",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "persistentvolumeclaims",
         verb: "delete",
+        name: None,
     },
     RequiredPermission {
         group: "networking.k8s.io",
         resource: "networkpolicies",
         verb: "create",
+        name: None,
     },
     RequiredPermission {
         group: "networking.k8s.io",
         resource: "networkpolicies",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "networking.k8s.io",
         resource: "networkpolicies",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "networking.k8s.io",
         resource: "networkpolicies",
         verb: "watch",
+        name: None,
     },
     RequiredPermission {
         group: "networking.k8s.io",
         resource: "networkpolicies",
         verb: "patch",
+        name: None,
     },
     RequiredPermission {
         group: "networking.k8s.io",
         resource: "networkpolicies",
         verb: "delete",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "create",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "watch",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "delete",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "events",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "events",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "events",
         verb: "watch",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods/log",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "resourcequotas",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "limitranges",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "configmaps",
         verb: "create",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "configmaps",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "configmaps",
         verb: "delete",
+        name: None,
     },
 ];
 
 /// Required permissions checked in the build namespace at startup while image builds are enabled
 /// (`pods/log` is the resource `pods` with the subresource `log`).
-pub const BUILD_PERMISSIONS: &[RequiredPermission] = &[
+pub const BUILD_PERMISSIONS: &[RequiredPermission<'static>] = &[
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "create",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "watch",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods",
         verb: "delete",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "pods/log",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "configmaps",
         verb: "create",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "configmaps",
         verb: "delete",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "events",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "events",
         verb: "watch",
+        name: None,
     },
 ];
 
 /// Required permissions checked in the instance namespace at startup (e.g. Lease coordination, Services).
-pub const INSTANCE_PERMISSIONS: &[RequiredPermission] = &[
+pub const INSTANCE_PERMISSIONS: &[RequiredPermission<'static>] = &[
     RequiredPermission {
         group: "coordination.k8s.io",
         resource: "leases",
         verb: "create",
+        name: None,
     },
     RequiredPermission {
         group: "coordination.k8s.io",
         resource: "leases",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "coordination.k8s.io",
         resource: "leases",
         verb: "update",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "services",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "secrets",
         verb: "get",
+        name: None,
     },
 ];
 
 /// Required permissions checked in every cluster-target namespace (or cluster-wide with
 /// `clusterTargets.anyNamespace`): resolving Services and watching Services and `EndpointSlices`.
-pub const TARGET_PERMISSIONS: &[RequiredPermission] = &[
+pub const TARGET_PERMISSIONS: &[RequiredPermission<'static>] = &[
     RequiredPermission {
         group: "",
         resource: "services",
         verb: "get",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "services",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "",
         resource: "services",
         verb: "watch",
+        name: None,
     },
     RequiredPermission {
         group: "discovery.k8s.io",
         resource: "endpointslices",
         verb: "list",
+        name: None,
     },
     RequiredPermission {
         group: "discovery.k8s.io",
         resource: "endpointslices",
         verb: "watch",
+        name: None,
     },
 ];
 
@@ -357,7 +405,8 @@ pub async fn verify_startup(
 }
 
 /// Verifies that the build namespace `namespace` exists and that the client holds
-/// [`BUILD_PERMISSIONS`] there. The control plane never creates the namespace.
+/// [`BUILD_PERMISSIONS`] and `get` on the push Secret `push_secret` there (design D4 of
+/// `image-build-retention`). The control plane never creates the namespace.
 ///
 /// # Errors
 ///
@@ -365,6 +414,7 @@ pub async fn verify_startup(
 pub async fn verify_build_namespace(
     client: &Client,
     namespace: &str,
+    push_secret: &str,
 ) -> Result<(), StartupCheckError> {
     let namespaces: Api<Namespace> = Api::all(client.clone());
     match tokio::time::timeout(K8S_API_TIMEOUT, namespaces.get(namespace)).await {
@@ -385,7 +435,14 @@ pub async fn verify_build_namespace(
         }
     }
     let ssar_api: Api<SelfSubjectAccessReview> = Api::all(client.clone());
-    let missing = check_permissions(&ssar_api, Some(namespace), BUILD_PERMISSIONS).await?;
+    let mut permissions: Vec<RequiredPermission<'_>> = BUILD_PERMISSIONS.to_vec();
+    permissions.push(RequiredPermission {
+        group: "",
+        resource: "secrets",
+        verb: "get",
+        name: Some(push_secret),
+    });
+    let missing = check_permissions(&ssar_api, Some(namespace), &permissions).await?;
     if !missing.is_empty() {
         return Err(StartupCheckError::MissingPermissions {
             missing: missing
@@ -404,7 +461,7 @@ pub async fn verify_build_namespace(
 async fn check_permissions(
     ssar_api: &Api<SelfSubjectAccessReview>,
     namespace: Option<&str>,
-    permissions: &[RequiredPermission],
+    permissions: &[RequiredPermission<'_>],
 ) -> Result<Vec<String>, StartupCheckError> {
     let mut missing = Vec::new();
     for perm in permissions {
@@ -424,6 +481,7 @@ async fn check_permissions(
                     resource: Some(resource.to_string()),
                     subresource,
                     verb: Some(perm.verb.to_string()),
+                    name: perm.name.map(str::to_string),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -437,10 +495,17 @@ async fn check_permissions(
             Ok(Ok(review)) => {
                 let allowed = review.status.is_some_and(|s| s.allowed);
                 if !allowed {
-                    let desc = if perm.group.is_empty() {
-                        format!("{} {}", perm.verb, perm.resource)
-                    } else {
-                        format!("{} {}.{}", perm.verb, perm.resource, perm.group)
+                    let desc = match (perm.group.is_empty(), perm.name) {
+                        (true, None) => format!("{} {}", perm.verb, perm.resource),
+                        (false, None) => {
+                            format!("{} {}.{}", perm.verb, perm.resource, perm.group)
+                        }
+                        (true, Some(name)) => {
+                            format!("{} {}/{}", perm.verb, perm.resource, name)
+                        }
+                        (false, Some(name)) => {
+                            format!("{} {}/{}.{}", perm.verb, perm.resource, name, perm.group)
+                        }
                     };
                     missing.push(desc);
                 }
@@ -505,12 +570,16 @@ mod tests {
         );
     }
 
-    /// Answers every `SelfSubjectAccessReview` with `allow(namespace, resource, verb)` and records
-    /// the requested `(namespace, resource, verb)` triples.
+    /// A recorded `SelfSubjectAccessReview` request: (namespace, resource, name, verb).
+    type Seen = Vec<(Option<String>, String, Option<String>, String)>;
+
+    /// Answers every `SelfSubjectAccessReview` with `allow(namespace, resource, name, verb)` and
+    /// records the requested `(namespace, resource, name, verb)` quadruples; `resource` carries
+    /// the subresource (`pods/log`).
     fn spawn_ssar_responder(
         mut handle: mock::Handle<http::Request<kube::client::Body>, http::Response<String>>,
-        allow: impl Fn(Option<&str>, &str, &str) -> bool + Send + 'static,
-    ) -> tokio::task::JoinHandle<Vec<(Option<String>, String, String)>> {
+        allow: impl Fn(Option<&str>, &str, Option<&str>, &str) -> bool + Send + 'static,
+    ) -> tokio::task::JoinHandle<Seen> {
         tokio::spawn(async move {
             let mut seen = Vec::new();
             while let Some((req, send)) = handle.next_request().await {
@@ -528,13 +597,13 @@ mod tests {
                         Some(sub) => format!("{}/{sub}", attrs.resource.clone().unwrap()),
                         None => attrs.resource.clone().unwrap(),
                     };
-                    let (ns, resource, verb) = (
+                    let (ns, name, verb) = (
                         attrs.namespace.clone(),
-                        resource,
+                        attrs.name.clone(),
                         attrs.verb.clone().unwrap(),
                     );
-                    let allowed = allow(ns.as_deref(), &resource, &verb);
-                    seen.push((ns, resource, verb));
+                    let allowed = allow(ns.as_deref(), &resource, name.as_deref(), &verb);
+                    seen.push((ns, resource, name, verb));
                     serde_json::to_string(&SelfSubjectAccessReview {
                         status: Some(SubjectAccessReviewStatus {
                             allowed,
@@ -559,7 +628,7 @@ mod tests {
     #[tokio::test]
     async fn startup_checks_watch_permissions_in_every_target_namespace() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |ns, resource, verb| {
+        let responder = spawn_ssar_responder(handle, |ns, resource, _, verb| {
             !(ns == Some("nativelink") && resource == "endpointslices" && verb == "watch")
         });
         let client = Client::new(mock_service, "default");
@@ -584,6 +653,7 @@ mod tests {
         assert!(seen.contains(&(
             Some("forgejo".to_string()),
             "services".to_string(),
+            None,
             "watch".to_string()
         )));
     }
@@ -591,7 +661,7 @@ mod tests {
     #[tokio::test]
     async fn startup_checks_cluster_wide_permissions_with_any_namespace() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |ns, _, _| ns.is_some());
+        let responder = spawn_ssar_responder(handle, |ns, _, _, _| ns.is_some());
         let client = Client::new(mock_service, "default");
         let targets = ClusterTargetsConfig {
             any_namespace: true,
@@ -612,7 +682,7 @@ mod tests {
     #[tokio::test]
     async fn startup_succeeds_when_everything_is_allowed() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |_, _, _| true);
+        let responder = spawn_ssar_responder(handle, |_, _, _, _| true);
         let client = Client::new(mock_service, "default");
         let targets = ClusterTargetsConfig {
             any_namespace: false,
@@ -669,7 +739,7 @@ mod tests {
     #[tokio::test]
     async fn startup_reports_gaps_in_every_namespace_not_only_the_first() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |ns, resource, verb| {
+        let responder = spawn_ssar_responder(handle, |ns, resource, _, verb| {
             let denied = (ns == Some("sandboxes")
                 && resource == "persistentvolumeclaims"
                 && verb == "create")
@@ -703,7 +773,7 @@ mod tests {
     #[tokio::test]
     async fn missing_pod_create_permission_is_named() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |ns, resource, verb| {
+        let responder = spawn_ssar_responder(handle, |ns, resource, _, verb| {
             !(ns == Some("sandboxes") && resource == "pods" && verb == "create")
         });
         let client = Client::new(mock_service, "default");
@@ -728,7 +798,7 @@ mod tests {
     /// The permissions missing when `resource` can't be `verb`ed in the sandbox namespace.
     async fn missing_in_sandbox(resource: &'static str, verb: &'static str) -> StartupCheckError {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, move |ns, r, v| {
+        let responder = spawn_ssar_responder(handle, move |ns, r, _name, v| {
             !(ns == Some("sandboxes") && r == resource && v == verb)
         });
         let client = Client::new(mock_service, "default");
@@ -784,7 +854,7 @@ mod tests {
     #[tokio::test]
     async fn startup_names_missing_event_permissions() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |ns, resource, _verb| {
+        let responder = spawn_ssar_responder(handle, |ns, resource, _, _verb| {
             !(ns == Some("sandboxes") && resource == "events")
         });
         let client = Client::new(mock_service, "default");
@@ -813,10 +883,10 @@ mod tests {
     #[tokio::test]
     async fn a_missing_pod_log_permission_in_the_build_namespace_is_named() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |_, resource, _| resource != "pods/log");
+        let responder = spawn_ssar_responder(handle, |_, resource, _, _| resource != "pods/log");
         let client = Client::new(mock_service, "default");
 
-        let err = verify_build_namespace(&client, "df-builds")
+        let err = verify_build_namespace(&client, "df-builds", "df-push")
             .await
             .unwrap_err();
 
@@ -833,12 +903,12 @@ mod tests {
     #[tokio::test]
     async fn missing_list_and_watch_on_events_in_the_build_namespace_are_named() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |_, resource, verb| {
+        let responder = spawn_ssar_responder(handle, |_, resource, _, verb| {
             !(resource == "events" && (verb == "list" || verb == "watch"))
         });
         let client = Client::new(mock_service, "default");
 
-        let err = verify_build_namespace(&client, "df-builds")
+        let err = verify_build_namespace(&client, "df-builds", "df-push")
             .await
             .unwrap_err();
 
@@ -858,10 +928,12 @@ mod tests {
     #[tokio::test]
     async fn the_build_namespace_is_verified_and_never_created() {
         let (mock_service, handle) = mock::pair();
-        let responder = spawn_ssar_responder(handle, |_, _, _| true);
+        let responder = spawn_ssar_responder(handle, |_, _, _, _| true);
         let client = Client::new(mock_service, "default");
 
-        verify_build_namespace(&client, "df-builds").await.unwrap();
+        verify_build_namespace(&client, "df-builds", "df-push")
+            .await
+            .unwrap();
 
         drop(client);
         let seen = responder.await.unwrap();
@@ -873,19 +945,56 @@ mod tests {
             ("watch", "events"),
         ] {
             assert!(
-                seen.contains(&(Some("df-builds".into()), resource.into(), verb.into())),
+                seen.contains(&(Some("df-builds".into()), resource.into(), None, verb.into())),
                 "{verb} {resource}"
             );
         }
-        // No Secret access is asked for: the chart grants none.
-        assert!(seen.iter().all(|(_, resource, _)| resource != "secrets"));
+        // The push Secret is checked by name (resourceNames), not every Secret.
+        assert!(seen.contains(&(
+            Some("df-builds".into()),
+            "secrets".into(),
+            Some("df-push".into()),
+            "get".into()
+        )));
+        assert!(
+            seen.iter()
+                .filter(|(_, resource, _, _)| resource == "secrets")
+                .all(|(_, _, name, _)| name.as_deref() == Some("df-push")),
+            "{seen:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_push_secret_permission_in_the_build_namespace_is_named() {
+        let (mock_service, handle) = mock::pair();
+        // Only `get` on the push Secret by name is denied; any other Secret access is allowed.
+        let responder = spawn_ssar_responder(handle, |_, resource, name, verb| {
+            !(resource == "secrets" && name == Some("df-push") && verb == "get")
+        });
+        let client = Client::new(mock_service, "default");
+
+        let err = verify_build_namespace(&client, "df-builds", "df-push")
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            err,
+            StartupCheckError::MissingPermissions {
+                missing: vec!["get secrets/df-push in namespace `df-builds`".to_string()],
+            }
+        );
+        drop(client);
+        responder.await.unwrap();
     }
 
     #[tokio::test]
     async fn a_missing_build_namespace_is_reported() {
         let (mock_service, mut handle) = mock::pair();
         let client = Client::new(mock_service, "default");
-        let check = tokio::spawn(async move { verify_build_namespace(&client, "df-builds").await });
+        let check =
+            tokio::spawn(
+                async move { verify_build_namespace(&client, "df-builds", "df-push").await },
+            );
 
         let (req, send_resp) = handle.next_request().await.expect("received request");
         assert_eq!(req.uri().path(), "/api/v1/namespaces/df-builds");

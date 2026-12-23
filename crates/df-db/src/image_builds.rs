@@ -19,11 +19,15 @@ use crate::pool::DbError;
 
 mod follow_lock;
 mod logs;
+mod retention;
 
 pub use follow_lock::{FollowLock, try_follow};
 pub use logs::{
-    LOG_CAP_BYTES, LogChunk, LogContainer, LogPosition, append_log, delete_log, list_log,
-    log_position,
+    LOG_CAP_BYTES, LogChunk, LogContainer, LogPosition, append_log, list_log, log_position,
+    reset_log,
+};
+pub use retention::{
+    delete_log, due_builds, image_in_use, record_image_deleted, record_image_refused,
 };
 
 /// Key of the transaction-level advisory lock that serializes the dispatch of queued builds.
@@ -54,6 +58,12 @@ pub struct ImageBuild {
     pub heartbeat_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
     pub log_dropped_bytes: i64,
+    /// When build retention deleted the stored log.
+    pub log_deleted_at: Option<Timestamp>,
+    /// When build retention deleted the image from the registry.
+    pub image_deleted_at: Option<Timestamp>,
+    /// The registry's refusal of the image delete; set once, never retried.
+    pub image_delete_error: Option<String>,
 }
 
 impl ImageBuild {
@@ -75,7 +85,8 @@ pub enum BuildOutcome {
     Failed { reason: String },
 }
 
-struct BuildRow {
+/// A build row as the `query_as!` macros read it; shared with the retention queries.
+pub(crate) struct BuildRow {
     id: Uuid,
     project_id: Uuid,
     project_key: String,
@@ -93,6 +104,9 @@ struct BuildRow {
     heartbeat_at: Option<jiff_sqlx::Timestamp>,
     finished_at: Option<jiff_sqlx::Timestamp>,
     log_dropped_bytes: i64,
+    log_deleted_at: Option<jiff_sqlx::Timestamp>,
+    image_deleted_at: Option<jiff_sqlx::Timestamp>,
+    image_delete_error: Option<String>,
 }
 
 impl TryFrom<BuildRow> for ImageBuild {
@@ -117,6 +131,9 @@ impl TryFrom<BuildRow> for ImageBuild {
             heartbeat_at: row.heartbeat_at.map(jiff_sqlx::Timestamp::to_jiff),
             finished_at: row.finished_at.map(jiff_sqlx::Timestamp::to_jiff),
             log_dropped_bytes: row.log_dropped_bytes,
+            log_deleted_at: row.log_deleted_at.map(jiff_sqlx::Timestamp::to_jiff),
+            image_deleted_at: row.image_deleted_at.map(jiff_sqlx::Timestamp::to_jiff),
+            image_delete_error: row.image_delete_error,
         })
     }
 }
@@ -133,7 +150,10 @@ pub async fn get_build(
                   b.created_by, b.created_at AS "created_at: jiff_sqlx::Timestamp",
                   b.started_at AS "started_at: jiff_sqlx::Timestamp",
                   b.heartbeat_at AS "heartbeat_at: jiff_sqlx::Timestamp",
-                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes
+                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes,
+                  b.log_deleted_at AS "log_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_deleted_at AS "image_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_delete_error
            FROM image_builds b JOIN projects p ON p.id = b.project_id
            WHERE b.id = $1"#,
         id.as_uuid()
@@ -157,7 +177,10 @@ pub async fn get_build_by_number(
                   b.created_by, b.created_at AS "created_at: jiff_sqlx::Timestamp",
                   b.started_at AS "started_at: jiff_sqlx::Timestamp",
                   b.heartbeat_at AS "heartbeat_at: jiff_sqlx::Timestamp",
-                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes
+                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes,
+                  b.log_deleted_at AS "log_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_deleted_at AS "image_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_delete_error
            FROM image_builds b JOIN projects p ON p.id = b.project_id
            WHERE p.key = $1 AND b.number = $2"#,
         project_key,
@@ -181,7 +204,10 @@ pub async fn list_builds(
                   b.created_by, b.created_at AS "created_at: jiff_sqlx::Timestamp",
                   b.started_at AS "started_at: jiff_sqlx::Timestamp",
                   b.heartbeat_at AS "heartbeat_at: jiff_sqlx::Timestamp",
-                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes
+                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes,
+                  b.log_deleted_at AS "log_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_deleted_at AS "image_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_delete_error
            FROM image_builds b JOIN projects p ON p.id = b.project_id
            WHERE b.project_id = $1 ORDER BY b.number DESC"#,
         project.as_uuid()
@@ -206,7 +232,10 @@ pub async fn decisive_build(
                   b.created_by, b.created_at AS "created_at: jiff_sqlx::Timestamp",
                   b.started_at AS "started_at: jiff_sqlx::Timestamp",
                   b.heartbeat_at AS "heartbeat_at: jiff_sqlx::Timestamp",
-                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes
+                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes,
+                  b.log_deleted_at AS "log_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_deleted_at AS "image_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_delete_error
            FROM image_builds b JOIN projects p ON p.id = b.project_id
            WHERE b.id = decisive_build_id($1)"#,
         project.as_uuid()
@@ -226,7 +255,10 @@ pub async fn active_builds(executor: impl PgExecutor<'_>) -> Result<Vec<ImageBui
                   b.created_by, b.created_at AS "created_at: jiff_sqlx::Timestamp",
                   b.started_at AS "started_at: jiff_sqlx::Timestamp",
                   b.heartbeat_at AS "heartbeat_at: jiff_sqlx::Timestamp",
-                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes
+                  b.finished_at AS "finished_at: jiff_sqlx::Timestamp", b.log_dropped_bytes,
+                  b.log_deleted_at AS "log_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_deleted_at AS "image_deleted_at: jiff_sqlx::Timestamp",
+                  b.image_delete_error
            FROM image_builds b JOIN projects p ON p.id = b.project_id
            WHERE b.state = ANY($1) ORDER BY b.created_at"#,
         &active_states()

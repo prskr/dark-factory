@@ -238,6 +238,9 @@ imageBuild:
   registryPrefix: ''
   # Name of the push Secret in the build namespace. Required with `enabled`.
   pushSecret: ''
+  # Seconds a finished build keeps its log and image before build retention deletes them.
+  # At least 3600 (one scan interval).
+  retentionSeconds: 604800
   # Writes the image tarball (Kaniko fork, `--no-push`); gets no credentials. Empty `args`: the
   # defaults of the control plane (Kaniko), which use $(DF_CONTEXT_DIR), $(DF_CONTAINERFILE),
   # $(DF_OUTPUT) and $(DF_IMAGE_REF).

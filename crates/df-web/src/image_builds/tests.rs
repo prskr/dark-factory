@@ -8,8 +8,8 @@ use df_core::config::BuildContainerConfig;
 use df_core::{ImageBuildConfig, ImageBuildId, ProjectId};
 use df_db::catalog::Actor;
 use df_db::image_builds::{
-    BuildOutcome, LogContainer, append_log, dispatch_queued, finish_build, mark_running,
-    record_commit, record_context, start_build,
+    BuildOutcome, LogContainer, append_log, cancel_build, dispatch_queued, finish_build,
+    mark_running, record_commit, record_context, start_build,
 };
 
 use crate::ImageSources;
@@ -95,6 +95,42 @@ fn failed(reason: &str) -> BuildOutcome {
     }
 }
 
+/// The fixed time the retention tests record on a build, so the notes of the page are predictable
+/// (`short_time` reads "Dec 20 04:05").
+fn deleted_at() -> jiff_sqlx::Timestamp {
+    jiff_sqlx::Timestamp::from("2026-12-20T04:05:06Z".parse::<jiff::Timestamp>().unwrap())
+}
+
+/// Records a deleted log on build `id`, bypassing the retention scan (design D8).
+async fn mark_log_deleted(app: &TestApp, id: ImageBuildId) {
+    sqlx::query("UPDATE image_builds SET log_deleted_at = $2 WHERE id = $1")
+        .bind(id.as_uuid())
+        .bind(deleted_at())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
+/// Records a deleted image on build `id`, bypassing the retention scan (design D8).
+async fn mark_image_deleted(app: &TestApp, id: ImageBuildId) {
+    sqlx::query("UPDATE image_builds SET image_deleted_at = $2 WHERE id = $1")
+        .bind(id.as_uuid())
+        .bind(deleted_at())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
+/// Records the registry's refusal of the image delete on build `id` (design D8).
+async fn mark_image_refused(app: &TestApp, id: ImageBuildId, error: &str) {
+    sqlx::query("UPDATE image_builds SET image_delete_error = $2 WHERE id = $1")
+        .bind(id.as_uuid())
+        .bind(error)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
 async fn page(app: &TestApp, uri: &str) -> String {
     let response = app.get(uri, &app.login().await).await;
     assert_eq!(response.status(), StatusCode::OK, "{uri}");
@@ -112,6 +148,12 @@ async fn audit(app: &TestApp, action: &str) -> Vec<serde_json::Value> {
 fn position(html: &str, needle: &str) -> usize {
     html.find(needle)
         .unwrap_or_else(|| panic!("{needle} missing in {html}"))
+}
+
+/// The details column of a build page.
+fn details_of(html: &str) -> &str {
+    let details = &html[position(html, "<aside id=\"build-details\"")..];
+    &details[..details.find("</aside>").unwrap()]
 }
 
 #[tokio::test]
@@ -390,6 +432,148 @@ async fn a_succeeded_build_shows_image_and_digest() {
     assert!(
         html.contains("registry.example.org/df/df:ab12cd34ef56…ab12-3"),
         "{html}"
+    );
+}
+
+/// `image-builds`, "Retention on the build page", scenario "Deleted log and image": the log
+/// section shows only the deleted line, and the Image row the note below the image name.
+#[tokio::test]
+async fn a_build_whose_log_and_image_were_deleted_shows_the_retention_notes() {
+    let (app, project) = app().await;
+    let id = running(&app, project).await;
+    append_log(&app.pool, id, LogContainer::Builder, "RUN echo building\n")
+        .await
+        .unwrap();
+    end(
+        &app,
+        id,
+        BuildOutcome::Succeeded {
+            digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                .into(),
+        },
+    )
+    .await;
+    mark_log_deleted(&app, id).await;
+    mark_image_deleted(&app, id).await;
+    // The dropped-bytes counter stays (design D2), but the page shows no dropped note once the
+    // log is gone.
+    sqlx::query("UPDATE image_builds SET log_dropped_bytes = $2 WHERE id = $1")
+        .bind(id.as_uuid())
+        .bind(5_i64 * 1024 * 1024)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let html = page(&app, "/projects/DF/builds/1").await;
+
+    let log = &html[position(&html, "id=\"build-log\"")..];
+    assert!(log.contains("Log deleted on Dec 20 04:05."), "{log}");
+    assert!(!log.contains("RUN echo building"), "{log}");
+    assert!(!html.contains("Earlier output dropped"), "{html}");
+    assert!(!html.contains(">Wrap lines<"), "{html}");
+    // The Image row keeps the image name, the note on its own line below it; the Digest row stays.
+    let details = details_of(&html);
+    let image = position(details, "registry.example.org/df/df:ab12cd34ef56…ab12-3");
+    let note = position(details, "Deleted on Dec 20 04:05");
+    assert!(image < note, "{details}");
+    assert!(
+        details.contains("class=\"block text-sm text-muted\""),
+        "{details}"
+    );
+    assert!(details.contains("sha256:9f86d081884c…0a08"), "{details}");
+}
+
+/// `image-builds`, "Retention on the build page", scenario "Refused delete": the Image row shows
+/// the registry's error below the image name.
+#[tokio::test]
+async fn a_refused_image_delete_shows_the_registry_error() {
+    let (app, project) = app().await;
+    let id = running(&app, project).await;
+    end(
+        &app,
+        id,
+        BuildOutcome::Succeeded {
+            digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                .into(),
+        },
+    )
+    .await;
+    mark_image_refused(
+        &app,
+        id,
+        "405 Method Not Allowed: The operation is unsupported.",
+    )
+    .await;
+
+    let html = page(&app, "/projects/DF/builds/1").await;
+
+    let details = details_of(&html);
+    let image = position(details, "registry.example.org/df/df:ab12cd34ef56…ab12-3");
+    let note = position(
+        details,
+        "Not deleted: 405 Method Not Allowed: The operation is unsupported.",
+    );
+    assert!(image < note, "{details}");
+    assert!(!details.contains("Deleted on"), "{details}");
+}
+
+/// A registry error that holds HTML renders as text, not as markup.
+#[tokio::test]
+async fn a_registry_error_with_html_is_shown_as_text() {
+    let (app, project) = app().await;
+    let id = running(&app, project).await;
+    end(
+        &app,
+        id,
+        BuildOutcome::Succeeded {
+            digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+                .into(),
+        },
+    )
+    .await;
+    mark_image_refused(
+        &app,
+        id,
+        "405 Method Not Allowed: <img src=x onerror=alert(1)>",
+    )
+    .await;
+
+    let html = page(&app, "/projects/DF/builds/1").await;
+
+    assert!(
+        html.contains("Not deleted: 405 Method Not Allowed: &lt;img src=x onerror=alert(1)&gt;"),
+        "{html}"
+    );
+    assert!(!html.contains("<img src=x"), "{html}");
+}
+
+/// `image-builds`, "Retention on the build page", scenario "Build without a digest": a retained
+/// build without a digest shows the deleted log, but no note on the Image row.
+#[tokio::test]
+async fn a_retained_build_without_a_digest_shows_no_image_note() {
+    let (app, project) = app().await;
+    let id = running(&app, project).await;
+    let (principal, roles) = crate::testkit::actor();
+    cancel_build(
+        &app.pool,
+        Actor {
+            principal: &principal,
+            roles: &roles,
+        },
+        id,
+    )
+    .await
+    .unwrap();
+    mark_log_deleted(&app, id).await;
+
+    let html = page(&app, "/projects/DF/builds/1").await;
+
+    assert!(html.contains("Log deleted on Dec 20 04:05."), "{html}");
+    let details = details_of(&html);
+    assert!(details.contains("Not built"), "{details}");
+    assert!(
+        !details.contains("Deleted on") && !details.contains("Not deleted:"),
+        "{details}"
     );
 }
 

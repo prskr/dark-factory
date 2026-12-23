@@ -122,6 +122,27 @@ changes until you opt in (`imageBuild.enabled: false` by default).
   **Instance default** without `sandbox.defaultImage`, or **Build from repository** without
   `imageBuild`, keeps its tasks queued; the startup log lists such projects.
 
+### Build retention
+
+[Image builds](image-builds.md#retention) now delete what finished builds no longer need: once per
+hour the leader deletes the stored log, and the image when the build recorded a digest, of every
+finished build that finished more than `imageBuild.retentionSeconds` ago (default 604800, seven
+days), except the project's latest succeeded build and its latest finished build.
+
+- The migration adds the columns `log_deleted_at`, `image_deleted_at` and `image_delete_error` to
+  `image_builds`. Existing builds start with `NULL`, so the first scan after the upgrade deletes
+  every log and up to 50 images per hour that are already due. Deleted logs and images stay deleted
+  on a rollback; the old release ignores the columns.
+- **The Role in the build namespace changes.** The chart grants the control plane `get` on the push
+  Secret, limited by `resourceNames` to `imageBuild.pushSecret`, and the startup check verifies it: a
+  control plane that may not get the Secret refuses to start, naming `get secrets/<pushSecret>`. A
+  `Role` you manage yourself needs the rule before the new control plane starts.
+- New chart value and instance setting `imageBuild.retentionSeconds` (default `604800`, at least
+  3600). The push credential needs delete rights at the registry; a registry that refuses the delete
+  (405, or an `UNSUPPORTED` code on a 4xx answer) is recorded on the build and not asked again, while
+  other 403 answers (such as `DENIED`: the credential lacks the delete right) are a configuration
+  fault: nothing is recorded and the next scan tries again.
+
 ### Chats without volumes
 
 Chats have a [read-only workspace](../architecture/agent-runs.md#read-only-workspaces): their

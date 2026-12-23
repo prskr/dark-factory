@@ -1,6 +1,6 @@
 # ADR-0076: The control plane deletes replaced project images with the push Secret
 
-- **Status:** Proposed (change `image-build-retention`)
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Related:** [ADR-0060](0060-project-image-builds.md)
 

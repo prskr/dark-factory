@@ -17,16 +17,16 @@ The leader already runs an hourly retention scan for task volumes (`df-orchestra
 - GHCR and Docker Hub image deletion through their own APIs: backlog DF-219.
 - Deleting build rows: rejected (small, keep the history).
 - Per-project retention: rejected.
-- Images of deleted projects: backlog (proposed at archive).
-- Images of builds without a recorded digest (cancelled or failed after the push, D1): backlog (proposed at archive).
-- Registries served only over plain `http` (D5): backlog (proposed at archive).
+- Images of deleted projects: backlog DF-236.
+- Images of builds without a recorded digest (cancelled or failed after the push, D1): backlog DF-234.
+- Registries served only over plain `http` (D5): backlog DF-235.
 - Registry garbage collection of unreferenced blobs: the operator's registry setting.
 
 ## Decisions
 
 ### D1: Which builds are due
 
-A build is **due** when it is finished (`succeeded`, `failed`, `cancelled`), `finished_at < now - retentionSeconds`, and it is neither the project's latest `succeeded` build nor its latest finished build (by `number`). One `df-db` query returns the due builds with `log_deleted_at IS NULL` or (`digest IS NOT NULL AND image_deleted_at IS NULL AND image_delete_error IS NULL`).
+A build is **due** when it is finished (`succeeded`, `failed`, `cancelled`), `finished_at < now - retentionSeconds`, and it is neither the project's latest `succeeded` build nor its latest finished build (by `number`). The rule lives in one SQL function, `build_retention_due`, which both the due-builds query and the in-use check of D3 use. One `df-db` query returns the due builds with `log_deleted_at IS NULL` or (`digest IS NOT NULL AND image_deleted_at IS NULL AND image_delete_error IS NULL`).
 
 The latest successful build is kept whatever the project's image source is. When newer builds were cancelled it is the project image (`decisive_build_id` ignores cancelled builds, `image-builds` "Project image state"), and runs started from it may still be running.
 
@@ -50,9 +50,9 @@ Deleting a log is one transaction: `DELETE FROM image_build_logs WHERE build_id 
 
 ### D3: Images in use
 
-A manifest delete removes the digest for every tag of the repository, so the guard compares repository and digest, not the full reference. `runs.image` holds `<image_ref>@<digest>` (`ImageBuild::digest_reference`), whose tag differs per build. An image is in use when:
+A manifest delete removes the digest for every tag of the repository (verified against registry:2 and Zot, task 1.1), so the guard compares repository and digest, not the full reference. `runs.image` holds `<image_ref>@<digest>` (`ImageBuild::digest_reference`), whose tag differs per build. An image is in use when:
 - a run with `ended_at IS NULL` has a `runs.image` with the same repository (the build's `image_ref` without its tag) that ends in `@<digest>`, also when it was pinned through another build with the same digest;
-- a kept build (D1) of the project has the same `digest`.
+- a build of the project that is not due at `now` (D1) — the kept builds and any build still within its retention time — has the same `digest`.
 
 Order per image: check (one short query), then the HTTP call outside any transaction, then record the result in its own transaction. No row lock is held across the call. A run that pins the image between check and call is possible only through the project's latest successful build, which is never due (D1) and whose digest the check already protects; so the window does not matter.
 
@@ -64,7 +64,7 @@ A project with the source "Image" whose reference names a digest that Dark Facto
 
 The chart's Role gets `secrets: [get]` with `resourceNames: [<pushSecret>]`; `verify_build_namespace` adds one `SelfSubjectAccessReview` for `get secrets/<pushSecret>`.
 
-Host and repository of a delete come from the build's recorded `image_ref` (`registry.example.org` and `df/df` of `registry.example.org/df/df:ab12…-5`), not from the current `registryPrefix`, so images pushed before the operator changed the prefix are deleted on the registry that holds them. The credential is the `auths` entry whose key equals that host, also when the key is written with a scheme (`https://registry.example.org`; the form `kubectl create secret docker-registry` writes is unverified, task 1.1). `auth` (base64 `user:password`) and `username`/`password` are read. `identitytoken` is an OAuth2 refresh token in Docker's config (`POST <realm>` with `grant_type=refresh_token`, unverified, task 1.1); the client supports it only if task 1.1 confirms the flow on the tested registries, otherwise an entry with only `identitytoken` counts as no credential.
+Host and repository of a delete come from the build's recorded `image_ref` (`registry.example.org` and `df/df` of `registry.example.org/df/df:ab12…-5`), not from the current `registryPrefix`, so images pushed before the operator changed the prefix are deleted on the registry that holds them. The credential is the `auths` entry whose key equals that host, also when the key is written with a scheme (`https://registry.example.org`): `kubectl create secret docker-registry` writes the key verbatim as `--docker-server` was passed, with or without the scheme, next to `username`, `password` and `auth` (verified, task 1.1). `auth` (base64 `user:password`) and `username`/`password` are read. `identitytoken` is an OAuth2 refresh token in Docker's config (`POST <realm>` with `grant_type=refresh_token`): neither tested registry issues refresh tokens — registry:2 delegates token issuing to its external realm, and Zot's own token endpoint returns `token`/`access_token` only (verified, task 1.1) — so the client does not support `identitytoken`, and an entry with only `identitytoken` counts as no credential. Realms that do issue refresh tokens (Docker Hub, GHCR) stay unverified (DF-219).
 
 A configuration fault is never recorded on a build, because the operator can fix it: no `auths` entry for the host, a 401 or 403 from the token endpoint, or a 401 after credentials were sent. The scan logs an error naming the Secret and the host, skips the remaining images of that host for this scan, and tries again at the next scan.
 
@@ -75,14 +75,14 @@ The credential is held in memory for one scan, never logged, and wrapped in `sec
 `df-orchestrator/src/image_builds/registry.rs`, on `reqwest` (already a dependency of `df-orchestrator`):
 
 1. `DELETE https://<host>/v2/<repository>/manifests/<digest>` with `Accept` for OCI and Docker manifests, without credentials.
-2. On 401 with `WWW-Authenticate: Basic`: repeat with Basic auth.
-3. On 401 with `WWW-Authenticate: Bearer realm=…,service=…,scope=…`: `GET <realm>?service=…&scope=repository:<repository>:delete` with Basic auth, then repeat with `Authorization: Bearer <token>` (`token` or `access_token` of the answer). The realm must be `https`; an `http` realm is a configuration fault (D4), so the credential never leaves TLS. The Basic credential goes to the `https` realm host the registry names; the docs say so.
-4. Outcomes, each a variant of the client's result:
-   - 202 and 200: `Deleted`. 404: `Deleted` (already gone).
-   - 405, or an error code `UNSUPPORTED`: `Refused`, recorded with the status line and the registry's first error message (`errors[0].message`), truncated to 200 characters, never retried. A 403 `DENIED` for a valid credential without delete rights is also `Refused` if task 1.1 confirms that registries answer so; until then it is a configuration fault.
-   - token endpoint 401/403, 401 after credentials, an `http` realm: `ConfigFault` (D4), nothing recorded.
+2. On 401 with `WWW-Authenticate: Basic`: repeat with Basic auth (verified: registry:2 and Zot with htpasswd answer `Basic realm="…"`, task 1.1).
+3. On 401 with `WWW-Authenticate: Bearer realm=…,service=…,scope=…`: `GET <realm>?service=…&scope=repository:<repository>:delete` with Basic auth, then repeat with `Authorization: Bearer <token>` (`token` or `access_token` of the answer). The realm must be `https`; an `http` realm is a configuration fault (D4), so the credential never leaves TLS. The Basic credential goes to the `https` realm host the registry names; the docs say so. Verified against registry:2 with token auth (task 1.1): the challenge of a manifest delete carries `scope="repository:<repository>:delete"`, so the constructed scope matches the challenge, and a token without the delete action is answered 401 `insufficient_scope` with that scope in the challenge.
+4. Outcomes, each a variant of the client's result (verified against registry:2 2.8.3 and Zot 2.1.24, task 1.1):
+   - 202 and 200: `Deleted` (both registries answer 202 with an empty body). 404: `Deleted` (already gone) — registry:2 answers `MANIFEST_UNKNOWN`, Zot `MANIFEST_UNKNOWN` or, once the delete emptied the repository, `NAME_UNKNOWN`.
+   - 405, or an error code `UNSUPPORTED` on a 4xx answer: `Refused`, recorded with the status line and the registry's first error message (`errors[0].message`), truncated to 200 characters, never retried. Verified: registry:2 with delete disabled answers 405 with code `UNSUPPORTED` and message "The operation is unsupported."
+   - token endpoint 401/403, 401 after credentials were sent (including a repeated `insufficient_scope`), a 403 from the registry (error code `DENIED`: the credential lacks the delete right), an `http` realm: `ConfigFault` (D4), nothing recorded. Verified on Zot: a valid credential without the delete action gets 403 `DENIED`, "requested access to the resource is denied" — the operator can grant the right, so nothing is recorded and the next scan tries again; registry:2 with token auth answers 401 `insufficient_scope` for the same situation; registry:2 with htpasswd has no per-user rights.
    - other 4xx: `ConfigFault` as well (unknown answers are not made permanent).
-   - 5xx and transport errors (timeouts, TLS errors, connection refused): `Unavailable`, nothing recorded.
+   - 5xx and transport errors (timeouts, TLS errors, connection refused): `Unavailable`, nothing recorded. An `UNSUPPORTED` code counts only on a 4xx answer; on a 5xx answer it stays `Unavailable`.
 
 Redirects are not followed (`reqwest::redirect::Policy::none()`) for the delete and token requests. Timeout 30 s per request. The image phase of a scan stops at the first `Unavailable` answer, so a registry that doesn't answer costs one timeout per scan, not one per image; at most 50 image deletes per scan, so a large backlog after an upgrade spreads over hours (the remaining builds are due again next hour).
 
@@ -119,7 +119,7 @@ The e2e environment uses a fake build script and no registry (`deploy/e2e/fake-b
 - The OCI client (D4, D5) is tested against an in-process HTTP stub: Basic, Bearer handshake, `http` realm, redirects not followed, 202, 404, 405, `UNSUPPORTED`, 401 after credentials, token endpoint 403, 500, transport error.
 - The build page (D8) is tested by `df-web` router tests, and the browser view by one e2e test that seeds a build with `log_deleted_at` and `image_deleted_at` set through the `df-e2e` database helpers.
 - The RBAC rule is tested by an e2e test that runs a `SubjectAccessReview` for the control plane's ServiceAccount in the e2e cluster, which has image builds enabled.
-- A manual check (task 1.1) runs the client against `registry:2` with `REGISTRY_STORAGE_DELETE_ENABLED=true` and against Zot, and verifies the unverified points of D4 and D5. How GHCR and Docker Hub answer the OCI delete is unverified; DF-219 covers those registries.
+- Task 1.1 verified the points of D4 and D5 with the OCI requests against `registry:2` (2.8.3, with `REGISTRY_STORAGE_DELETE_ENABLED=true` and once with delete disabled, with htpasswd and with token auth) and Zot (2.1.24, without auth and with htpasswd and access control); the results are recorded in D4 and D5. How GHCR and Docker Hub answer the OCI delete is unverified; DF-219 covers those registries.
 
 ## Risks / Trade-offs
 

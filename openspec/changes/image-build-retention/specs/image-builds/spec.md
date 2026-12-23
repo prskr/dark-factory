@@ -32,7 +32,7 @@ Once per hour the control plane SHALL delete the log, and the image if the build
 - **THEN** its log is deleted, no delete is sent to the registry, and its page shows no "Deleted on" note
 
 ### Requirement: Images in use are kept
-Retention SHALL NOT delete a build's image while a run that has not ended has pinned an image of the same repository and digest, through any build, or while a kept build has the same digest. It SHALL delete it in a later scan once neither holds.
+Retention SHALL NOT delete a build's image while a run that has not ended has pinned an image of the same repository and digest, through any build, or while a build that is not due (the kept builds and any build still within its retention time) has the same digest. It SHALL delete it in a later scan once neither holds.
 
 #### Scenario: Pinned by a running run
 - **WHEN** build 4 of `DF` is due for retention and run 3 of `DF-1`, provisioned with build 4's image, still runs
@@ -86,7 +86,7 @@ On the page of a build whose log was deleted, the log section SHALL show "Log de
 
 #### Scenario: Deleted log and image
 - **WHEN** a board member opens the page of build 2 of `DF`, whose log and image were deleted on 2026-12-20 at 04:05 UTC
-- **THEN** the log section shows "Log deleted on Dec 20 04:05." and the Image row shows the image name and "Deleted on Dec 20 04:05"
+- **THEN** the log section shows only "Log deleted on Dec 20 04:05." (no "Wrap lines" switch, no "Earlier output dropped" line) and the Image row shows the image name and, below it, "Deleted on Dec 20 04:05"; the Digest row still shows the digest
 
 #### Scenario: Refused delete
 - **WHEN** a board member opens the page of build 2 of `DF`, whose image delete the registry refused with 405

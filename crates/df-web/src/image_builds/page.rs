@@ -13,7 +13,7 @@ use super::list::meta;
 use super::log::LogRenderer;
 use crate::WebState;
 use crate::auth::CurrentUser;
-use crate::components::{Icon, Tone, build_badge, icon, tone_badge};
+use crate::components::{Icon, Tone, build_badge, icon, short_time, tone_badge};
 use crate::htmx::Region;
 use crate::layout::{Nav, Shell, layout};
 use crate::responses::{internal_error, not_found};
@@ -142,10 +142,26 @@ pub(super) fn details(build: &ImageBuild, now: Timestamp) -> Markup {
                         Some(hash) => html! { span class="font-mono" { (long_value(hash)) } },
                         None => missing("Not computed", "Not computed yet"),
                     }))
-                    (row("Image", match &build.image_ref {
-                        Some(image) if build.state == ImageBuildState::Succeeded => html! { span class="font-mono" { (image_value(image)) } },
-                        Some(image) if !over => html! { span class="font-mono" { (image_value(image)) } },
-                        _ => missing("Not built", "Not built yet"),
+                    (row("Image", {
+                        let name = match &build.image_ref {
+                            Some(image) if build.state == ImageBuildState::Succeeded => {
+                                html! { span class="font-mono" { (image_value(image)) } }
+                            }
+                            Some(image) if !over => {
+                                html! { span class="font-mono" { (image_value(image)) } }
+                            }
+                            _ => missing("Not built", "Not built yet"),
+                        };
+                        // Build retention (design D8): the note goes on its own line below the
+                        // image name, whatever the registry answered.
+                        html! {
+                            (name)
+                            @if let Some(deleted) = build.image_deleted_at {
+                                span class="block text-sm text-muted" { "Deleted on " (short_time(deleted)) }
+                            } @else if let Some(error) = build.image_delete_error.as_deref() {
+                                span class="block text-sm text-muted" { "Not deleted: " (error) }
+                            }
+                        }
                     }))
                     (row("Digest", match &build.digest {
                         Some(digest) => html! { span class="font-mono" { (digest_value(digest)) } },
@@ -213,7 +229,8 @@ fn log_switch(label: &str, id: Option<&str>, state: &str, toggle: &str) -> Marku
 
 /// The log box with the lines of `chunks` (already rendered into `lines`), and the switches
 /// "Wrap lines" and, while the build runs, "Follow" (`scripts/buildLog.ts`). The stream removes
-/// "Follow" with the end of the build.
+/// "Follow" with the end of the build. Once build retention deleted the log (design D8), the box
+/// shows only when, without the lines, the dropped-output note or the "Wrap lines" switch.
 fn log_section(build: &ImageBuild, lines: &Markup, any_output: bool) -> Markup {
     let running = !build.state.is_terminal();
     let config = serde_json::json!({ "follow": running }).to_string();
@@ -225,19 +242,25 @@ fn log_section(build: &ImageBuild, lines: &Markup, any_output: bool) -> Markup {
                     @if running { (live_badge()) }
                 }
                 div class="flex items-center gap-4" {
-                    (log_switch("Wrap lines", None, "wrap", "wrap = !wrap"))
+                    @if build.log_deleted_at.is_none() {
+                        (log_switch("Wrap lines", None, "wrap", "wrap = !wrap"))
+                    }
                     @if running {
                         (log_switch("Follow", Some(Region::BuildFollow.id()), "follow", "toggleFollow()"))
                     }
                 }
             }
             div id=(Region::BuildLog.id()) x-ref="log" ":data-wrap"="wrap" class="overflow-x-auto rounded-lg bg-sunk p-3 font-mono text-xs leading-5" {
-                @if build.log_dropped_bytes > 0 {
-                    p class="font-sans text-xs text-muted italic" { "Earlier output dropped: " (byte_label(build.log_dropped_bytes)) ". The log keeps the last 10 MiB." }
-                }
-                (lines)
-                @if !any_output {
-                    p id=(Region::BuildLogEmpty.id()) class="font-sans text-muted" { (empty_log(build)) }
+                @if let Some(deleted) = build.log_deleted_at {
+                    p class="font-sans text-muted" { "Log deleted on " (short_time(deleted)) "." }
+                } @else {
+                    @if build.log_dropped_bytes > 0 {
+                        p class="font-sans text-xs text-muted italic" { "Earlier output dropped: " (byte_label(build.log_dropped_bytes)) ". The log keeps the last 10 MiB." }
+                    }
+                    (lines)
+                    @if !any_output {
+                        p id=(Region::BuildLogEmpty.id()) class="font-sans text-muted" { (empty_log(build)) }
+                    }
                 }
             }
         }

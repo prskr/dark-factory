@@ -17,8 +17,10 @@ Image builds are off by default. This page sets them up; the project side is des
 - A **build namespace**. The chart creates it with `buildNamespace.create: true`, otherwise it must
   exist. The control plane never creates it and refuses to start when it is missing.
 - A push Secret in that namespace (`kubernetes.io/dockerconfigjson`) with a credential that can push
-  to `registryPrefix`. You create it, the chart creates no Secret there. Only the pusher container of
-  a build pod mounts it, the builder gets no credentials.
+  to `registryPrefix` and delete manifests there: [retention](#retention) deletes replaced images
+  with it. You create it, the chart creates no Secret there. Only the pusher container of a build pod
+  mounts it, the builder gets no credentials; the control plane reads it once per scan (one `get`, by
+  name) to delete the images.
 - A pull Secret for the sandboxes when the registry is private:
   [`sandbox.imagePullSecrets`](private-sandbox-images.md) (the sandbox namespace, not the build
   namespace).
@@ -60,10 +62,11 @@ Image builds are off by default. This page sets them up; the project side is des
 3. Open a project, choose **Build from repository** in **Sandbox** and save. That starts build 1.
 
 The control plane checks at startup that the build namespace exists and that it may create, get,
-list, watch and delete pods, get pod logs, create and delete ConfigMaps and list and watch events
-there. A missing item stops the start with a message that names it. It never checks that the push
-Secret exists: a build whose pod cannot mount it fails before its deadline, on the first
-`FailedMount` event, with a reason that names the Secret.
+list, watch and delete pods, get pod logs, create and delete ConfigMaps, list and watch events and
+get the push Secret (`get secrets/<pushSecret>`, by name) there. A missing item stops the start
+with a message that names it. It never checks that the push Secret exists: a build whose pod cannot
+mount it fails before its deadline, on the first `FailedMount` event, with a reason that names the
+Secret.
 
 ## How a build runs
 
@@ -93,7 +96,8 @@ stateDiagram-v2
    Secret and pushes the tarball. The build succeeds when the pusher exits with 0 and its
    termination message holds `<image>@sha256:<digest>`.
 4. **End.** The control plane stores the output of both containers, deletes the pod after it read
-   both logs and keeps the build's row and log.
+   both logs and keeps the build's row and log (until [retention](#retention) deletes the log;
+   the row stays).
 
 The image gets the architecture of the node the pod runs on: the default builder sets the build
 arguments `TARGETARCH`, `TARGETOS` and `TARGETPLATFORM` from it. In a cluster with nodes of several
@@ -142,6 +146,48 @@ Cancelled builds are ignored: build 5 succeeded and build 6 was cancelled, the p
 build 5's image. Switching a project away from **Build from repository** cancels its running build
 and keeps its build history.
 
+## Retention
+
+Once per hour the leader scans the finished builds and deletes what they no longer need:
+
+- The stored log of every build that finished more than `imageBuild.retentionSeconds` ago (default
+  604800, seven days), except the project's latest succeeded build and its latest finished build.
+  Queued, preparing and running builds are never touched, and the build itself stays in the build
+  list.
+- The image of such a build, but only when the build recorded a digest. The control plane reads the
+  push Secret once per scan and deletes the manifest by digest, on the registry and in the repository
+  of the build's recorded image name, with the push Secret's credential for that host — a changed
+  `registryPrefix` does not matter. The credential is the `auths` entry for the host, also when its
+  key is written with a scheme: `auth` (base64 `user:password`) or `username`/`password` are read,
+  and an entry with only an `identitytoken` counts as no credential. An image stays while a run that
+  has not ended pins the same repository and digest (through any build, with a tagged or a
+  digest-only reference) or a build that is not due — the kept builds and any build still within
+  its retention time — has the same digest; a later scan deletes it, subject to the limit of 50
+  deletes per scan and the registry's answer.
+
+The registry's answer decides what is recorded on the build: a deleted or already gone image (202,
+200, 404) counts as deleted; a refusal (405, or an error code `UNSUPPORTED` on a 4xx answer) is
+recorded once as the delete error and never retried; an unreachable registry, a rejected credential
+(401, or a 403 `DENIED` — the credential lacks the delete right) or a push Secret without an entry
+for the host records nothing, is logged with the Secret and the host, and is tried again at the next
+scan. A scan sends at most 50 image deletes, so a large backlog spreads over hours. The blobs stay in
+the registry until its garbage collection.
+
+The delete uses the registry's OCI distribution API (`DELETE /v2/<repository>/manifests/<digest>`),
+verified against registry:2 and Zot; how GHCR and Docker Hub answer it is unverified (backlog DF-219).
+A registry served only over plain `http` is not supported: its deletes fail at every scan and the
+control plane logs it. With token auth the Basic credential goes to the `https` token realm the
+registry names, so it never leaves TLS. The repository is `<registryPrefix>/<project key>`, which only
+Dark Factory pushes to — the prefix belongs to Dark Factory — and a manifest delete by digest removes
+every tag of that digest in the repository. The in-use check compares repository and digest, so a
+project with the image source **Image** whose reference names a digest Dark Factory built is not
+protected by it.
+
+The build page shows what retention deleted. The log section reads `Log deleted on <time>.` instead
+of the log, without the "Wrap lines" switch and the dropped-output note. The Image row keeps the
+image name and shows `Deleted on <time>` below it, or `Not deleted: <error>` with the registry's
+refusal; a build without a recorded digest shows no note. The Digest row stays.
+
 ## Security
 
 A build runs the repository's own Containerfile, so treat it like code from the repository:
@@ -156,7 +202,10 @@ A build runs the repository's own Containerfile, so treat it like code from the 
   `buildNamespace.excludedCidrs` and the link-local ranges (`169.254.0.0/16`, `fe80::/10`, the
   cloud metadata endpoint) are blocked. `RUN` steps can still reach any public host: the builder
   has no credentials worth stealing, but it does have a route out.
-- The control plane has no Secret access in the build namespace.
+- The control plane may `get` the push Secret in the build namespace, by name only (`resourceNames`):
+  retention reads the push credential once per scan, holds it in memory and never logs it, and uses
+  it only to delete the manifests of digests its builds recorded. It has no access to any other
+  Secret there.
 
 ## Reference
 
@@ -167,6 +216,7 @@ A build runs the repository's own Containerfile, so treat it like code from the 
 | `imageBuild.enabled` | `false` | Turns the feature on. The project form then offers **Build from repository**; the chart renders the NetworkPolicy and RBAC of the build namespace and the `imageBuild` section of the instance config. |
 | `imageBuild.registryPrefix` | none, required | Registry path the images are pushed under. |
 | `imageBuild.pushSecret` | none, required | Name of the push Secret in the build namespace. |
+| `imageBuild.retentionSeconds` | `604800` | Seconds a finished build keeps its log and image before [retention](#retention) deletes them; at least 3600. |
 | `imageBuild.builder.image` | Kaniko fork by digest | Image of the builder init container. |
 | `imageBuild.builder.args` | `[]` | Arguments of the builder; empty: the Kaniko arguments below. |
 | `imageBuild.pusher.image` | `crane` by digest | Image of the pusher container. |
@@ -197,6 +247,7 @@ repository** and says which keys are missing.
 | `imageBuild.builder.image`, `.args` | none; Kaniko arguments | Builder container. |
 | `imageBuild.pusher.image`, `.args` | none; `crane push` arguments | Pusher container. |
 | `imageBuild.deadlineSeconds` | `1800` | Longest run of a pod, at least 1. |
+| `imageBuild.retentionSeconds` | `604800` | Seconds a finished build keeps its log and image before build retention deletes them, at least 3600. |
 | `imageBuild.maxConcurrent` | unset | At most this many builds at a time, at least 1. |
 | `imageBuild.resources` | none | Requests and limits of both containers. |
 | `imageBuild.nodeSelector` | none | Node labels of the build pods; checked like `sandbox.nodeSelector`. |
@@ -229,8 +280,9 @@ included. A different builder that runs steps the same way needs the same proper
 ### Permissions in the build namespace
 
 The chart grants the control plane, in the build namespace, `pods` create, get, list, watch and delete,
-`pods/log` get, `configmaps` create, get and delete, and `events` get, list and watch, and `get` on the
-namespace itself (a ClusterRole). It grants no Secret access, `pods/exec` or `pods/attach`.
+`pods/log` get, `configmaps` create, get and delete, `events` get, list and watch, `secrets` get
+limited by `resourceNames` to the push Secret, and `get` on the namespace itself (a ClusterRole). It
+grants no access to other Secrets, `pods/exec` or `pods/attach`.
 
 ## Troubleshooting
 

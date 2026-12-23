@@ -29,14 +29,28 @@ pub struct LogChunk {
 }
 
 /// Stores `text` as the next chunk of the build's log, announces it, and drops the oldest chunks
-/// while the stored output exceeds [`LOG_CAP_BYTES`].
+/// while the stored output exceeds [`LOG_CAP_BYTES`]. `Ok(false)` when build retention already
+/// deleted the log (design D2): nothing is stored or announced, so a follower that still reads
+/// the pod stores nothing after the deletion and still reads to the end.
 pub async fn append_log(
     pool: &PgPool,
     build: ImageBuildId,
     container: LogContainer,
     text: &str,
-) -> Result<i64, DbError> {
+) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
+    // The row lock serializes with delete_log, which sets the marker under the same lock before
+    // deleting the chunks: once the marker is set, nothing is stored or announced any more.
+    let deleted = sqlx::query_scalar!(
+        r#"SELECT log_deleted_at IS NOT NULL AS "deleted!" FROM image_builds
+           WHERE id = $1 FOR UPDATE"#,
+        build.as_uuid()
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if deleted {
+        return Ok(false);
+    }
     let id = sqlx::query_scalar!(
         "INSERT INTO image_build_logs (build_id, container, chunk) VALUES ($1, $2, $3)
          RETURNING id",
@@ -89,7 +103,7 @@ pub async fn append_log(
     )
     .await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(true)
 }
 
 /// The chunks of the build's log with an id above `after`, oldest first, at most `limit`.
@@ -157,10 +171,22 @@ pub async fn log_position(
     })
 }
 
-/// Deletes the stored log of the build and resets its dropped-bytes counter: a follower that
-/// takes over starts from the container's first line.
-pub async fn delete_log(pool: &PgPool, build: ImageBuildId) -> Result<(), DbError> {
+/// Clears the stored log of the build and resets its dropped-bytes counter: a follower that
+/// takes over starts from the container's first line. Build retention deletes a log with
+/// [`super::delete_log`] instead; once its marker is set, a reset writes nothing either (same
+/// row lock as [`append_log`]).
+pub async fn reset_log(pool: &PgPool, build: ImageBuildId) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
+    let deleted = sqlx::query_scalar!(
+        r#"SELECT log_deleted_at IS NOT NULL AS "deleted!" FROM image_builds
+           WHERE id = $1 FOR UPDATE"#,
+        build.as_uuid()
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if deleted {
+        return Ok(());
+    }
     sqlx::query!(
         "DELETE FROM image_build_logs WHERE build_id = $1",
         build.as_uuid()
