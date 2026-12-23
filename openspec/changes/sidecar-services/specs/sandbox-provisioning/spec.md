@@ -15,9 +15,20 @@ The pod of a run with sidecars SHALL carry each sidecar of the run's snapshot as
 - **WHEN** sidecar `playwright` has requests `500m`/`1Gi` and limits `2`/`2Gi`
 - **THEN** init container `playwright` carries exactly these requests and limits, and the agent container keeps `sandbox.resources`
 
+### Requirement: Sidecar default resources
+A resource value a sidecar doesn't set SHALL come from `sandbox.sidecarDefaultResources`, per resource and separately for requests and limits. A default SHALL NOT contradict a value the sidecar sets: a default request above the sidecar's own limit of that resource SHALL be lowered to that limit, and a default limit below the sidecar's own request SHALL be raised to that request.
+
 #### Scenario: Default resources fill the gaps
 - **WHEN** `sandbox.sidecarDefaultResources` has requests `100m`/`128Mi` and limits `1`/`1Gi`, and sidecar `postgres` sets only `requests.memory: 512Mi`
 - **THEN** init container `postgres` gets requests `100m`/`512Mi` and limits `1`/`1Gi`
+
+#### Scenario: Own limit below the default request
+- **WHEN** `sandbox.sidecarDefaultResources` has requests `100m`/`128Mi` and limits `1`/`1Gi`, and sidecar `redis` sets only `limits.memory: 64Mi`
+- **THEN** init container `redis` gets requests `100m`/`64Mi` and limits `1`/`64Mi`
+
+#### Scenario: Own request above the default limit
+- **WHEN** `sandbox.sidecarDefaultResources` has requests `100m`/`128Mi` and limits `1`/`1Gi`, and sidecar `postgres` sets only `requests.memory: 4Gi`
+- **THEN** init container `postgres` gets requests `100m`/`4Gi` and limits `1`/`4Gi`
 
 ### Requirement: Proxy variables and loopback
 Every sidecar SHALL get the agent container's proxy variables. The `NO_PROXY` and `no_proxy` values of the agent container SHALL contain `localhost`, `127.0.0.1` and `::1`, in addition to the entries of `run-network-policy` ("Proxy and control plane wiring").
@@ -109,7 +120,7 @@ While the agent container of a run has not started, a sidecar image that can't b
 - **THEN** the `Gone` reason names `pg-b`
 
 ### Requirement: Pod the quota can never admit
-Before creating a run's pod, the provider SHALL check it against the CPU and memory `hard` values of every `ResourceQuota` of the namespace that applies to the pod (unscoped, or scoped by `Terminating`, `NotTerminating`, `BestEffort`, `NotBestEffort`, `PriorityClass`). After admission defaults (`LimitRange`s, then request = limit) each container SHALL set every such resource and the total SHALL fit. Else no pod is created and provisioning fails, not as `capacity`.
+Before creating a run's pod, the provider SHALL check it against the CPU and memory `hard` values of every `ResourceQuota` of the namespace that applies to the pod (unscoped, or scoped by `Terminating`, `NotTerminating`, `BestEffort`, `NotBestEffort`, `PriorityClass`). After the defaults Kubernetes applies (design: "Quota pre-check") each container SHALL set every such resource and the total SHALL fit. Else no pod is created and provisioning fails, not as `capacity`.
 
 #### Scenario: Missing value under a quota
 - **WHEN** the namespace quota limits `limits.memory`, the operator removed the memory limit from `sandbox.sidecarDefaultResources`, and sidecar `postgres` has no memory limit

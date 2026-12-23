@@ -15,7 +15,9 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
     TextContent as AcpTextContent,
 };
-use df_proto::agent::v1::{Assign, Budgets, Continuation, HarnessFile, Prompt, RunOutcome};
+use df_proto::agent::v1::{
+    Assign, Budgets, Continuation, HarnessFile, Prompt, RunOutcome, SidecarMcpServer,
+};
 use df_proto::transcript::v1::{
     Event, Notice, NoticeLevel, StopReason, TurnStarted, UserMessage,
     content_block::Kind as ContentBlockKind, event::Kind as EventKind,
@@ -205,7 +207,7 @@ impl<'a> ExtRelay<'a> {
 /// Initializes connection and establishes ACP session (`session/load` or `session/new`).
 ///
 /// The factory MCP server is registered in every session, and `ext` (`factory-agent mcp-relay`)
-/// next to it when the run has a gateway MCP endpoint.
+/// next to it when the run has a gateway MCP endpoint, then one relay per sidecar MCP server.
 pub async fn setup_session(
     cx: &ConnectionTo<agent_client_protocol::role::acp::Agent>,
     repo_dir: &Path,
@@ -213,6 +215,7 @@ pub async fn setup_session(
     mcp_command: &Path,
     mcp_socket_path: &Path,
     ext: Option<ExtRelay<'_>>,
+    sidecars: &[SidecarMcpServer],
 ) -> Result<SessionSetupResult, agent_client_protocol::Error> {
     // 1. Initialize with empty client capabilities (no filesystem, no terminal)
     let _init_res = cx
@@ -243,6 +246,16 @@ pub async fn setup_session(
             ]),
         ));
     }
+    // A sidecar listens on loopback in this pod: the relay needs no CA.
+    mcp_servers.extend(sidecars.iter().map(|sidecar| {
+        McpServer::Stdio(
+            McpServerStdio::new(&sidecar.name, mcp_command.to_path_buf()).args(vec![
+                "mcp-relay".to_string(),
+                "--url".to_string(),
+                sidecar.url.clone(),
+            ]),
+        )
+    }));
 
     let mut notices = Vec::new();
 

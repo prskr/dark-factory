@@ -539,7 +539,7 @@
           "path": {
             "type": "string",
             "minLength": 1,
-            "description": "Absolute path of a file under /data/repo or /tmp. Use this or content."
+            "description": "Absolute path of a file under /data/repo, /tmp or, when a sidecar shares it, /var/factory/shared. Use this or content."
           }
         },
         "required": [

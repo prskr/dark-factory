@@ -27,8 +27,10 @@ A rejected write leaves an existing artifact unchanged and tells the agent which
 | `list_artifacts` | Name, type, MIME type, size and update time of a task's artifacts (`task`, default the caller's) |
 | `read_artifact` | `name` and optional `task` and `offset`. Text comes in pages of at most 64 KiB, with a first line that names the byte range and the `offset` of the next page; an image comes as an image |
 
-`path` is read by the runtime in the sandbox: it is absolute, lies under `/data/repo` or `/tmp`,
-passes through no symlink and names a regular file of at most 8 MiB. Anything else fails the call.
+`path` is read by the runtime in the sandbox: it is absolute, lies under `/data/repo` or `/tmp`
+(or `/var/factory/shared` in a run whose [sidecars](sidecars.md#shared-directory) share it, for
+example a browser's screenshots), passes through no symlink and names a regular file of at most
+8 MiB. Anything else fails the call.
 
 An agent can read the artifacts of its own task, its ancestors, its descendants (all levels), the
 tasks it depends on (`depends_on`) and its base task (`base_task`). Any other task, and a task that does not exist,

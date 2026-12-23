@@ -26,16 +26,18 @@ use df_sandbox_contract::LandlockMode;
 use jiff::SignedDuration;
 use tokio::sync::{Mutex, Notify, broadcast, mpsc};
 
+use crate::artifact_path::artifact_roots;
 use crate::git::Git;
 use crate::harness::{
     ExtRelay, PromptQueue, SessionSetupResult, TokioAsyncReadCompat, TokioAsyncWriteCompat,
-    approve_permission, harness_command, prepare_harness_environment, setup_session,
+    acp_harness, approve_permission, harness_command, prepare_harness_environment, setup_session,
 };
 use crate::outbox::Outbox;
 use crate::run_control::{RunControl, SharedControl};
 use crate::runtime_handler::{DriverRuntimeHandler, OpenToolCalls, SharedToolCalls};
 use crate::runtime_socket::RuntimeSocketServer;
 use crate::sandbox::probe::{KernelProbe, LandlockProbe};
+use crate::sandbox::shared_directory;
 use crate::transcript::{TranscriptTranslator, notice_event, truncate_utf8};
 use crate::workspace::{FinalizeParams, PrepareResult, finalize_workspace};
 
@@ -652,7 +654,7 @@ fn start_runtime_socket(ctx: &RunContext, shared: &RunShared) -> Result<AbortOnD
         ctx.assign.tools.clone(),
         ctx.outbound_tx.clone(),
         Arc::clone(&shared.pending_tool_calls),
-        vec![ctx.repo_dir.clone(), PathBuf::from("/tmp")],
+        artifact_roots(ctx.repo_dir.clone(), shared_directory()),
     ));
     let server = RuntimeSocketServer::bind(&ctx.runtime_sock_path, handler)
         .map_err(|e| format!("Failed to bind runtime socket: {e}"))?;
@@ -1074,6 +1076,7 @@ async fn setup_harness_session(
         &ctx.runtime_exe,
         &ctx.runtime_sock_path,
         ExtRelay::of(&ctx.assign),
+        acp_harness(&ctx.assign).map_or(&[], |acp| &acp.sidecar_mcp_servers),
     )
     .await;
     send_timing(

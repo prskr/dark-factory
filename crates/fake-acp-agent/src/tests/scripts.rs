@@ -79,6 +79,9 @@ fn every_shipped_script_parses_with_the_sessions_its_scenario_needs() {
     assert_eq!(chat.sessions.new.len(), 4);
     assert_eq!(chat.sessions.loaded.len(), 4);
     assert_eq!(chat.sessions.new[0], chat.sessions.loaded[3]);
+    let sidecar = Script::from_yaml_str(include_str!("../../scripts/sidecar.yaml")).unwrap();
+    assert_eq!(sidecar.sessions.new.len(), 1);
+    assert_eq!(sidecar.sessions.loaded.len(), 2);
     let research = Script::from_yaml_str(include_str!("../../scripts/research.yaml")).unwrap();
     assert_eq!(research.sessions.new.len(), 3);
     assert_eq!(research.sessions.loaded.len(), 3);

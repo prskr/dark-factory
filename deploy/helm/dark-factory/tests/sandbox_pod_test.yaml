@@ -285,6 +285,26 @@ tests:
       - failedTemplate:
           errorPattern: sandbox.resources.limits.memory
 
+  - it: refuses a removed sidecar default when the chart renders the quota
+    template: sandbox-namespace.yaml
+    set:
+      sandboxNamespace.create: true
+      sandbox.sidecarDefaultResources.requests.cpu: null
+    asserts:
+      - failedTemplate:
+          errorPattern: sandbox.sidecarDefaultResources.requests.cpu
+
+  - it: allows removed sidecar defaults without the quota
+    template: sandbox-namespace.yaml
+    set:
+      sandboxNamespace.create: false
+      sandbox.sidecarDefaultResources:
+        requests: null
+        limits: null
+    asserts:
+      - hasDocuments:
+          count: 0
+
   - it: names every missing quota key
     template: sandbox-namespace.yaml
     set:

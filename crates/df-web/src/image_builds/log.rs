@@ -1,10 +1,12 @@
-//! The build log as the build page shows it (`specs/image-builds`, "Build log view"): escape codes
-//! removed, a number per stored line, an unnumbered line that names the container, and the lines
-//! that start a Containerfile instruction in semibold. Matching runs per line when rendering, not
-//! when storing; maud escapes the text.
+//! The build log as the build page shows it (`specs/image-builds`, "Build log view"): the shared
+//! numbered lines ([`crate::components::log`]) with an unnumbered line that names the container,
+//! and the lines that start a Containerfile instruction in semibold. Matching runs per line when
+//! rendering, not when storing.
 
 use df_db::image_builds::{LogChunk, LogContainer, LogPosition};
 use maud::{Markup, html};
+
+use crate::components::log::{clean_line, log_line};
 
 /// Instructions whose line starts a build step.
 const INSTRUCTIONS: [&str; 12] = [
@@ -56,59 +58,11 @@ impl LogRenderer {
             @if let Some(container) = heading {
                 div class="pt-2 font-medium text-muted first:pt-0" data-container=(container.as_str()) { (container.as_str()) }
             }
-            // `log-line` (styles/input.css): unwrapped, a line keeps its width and the box scrolls
-            // sideways; the "Wrap lines" switch of the log box wraps it.
             @for (number, line) in &lines {
-                div class="log-line" {
-                    span class="w-8 shrink-0 select-none text-right text-faint" { (number) }
-                    span class=(if is_step(line) { "font-semibold" } else { "font-normal" }) { (line) }
-                }
+                (log_line(*number, if is_step(line) { "font-semibold" } else { "font-normal" }, line))
             }
         }
     }
-}
-
-/// `line` without escape sequences and, for progress output, without what a carriage return
-/// overwrote: only the text after the last `\r` stays.
-pub(crate) fn clean_line(line: &str) -> String {
-    let visible = line.rsplit('\r').next().unwrap_or(line);
-    strip_escapes(visible)
-}
-
-/// Removes CSI (`ESC [ … final`), OSC (`ESC ] … BEL` or `ESC \`) and two-byte escape sequences.
-fn strip_escapes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\u{1b}' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('[') => {
-                // Parameters and intermediates end at a final byte in `@` to `~`.
-                for next in chars.by_ref() {
-                    if ('@'..='~').contains(&next) {
-                        break;
-                    }
-                }
-            }
-            Some(']') => {
-                while let Some(next) = chars.next() {
-                    if next == '\u{7}' {
-                        break;
-                    }
-                    if next == '\u{1b}' {
-                        chars.next_if_eq(&'\\');
-                        break;
-                    }
-                }
-            }
-            // Any other escape is `ESC` and one more character.
-            _ => {}
-        }
-    }
-    out
 }
 
 /// Whether `line` starts a Containerfile instruction (after an optional `INFO[<n>]` prefix) or a

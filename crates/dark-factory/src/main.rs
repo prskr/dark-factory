@@ -992,6 +992,12 @@ fn web_router(
             forges: backends.forges,
             forge: backends.forge,
             provider: backends.provider,
+            sidecar_defaults: cfg
+                .sandbox
+                .provisioning
+                .sidecar_default_resources
+                .clone()
+                .unwrap_or_default(),
             flows: egress.flows,
             services: egress.services,
             show_hidden_blocks: cfg.web.show_hidden_blocks,

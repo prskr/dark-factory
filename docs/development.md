@@ -139,6 +139,8 @@ sandbox:
   issuerName: dark-factory-ca-issuer
   readOnlyDataSizeLimit: 10Gi
   gitNetworkTimeoutSeconds: 1800
+  sharedDirSizeLimit: 1Gi
+  sidecarDefaultResources: {}
 runs:
   chatKeepAliveSeconds: 1800
 EOF

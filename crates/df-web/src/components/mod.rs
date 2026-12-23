@@ -12,6 +12,7 @@ pub mod forms;
 pub mod host_icon;
 pub mod icons;
 pub mod lists;
+pub(crate) mod log;
 pub mod overlay;
 pub mod persona_avatar;
 pub mod project_host;
@@ -55,7 +56,7 @@ pub use lists::{
 };
 pub use overlay::{
     DialogStyle, INITIAL_DETAILS_TAB, ResizeSide, column_resize, details_panel,
-    details_panel_with_heading, dialog, dialog_close, dialog_with,
+    details_panel_with_heading, dialog, dialog_close, dialog_with, wide_dialog_with_action,
 };
 pub use persona_avatar::{AvatarSize, PersonaLabel, persona_avatar, persona_avatar_preview};
 pub use project_host::{HostRole, ProjectHosts, issue_role, project_forge_kind, role_icon};
@@ -386,6 +387,7 @@ mod tests {
             "MenuItem",
             "dialog",
             "dialog_with",
+            "wide_dialog_with_action",
             "dialog_close",
             "details_panel",
             "section",

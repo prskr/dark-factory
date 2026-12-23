@@ -102,6 +102,8 @@ async fn test_reconciliation_live_cluster() {
         data_volume: DataVolume::Pvc {
             claim_name: task.volume_name.clone(),
         },
+        sidecars: Vec::new(),
+        sidecar_files: Vec::new(),
         labels: BTreeMap::new(),
     };
 
@@ -193,6 +195,8 @@ async fn policy_loop_live_reverts_manual_edit_and_adds_new_target() {
         data_volume: DataVolume::Pvc {
             claim_name: task.volume_name.clone(),
         },
+        sidecars: Vec::new(),
+        sidecar_files: Vec::new(),
         labels: BTreeMap::new(),
     };
 

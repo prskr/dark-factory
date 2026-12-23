@@ -12,7 +12,7 @@ const PROBE_IMAGE: &str = "busybox:1.37";
 const PORT: u16 = 8080;
 /// Probe exit code base: bit 0 is set if the target was reachable, bit 1 if the other Service was.
 const EXIT_BASE: i32 = 10;
-const WAIT: std::time::Duration = std::time::Duration::from_secs(180);
+const WAIT: Duration = Duration::from_secs(180);
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

@@ -1282,7 +1282,7 @@ pub(super) fn details_column(
         html! {
             // The stylesheet hides this panel while another tab is open.
             div id="panel-overview" role=[tabbed.then_some("tabpanel")] aria-labelledby=[tabbed.then_some("tab-overview")] class="ws-overview" {
-                (details_region(task, cancel, resume, None, retention)) (super::dependencies::dependencies_region(deps, task.status)) (runs_region(&task.key, runs, task.persona_model.as_deref(), minion, false))
+                (details_region(task, cancel, resume, None, retention)) (super::sidecars::placeholder(&task.key)) (super::dependencies::dependencies_region(deps, task.status)) (runs_region(&task.key, runs, task.persona_model.as_deref(), minion, false))
             }
             (super::subtasks::tab_panel(subtasks))
             (crate::artifacts::tab_panel(&task.key, artifacts))

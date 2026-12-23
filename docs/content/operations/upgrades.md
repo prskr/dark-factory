@@ -42,6 +42,22 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Sidecar settings
+
+- **Breaking:** the instance configuration needs `sandbox.sharedDirSizeLimit` and
+  `sandbox.sidecarDefaultResources`. The chart renders both (`1Gi`; requests `100m`/`128Mi`, limits
+  `1`/`1Gi`). A hand-written instance configuration that leaves one out stops the control plane at
+  startup with an error that names the key; `sidecarDefaultResources: {}` sets no defaults.
+- **Breaking:** the control plane's Role in the sandbox namespace needs `get` on `pods/log`, `list`
+  on `resourcequotas` and `limitranges`, and `create`, `get` and `delete` on `configmaps`. The chart
+  grants them; add them to a Role you manage yourself. The control plane refuses to start without
+  them and names each.
+- The control plane now creates a run's `NetworkPolicy` before its pod, and refuses a pod that the
+  namespace's quotas can never admit (see [Quota](sandbox-nodes-and-resources.md#quota)).
+- The `NO_PROXY` of sandbox pods also lists `localhost`, `127.0.0.1` and `::1`.
+- To go back to an earlier version, restore the database backup, as
+  [above](#rolling-back).
+
 ### Transcript items
 
 The transcript is stored as one row per item (message, thought, tool call, plan, notice, turn start

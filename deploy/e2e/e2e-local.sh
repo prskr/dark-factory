@@ -492,6 +492,7 @@ install_driver() {
 internet_tests=(
   denied_host_is_requested_and_the_approval_lets_the_retry_through
   an_approval_within_the_hold_lets_the_fetch_through
+  sidecar_egress_allowed_host
 )
 
 # A pod with the CA store of the sandboxes (the test project image) fetches a public page. Fails

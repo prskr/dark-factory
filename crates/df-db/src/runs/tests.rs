@@ -14,6 +14,7 @@ mod context_usage;
 mod continuation_summary;
 mod image_gate;
 mod read_only_subtask;
+mod sidecars;
 
 /// `runs.maxAutoResumes` of the tests.
 const MAX_AUTO_RESUMES: u32 = 3;

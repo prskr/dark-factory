@@ -290,6 +290,16 @@ message AcpHarness {
   // `Continuation.session_state` into them before the harness starts and packs them into
   // `RunReport.session_state` when the run ends.
   repeated string session_state_dirs = 11;
+  // MCP servers of the run's sidecars, in the project's order; the runtime registers each as a
+  // stdio server (`factory-agent mcp-relay`). Empty: no sidecar has an MCP endpoint.
+  repeated SidecarMcpServer sidecar_mcp_servers = 12;
+}
+
+message SidecarMcpServer {
+  // Sidecar name, also the MCP server name.
+  string name = 1;
+  // http://localhost:<port><path>
+  string url = 2;
 }
 
 // A skill of a run (`iter4-skills`).

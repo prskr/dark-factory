@@ -1963,6 +1963,7 @@ dependencies = [
  "df-db",
  "df-orchestrator",
  "df-proto",
+ "df-sandbox-contract",
  "df-telemetry",
  "df-test-postgres",
  "futures",

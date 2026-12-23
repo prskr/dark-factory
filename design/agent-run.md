@@ -501,6 +501,8 @@ Script snippets the runtime executes at fixed points of a run, defined in Dark F
 - The run phase `Preparing` covers `workspace-init` and `run-start`; `Finalizing` starts with `run-end`.
 
 ## 15. Future option: sidecar services
+
+> Built by the change `sidecar-services` (`openspec/changes/sidecar-services`, after archiving `openspec/specs/sidecar-services`), with deviations from this section: a startup probe instead of a readiness probe; no state across runs (no data mode `task`); proxy settings in every sidecar; defined by `admin` in the UI, with resources optional and instance defaults; repository files mounted from the base branch instead of lifecycle hooks; MCP servers and a shared directory at `/var/factory/shared`; credentials in the purpose text, not in the agent's environment; the per-run policy created before the pod. The reasons are in the change's design, "Deviations from `design/agent-run.md` §15". The text below is the original idea.
 Service containers that run next to the agent in the sandbox pod — e.g. a PostgreSQL the agent develops against — defined in Dark Factory per project, so the agent never needs to provision containers itself (no nested containers, ADR-0023).
 
 - **Mechanism:** extra containers in the run's Pod spec (`render_pod`), as Kubernetes native sidecars (init containers with `restartPolicy: Always`). They start before the agent container, a startup or readiness probe gates the start of the runtime, and they stop with the pod at the end of the run.

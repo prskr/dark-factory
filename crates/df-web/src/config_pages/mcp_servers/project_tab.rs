@@ -21,6 +21,7 @@ use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::forms::form_group;
 use crate::components::{ButtonKind, Icon, Tone, icon, link_button, tone_badge};
+use crate::config_pages::Tab;
 use crate::responses::{internal_error, not_found};
 
 const FORM_ID: &str = "mcp-servers-form";
@@ -35,12 +36,17 @@ fn path(key: &str) -> String {
     format!("/projects/{key}/mcp-servers")
 }
 
-/// The panel of the tab: it loads its content when it scrolls into view.
-pub(crate) fn panel(key: &str) -> Markup {
-    html! {
-        div id=(PANEL_ID) hx-get=(path(key)) hx-trigger="intersect once" hx-swap="outerHTML" class="text-sm text-muted" {
-            "Loading MCP servers…"
-        }
+/// The tab of the settings page: its panel loads when it scrolls into view.
+pub(crate) fn tab(key: &str) -> Tab {
+    Tab {
+        id: "mcp-servers",
+        label: "MCP servers",
+        saves: false,
+        panel: html! {
+            div id=(PANEL_ID) hx-get=(path(key)) hx-trigger="intersect once" hx-swap="outerHTML" class="text-sm text-muted" {
+                "Loading MCP servers…"
+            }
+        },
     }
 }
 

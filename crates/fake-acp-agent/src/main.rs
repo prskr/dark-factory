@@ -11,6 +11,7 @@ pub mod mock_mcp;
 pub mod model;
 pub mod prompt_vars;
 pub mod script;
+pub mod sidecar;
 pub mod upstream;
 
 #[cfg(test)]
@@ -64,6 +65,14 @@ pub struct Cli {
         hide_env_values = true
     )]
     pub fake_mcp_token: String,
+
+    /// Serve the test sidecar (MCP over HTTP) on this address (end-to-end cluster).
+    #[arg(long, value_name = "ADDRESS")]
+    pub serve_sidecar: Option<String>,
+
+    /// Also answer a line on this plain TCP address.
+    #[arg(long, value_name = "ADDRESS", requires = "serve_sidecar")]
+    pub sidecar_tcp: Option<String>,
 }
 
 #[tokio::main]
@@ -90,6 +99,14 @@ async fn main() -> ExitCode {
     if let Some(address) = &cli.serve_fake_mcp {
         if let Err(err) = mcp_upstream::serve(address, cli.fake_mcp_token.clone()).await {
             eprintln!("fake-acp-agent: fake MCP server: {err:#}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if let Some(address) = &cli.serve_sidecar {
+        if let Err(err) = sidecar::serve(address, cli.sidecar_tcp.as_deref()).await {
+            eprintln!("fake-acp-agent: test sidecar: {err:#}");
             return ExitCode::FAILURE;
         }
         return ExitCode::SUCCESS;

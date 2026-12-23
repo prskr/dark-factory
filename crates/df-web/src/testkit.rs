@@ -648,6 +648,12 @@ impl TestApp {
             flows,
             services,
             show_hidden_blocks,
+            // The chart's `sandbox.sidecarDefaultResources`.
+            sidecar_defaults: serde_json::from_value(serde_json::json!({
+                "requests": { "cpu": "100m", "memory": "128Mi" },
+                "limits": { "cpu": "1", "memory": "1Gi" },
+            }))
+            .unwrap(),
             code_theme: crate::markdown::CodeTheme::default(),
             allow_plain_http,
             max_auto_resumes: 3,

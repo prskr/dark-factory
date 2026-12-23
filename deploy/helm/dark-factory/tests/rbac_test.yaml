@@ -293,6 +293,15 @@ tests:
             - apiGroups: [""]
               resources: ["events"]
               verbs: ["get", "list", "watch"]
+            - apiGroups: [""]
+              resources: ["pods/log"]
+              verbs: ["get"]
+            - apiGroups: [""]
+              resources: ["resourcequotas", "limitranges"]
+              verbs: ["list"]
+            - apiGroups: [""]
+              resources: ["configmaps"]
+              verbs: ["create", "get", "delete"]
 
   - it: lets the instance Role create, update and delete secrets for generated webhook secrets, persona signing keys and data keys
     template: rbac.yaml

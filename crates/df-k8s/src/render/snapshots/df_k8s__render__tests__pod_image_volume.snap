@@ -30,9 +30,9 @@ spec:
         - name: https_proxy
           value: "http://10.105.68.86:3128"
         - name: NO_PROXY
-          value: "10.103.178.202,dark-factory-gateway.dark-factory-dev.svc,scheduler.nativelink.svc.cluster.local,scheduler.nativelink.svc,10.96.0.50"
+          value: "10.103.178.202,dark-factory-gateway.dark-factory-dev.svc,localhost,127.0.0.1,::1,scheduler.nativelink.svc.cluster.local,scheduler.nativelink.svc,10.96.0.50"
         - name: no_proxy
-          value: "10.103.178.202,dark-factory-gateway.dark-factory-dev.svc,scheduler.nativelink.svc.cluster.local,scheduler.nativelink.svc,10.96.0.50"
+          value: "10.103.178.202,dark-factory-gateway.dark-factory-dev.svc,localhost,127.0.0.1,::1,scheduler.nativelink.svc.cluster.local,scheduler.nativelink.svc,10.96.0.50"
         - name: DF_CONTROL_PLANE_ADDR
           value: "10.103.178.202:9443"
         - name: DF_CONTROL_PLANE_SERVER_NAME

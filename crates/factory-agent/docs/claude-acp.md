@@ -20,6 +20,7 @@ This document captures the behavior, constraints, and integration specifics of `
 ### `session/new`
 - Settings are configured by the harness file `.claude/settings.json` of `Assign.harness.acp.files`, written below `/data/home` before the adapter starts.
 - The factory stdio MCP server (`/opt/factory/factory-agent mcp`) is passed in `session/new` options as the `factory` server.
+- After it come `ext` (the gateway's MCP endpoint, when `Assign` carries one) and one server per sidecar MCP server of the run (`AcpHarness.sidecar_mcp_servers`) under its name. Each runs `/opt/factory/factory-agent mcp-relay --url <url>`; `session/load` passes the same list.
 
 ### `session/load` & Resumption
 - When `Assign.continuation.harness_session_id` is present, `factory-agent` attempts `session/load`.
@@ -74,7 +75,7 @@ No direct TCP connections outside the configured proxy are permitted in the sand
 
 The runtime reads the file itself and sends its bytes as `ToolCallRequest.attachment`, without `path`:
 
-- `path` is absolute and lies under the repository checkout (`$DF_DATA_DIR/repo`) or `/tmp`. Any other path fails with an error naming both roots.
+- `path` is absolute and lies under the repository checkout (`$DF_DATA_DIR/repo`), `/tmp` or, when the pod mounts the sidecars' shared directory there, `/var/factory/shared`. Any other path fails with an error naming the allowed roots.
 - The file is opened with `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`). A symlink in any component, also a directory, or a `..` that leaves the root fails with "the path passes through a symlink or leaves the allowed directory". A kernel without `openat2` (Linux before 5.6) fails the call; `content` still works for text.
 - The file must be a regular file of at most 8 MiB; the size is read from the opened descriptor before the file is read.
 - Before sending, the runtime checks that the content is UTF-8 text without NUL bytes or a PNG, JPEG, WebP or GIF image, and fails the call locally otherwise. The control plane checks again and stays authoritative.

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use df_core::testing::FakeSandboxProvider;
 use df_core::{
-    PeerIdentity, ProviderError, RunId, RunSandboxSpec, SandboxEvent, SandboxProvider,
+    PeerIdentity, ProviderError, RunId, RunSandboxSpec, SandboxEvent, SandboxProvider, SidecarLog,
     TaskVolumeSpec,
 };
 use tokio::sync::Notify;
@@ -79,6 +79,10 @@ impl SandboxProvider for GatedProvider {
         let result = self.inner.sandbox_exists(run_id).await;
         self.hold(Gate::SandboxExists).await;
         result
+    }
+
+    async fn sidecar_logs(&self, run_id: RunId, name: &str) -> Result<SidecarLog, ProviderError> {
+        self.inner.sidecar_logs(run_id, name).await
     }
 
     async fn resolve_identity(&self, peer: &PeerIdentity) -> Option<RunId> {

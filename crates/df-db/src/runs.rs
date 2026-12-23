@@ -6,6 +6,7 @@
 
 use df_core::config::RunsConfig;
 use df_core::run_transition::{FinalizeReason, RunEnd, RunEvent, STOP_TIMEOUT_SECONDS};
+use df_core::sidecar::SidecarSpec;
 use df_core::task_transition::TaskEvent;
 use df_core::{ImageSources, Principal, RunId, RunOutcome, RunState, TaskId, TaskKind, TaskStatus};
 use jiff::Timestamp;
@@ -227,7 +228,8 @@ pub async fn list_unprovisioned_runs(
 ///
 /// 1. a stop request on a run that is not connected yet, at any age;
 /// 2. a stop request older than [`STOP_TIMEOUT_SECONDS`], in any state;
-/// 3. the connect timeout of a run that is not connected yet;
+/// 3. the connect timeout of a run that is not connected yet (without the allowance for its
+///    sidecars, which the caller adds);
 /// 4. the hard stop of a connected run: wall-clock budget plus two grace periods.
 ///
 /// An interval that cannot be represented (a `u64::MAX` budget) is bound as `NULL`, and its
@@ -365,12 +367,18 @@ pub async fn start_queued_runs(
             crate::tasks::queue_resume_prompt_tx(&mut tx, TaskId::from_uuid(task.id)).await?;
         }
         // The trigger `runs_freeze_commit_identity` fills `commit_name` and `commit_email` from the
-        // task's persona in this insert, so the run keeps the identity it started with.
+        // task's persona in this insert, so the run keeps the identity it started with. The same
+        // holds for `sidecars`: a task run keeps those its project has now, a chat run none.
         let record = sqlx::query_as!(
             RunRecord,
             r#"
-            INSERT INTO runs (id, task_id, number)
-            VALUES ($1, $2, (SELECT COALESCE(MAX(number), 0) + 1 FROM runs WHERE task_id = $2))
+            INSERT INTO runs (id, task_id, number, sidecars)
+            VALUES ($1, $2, (SELECT COALESCE(MAX(number), 0) + 1 FROM runs WHERE task_id = $2),
+                    COALESCE(
+                        (SELECT jsonb_agg(s.definition ORDER BY s.position, s.name)
+                         FROM project_sidecars s JOIN tasks t ON t.project_id = s.project_id
+                         WHERE t.id = $2 AND t.kind = 'task'),
+                        '[]'))
             RETURNING id AS "id!", task_id AS "task_id!", number AS "number!", state AS "state!",
                       outcome, detail AS "detail!", pod_ip,
                       last_persisted_seq AS "last_persisted_seq!",
@@ -399,6 +407,51 @@ pub async fn start_queued_runs(
     }
     tx.commit().await?;
     Ok(started)
+}
+
+/// What a run keeps about its sidecars: provisioning and `Assign` use this, not the project's
+/// current list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSidecars {
+    pub sidecars: Vec<SidecarSpec>,
+    /// The commit the sidecar files are read at; `None` until resolved.
+    pub files_commit: Option<String>,
+}
+
+/// The sidecar snapshot of run `run`.
+pub async fn run_sidecars(
+    executor: impl PgExecutor<'_>,
+    run: RunId,
+) -> Result<RunSidecars, DbError> {
+    let row = sqlx::query!(
+        "SELECT sidecars, sidecar_files_commit FROM runs WHERE id = $1",
+        run.as_uuid()
+    )
+    .fetch_optional(executor)
+    .await?
+    .ok_or_else(|| DbError::NotFound(format!("run {run}")))?;
+    Ok(RunSidecars {
+        sidecars: serde_json::from_value(row.sidecars)?,
+        files_commit: row.sidecar_files_commit,
+    })
+}
+
+/// Stores `commit` as the commit of the run's sidecar files unless the run has one, and returns
+/// the one it has: every attempt reads the files of the first.
+pub async fn store_sidecar_files_commit(
+    executor: impl PgExecutor<'_>,
+    run: RunId,
+    commit: &str,
+) -> Result<String, DbError> {
+    sqlx::query_scalar!(
+        r#"UPDATE runs SET sidecar_files_commit = COALESCE(sidecar_files_commit, $2)
+           WHERE id = $1 RETURNING sidecar_files_commit AS "commit!""#,
+        run.as_uuid(),
+        commit
+    )
+    .fetch_optional(executor)
+    .await?
+    .ok_or_else(|| DbError::NotFound(format!("run {run}")))
 }
 
 /// A due task as [`due_tasks`] reads it. `resumed`: the task starts from its resume time (rate

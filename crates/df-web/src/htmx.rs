@@ -70,6 +70,8 @@ regions! {
     ConfigList => "config-list",
     Form => "form",
     ProjectEgress => "project-egress",
+    // The list of the Sidecars tab, which its tab panel loads and its row actions replace.
+    SidecarsList => "sidecars-list",
     // The notice "No project image" of the project settings page; a save answer replaces it.
     ImageNotice => "image-notice",
     // The build page and the parts its stream replaces.

@@ -8,6 +8,7 @@ use df_core::seams::SandboxEvent;
 use k8s_openapi::api::core::v1::{Event, Pod};
 
 use super::run_id_from_metadata;
+use super::sidecar_events::{pull_failed_reason, sidecar_of_event};
 
 /// Message prefix of the kubelet event for a failed pull; the image ref follows in quotes.
 const PULL_FAILED_PREFIX: &str = "Failed to pull image \"";
@@ -17,7 +18,8 @@ const PULL_FAILED_PREFIX: &str = "Failed to pull image \"";
 /// `pod` is the pod the event is about, looked up in the pod store. Only events with reason
 /// `Failed` and a message `Failed to pull image "<ref>": <message>` match; the reason is then
 /// `image pull failed: <ref>: <message>`, where `<message>` is the runtime's error (for example
-/// `rpc error: code = NotFound desc = ...`). The follow-up events `Error: ErrImagePull` and
+/// `rpc error: code = NotFound desc = ...`). For a sidecar it is
+/// `sidecar <name>: image pull failed: <image>`. The follow-up events `Error: ErrImagePull` and
 /// `Error: ImagePullBackOff` name no image and are ignored.
 ///
 /// Returns `None` for other events, for a pod that is not in the store or no longer `Pending`,
@@ -39,10 +41,12 @@ pub fn map_image_pull_event(event: &Event, pod: Option<&Pod>) -> Option<SandboxE
     }
 
     let run_id = run_id_from_metadata(&pod.metadata)?;
-    Some(SandboxEvent::Gone {
-        run_id,
-        reason: format!("image pull failed: {image}: {error}"),
-    })
+    // Two sidecars may use the same image, so the sidecar is told by the event's field path.
+    let reason = match sidecar_of_event(event, pod) {
+        Some((name, image)) => pull_failed_reason(name, image),
+        None => format!("image pull failed: {image}: {error}"),
+    };
+    Some(SandboxEvent::Gone { run_id, reason })
 }
 
 /// Splits `Failed to pull image "<ref>": <message>` into the ref and the message.

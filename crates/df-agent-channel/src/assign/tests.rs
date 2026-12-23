@@ -14,6 +14,7 @@ mod mistral_vibe;
 mod persona_model;
 mod read_only;
 mod read_only_subtask;
+mod sidecars;
 mod skills;
 mod stored_summary;
 
@@ -156,7 +157,7 @@ const WRITABLE_SENTENCE: &str = "Writable: /data/repo (workspace), /data/home (y
 
 #[test]
 fn enforced_landlock_names_the_writable_directories_in_the_sandbox_section() {
-    let prompt = system_prompt("You are Linus.", &[], LandlockMode::Enforce);
+    let prompt = system_prompt("You are Linus.", &[], LandlockMode::Enforce, &[]);
     assert_eq!(
         prompt,
         format!("You are Linus.\n\n## Sandbox\n\n{WRITABLE_SENTENCE}\n")
@@ -165,14 +166,14 @@ fn enforced_landlock_names_the_writable_directories_in_the_sandbox_section() {
 
 #[test]
 fn enforced_landlock_without_a_persona_prompt_still_has_the_section() {
-    let prompt = system_prompt("", &[], LandlockMode::Enforce);
+    let prompt = system_prompt("", &[], LandlockMode::Enforce, &[]);
     assert_eq!(prompt, format!("## Sandbox\n\n{WRITABLE_SENTENCE}\n"));
 }
 
 #[test]
 fn disabled_landlock_without_hidden_paths_leaves_the_prompt_alone() {
     assert_eq!(
-        system_prompt("You are Linus.", &[], LandlockMode::Disabled),
+        system_prompt("You are Linus.", &[], LandlockMode::Disabled, &[]),
         "You are Linus."
     );
 }
@@ -180,7 +181,7 @@ fn disabled_landlock_without_hidden_paths_leaves_the_prompt_alone() {
 #[test]
 fn hidden_paths_and_the_landlock_sentence_share_one_sandbox_block() {
     let hidden = ["talos/**".to_string(), "CODEOWNERS".to_string()];
-    let prompt = system_prompt("You are Linus.", &hidden, LandlockMode::Enforce);
+    let prompt = system_prompt("You are Linus.", &hidden, LandlockMode::Enforce, &[]);
     assert_eq!(
         prompt,
         format!(
@@ -196,7 +197,7 @@ fn hidden_paths_and_the_landlock_sentence_share_one_sandbox_block() {
 #[test]
 fn hidden_paths_alone_keep_their_section_when_landlock_is_disabled() {
     let hidden = ["talos/**".to_string()];
-    let prompt = system_prompt("", &hidden, LandlockMode::Disabled);
+    let prompt = system_prompt("", &hidden, LandlockMode::Disabled, &[]);
     assert!(prompt.starts_with("## Sandbox\n\nThese repository paths are hidden"));
     assert!(!prompt.contains("Writable:"));
 }

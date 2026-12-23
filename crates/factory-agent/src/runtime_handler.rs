@@ -67,7 +67,8 @@ pub struct DriverRuntimeHandler {
     tools: Vec<ToolDescriptor>,
     outbound_tx: mpsc::Sender<AgentMessage>,
     pending_tool_calls: SharedToolCalls,
-    /// Directories `write_artifact` may read files from: the workspace and `/tmp`.
+    /// Directories `write_artifact` may read files from: the workspace, `/tmp` and a mounted
+    /// shared directory.
     artifact_roots: Vec<PathBuf>,
 }
 

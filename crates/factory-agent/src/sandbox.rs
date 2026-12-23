@@ -9,6 +9,8 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use df_sandbox_contract::paths::SANDBOX_SHARED_DIR;
+
 use crate::config::{ENV_LOG_FORMAT, ENV_RUN_DIR, ENV_RUNTIME_SOCK, Layout};
 
 pub mod aliases;
@@ -25,6 +27,14 @@ use linux::apply_domain;
 #[cfg(not(target_os = "linux"))]
 fn apply_domain(_root: &Path, _layout: &Layout) -> anyhow::Result<()> {
     anyhow::bail!("Landlock is only available on Linux")
+}
+
+/// The sidecars' shared directory, if the pod mounts it. A directory of the project image at
+/// that path is not one and stays out of the harness's reach.
+pub fn shared_directory() -> Option<PathBuf> {
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    let dir = Path::new(SANDBOX_SHARED_DIR);
+    ruleset::is_mount_point(&mountinfo, dir).then(|| dir.to_path_buf())
 }
 
 /// Exit code of the `sandbox` subcommand when the domain could not be applied or the command not

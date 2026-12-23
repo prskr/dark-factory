@@ -27,6 +27,8 @@ An empty string for `storageClass` or `runtimeClassName` counts as unset.
 | `sandbox.storageClass` | no | unset | StorageClass of task PVCs. Unset: no `storageClassName` is rendered and the cluster's default StorageClass applies. |
 | `sandbox.pvcSize` | no | `20Gi` | Storage request of task PVCs. A Kubernetes quantity above zero; anything else is rejected at startup. |
 | `sandbox.readOnlyDataSizeLimit` | no | `10Gi` | Size limit of the `emptyDir` that serves as `/data` of a run with a read-only workspace (a chat): the pod has no PVC, and `RunSandboxSpec.data_volume` is `EmptyDir { size_limit }` instead of `Pvc { claim_name }`. Same value rules as `pvcSize`. |
+| `sandbox.sharedDirSizeLimit` | yes | none (the chart renders `1Gi`) | Size limit of the shared directory (`/var/factory/shared`) of a run with sidecars. Same value rules as `pvcSize`. |
+| `sandbox.sidecarDefaultResources` | yes | none (the chart renders requests `100m`/`128Mi`, limits `1`/`1Gi`) | `requests` and `limits` (the shape of `sandbox.resources`) a sidecar gets for what its definition doesn't set. `{}` sets nothing. Invalid resource names or quantities fail startup. |
 | `sandbox.runtimeClassName` | no | unset | Runtime class of sandbox pods. Unset: no `runtimeClassName` is rendered and the cluster's default runtime applies. Set `kata` for microVM isolation. |
 | `sandbox.nodeSelector` | no | `{}` | Labels (key to value) a node must carry to run a sandbox pod; set as the pod's `nodeSelector`. Empty: no `nodeSelector`. Keys and values are validated at startup. |
 | `sandbox.tolerations` | no | `[]` | Taints sandbox pods tolerate, as Kubernetes tolerations (`key`, `operator` `Equal` or `Exists`, `value`, `effect`, `tolerationSeconds`), in order. Empty: no tolerations. Unknown fields and invalid combinations fail startup. |
@@ -96,6 +98,9 @@ The control plane verifies the following with `SelfSubjectAccessReview` at start
   - `networking.k8s.io` `networkpolicies`: `create`, `get`, `delete`, `list`, `watch`, `patch`
   - `core` `pods`: `create`, `get`, `list`, `watch`, `delete`
   - `core` `events`: `get`, `list`, `watch`
+  - `core` `pods/log`: `get` (the logs of sidecars)
+  - `core` `resourcequotas`, `limitranges`: `list` (the quota check before a pod is created)
+  - `core` `configmaps`: `create`, `get`, `delete` (the files of sidecars)
 - **Instance Namespace**:
   - `coordination.k8s.io` `leases`: `create`, `get`, `update`
   - `core` `services`: `get`

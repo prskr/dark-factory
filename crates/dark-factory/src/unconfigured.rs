@@ -5,7 +5,7 @@ pub(crate) mod sandbox_placeholders {
     use async_trait::async_trait;
     use df_core::{
         PeerIdentity, ProviderError, RunId, RunSandboxSpec, SandboxEvent, SandboxProvider,
-        SecretError, SecretRef, SecretStore, TaskVolumeSpec,
+        SecretError, SecretRef, SecretStore, SidecarLog, TaskVolumeSpec,
     };
     use futures::stream::{self, BoxStream, StreamExt};
     use secrecy::SecretString;
@@ -35,6 +35,14 @@ pub(crate) mod sandbox_placeholders {
 
         async fn sandbox_exists(&self, _run_id: RunId) -> Result<bool, ProviderError> {
             Ok(false)
+        }
+
+        async fn sidecar_logs(
+            &self,
+            _run_id: RunId,
+            _name: &str,
+        ) -> Result<SidecarLog, ProviderError> {
+            Err(ProviderError::Backend(NOT_CONFIGURED.into()))
         }
 
         async fn resolve_identity(&self, _peer: &PeerIdentity) -> Option<RunId> {

@@ -268,9 +268,10 @@ mod tests {
         // 62.5 KB for the Memory tab and the source-only Markdown field, to 63 KB for the
         // project image choice and the build pages, and to 64 KB for the build page's fixed
         // details column and wrapping log lines (already in `@layer components`), and to 64.5 KB
-        // for the diff block of tool calls (its own utilities and the two line tints), and to
-        // 65 KB for its two word tints.
-        const BUDGET: usize = 65_000;
+        // for the diff block of tool calls (its own utilities and the two line tints), to
+        // 65 KB for its two word tints, and to 65.5 KB for the sidecar pages next to task
+        // retention.
+        const BUDGET: usize = 65_500;
         let css = app_css().expect("app.css is embedded");
         assert!(
             css.len() < BUDGET,

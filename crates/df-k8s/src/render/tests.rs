@@ -5,6 +5,9 @@
     reason = "scenario tests set up and check a whole run"
 )]
 
+mod sidecar_files;
+mod sidecars;
+
 use super::*;
 use df_core::DataVolume;
 use df_core::ids::{PersonaId, ProjectId, RunId};
@@ -75,6 +78,8 @@ fn test_spec() -> RunSandboxSpec {
         data_volume: DataVolume::Pvc {
             claim_name: "task-df-1".to_string(),
         },
+        sidecars: Vec::new(),
+        sidecar_files: Vec::new(),
         labels: BTreeMap::new(),
     }
 }
@@ -1047,7 +1052,7 @@ fn agent_resources(config: &ProvisioningConfig) -> Option<ResourceRequirements> 
 #[test]
 fn configured_resources_are_set_on_the_agent_container_without_defaults() {
     let mut config = test_config();
-    config.sandbox.resources = df_core::config::SandboxResources {
+    config.sandbox.resources = SandboxResources {
         requests: BTreeMap::from([
             ("cpu".to_string(), "1".to_string()),
             ("memory".to_string(), "2Gi".to_string()),

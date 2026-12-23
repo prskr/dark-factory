@@ -44,7 +44,7 @@ async fn test_provider_live_cluster_integration() {
     provider.provision(&spec).await.expect("provision sandbox");
 
     // The pod watcher reports the running pod with its IP.
-    let started = tokio::time::timeout(std::time::Duration::from_secs(180), async {
+    let started = tokio::time::timeout(Duration::from_secs(180), async {
         while let Some(event) = events.next().await {
             if let SandboxEvent::Started {
                 run_id: started,
@@ -308,18 +308,68 @@ struct Provisioned {
     bodies: Vec<serde_json::Value>,
 }
 
-/// Provisions run 1 of `DF-1` against a mock API that answers the requests with `first` (the
-/// Pod create) and then `followups`.
+pub(super) fn policy_json() -> serde_json::Value {
+    serde_json::json!({
+        "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+        "metadata": { "name": "run-df-1-1" },
+    })
+}
+
+/// Provisions run 1 of `DF-1` against a mock API that creates the policy, then answers the
+/// requests with `first` (the Pod create) and then `followups`.
 async fn provision_with_pod_create_answered(
     first: (u16, serde_json::Value),
     followups: Vec<(u16, serde_json::Value)>,
 ) -> Provisioned {
+    provision_answered(
+        std::iter::once((201, policy_json()))
+            .chain(std::iter::once(first))
+            .chain(followups)
+            .collect(),
+    )
+    .await
+}
+
+/// Answers the quota check's two lists: `quotas` and no `LimitRange`.
+pub(super) async fn answer_quota_lists(handle: &mut MockHandle, quotas: &[serde_json::Value]) {
+    for (resource, items) in [("/resourcequotas", quotas), ("/limitranges", &[])] {
+        let (req, send) = handle.next_request().await.expect("quota check list");
+        assert!(req.uri().path().ends_with(resource), "{}", req.uri());
+        let list = serde_json::json!({ "apiVersion": "v1", "metadata": {}, "items": items });
+        send_json(send, 200, &list);
+    }
+}
+
+#[tokio::test]
+async fn a_pod_no_quota_can_admit_is_an_invalid_spec_and_nothing_is_created() {
     let (provider, mut handle) = mock_provider(test_config());
     let spec = df1_run_spec(None);
     let call = tokio::spawn(async move { provider.provision(&spec).await });
+    let quota = serde_json::json!({
+        "metadata": { "name": "sandboxes" },
+        "spec": { "hard": { "limits.memory": "64Gi" } },
+    });
+    answer_quota_lists(&mut handle, &[quota]).await;
+    assert!(
+        handle.next_request().await.is_none(),
+        "no object is created"
+    );
+    let result = call.await.unwrap();
+    assert!(
+        matches!(&result, Err(ProviderError::InvalidSpec(reason))
+            if reason.contains("limits.memory") && reason.contains("sandboxes")),
+        "{result:?}"
+    );
+}
+
+async fn provision_answered(answers: Vec<(u16, serde_json::Value)>) -> Provisioned {
+    let (provider, mut handle) = mock_provider(test_config());
+    let spec = df1_run_spec(None);
+    let call = tokio::spawn(async move { provider.provision(&spec).await });
+    answer_quota_lists(&mut handle, &[]).await;
     let mut requests = Vec::new();
     let mut bodies = Vec::new();
-    for (status, body) in std::iter::once(first).chain(followups) {
+    for (status, body) in answers {
         let (req, send) = handle.next_request().await.expect("API request");
         requests.push(format!("{} {}", req.method(), req.uri().path()));
         let bytes = req.into_body().collect_bytes().await.unwrap();
@@ -333,7 +383,7 @@ async fn provision_with_pod_create_answered(
     }
 }
 
-fn existing_pod_json() -> serde_json::Value {
+pub(super) fn existing_pod_json() -> serde_json::Value {
     serde_json::json!({
         "apiVersion": "v1", "kind": "Pod",
         "metadata": { "name": "run-df-1-1", "uid": "existing-uid" },
@@ -341,33 +391,48 @@ fn existing_pod_json() -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn provision_creates_the_pod_and_owns_the_policy_by_it() {
+async fn the_policy_is_created_before_the_pod_and_owned_by_it_afterwards() {
     let Provisioned {
         result,
         requests,
         bodies,
-    } = provision_with_pod_create_answered(
-        (201, existing_pod_json()),
-        vec![(
-            200,
-            serde_json::json!({
-                "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
-                "metadata": { "name": "run-df-1-1" },
-            }),
-        )],
-    )
-    .await;
+    } = provision_with_pod_create_answered((201, existing_pod_json()), vec![(200, policy_json())])
+        .await;
     result.unwrap();
     assert!(
-        requests[0].starts_with("POST ") && requests[0].ends_with("/pods"),
+        requests[0].starts_with("POST ") && requests[0].ends_with("/networkpolicies"),
         "{requests:?}"
     );
-    assert!(requests[1].starts_with("PATCH ") && requests[1].contains("networkpolicies"));
-    assert_eq!(bodies[0]["spec"]["restartPolicy"], "Never");
+    assert!(
+        requests[1].starts_with("POST ") && requests[1].ends_with("/pods"),
+        "{requests:?}"
+    );
+    assert!(requests[2].starts_with("PATCH ") && requests[2].contains("networkpolicies"));
     assert_eq!(
-        bodies[1]["metadata"]["ownerReferences"][0]["uid"],
+        bodies[0]["metadata"]["ownerReferences"],
+        serde_json::Value::Null
+    );
+    assert!(bodies[0]["spec"]["podSelector"].is_object());
+    assert_eq!(bodies[1]["spec"]["restartPolicy"], "Never");
+    assert_eq!(
+        bodies[2]["metadata"]["ownerReferences"][0]["uid"],
         "existing-uid"
     );
+}
+
+#[tokio::test]
+async fn an_interrupted_provisioning_reuses_the_policy() {
+    let Provisioned {
+        result, requests, ..
+    } = provision_answered(vec![
+        (409, status_body(409, "AlreadyExists")),
+        (201, existing_pod_json()),
+        (200, policy_json()),
+    ])
+    .await;
+    result.unwrap();
+    assert!(requests[1].ends_with("/pods"), "{requests:?}");
+    assert!(requests[2].starts_with("PATCH "), "{requests:?}");
 }
 
 #[tokio::test]
@@ -388,11 +453,11 @@ async fn provisioning_an_existing_pod_succeeds_and_keeps_it() {
     .await;
     result.unwrap();
     assert!(
-        requests[1].starts_with("GET ") && requests[1].ends_with("/pods/run-df-1-1"),
+        requests[2].starts_with("GET ") && requests[2].ends_with("/pods/run-df-1-1"),
         "{requests:?}"
     );
     assert_eq!(
-        bodies[2]["metadata"]["ownerReferences"][0]["uid"],
+        bodies[3]["metadata"]["ownerReferences"][0]["uid"],
         "existing-uid"
     );
 }
@@ -416,7 +481,7 @@ async fn a_pod_create_rejected_by_quota_is_a_capacity_error() {
         matches!(result, Err(ProviderError::Capacity(_))),
         "{result:?}"
     );
-    assert_eq!(requests.len(), 1, "no policy is applied without a pod");
+    assert_eq!(requests.len(), 2, "no owner is set without a pod");
 }
 
 #[tokio::test]
@@ -429,7 +494,7 @@ async fn other_pod_create_rejections_are_backend_errors() {
             matches!(result, Err(ProviderError::Backend(_))),
             "{code}: {result:?}"
         );
-        assert_eq!(requests.len(), 1);
+        assert_eq!(requests.len(), 2);
     }
 }
 
@@ -464,6 +529,43 @@ async fn provision_with_unavailable_targets_creates_neither_pod_nor_policy() {
         matches!(&result, Err(ProviderError::Unavailable(m)) if m.contains("nativelink/scheduler")),
         "{result:?}"
     );
+}
+
+fn policy_list(items: &[serde_json::Value]) -> serde_json::Value {
+    serde_json::json!({
+        "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicyList", "metadata": {},
+        "items": items,
+    })
+}
+
+#[tokio::test]
+async fn teardown_deletes_a_policy_no_pod_owns_by_name() {
+    let run_id = RunId::from_uuid(Uuid::from_u128(7));
+    let (provider, mut handle) = mock_provider(test_config());
+    let call = tokio::spawn(async move { provider.teardown(run_id).await });
+
+    let (_, send) = handle.next_request().await.expect("pod list");
+    let no_pods = serde_json::json!({
+        "apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": [],
+    });
+    send_json(send, 200, &no_pods);
+    let (req, send) = handle.next_request().await.expect("policy list");
+    let query = req.uri().query().unwrap_or_default().to_string();
+    assert!(query.contains(&run_id.to_string()), "{query}");
+    // The owned policy goes with its pod.
+    let items = [
+        serde_json::json!({ "metadata": { "name": "run-df-1-1" } }),
+        serde_json::json!({ "metadata": { "name": "run-df-1-2", "ownerReferences": [
+            { "apiVersion": "v1", "kind": "Pod", "name": "run-df-1-2", "uid": "u" },
+        ] } }),
+    ];
+    send_json(send, 200, &policy_list(&items));
+    let (req, send) = handle.next_request().await.expect("policy DELETE");
+    assert_eq!(req.method(), http::Method::DELETE);
+    assert!(req.uri().path().ends_with("/networkpolicies/run-df-1-1"));
+    send_json(send, 404, &status_body(404, "NotFound"));
+    assert!(handle.next_request().await.is_none());
+    call.await.unwrap().unwrap();
 }
 
 /// Tears down a run against a mock API: the list is answered with `listed` pods, a following
@@ -510,6 +612,9 @@ async fn teardown_answered(
         };
         send_json(send, delete_status, &body);
     }
+    let (req, send) = handle.next_request().await.expect("policy list");
+    assert!(req.uri().path().ends_with("/networkpolicies"));
+    send_json(send, 200, &policy_list(&[]));
     // Teardown must be done now: any further request fails the test instead of hanging it.
     // `None` means the provider (and its client) is gone without another request.
     let extra = handle

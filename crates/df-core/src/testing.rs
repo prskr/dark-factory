@@ -29,13 +29,13 @@ use crate::seams::{
 
 /// The smallest valid instance configuration: the database and the values the chart owns and the
 /// crate has no default for (`runs.chatKeepAliveSeconds` and the sandbox keys `runtimeImage`,
-/// `issuerName`, `readOnlyDataSizeLimit` and `gitNetworkTimeoutSeconds`). Tests append keys to the `sandbox` section.
-pub const MINIMAL_CONFIG_YAML: &str = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nruns:\n  chatKeepAliveSeconds: 1800\nsandbox:\n  runtimeImage: r\n  issuerName: i\n  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n";
+/// `issuerName`, `readOnlyDataSizeLimit`, `gitNetworkTimeoutSeconds`, `sharedDirSizeLimit` and
+/// `sidecarDefaultResources`). Tests append keys to the `sandbox` section.
+pub const MINIMAL_CONFIG_YAML: &str = "database:\n  host: pg\n  database: d\n  user: u\n  passwordFile: /p\nruns:\n  chatKeepAliveSeconds: 1800\nsandbox:\n  runtimeImage: r\n  issuerName: i\n  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n  sharedDirSizeLimit: 1Gi\n  sidecarDefaultResources: {}\n";
 
 /// The `sandbox` keys of [`MINIMAL_CONFIG_YAML`] that the chart owns, to append to
 /// [`MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML`].
-pub const SANDBOX_CHART_VALUES_YAML: &str =
-    "  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n";
+pub const SANDBOX_CHART_VALUES_YAML: &str = "  readOnlyDataSizeLimit: 10Gi\n  gitNetworkTimeoutSeconds: 1800\n  sharedDirSizeLimit: 1Gi\n  sidecarDefaultResources: {}\n";
 
 /// [`MINIMAL_CONFIG_YAML`] without `runs` and without the chart's `sandbox` keys, for tests that
 /// set or leave out those values themselves.
@@ -994,6 +994,8 @@ mod tests {
             data_volume: crate::DataVolume::Pvc {
                 claim_name: vol_spec.volume_name.clone(),
             },
+            sidecars: Vec::new(),
+            sidecar_files: Vec::new(),
             labels: BTreeMap::new(),
         };
         provider.provision(&sandbox_spec).await.unwrap();

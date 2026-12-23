@@ -1203,3 +1203,60 @@ pub async fn mcp_calls(
         .map(|call| (call.server_name, call.tool, call.outcome))
         .collect())
 }
+
+/// Allows project `project` to reach `host:443` through the proxy, when no rule does yet. The
+/// seed has no such rule: its allowlist stays empty.
+pub async fn allow_host(pool: &PgPool, project: &str, host: &str) -> Result<()> {
+    let principal = df_core::Principal::system("e2e test");
+    let actor = df_db::catalog::Actor {
+        principal: &principal,
+        roles: &[],
+    };
+    let rule = df_db::egress::EntryKind::HttpHost {
+        host: host.to_owned(),
+        port: 443,
+    };
+    match df_db::egress::add_entry(pool, actor, Some(project), &rule).await {
+        Ok(_) | Err(df_db::DbError::Conflict(_)) => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("allow {host} for project {project}")),
+    }
+}
+
+/// How the first run of task `key` ended and the reason it was given, once it has ended. Runs the
+/// sandbox quota rejected are skipped: the scheduler tries again, and no sandbox existed.
+pub async fn first_run_end(pool: &PgPool, key: &str) -> Result<Option<(RunOutcome, String)>> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT r.outcome, r.detail FROM runs r JOIN tasks t ON t.id = r.task_id
+         WHERE t.key = $1 AND r.outcome IS NOT NULL AND r.detail <> $2
+         ORDER BY r.number LIMIT 1",
+    )
+    .bind(key)
+    .bind(df_core::CAPACITY_DETAIL)
+    .fetch_optional(pool)
+    .await
+    .with_context(|| format!("end of the first run of task {key}"))?;
+    row.map(|(outcome, detail)| Ok((outcome.parse()?, detail)))
+        .transpose()
+}
+
+/// The address of the pod of the newest run of task `key`, once it is known.
+pub async fn pod_ip(pool: &PgPool, key: &str) -> Result<Option<String>> {
+    let run = latest_run_id(pool, key).await?;
+    sqlx::query_scalar("SELECT pod_ip FROM runs WHERE id = $1")
+        .bind(run)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("pod address of task {key}"))
+}
+
+/// The names of the artifacts of task `key`.
+pub async fn artifact_names(pool: &PgPool, key: &str) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT a.name FROM task_artifacts a JOIN tasks t ON t.id = a.task_id
+         WHERE t.key = $1 ORDER BY a.name",
+    )
+    .bind(key)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("artifacts of task {key}"))
+}

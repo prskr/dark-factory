@@ -9,10 +9,12 @@ use df_core::run_transition::{
     FinalizeReason, RunEffect, RunEnd, RunEvent, RunSnapshot, RunTransition, TaskCue,
     run_transition,
 };
+use df_core::sidecar::{SidecarSpec, connect_allowance_seconds};
 use df_core::task_transition::{RunEnded, TaskEvent, Transition};
 use df_core::{Principal, RunId, RunOutcome, RunState, TaskId, TaskStatus};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
+use serde::Deserialize as _;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
@@ -86,6 +88,7 @@ struct Facts {
     provisioning_started_at: Option<jiff_sqlx::Timestamp>,
     sandbox_started_at: Option<jiff_sqlx::Timestamp>,
     finalize_reason: Option<String>,
+    sidecars: serde_json::Value,
 }
 
 /// Applies `event` to the run and returns what changed; `None` if the run does not exist. A
@@ -122,6 +125,9 @@ pub async fn apply_run_event(
             .transpose()?,
         undelivered_messages,
         started_at: facts.started_at,
+        connect_allowance_seconds: connect_allowance_seconds(&Vec::<SidecarSpec>::deserialize(
+            &facts.sidecars,
+        )?),
     };
     let next = run_transition(&snapshot, event)
         .map_err(|rejected| DbError::Conflict(rejected.to_string()))?;
@@ -189,7 +195,7 @@ async fn load_facts(
         Facts,
         r#"
         SELECT task_id, state, stop_requested_at, connected_at, started_at,
-               provisioning_started_at, sandbox_started_at, finalize_reason
+               provisioning_started_at, sandbox_started_at, finalize_reason, sidecars
         FROM runs WHERE id = $1 FOR UPDATE
         "#,
         run_id.as_uuid()

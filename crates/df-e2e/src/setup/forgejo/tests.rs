@@ -117,6 +117,14 @@ async fn mock_repositories(server: &MockServer, deletes: [u16; data::FORGE_REPOS
         1,
     )
     .await;
+    mock(
+        server,
+        "POST",
+        "/api/v1/repos/factory/sidecar-files/contents/dev/sidecar.yaml",
+        201,
+        1,
+    )
+    .await;
 }
 
 #[tokio::test]

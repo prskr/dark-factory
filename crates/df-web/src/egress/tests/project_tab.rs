@@ -87,6 +87,7 @@ async fn the_tab_sits_between_security_and_integrations_and_opens_from_the_url()
             "General",
             "Security",
             "Egress",
+            "Sidecars",
             "Integrations",
             "MCP servers",
             "Skills",

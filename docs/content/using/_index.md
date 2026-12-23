@@ -44,3 +44,4 @@ Set up in this order:
 10. [Build a feature in iterations](build-a-feature.md): a feature agent that merges its iterations' pull requests into its own branch.
 11. [Plan work in a chat](chats.md): talk to a persona, let it hand work to tasks, archive the conversation.
 12. [Verify persona commits on the forge](verify-persona-commits.md): register a persona's signing key and email on the bot account, rotate the key.
+13. [Sidecar services](sidecars.md): containers next to the agent, and the repository files they read.
