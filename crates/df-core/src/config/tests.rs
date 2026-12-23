@@ -38,6 +38,8 @@ sandbox:
   issuerName: dark-factory-ca-issuer
   readOnlyDataSizeLimit: 10Gi
   gitNetworkTimeoutSeconds: 1800
+  sharedDirSizeLimit: 1Gi
+  sidecarDefaultResources: {}
 ";
 
 #[test]
@@ -1158,7 +1160,12 @@ fn valid_tolerations_are_accepted() {
 // for either, so a config without them is rejected.
 #[test]
 fn a_config_without_a_chart_owned_sandbox_key_is_rejected_naming_it() {
-    for key in ["readOnlyDataSizeLimit", "gitNetworkTimeoutSeconds"] {
+    for key in [
+        "readOnlyDataSizeLimit",
+        "gitNetworkTimeoutSeconds",
+        "sharedDirSizeLimit",
+        "sidecarDefaultResources",
+    ] {
         let keys = SANDBOX_CHART_VALUES_YAML
             .split_inclusive('\n')
             .filter(|line| !line.contains(key))
@@ -1206,7 +1213,7 @@ fn the_data_size_options_and_the_chat_keep_alive_are_read_from_yaml() {
     assert_eq!(cfg.runs.chat_keep_alive_seconds, 1800);
     assert_eq!(cfg.runs.keep_alive_seconds, 600);
     let yaml = format!(
-        "{MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML}  gitNetworkTimeoutSeconds: 1800\n  readOnlyDataSizeLimit: 500Mi\n  pvcSize: 1.5G\nruns:\n  chatKeepAliveSeconds: 0\n"
+        "{MINIMAL_CONFIG_WITHOUT_CHART_VALUES_YAML}  gitNetworkTimeoutSeconds: 1800\n  readOnlyDataSizeLimit: 500Mi\n  sharedDirSizeLimit: 1Gi\n  sidecarDefaultResources: {{}}\n  pvcSize: 1.5G\nruns:\n  chatKeepAliveSeconds: 0\n"
     );
     let cfg = InstanceConfig::from_yaml_str(&yaml).unwrap();
     assert_eq!(cfg.runs.chat_keep_alive_seconds, 0);
@@ -1235,6 +1242,55 @@ fn an_invalid_data_size_is_rejected_at_startup_naming_the_option() {
             .to_string();
         assert!(err.contains(&format!("`sandbox.{option}`")), "{err}");
     }
+}
+
+#[test]
+fn an_invalid_shared_directory_limit_or_sidecar_default_is_rejected_naming_the_key() {
+    for (line, replacement, named) in [
+        (
+            "sharedDirSizeLimit: 1Gi",
+            "sharedDirSizeLimit: lots",
+            "`sandbox.sharedDirSizeLimit`",
+        ),
+        (
+            "sharedDirSizeLimit: 1Gi",
+            "sharedDirSizeLimit: \"0\"",
+            "`sandbox.sharedDirSizeLimit`",
+        ),
+        (
+            "sidecarDefaultResources: {}",
+            "sidecarDefaultResources: {limits: {memory: 1GB}}",
+            "`sandbox.sidecarDefaultResources.limits`",
+        ),
+        (
+            "sidecarDefaultResources: {}",
+            "sidecarDefaultResources: {requests: {\"bad name\": \"1\"}}",
+            "`sandbox.sidecarDefaultResources.requests`",
+        ),
+    ] {
+        let yaml = MINIMAL_CONFIG_YAML.replace(line, replacement);
+        assert_ne!(yaml, MINIMAL_CONFIG_YAML);
+        let err = InstanceConfig::from_yaml_str(&yaml)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(named), "{replacement}: {err}");
+    }
+}
+
+#[test]
+fn the_shared_directory_limit_and_the_sidecar_defaults_are_read_from_yaml() {
+    let yaml = MINIMAL_CONFIG_YAML.replace(
+        "sidecarDefaultResources: {}",
+        "sidecarDefaultResources: {requests: {cpu: 100m}, limits: {memory: 1Gi}}",
+    );
+    let provisioning = InstanceConfig::from_yaml_str(&yaml)
+        .unwrap()
+        .sandbox
+        .provisioning;
+    assert_eq!(provisioning.shared_dir_size_limit, "1Gi");
+    let defaults = provisioning.sidecar_default_resources.unwrap();
+    assert_eq!(defaults.requests["cpu"], "100m");
+    assert_eq!(defaults.limits["memory"], "1Gi");
 }
 
 #[test]

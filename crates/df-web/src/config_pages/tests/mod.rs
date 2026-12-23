@@ -19,6 +19,7 @@ mod project_page;
 mod projects;
 mod retention;
 mod routines;
+mod sidecars;
 mod signing_key;
 mod skill_assignment;
 mod skills;

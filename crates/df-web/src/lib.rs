@@ -91,6 +91,8 @@ pub struct WebState {
     pub forge: Arc<dyn df_core::ForgeClient>,
     /// The sandbox provider; resetting a task's workspace deletes its volume.
     pub provider: Arc<dyn df_core::SandboxProvider>,
+    /// `sandbox.sidecarDefaultResources`: the sidecar pages show and sum what a container gets.
+    pub sidecar_defaults: df_core::config::SandboxResources,
     /// Flow events of the egress gateways; without it the egress log page is unavailable.
     pub flows: Option<Arc<dyn egress::FlowSource>>,
     /// Checks `cluster-service` entries against the cluster; without it they cannot be added.

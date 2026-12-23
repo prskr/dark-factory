@@ -40,16 +40,18 @@ pub enum Command {
         )]
         socket: std::path::PathBuf,
     },
-    /// Stdio bridge between a harness's MCP client and the gateway's MCP endpoint: forwards
-    /// every JSON-RPC line to the endpoint and writes its answers back. Registered as `ext` next
-    /// to `factory`.
+    /// Stdio bridge between a harness's MCP client and an MCP endpoint over HTTP: forwards
+    /// every JSON-RPC line to the endpoint and writes its answers back. Registered next to
+    /// `factory` as `ext` for the gateway, and under its name for each sidecar MCP server.
     McpRelay {
-        /// The gateway's MCP endpoint, `https://<host>:<port>/mcp`.
+        /// The endpoint: the gateway's, `https://<host>:<port>/mcp`, or a sidecar's on
+        /// loopback, `http://localhost:<port><path>`.
         #[arg(long)]
         url: String,
-        /// The instance CA file; the only certificate authority the relay trusts.
+        /// The instance CA file, the only certificate authority the relay trusts. Required for
+        /// an `https` URL, refused for an `http` one.
         #[arg(long)]
-        ca: std::path::PathBuf,
+        ca: Option<std::path::PathBuf>,
     },
     /// The `gpg.ssh.program` of the workspace (started by `df-git-sign`): signs a commit through
     /// the runtime socket, called like `ssh-keygen -Y sign -n git -f <key> <file>`.

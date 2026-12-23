@@ -11,7 +11,7 @@ database:
   maxConnections: 4
   migrate: {appRole: u, manageAppRole: false}
 runs: {chatKeepAliveSeconds: 1800}
-sandbox: {namespace: sb, instanceNamespace: df, runtimeImage: r, issuerName: i, readOnlyDataSizeLimit: 10Gi, gitNetworkTimeoutSeconds: 1800}
+sandbox: {namespace: sb, instanceNamespace: df, runtimeImage: r, issuerName: i, readOnlyDataSizeLimit: 10Gi, gitNetworkTimeoutSeconds: 1800, sharedDirSizeLimit: 1Gi, sidecarDefaultResources: {}}
 ";
 
 const OPENBAO: &str = "    openbao:

@@ -14,6 +14,7 @@ fn snapshot(state: RunState) -> RunSnapshot {
         finalize_reason: None,
         undelivered_messages: false,
         started_at: Timestamp::now(),
+        connect_allowance_seconds: 0,
     }
 }
 

@@ -194,6 +194,10 @@ _Avoid_: Setup script, init script, workspace hook
 A shell command a board member sets for a project, which runs when the agent makes a Git commit (`pre-commit`, `prepare-commit-msg` or `commit-msg`) and can refuse the commit. It gives the agent feedback; CI and push checks enforce.
 _Avoid_: Git hook (names the hooks Git itself finds in a repository), pre-commit hook (one type only)
 
+**File entry**:
+A repository file or directory that a sidecar mounts read-only, read from the project's base branch when a run starts.
+_Avoid_: Config file mount
+
 ### Runs
 
 **Run**:

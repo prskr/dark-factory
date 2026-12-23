@@ -18,6 +18,7 @@ mod read_only;
 mod reset_workspace;
 mod resume;
 mod retention;
+mod sidecars;
 mod stop_cancel;
 mod subtasks;
 mod tree;

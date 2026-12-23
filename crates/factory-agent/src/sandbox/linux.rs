@@ -15,7 +15,8 @@ use crate::config::Layout;
 /// Closes the inherited descriptors and applies the domain for `layout` below `root`.
 pub(super) fn apply_domain(root: &Path, layout: &Layout) -> anyhow::Result<()> {
     close_inherited_fds().context("cannot close the inherited descriptors")?;
-    confine(root, layout).context("cannot apply the Landlock domain")
+    confine(root, layout, super::shared_directory().as_deref())
+        .context("cannot apply the Landlock domain")
 }
 
 /// Closes every descriptor above stderr, so the harness inherits only 0, 1 and 2 (design D1). Rust
@@ -55,10 +56,10 @@ fn descriptors_above_stderr(
 
 /// Builds the rules for `layout` below `root` and restricts the calling thread (and everything it
 /// starts) to them, with ABI 6 as a hard requirement.
-fn confine(root: &Path, layout: &Layout) -> anyhow::Result<()> {
+fn confine(root: &Path, layout: &Layout, shared: Option<&Path>) -> anyhow::Result<()> {
     ruleset::verify_writable_roots(layout)?;
     let entries = ruleset::list_root(root).with_context(|| format!("list {}", root.display()))?;
-    let rules = ruleset::ruleset(root, layout, &entries);
+    let rules = ruleset::ruleset(root, layout, &entries, shared);
 
     let abi = ABI::V6;
     let mut created = Ruleset::default()
@@ -109,6 +110,7 @@ fn open_rule_path(path: &Path, rights: Rights) -> anyhow::Result<Option<PathFd>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sandbox::probe::LandlockProbe as _;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
@@ -126,6 +128,44 @@ mod tests {
             return Ok(None);
         }
         Ok(Some((temp, entry)))
+    }
+
+    /// Confines a new thread (a domain binds the thread, not the process) to a layout below an
+    /// otherwise empty root and returns whether it could then write into `shared`.
+    fn writes_into_shared(grant: bool) -> anyhow::Result<bool> {
+        let temp = tempfile::tempdir()?;
+        let layout = Layout {
+            tls_dir: temp.path().join("run/tls"),
+            data_dir: temp.path().join("data"),
+            run_dir: temp.path().join("run"),
+        };
+        let shared = temp.path().join("shared");
+        for dir in [
+            &layout.repo_dir(),
+            &layout.home_dir(),
+            &layout.ca_dir(),
+            &shared,
+        ] {
+            std::fs::create_dir_all(dir)?;
+        }
+        let root = temp.path().to_path_buf();
+        std::thread::spawn(move || {
+            confine(&root, &layout, grant.then_some(shared.as_path()))?;
+            Ok(std::fs::write(shared.join("fixture.csv"), "a,b").is_ok())
+        })
+        .join()
+        .map_err(|_panic| anyhow::anyhow!("the confined thread panicked"))?
+    }
+
+    #[test]
+    fn the_shared_directory_is_writable_only_with_its_rule() -> anyhow::Result<()> {
+        if !crate::sandbox::probe::KernelProbe.support().is_sufficient() {
+            eprintln!("skipping: this kernel lacks Landlock ABI 6");
+            return Ok(());
+        }
+        assert!(writes_into_shared(true)?);
+        assert!(!writes_into_shared(false)?);
+        Ok(())
     }
 
     #[test]

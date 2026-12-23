@@ -25,12 +25,13 @@ use crate::error::OrchestratorError;
 use crate::run_context::load_run_context;
 use crate::run_image::resolve_run_image;
 use crate::runs::{end_overdue, end_run, finish_run, teardown};
+use crate::sidecar_files::read_sidecar_files;
 use df_core::run_transition::RunEnd;
 use df_db::persona_keys::sync_signing_key;
 use df_db::routines::fire_due;
 use df_db::runs::{
     RunRow, begin_provisioning, get_run, list_active_runs, list_overdue_runs,
-    list_unprovisioned_runs, mark_started, start_queued_runs,
+    list_unprovisioned_runs, mark_started, run_sidecars, start_queued_runs,
 };
 
 /// Age of a run without a sandbox after which the tick provisions it again (design D4).
@@ -261,6 +262,7 @@ impl Scheduler {
         let permanent = matches!(
             e,
             OrchestratorError::Provider(ProviderError::Capacity(_) | ProviderError::InvalidSpec(_))
+                | OrchestratorError::SidecarFiles(_)
         );
         if permanent && matches!(self.ctx.provider.sandbox_exists(run_id).await, Ok(false)) {
             self.fail_provisioning(run_id, &e).await;
@@ -373,6 +375,9 @@ impl Scheduler {
 
         let project_key = ProjectKey::new(rc.project.key.clone())
             .map_err(|e| OrchestratorError::InvalidData(e.to_string()))?;
+        // The run's snapshot, not the project's current list.
+        let snapshot = run_sidecars(&self.ctx.pool, run_id).await?;
+        let sidecar_files = read_sidecar_files(&self.ctx, &rc.project, run_id, &snapshot).await?;
         let spec = RunSandboxSpec {
             run_id,
             run_number: u64::try_from(rc.run.number).unwrap_or(1),
@@ -386,6 +391,8 @@ impl Scheduler {
                 .mounts_harness()
                 .then(|| rc.persona.harness.clone()),
             data_volume,
+            sidecars: snapshot.sidecars,
+            sidecar_files,
             labels: BTreeMap::from([
                 ("dark-factory.io/run-id".to_string(), run_id.to_string()),
                 (
@@ -557,6 +564,10 @@ mod image_tests;
 mod read_only_tests;
 #[cfg(test)]
 mod routine_tests;
+#[cfg(test)]
+mod sidecar_file_tests;
+#[cfg(test)]
+mod sidecar_tests;
 #[cfg(test)]
 mod teardown_tests;
 #[cfg(test)]

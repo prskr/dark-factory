@@ -99,7 +99,7 @@ empty count is left blank. On a phone the project is a card with an edit icon.
 project is edited on its **settings page** at `/projects/<key>` (its row in the list on a desktop, its
 edit icon on a phone). The page has a back link to the list, the project's key, name and forge icon, tabs and one
 **Save project** button. After a save the page stays open and says **Project saved**. The open tab
-is part of the URL (`?tab=security`, `?tab=egress`, `?tab=integrations`), so a tab can be linked. After a save with an error the tab with the first error opens and the URL follows it.
+is part of the URL (`?tab=security`, `?tab=egress`, `?tab=sidecars`, `?tab=integrations`), so a tab can be linked. After a save with an error the tab with the first error opens and the URL follows it.
 
 The **General** tab and the new-project form group the fields:
 
@@ -136,6 +136,10 @@ hint **Also allowed for project …** with **Make global**.
 The **Skills** tab (`?tab=skills`, the last one) lists every [skill](skills.md) as a checkbox with its
 description. Every run of a task in the project gets the checked skills, whatever its persona;
 built-in skills reach every run and are not listed. **Save project** stores the checked skills.
+
+Users with the role `admin` also see the tab **Sidecars**, after **Egress**: the containers that run
+next to the agent in every task run's pod ([Sidecar services](sidecars.md#define-sidecars)). Each
+change saves on its own, so **Save project** is not shown on it.
 
 Users with the role `admin` also see the tab **Integrations**, with two groups:
 

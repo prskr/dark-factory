@@ -1,0 +1,170 @@
+# Script of the sidecar tests of the e2e suite (`crates/df-e2e/tests/sidecars.rs`, project `SV`
+# and `SF`): the markers of the task description, or of a follow-up message, pick the steps.
+# `tools` is the MCP server of the run's test sidecar (`src/sidecar.rs`).
+sessions:
+  new:
+    - &turn
+      - when:
+          prompt_contains: "[sc-echo]"
+          steps:
+            - mcp:
+                server: tools
+                tool: echo
+                args:
+                  text: through the relay
+      # In both steps the proxy variables are set and NO_PROXY keeps localhost direct. The request
+      # to a denied host is the entry the egress log of the run does have. Plain HTTP on a port
+      # other than 80 is refused at once: an HTTPS request would be held for an approval, and the
+      # log has no entry for it before the hold ends.
+      - when:
+          prompt_contains: "[sc-tcp]"
+          steps:
+            - say_shell: |
+                test -n "$HTTP_PROXY$http_proxy" && echo proxy-variables=set
+                curl -sS --http0.9 --max-time 20 http://localhost:5432/
+                curl -sS --max-time 20 http://agent-denied.example.org:8080/ >/dev/null 2>&1 || true
+      - when:
+          prompt_contains: "[sc-http]"
+          steps:
+            - say_shell: |
+                test -n "$HTTP_PROXY$http_proxy" && echo proxy-variables=set
+                curl -sS --max-time 20 http://localhost:8931/
+                echo
+                curl -sS --max-time 20 http://agent-denied.example.org:8080/ >/dev/null 2>&1 || true
+      - when:
+          prompt_contains: "[sc-restart]"
+          steps:
+            - mcp:
+                server: tools
+                tool: exit
+            - say_shell: |
+                sleep 2
+                for _ in $(seq 90); do
+                  curl -sf --max-time 2 http://localhost:8931/ >/dev/null && break
+                  sleep 1
+                done
+                echo sidecar-is-back
+      - when:
+          prompt_contains: "[sc-screenshot]"
+          steps:
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: |
+                    echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== | base64 -d > /var/factory/shared/x.png
+            - mcp:
+                server: factory
+                tool: write_artifact
+                args:
+                  name: x.png
+                  path: /var/factory/shared/x.png
+      - when:
+          prompt_contains: "[sc-upload]"
+          steps:
+            - shell: printf 'name,qty\nbolt,3\n' > /var/factory/shared/fixture.csv
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: cat /var/factory/shared/fixture.csv
+      - when:
+          prompt_contains: "[sc-egress-allowed]"
+          steps:
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: curl -sS --max-time 60 -o /dev/null -w 'allowed-status=%{http_code}' https://pypi.org/simple/pip/
+      - when:
+          prompt_contains: "[sc-egress-denied]"
+          steps:
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: curl -sS --max-time 30 -o /dev/null https://sidecar-denied.example.org/
+      - when:
+          prompt_contains: "[sc-direct]"
+          steps:
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: |
+                    curl --noproxy '*' -sS --max-time 8 -o /dev/null "$HTTP_PROXY" >/dev/null 2>&1
+                    test $? -eq 0 && echo control=connected || echo control=failed
+                    curl --noproxy '*' -sS --max-time 8 -o /dev/null http://1.1.1.1/ >/dev/null 2>&1
+                    test $? -eq 0 && echo direct=connected || echo direct=blocked
+      - when:
+          prompt_contains: "[sc-files]"
+          steps:
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: test -e /run/factory && echo factory-files=present || echo factory-files=absent
+      - when:
+          prompt_contains: "[sc-processes]"
+          steps:
+            # The pattern does not match its own command line. The sidecar counts itself too, so
+            # the pattern is known to find such a process.
+            - say_shell: |
+                echo agent-sees=$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n' | grep -c -- '^--serve[-]sidecar$')
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: echo sidecar-sees=$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n' | grep -c -- '^--serve[-]sidecar$')
+      - when:
+          prompt_contains: "[sc-scratch]"
+          steps:
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: |
+                    test -e /var/factory/scratch/marker && echo scratch-at-start=used || echo scratch-at-start=empty
+                    touch /var/factory/scratch/marker && echo scratch-marker=written
+      - when:
+          prompt_contains: "[sc-peer]"
+          steps:
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: |
+                    curl -sS --noproxy '*' --max-time 8 "http://$0:8931/" >/dev/null 2>&1
+                    test $? -eq 0 && echo peer=connected || echo peer=blocked
+                  arg: "${peer}"
+      - when:
+          prompt_contains: "[sc-read-config]"
+          steps:
+            - mcp:
+                server: tools
+                tool: sh
+                args:
+                  cmd: |
+                    cat /etc/sidecar/sidecar.yaml
+                    (echo changed >> /etc/sidecar/sidecar.yaml) 2>/dev/null && echo config-write=allowed || echo config-write=refused
+      - when:
+          prompt_contains: "[sc-change-config]"
+          steps:
+            - shell: |
+                printf 'version: task-branch\n' > dev/sidecar.yaml
+                git commit -qam 'Change the sidecar configuration'
+            - say: "Changed the sidecar configuration on the task branch."
+      - when:
+          prompt_contains: "[sc-workspace]"
+          steps:
+            - say_shell: echo "workspace-has=$(cat dev/sidecar.yaml)"
+      - when:
+          prompt_contains: "[sc-hold]"
+          steps:
+            - say: "Holding the run open."
+            - end: hang
+      - say: "Sidecar steps done."
+      - end: end_turn
+  loaded:
+    - *turn
+    - *turn

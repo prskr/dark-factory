@@ -7,6 +7,7 @@
 
 pub mod demo;
 pub mod memories;
+mod sidecars;
 
 use anyhow::{Context, Result};
 use df_core::model_provider::{CredentialScheme, ProviderApi, ProviderModel, WireApi};
@@ -67,6 +68,7 @@ pub async fn run(pool: &PgPool) -> Result<()> {
         };
         ensure_project(pool, actor, &wanted, hidden).await?;
     }
+    sidecars::ensure(pool, actor, credential).await?;
     ensure_skill(pool, actor).await?;
     ensure_project_memories(pool).await?;
     Ok(())

@@ -317,10 +317,49 @@ pub const IMAGE_BUILD_PROJECTS: [ImageBuildProject; 4] = [
     IMAGE_BUILD_PHONE_PROJECT,
 ];
 
+/// Third repository of the owner, only for the sidecar projects with file entries: its base
+/// branch holds [`SIDECAR_CONFIG_PATH`], and a test changes it on a task branch.
+pub const FORGE_SIDECAR_REPO: &str = "sidecar-files";
+pub const SIDECAR_CONFIG_PATH: &str = "dev/sidecar.yaml";
+pub const SIDECAR_CONFIG_BASE: &str = "version: base-branch\n";
+/// Where the file entry of project `SF` mounts [`SIDECAR_CONFIG_PATH`].
+pub const SIDECAR_CONFIG_MOUNT: &str = "/etc/sidecar/sidecar.yaml";
+
+/// Projects of the sidecar tests; each has one sidecar, `tools`, seeded by `seed::sidecars`.
+/// `SV`: the test sidecar with its MCP server and the shared directory.
+pub const SIDECAR_PROJECT_KEY: &str = "SV";
+/// `SI`: an image that does not exist.
+pub const SIDECAR_WRONG_IMAGE_PROJECT_KEY: &str = "SI";
+/// `SP`: the start probe asks a port nothing listens on.
+pub const SIDECAR_WRONG_PORT_PROJECT_KEY: &str = "SP";
+/// `SL`: the sidecar listens on loopback only.
+pub const SIDECAR_LOOPBACK_PROJECT_KEY: &str = "SL";
+/// `SX`: the entrypoint exits with code 1.
+pub const SIDECAR_EXIT_PROJECT_KEY: &str = "SX";
+/// `SF`: the sidecar mounts a file of the repository.
+pub const SIDECAR_FILES_PROJECT_KEY: &str = "SF";
+/// `SM`: the file entry names a path the base branch does not have.
+pub const SIDECAR_MISSING_FILE_PROJECT_KEY: &str = "SM";
+pub const SIDECAR_MISSING_PATH: &str = "dev/missing.yaml";
+pub const SIDECAR_NAME: &str = "tools";
+/// The image of the "Wrong image" project: no registry has it.
+pub const SIDECAR_WRONG_IMAGE: &str = "ghcr.io/prskr/dark-factory/no-such-image:e2e";
+pub const SIDECAR_MCP_PORT: u16 = 8931;
+pub const SIDECAR_TCP_PORT: u16 = 5432;
+pub const SIDECAR_SCRATCH_PATH: &str = "/var/factory/scratch";
+pub const SIDECAR_SCRIPT: &str = "/opt/harness/scripts/sidecar.yaml";
+/// Public host a test allows project `SV`, and one no rule allows.
+pub const SIDECAR_ALLOWED_HOST: &str = "pypi.org";
+pub const SIDECAR_DENIED_HOST: &str = "sidecar-denied.example.org";
+/// The host the agent of project `SV` asks for through the proxy, so that the egress log of its
+/// run holds an entry next to which a `localhost` one would show.
+pub const SIDECAR_LOGGED_HOST: &str = "agent-denied.example.org";
+
 /// The repositories of the suite, created by `setup forgejo`.
-pub const FORGE_REPOSITORIES: [&str; 6] = [
+pub const FORGE_REPOSITORIES: [&str; 7] = [
     FORGE_REPO,
     FORGE_EXISTING_BRANCH_REPO,
+    FORGE_SIDECAR_REPO,
     IMAGE_BUILD_RUN_PROJECT.repository,
     IMAGE_BUILD_FAILED_PROJECT.repository,
     IMAGE_BUILD_CANCEL_PROJECT.repository,

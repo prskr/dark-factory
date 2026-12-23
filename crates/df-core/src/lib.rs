@@ -31,6 +31,7 @@ pub mod secret_ref;
 pub mod secret_router;
 pub mod secret_stores;
 pub mod secrets;
+pub mod sidecar;
 pub mod signing_key;
 pub mod skill;
 pub mod stop;
@@ -80,8 +81,8 @@ pub use seams::{
     PeerIdentity, PrComment, ProviderError, PullRequest, PullRequestFilter, PullRequestRef,
     PullRequestState, PullRequestUpdate, RateLimit, RepoContent, RepoEntry, RepoEntryKind,
     RepoFile, RepoListing, RepoRef, Review, ReviewComment, ReviewThread, ReviewVerdict, Revision,
-    RunSandboxSpec, SandboxEvent, SandboxProvider, SecretError, SecretStore, TaskVolumeSpec,
-    UpstreamError, random_hex_secret,
+    RunSandboxSpec, SandboxEvent, SandboxProvider, SecretError, SecretStore, SidecarLog,
+    SidecarState, TaskVolumeSpec, UpstreamError, random_hex_secret,
 };
 pub use secret_ref::{SecretRef, SecretRefError};
 pub use secret_router::SecretStoreRouter;

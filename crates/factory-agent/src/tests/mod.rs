@@ -446,6 +446,7 @@ impl RunScenario {
                     other_home_skill_dirs: self.other_home_skill_dirs.clone(),
                     repository_skill_dirs: self.repository_skill_dirs.clone(),
                     skills: self.skills.clone(),
+                    sidecar_mcp_servers: Vec::new(),
                 })),
             }),
             tools: self.tools.clone(),

@@ -6,6 +6,10 @@ pub const SANDBOX_DATA_DIR: &str = "/data";
 pub const SANDBOX_REPO_DIR: &str = "/data/repo";
 pub const SANDBOX_HOME_DIR: &str = "/data/home";
 
+/// The shared directory: what the agent and the sidecars that opt in both read and write during a
+/// run. Mounted only when a sidecar of the run does.
+pub const SANDBOX_SHARED_DIR: &str = "/var/factory/shared";
+
 /// The ephemeral runtime directory of the sandbox (runtime socket, CA copy).
 pub const SANDBOX_RUN_DIR: &str = "/run/factory";
 

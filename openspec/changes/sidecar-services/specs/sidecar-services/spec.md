@@ -20,11 +20,15 @@ Users with the `admin` role SHALL create, edit, reorder and delete up to 5 sidec
 - **THEN** the request is refused with `403` and nothing is stored
 
 ### Requirement: Sidecar names, ports and MCP endpoint
-A sidecar name SHALL be a DNS label of 1–40 characters, unique in the project, and not `agent`, `factory` or `ext` (the gateway MCP server of `iter4-mcp-gateway`). Ports SHALL be TCP ports 1–65535, at most 8 per sidecar, unique across the project's sidecars. An MCP endpoint SHALL name one of the sidecar's ports and a path starting with `/` (default `/mcp`); its transport is Streamable HTTP.
+A sidecar name SHALL be a DNS label of 1–40 characters, unique in the project, and not `agent`, `factory` or `ext` (the gateway MCP server of `iter4-mcp-gateway`) or `new` (the address of the page for a new sidecar). Ports SHALL be TCP ports 1–65535, at most 8 per sidecar, unique across the project's sidecars. An MCP endpoint SHALL name one of the sidecar's ports and a path starting with `/` (default `/mcp`); its transport is Streamable HTTP.
 
 #### Scenario: Reserved name
 - **WHEN** an admin saves a sidecar named `agent`
 - **THEN** the form shows the validation error "agent is reserved. Choose another name; agent, factory and ext name parts of every run." at the name and nothing is stored
+
+#### Scenario: Name of the new sidecar page
+- **WHEN** an admin saves a sidecar named `new`
+- **THEN** the form shows the validation error "new is the address of the page for a new sidecar. Choose another name." at the name and nothing is stored
 
 #### Scenario: Port used by another sidecar
 - **WHEN** project `DF` has sidecar `postgres` with port 5432 and an admin saves sidecar `pg2` with port 5432

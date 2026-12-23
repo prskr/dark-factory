@@ -77,6 +77,15 @@ oidc:
 
 sandbox:
   runtimeClassName: ''
+  # Small sidecars: two sandboxes with a sidecar (1152Mi each) still fit the quota below next to
+  # the sandboxes of a second test binary.
+  sidecarDefaultResources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
   # 1Gi memory limit: four sandboxes fit the `limitsMemory: 4Gi` quota below.
   resources:
     requests:

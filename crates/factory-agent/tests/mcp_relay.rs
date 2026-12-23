@@ -11,6 +11,7 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -86,6 +87,8 @@ enum Reply {
     Pretty(Value),
     JsonWith(Vec<(&'static str, String)>, Value),
     Status(u16),
+    /// A `text/event-stream` with one event per message, then the end of the body.
+    Events(Vec<Value>),
     /// The answer is held back until the gate opens.
     Gated(Arc<Notify>, Box<Reply>),
 }
@@ -116,7 +119,15 @@ impl Gateway {
             .with_no_client_auth()
             .with_single_cert(certs, key)
             .unwrap();
-        let acceptor = TlsAcceptor::from(Arc::new(config));
+        Self::listen(Some(TlsAcceptor::from(Arc::new(config))), handler).await
+    }
+
+    /// A sidecar's MCP server: plain HTTP on loopback.
+    async fn start_plain(handler: Handler) -> Self {
+        Self::listen(None, handler).await
+    }
+
+    async fn listen(acceptor: Option<TlsAcceptor>, handler: Handler) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -130,7 +141,14 @@ impl Gateway {
                         let Ok((stream, _peer)) = accepted else { break };
                         let (acceptor, handler, seen) =
                             (acceptor.clone(), handler.clone(), seen_in.clone());
-                        connections.spawn(serve_connection(stream, acceptor, handler, seen));
+                        connections.spawn(async move {
+                            let Some(acceptor) = acceptor else {
+                                return serve_connection(stream, handler, seen).await;
+                            };
+                            if let Ok(stream) = acceptor.accept(stream).await {
+                                serve_connection(stream, handler, seen).await;
+                            }
+                        });
                     }
                     Some(_finished) = connections.join_next() => {}
                 }
@@ -141,6 +159,10 @@ impl Gateway {
 
     fn url(&self) -> String {
         format!("https://localhost:{}/mcp", self.addr.port())
+    }
+
+    fn plain_url(&self) -> String {
+        format!("http://127.0.0.1:{}/mcp", self.addr.port())
     }
 
     fn requests(&self) -> Vec<Seen> {
@@ -154,16 +176,11 @@ impl Drop for Gateway {
     }
 }
 
-/// Serves one connection of the relay: the TLS handshake, then HTTP/1.1 requests.
-async fn serve_connection(
-    stream: tokio::net::TcpStream,
-    acceptor: TlsAcceptor,
-    handler: Handler,
-    seen: Arc<Mutex<Vec<Seen>>>,
-) {
-    let Ok(stream) = acceptor.accept(stream).await else {
-        return;
-    };
+/// Serves the HTTP/1.1 requests of one connection of the relay.
+async fn serve_connection<S>(stream: S, handler: Handler, seen: Arc<Mutex<Vec<Seen>>>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let service = service_fn(move |request: Request<Incoming>| {
         let (handler, seen) = (handler.clone(), seen.clone());
         async move { Ok::<_, Infallible>(answer(&handler, &seen, request).await) }
@@ -196,6 +213,12 @@ async fn render(reply: Reply) -> Response<Full<Bytes>> {
         Reply::Pretty(value) => respond(200, &[], serde_json::to_string_pretty(&value).unwrap()),
         Reply::JsonWith(headers, value) => respond(200, &headers, value.to_string()),
         Reply::Status(status) => respond(status, &[], String::new()),
+        Reply::Events(messages) => {
+            let stream = messages.iter().fold(String::new(), |stream, message| {
+                stream + &format!(": keep-alive\nevent: message\ndata: {message}\r\n\r\n")
+            });
+            respond(200, &[("content-type", "text/event-stream".into())], stream)
+        }
         Reply::Gated(gate, inner) => {
             gate.notified().await;
             Box::pin(render(*inner)).await
@@ -224,10 +247,16 @@ struct RelayProcess {
 
 impl RelayProcess {
     fn start(url: &str, ca: &Path, env: &[(&str, &str)]) -> Self {
+        Self::spawn(url, Some(ca), env)
+    }
+
+    fn spawn(url: &str, ca: Option<&Path>, env: &[(&str, &str)]) -> Self {
         let mut command = Command::new(binary());
+        command.args(["mcp-relay", "--url", url]);
+        if let Some(ca) = ca {
+            command.arg("--ca").arg(ca);
+        }
         command
-            .args(["mcp-relay", "--url", url, "--ca"])
-            .arg(ca)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -417,7 +446,7 @@ async fn only_the_instance_ca_is_trusted() {
         answer["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("gateway unreachable"),
+            .contains(&format!("endpoint {} unreachable", gateway.url())),
         "{answer}"
     );
     assert!(gateway.requests().is_empty());
@@ -445,7 +474,7 @@ async fn an_unreachable_gateway_is_answered_per_request_and_the_relay_keeps_runn
             answer["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("gateway unreachable"),
+                .contains(&format!("endpoint {url} unreachable")),
             "{answer}"
         );
     }
@@ -609,4 +638,211 @@ async fn a_line_that_is_not_json_is_ignored() {
 
     assert_eq!(relay.answer().await["id"], 1);
     assert_eq!(gateway.requests().len(), 1);
+}
+
+fn call(id: u64, tool: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": tool}})
+}
+
+fn result(id: &Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": {"ok": true}})
+}
+
+fn message_of(seen: &Seen) -> Value {
+    serde_json::from_str(&seen.body).unwrap()
+}
+
+#[tokio::test]
+async fn a_sidecar_on_loopback_is_called_over_plain_http_without_a_ca() {
+    let sidecar = Gateway::start_plain(ok_handler()).await;
+    let mut relay = RelayProcess::spawn(&sidecar.plain_url(), None, &[]);
+
+    relay.send(&call(1, "browser_navigate")).await;
+
+    assert_eq!(relay.answer().await["result"]["echo"], "tools/call");
+    assert_eq!(
+        message_of(&sidecar.requests()[0]),
+        call(1, "browser_navigate")
+    );
+}
+
+/// Runs the relay until it exits; returns whether it failed, stderr and stdout.
+async fn refused(url: &str, ca: Option<&Path>) -> (bool, String, Vec<String>) {
+    let relay = RelayProcess::spawn(url, ca, &[]);
+    let (status, stderr, stdout) = relay.finish().await;
+    (!status.success(), stderr, stdout)
+}
+
+#[tokio::test]
+async fn plain_http_is_refused_for_any_other_host() {
+    for url in ["http://example.com/mcp", "http://localhost@example.com/mcp"] {
+        let (failed, stderr, stdout) = refused(url, None).await;
+        assert!(failed && stderr.contains(url), "{stderr}");
+        assert!(stdout.is_empty(), "{stdout:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_ca_belongs_to_https_and_only_to_https() {
+    let (failed, stderr, _) = refused("https://localhost:1/mcp", None).await;
+    assert!(failed && stderr.contains("--ca"), "{stderr}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let ca = ca_file(&dir, &pki());
+    let (failed, stderr, _) = refused("http://localhost:1/mcp", Some(&ca)).await;
+    assert!(failed && stderr.contains("--ca"), "{stderr}");
+}
+
+#[tokio::test]
+async fn a_restarting_sidecar_is_an_error_naming_the_endpoint_and_the_relay_keeps_running() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://[::1]:{}/mcp", closed.local_addr().unwrap().port());
+    drop(closed);
+    let mut relay = RelayProcess::spawn(&url, None, &[]);
+
+    for id in [1, 2] {
+        relay.send(&call(id, "browser_snapshot")).await;
+        let answer = relay.answer().await;
+        assert_eq!(answer["id"], id);
+        let message = answer["error"]["message"].as_str().unwrap();
+        assert!(
+            message.starts_with(&format!("endpoint {url} unreachable")),
+            "{message}"
+        );
+    }
+}
+
+fn progress() -> Value {
+    json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}})
+}
+
+#[tokio::test]
+async fn an_event_stream_is_passed_on_message_by_message_up_to_the_response() {
+    let sidecar = Gateway::start_plain(Arc::new(|seen: &Seen| {
+        Reply::Events(vec![progress(), result(&message_of(seen)["id"])])
+    }))
+    .await;
+    let mut relay = RelayProcess::spawn(&sidecar.plain_url(), None, &[]);
+
+    relay.send(&call(4, "browser_navigate")).await;
+
+    assert_eq!(relay.answer().await, progress());
+    assert_eq!(relay.answer().await, result(&json!(4)));
+}
+
+#[tokio::test]
+async fn a_stream_that_ends_without_the_response_is_an_error_for_the_request() {
+    let sidecar = Gateway::start_plain(Arc::new(|_: &Seen| Reply::Events(vec![progress()]))).await;
+    let mut relay = RelayProcess::spawn(&sidecar.plain_url(), None, &[]);
+
+    relay.send(&call(4, "browser_navigate")).await;
+
+    assert_eq!(relay.answer().await, progress());
+    let answer = relay.answer().await;
+    assert_eq!(answer["id"], 4);
+    assert!(answer["error"]["message"].is_string(), "{answer}");
+}
+
+/// A sidecar that restarts after its first tool call: it then knows only the session of the
+/// second `initialize`, and holds that answer back until `gate` opens, if there is one.
+fn restarted_sidecar(gate: Option<Arc<Notify>>) -> Handler {
+    let sessions = Arc::new(AtomicUsize::new(0));
+    Arc::new(move |seen: &Seen| {
+        let message = message_of(seen);
+        if message["method"] == "initialize" {
+            let number = sessions.fetch_add(1, Ordering::SeqCst) + 1;
+            let answer = Reply::JsonWith(
+                vec![("mcp-session-id", format!("s{number}"))],
+                json!({"jsonrpc": "2.0", "id": message["id"], "result": {"protocolVersion": "2025-11-25"}}),
+            );
+            return match &gate {
+                Some(gate) if number == 2 => Reply::Gated(gate.clone(), Box::new(answer)),
+                _ => answer,
+            };
+        }
+        if message.get("id").is_none() {
+            return Reply::Status(202);
+        }
+        match seen.header("mcp-session-id") {
+            Some("s2") => Reply::Json(result(&message["id"])),
+            _ => Reply::Status(404),
+        }
+    })
+}
+
+/// A relay after `initialize` and `notifications/initialized` of the harness.
+async fn initialized_relay(sidecar: &Gateway) -> RelayProcess {
+    let mut relay = RelayProcess::spawn(&sidecar.plain_url(), None, &[]);
+    relay
+        .send(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"x": 1}}))
+        .await;
+    relay.answer().await;
+    relay
+        .send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .await;
+    wait_for(sidecar, 2).await;
+    relay
+}
+
+async fn wait_for(sidecar: &Gateway, requests: usize) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while sidecar.requests().len() < requests {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the sidecar did not get the requests");
+}
+
+fn methods(seen: &[Seen]) -> Vec<String> {
+    seen.iter()
+        .map(|seen| message_of(seen)["method"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_lost_session_is_renewed_and_the_request_sent_again() {
+    let sidecar = Gateway::start_plain(restarted_sidecar(None)).await;
+    let mut relay = initialized_relay(&sidecar).await;
+
+    relay.send(&call(7, "browser_snapshot")).await;
+
+    assert_eq!(relay.answer().await, result(&json!(7)));
+    let seen = sidecar.requests();
+    assert_eq!(
+        methods(&seen[2..]),
+        [
+            "tools/call",
+            "initialize",
+            "notifications/initialized",
+            "tools/call"
+        ]
+    );
+    assert_eq!(seen[3].header("mcp-session-id"), None);
+    assert_eq!(message_of(&seen[3])["params"], json!({"x": 1}));
+    assert_eq!(seen[5].header("mcp-session-id"), Some("s2"));
+    let (_, _, rest) = relay.finish().await;
+    assert!(rest.is_empty(), "{rest:?}");
+}
+
+#[tokio::test]
+async fn two_requests_that_lose_the_same_session_renew_it_once() {
+    let gate = Arc::new(Notify::new());
+    let sidecar = Gateway::start_plain(restarted_sidecar(Some(gate.clone()))).await;
+    let mut relay = initialized_relay(&sidecar).await;
+
+    relay.send(&call(1, "a")).await;
+    relay.send(&call(2, "b")).await;
+    // Both calls and the renewal they wait for.
+    wait_for(&sidecar, 5).await;
+    gate.notify_one();
+
+    let mut ids = [relay.answer().await, relay.answer().await].map(|a| a["id"].as_u64());
+    ids.sort_unstable();
+    assert_eq!(ids, [Some(1), Some(2)]);
+    let initializes = methods(&sidecar.requests())
+        .iter()
+        .filter(|method| *method == "initialize")
+        .count();
+    assert_eq!(initializes, 2);
 }

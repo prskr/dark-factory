@@ -9,6 +9,7 @@ mod memory_block;
 pub(crate) mod menu;
 mod resume;
 pub(crate) mod retention;
+mod sidecars;
 mod subtasks;
 mod tree;
 mod view;
@@ -81,6 +82,11 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/tasks/{key}/retention-hold", post(task_retention_hold))
         .route("/tasks/{key}/reset-workspace", post(task_reset_workspace))
         .route("/tasks/{key}/runs/{run}/memory-block", get(memory_block))
+        .route("/tasks/{key}/sidecars", get(sidecars::section))
+        .route(
+            "/tasks/{key}/runs/{run}/sidecars/{name}/log",
+            get(sidecars::log_modal),
+        )
         .merge(crate::artifacts::routes())
 }
 

@@ -109,6 +109,16 @@ async fn prepare_repository(owner: &Forgejo, name: &str, webhook_url: &str) -> R
             )
             .await?;
     }
+    if name == data::FORGE_SIDECAR_REPO {
+        repository
+            .create_file(
+                data::BASE_BRANCH,
+                data::SIDECAR_CONFIG_PATH,
+                data::SIDECAR_CONFIG_BASE,
+                "Add the sidecar configuration",
+            )
+            .await?;
+    }
     Ok(())
 }
 

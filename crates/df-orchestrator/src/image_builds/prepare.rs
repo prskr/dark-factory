@@ -2,8 +2,10 @@
 //! resolve the base branch, walk `.dark-factory/` at that commit, check the limits, hash the
 //! listing and read the files.
 
-use async_trait::async_trait;
-use df_core::{BuildFile, ForgeClient, IntegrationError, ProjectId, RepoEntryKind, Revision};
+use df_core::{BuildFile, ForgeClient, IntegrationError, ProjectId, Revision};
+
+pub use crate::repo_files::Heartbeat;
+use crate::repo_files::{Limits, Listed, Tally, WalkError, walk};
 
 /// The directory that holds the build context.
 const CONTEXT_DIR: &str = ".dark-factory";
@@ -12,12 +14,6 @@ const CONTAINERFILE: &str = ".dark-factory/Containerfile";
 pub const MAX_ENTRIES: usize = 200;
 /// Most bytes of file content of the context.
 pub const MAX_BYTES: u64 = 900 * 1024;
-
-/// Told after every forge call: the worker is alive (`image_builds.heartbeat_at`).
-#[async_trait]
-pub trait Heartbeat: Send + Sync {
-    async fn beat(&self);
-}
 
 /// The build context of a commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,11 +56,6 @@ pub fn image_ref(
     )
 }
 
-struct Listed {
-    path: String,
-    sha: String,
-}
-
 fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
@@ -101,7 +92,7 @@ pub async fn prepare_context(
     beat.beat().await;
     let commit = root.commit;
     let at = Revision::Commit(commit.clone());
-    let listed = walk(forge, project, &at, &commit, beat).await?;
+    let listed = list_context(forge, project, &at, &commit, beat).await?;
     if !listed.iter().any(|file| file.path == CONTAINERFILE) {
         return Err(PrepareFailure::at(
             &commit,
@@ -127,70 +118,41 @@ pub async fn prepare_context(
 }
 
 /// Lists the files below `.dark-factory/`, sorted by path, within the limits.
-async fn walk(
+async fn list_context(
     forge: &dyn ForgeClient,
     project: ProjectId,
     at: &Revision,
     commit: &str,
     beat: &dyn Heartbeat,
 ) -> Result<Vec<Listed>, PrepareFailure> {
-    let mut files = Vec::new();
-    let mut dirs = vec![CONTEXT_DIR.to_owned()];
-    let (mut entries, mut bytes) = (0, 0_u64);
-    while let Some(dir) = dirs.pop() {
-        let listing = match forge.list_repo_dir(&project, at, &dir).await {
-            Ok(listing) => listing,
-            // The directory `.dark-factory/` does not exist: the Containerfile is missing.
-            Err(IntegrationError::NotFound(_)) if dir == CONTEXT_DIR => break,
-            Err(e) => return Err(PrepareFailure::at(commit, read_failure(&e))),
-        };
-        beat.beat().await;
-        entries += listing.entries.len();
-        if listing.truncated || entries > MAX_ENTRIES {
-            return Err(PrepareFailure::at(
-                commit,
-                format!("{CONTEXT_DIR}/ has more than {MAX_ENTRIES} entries."),
-            ));
-        }
-        for entry in listing.entries {
-            match entry.kind {
-                RepoEntryKind::File => {
-                    bytes += entry.size.unwrap_or_default();
-                    files.push(Listed {
-                        path: entry.path,
-                        sha: entry.sha,
-                    });
+    let limits = Limits {
+        count: MAX_ENTRIES,
+        count_dirs: true,
+        bytes: MAX_BYTES,
+    };
+    let mut tally = Tally::default();
+    walk(forge, project, at, CONTEXT_DIR, limits, &mut tally, beat)
+        .await
+        .or_else(|error| {
+            let reason = match error {
+                // The directory `.dark-factory/` does not exist: the Containerfile is missing.
+                WalkError::Root(IntegrationError::NotFound(_)) => return Ok(Vec::new()),
+                WalkError::Root(e) | WalkError::Forge(e) => read_failure(&e),
+                WalkError::TooMany => {
+                    format!("{CONTEXT_DIR}/ has more than {MAX_ENTRIES} entries.")
                 }
-                RepoEntryKind::Dir => dirs.push(entry.path),
-                RepoEntryKind::Symlink => {
-                    return Err(PrepareFailure::at(
-                        commit,
-                        format!(
-                            "{} is a symlink; the build context holds no symlinks.",
-                            entry.path
-                        ),
-                    ));
+                WalkError::TooLarge => {
+                    format!("The files under {CONTEXT_DIR}/ exceed the limit of 900 KiB.")
                 }
-                RepoEntryKind::Submodule => {
-                    return Err(PrepareFailure::at(
-                        commit,
-                        format!(
-                            "{} is a submodule; the build context holds no submodules.",
-                            entry.path
-                        ),
-                    ));
+                WalkError::Symlink(path) => {
+                    format!("{path} is a symlink; the build context holds no symlinks.")
                 }
-            }
-        }
-        if bytes > MAX_BYTES {
-            return Err(PrepareFailure::at(
-                commit,
-                format!("The files under {CONTEXT_DIR}/ exceed the limit of 900 KiB."),
-            ));
-        }
-    }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(files)
+                WalkError::Submodule(path) => {
+                    format!("{path} is a submodule; the build context holds no submodules.")
+                }
+            };
+            Err(PrepareFailure::at(commit, reason))
+        })
 }
 
 async fn read_file(

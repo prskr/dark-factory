@@ -48,6 +48,7 @@ async fn test_scenario_harness_resume_success() {
                     &mcp_cmd,
                     &mcp_sock,
                     None,
+                    &[],
                 )
                 .await
                 .expect("setup session should succeed");
@@ -142,6 +143,7 @@ async fn test_scenario_harness_resume_fails_falls_back_to_new() {
                     &mcp_cmd,
                     &mcp_sock,
                     None,
+                    &[],
                 )
                 .await
                 .expect("fallback to new session should succeed");
@@ -222,6 +224,7 @@ async fn notice_codes_of_a_new_session(
                 std::path::Path::new("/opt/factory/factory-agent"),
                 std::path::Path::new("/run/factory/runtime.sock"),
                 None,
+                &[],
             )
             .await?;
             Ok(res.notices.into_iter().map(|n| n.code).collect::<Vec<_>>())
@@ -355,7 +358,7 @@ sessions:
     let client = Client.v1();
     let setup_result = client
         .connect_with(transport, async move |cx| {
-            let res = setup_session(&cx, &repo_dir_1, None, &mcp_cmd_1, &mcp_sock_1, None)
+            let res = setup_session(&cx, &repo_dir_1, None, &mcp_cmd_1, &mcp_sock_1, None, &[])
                 .await
                 .expect("setup session new");
             Ok(res)
@@ -404,6 +407,7 @@ sessions:
                 &mcp_cmd_2,
                 &mcp_sock_2,
                 None,
+                &[],
             )
             .await
             .expect("setup session load");
@@ -904,7 +908,7 @@ mod ext_relay {
 
     use agent_client_protocol::v1::schema::McpServer;
     use agent_client_protocol::{Channel, Client};
-    use df_proto::agent::v1::Continuation;
+    use df_proto::agent::v1::{Continuation, SidecarMcpServer};
 
     use crate::harness::{ExtRelay, setup_session};
     use crate::test_harness::MockAcpAgent;
@@ -914,6 +918,63 @@ mod ext_relay {
 
     /// Runs `setup_session` against `agent`.
     async fn registered(agent: MockAcpAgent, continuation: Option<Continuation>, ext: bool) {
+        registered_with(agent, continuation, ext, Vec::new()).await;
+    }
+
+    const PLAYWRIGHT: &str = "http://localhost:8931/mcp";
+
+    fn playwright() -> Vec<SidecarMcpServer> {
+        vec![SidecarMcpServer {
+            name: "playwright".to_string(),
+            url: PLAYWRIGHT.to_string(),
+        }]
+    }
+
+    fn names(servers: &[(String, Vec<String>)]) -> Vec<&str> {
+        servers.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_new_session_runs_the_relay_for_each_sidecar_server() {
+        let agent = MockAcpAgent::new();
+
+        registered_with(agent.clone(), None, false, playwright()).await;
+
+        let servers = servers_of(&agent);
+        assert_eq!(names(&servers), ["factory", "playwright"]);
+        assert_eq!(servers[1].1, ["mcp-relay", "--url", PLAYWRIGHT]);
+    }
+
+    #[tokio::test]
+    async fn sidecar_servers_follow_factory_and_ext() {
+        let agent = MockAcpAgent::new();
+
+        registered_with(agent.clone(), None, true, playwright()).await;
+
+        assert_eq!(names(&servers_of(&agent)), ["factory", "ext", "playwright"]);
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_lists_the_sidecar_servers_of_the_run() {
+        let agent = MockAcpAgent::new()
+            .with_load_session(true)
+            .with_existing_session("sess-1");
+        let continuation = Continuation {
+            harness_session_id: "sess-1".into(),
+            ..Default::default()
+        };
+
+        registered_with(agent.clone(), Some(continuation), false, playwright()).await;
+
+        assert_eq!(names(&servers_of(&agent)), ["factory", "playwright"]);
+    }
+
+    async fn registered_with(
+        agent: MockAcpAgent,
+        continuation: Option<Continuation>,
+        ext: bool,
+        sidecars: Vec<SidecarMcpServer>,
+    ) {
         let builder = agent.build();
         let (transport, peer) = Channel::duplex();
         let agent_task = tokio::spawn(async move {
@@ -933,6 +994,7 @@ mod ext_relay {
                     Path::new("/opt/factory/factory-agent"),
                     Path::new("/run/factory/runtime.sock"),
                     ext,
+                    &sidecars,
                 )
                 .await?;
                 Ok(())

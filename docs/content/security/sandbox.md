@@ -48,6 +48,7 @@ defaults below). Every other path is denied.
 | --- | --- |
 | Every top-level directory of `/` that is not a symlink, except those containing the data, run and TLS directories (`/data`, `/run`) | Read files, read directories, execute |
 | `/data/repo` (workspace), `/data/home` (`$HOME`), `/tmp`, `/dev` | All filesystem rights of Landlock ABI 6 |
+| `/var/factory/shared`, only when the pod mounts the [sidecars'](../using/sidecars.md) shared directory there | All filesystem rights of Landlock ABI 6 |
 | `/run/factory/ca/` | Read files, read directories |
 | Everything else, including `/data/runtime`, `/run/factory/tls` and the rest of `/run/factory` | None |
 
@@ -257,6 +258,41 @@ directories the runtime opened that way, never on files or links, so a planted l
 cannot make the runtime change another file. Skill files and directories are written read-only; the
 harness runs as the same user and can change the modes, so this is a signal and not a barrier, and
 the next run replaces the directory anyway.
+
+## Sidecars
+
+[Sidecars](../using/sidecars.md) are containers an admin adds to a project's run pods. Treat a
+sidecar as untrusted as the sandbox: the agent controls it through its ports (a browser runs any
+script the agent asks for).
+
+- **Isolation.** A sidecar runs as user 1000 without privilege escalation, with all capabilities
+  dropped and the `RuntimeDefault` seccomp profile. It mounts no runtime or harness image, no
+  certificate, no `/run/factory`, no task volume and no service account token, and shares no process
+  namespace with the agent. Landlock does not apply inside it.
+- **One identity at the gateway.** All containers of a pod share one IP, so a sidecar has the
+  agent's identity at the egress proxy, the Git proxy (it can push to the task branch) and the model
+  and MCP endpoints. It gains nothing the agent doesn't have, but a malicious image gets the task's
+  powers. Choose images with care and pin them by digest.
+- **Browser pages.** A page a browser sidecar loads can send requests to `localhost` ports, such as
+  the agent's development server. Browser rules limit what the page reads, not what it sends. The
+  egress rules limit which sites load.
+- **Tool permissions are not a boundary.** The agent reaches every sidecar port from its shell,
+  whatever tools its harness offers. The boundary is what the sidecar can do: no credentials and the
+  task's egress rules.
+- **Network policy before the pod.** The run's `NetworkPolicy` exists before any container starts;
+  when the network plugin enforces it is described under
+  [Egress gateway](egress-gateway.md). Dark Factory renders Kubernetes `NetworkPolicy` objects
+  only.
+- **Files from the repository** come from one commit of the project's base branch, never from a task
+  branch or the working copy, and files matching a hidden path are refused. Dark Factory does not
+  control how changes reach the base branch: whatever the project lets onto it (a review, a bot,
+  auto-merge) is what its sidecars load.
+- **Listeners of the harness.** The runtime listens on no TCP port. Whether a harness listens on a
+  loopback port has not been verified. If it does without authentication, a sidecar, or a page its
+  browser loads, could drive the harness. Weigh this before you add sidecars to a project whose
+  personas use [OpenCode](../using/opencode.md), which may start an internal HTTP server.
+- **Not verified with Landlock or Kata.** The end-to-end tests run sidecars with runc and on a
+  kernel without Landlock ABI 6.
 
 ## Image builds
 

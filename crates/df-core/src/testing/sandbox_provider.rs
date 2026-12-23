@@ -1,6 +1,6 @@
 //! In-memory fake of [`SandboxProvider`].
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -11,7 +11,8 @@ use tokio_stream::wrappers::BroadcastStream;
 
 use crate::ids::RunId;
 use crate::seams::{
-    PeerIdentity, ProviderError, RunSandboxSpec, SandboxEvent, SandboxProvider, TaskVolumeSpec,
+    PeerIdentity, ProviderError, RunSandboxSpec, SandboxEvent, SandboxProvider, SidecarLog,
+    SidecarState, TaskVolumeSpec,
 };
 
 /// Recorded method invocation on [`FakeSandboxProvider`].
@@ -34,6 +35,8 @@ struct SandboxState {
     teardown_results: VecDeque<Result<(), ProviderError>>,
     teardown_gate: Option<Arc<tokio::sync::Semaphore>>,
     exists_results: VecDeque<Result<bool, ProviderError>>,
+    sidecar_logs: HashMap<(RunId, String), (SidecarState, u32, Vec<String>)>,
+    unreadable_sidecars: HashSet<(RunId, String)>,
 }
 
 /// In-memory fake [`SandboxProvider`] that records calls and allows scripting results and events.
@@ -59,6 +62,33 @@ impl FakeSandboxProvider {
             events_tx,
             calls_changed: Arc::new(Notify::new()),
         }
+    }
+
+    /// Sets what [`SandboxProvider::sidecar_logs`] answers for sidecar `name` of `run_id`;
+    /// without it the sidecar is not found, like one whose pod is gone.
+    pub fn set_sidecar_log(
+        &self,
+        run_id: RunId,
+        name: &str,
+        state: SidecarState,
+        restart_count: u32,
+        lines: &[&str],
+    ) {
+        let lines = lines.iter().map(|line| format!("{line}\n")).collect();
+        self.state
+            .lock()
+            .expect("lock poisoned")
+            .sidecar_logs
+            .insert((run_id, name.to_owned()), (state, restart_count, lines));
+    }
+
+    /// Makes [`SandboxProvider::sidecar_logs`] fail for sidecar `name` of `run_id`.
+    pub fn break_sidecar_log(&self, run_id: RunId, name: &str) {
+        self.state
+            .lock()
+            .expect("lock poisoned")
+            .unreadable_sidecars
+            .insert((run_id, name.to_owned()));
     }
 
     /// Returns all calls recorded so far in order.
@@ -202,6 +232,25 @@ impl SandboxProvider for FakeSandboxProvider {
             _ => None,
         });
         Ok(last.unwrap_or(false))
+    }
+
+    async fn sidecar_logs(&self, run_id: RunId, name: &str) -> Result<SidecarLog, ProviderError> {
+        let state = self.state.lock().expect("lock poisoned");
+        if state
+            .unreadable_sidecars
+            .contains(&(run_id, name.to_owned()))
+        {
+            return Err(ProviderError::Backend("pods/log failed".to_owned()));
+        }
+        let (state, restart_count, lines) = state
+            .sidecar_logs
+            .get(&(run_id, name.to_owned()))
+            .ok_or_else(|| ProviderError::NotFound(format!("sidecar {name} of run {run_id}")))?;
+        Ok(SidecarLog {
+            state: state.clone(),
+            restart_count: *restart_count,
+            lines: futures::stream::iter(lines.clone().into_iter().map(Ok)).boxed(),
+        })
     }
 
     async fn resolve_identity(&self, peer: &PeerIdentity) -> Option<RunId> {

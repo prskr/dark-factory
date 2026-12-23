@@ -6,6 +6,8 @@ use sqlx::PgPool;
 use crate::catalog::{CredentialRow, credential_ref};
 use crate::pool::DbError;
 
+pub mod sidecars;
+
 /// A project's repository and the credential its forge token is read with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForgeTarget {

@@ -832,6 +832,30 @@ async fn gone_event_fails_a_running_run_and_keeps_the_volume() {
 }
 
 #[tokio::test]
+async fn a_sidecar_that_fails_to_start_ends_the_run_sandbox_lost_with_its_reason() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    let run_id = env.insert_run(env.task.id, 1, "provisioning").await;
+
+    Scheduler::new(env.ctx.clone())
+        .handle_event(SandboxEvent::Gone {
+            run_id,
+            reason: "sidecar postgres failed to start: start probe failed".into(),
+        })
+        .await
+        .unwrap();
+
+    let run = get_run(&pool, run_id).await.unwrap().unwrap();
+    assert_eq!(run.outcome, Some(RunOutcome::SandboxLost));
+    assert!(
+        run.detail
+            .contains("sidecar postgres failed to start: start probe failed"),
+        "{}",
+        run.detail
+    );
+}
+
+#[tokio::test]
 async fn sandbox_that_never_connects_fails_with_connect_timeout() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool.clone()).await;

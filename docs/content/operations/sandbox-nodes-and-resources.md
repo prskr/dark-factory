@@ -121,16 +121,61 @@ sandbox:
 ### Quota
 
 With `sandboxNamespace.create: true` the chart renders a `ResourceQuota` that needs a CPU and a
-memory request and limit on every pod. The render fails when `sandbox.resources` lacks one of the
-four (the message names the keys). Size the quota (`sandboxNamespace.resourceQuota.*`) for the pod
-count times the limits. The chart renders no `LimitRange`.
+memory request and limit on every container. The render fails when `sandbox.resources` or
+`sandbox.sidecarDefaultResources` lacks one of the four (the message names the keys). Size the quota
+(`sandboxNamespace.resourceQuota.*`) for the pod count times the limits, sidecars included. The chart
+renders no `LimitRange`.
+
+A quota rejection counts as `capacity`: the run is queued again without limit. So before it creates a
+pod, the control plane checks it against the CPU and memory `hard` values of every `ResourceQuota` of
+the sandbox namespace that applies to it. It counts the defaults of your `LimitRange` objects the way
+admission does. A pod that sets no value a quota requires, or that needs more than a quota allows
+on its own, is not created: the run ends `provisioning_failed` with the container or sidecar, the
+resource and the quota, and counts towards `runs.maxAutoResumes`. What other pods already use is not
+checked, nor is the `overhead` of a `RuntimeClass`.
+
+The check applies quotas without scopes, and quotas scoped by `Terminating`, `NotTerminating`,
+`BestEffort`, `NotBestEffort` or `PriorityClass`. Don't use quotas with other scopes (for example
+`CrossNamespacePodAffinity` or `VolumeAttributesClass`) in the sandbox namespace: the check leaves
+them to admission, and a pod such a quota never admits is queued again forever.
+
+### Sidecars
+
+A sidecar of a run is one more container of its pod and runs as long as the pod does, so the pod
+reserves the sum of the agent's and the sidecars' requests. A resource a sidecar doesn't set comes
+from `sandbox.sidecarDefaultResources`, per resource name and for requests and limits apart:
+
+```yaml
+sandbox:
+  sidecarDefaultResources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 1Gi }
+```
+
+`null` removes an entry, as for `sandbox.resources`; with `{requests: null, limits: null}` a sidecar
+without own values runs without any.
+
+A default never contradicts a sidecar's own value: a default request above its own limit is lowered
+to that limit, and a default limit below its own request is raised to that request.
+
+- A sidecar above its memory limit is killed (`OOMKilled`). Before the agent container started this
+  ends the run with the sidecar's name; later the kubelet restarts the sidecar. Raise the sidecar's
+  own limit (a browser needs about 2Gi).
+- Sidecars count against the same quota: with the chart defaults (`limits.memory` 64Gi, agent 4Gi)
+  16 sandboxes fit, with one sidecar limited to 2Gi each only 10.
+- With Kata the VM grows by the limits of all containers, the defaults included.
+- Writable layers, logs, a sidecar's scratch directory and the shared directory count towards the
+  pod's ephemeral storage. The shared directory is one `emptyDir` at `/var/factory/shared` in the
+  agent container and in each sidecar that uses it, limited by `sandbox.sharedDirSizeLimit`
+  (default `1Gi`); a pod above the limit is evicted.
 
 ### Your own LimitRange
 
 With an existing namespace (`sandboxNamespace.create: false`) you can leave the size to a
-`LimitRange` you manage: set `sandbox.resources: {requests: null, limits: null}`. The pods then carry
-no resources from Dark Factory, and the LimitRange applies its defaults at admission. Its `min`,
-`max` and ratio rules also apply to pods that carry resources, and a violation ends the run
+`LimitRange` you manage: set `sandbox.resources: {requests: null, limits: null}`, and
+`sandbox.sidecarDefaultResources` the same way. The pods then carry no resources from Dark Factory,
+the LimitRange applies its defaults at admission, and the [quota check](#quota) reads them. Its
+`min`, `max` and ratio rules also apply to pods that carry resources, and a violation ends the run
 `provisioning_failed`.
 
 ### What the default reserves

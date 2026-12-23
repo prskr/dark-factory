@@ -19,6 +19,7 @@ async-trait.workspace = true
 df-core.workspace = true
 df-db.workspace = true
 df-proto.workspace = true
+df-sandbox-contract.workspace = true
 futures.workspace = true
 jiff.workspace = true
 jiff-sqlx = { workspace = true, optional = true }

@@ -26,7 +26,7 @@ sequenceDiagram
     participant F as Forge
 
     UI->>CP: task queued (new task or message)
-    CP->>K: task volume task-<key> (writable workspaces only), sandbox pod, NetworkPolicy
+    CP->>K: task volume task-<key> (writable workspaces only), NetworkPolicy, sandbox pod
     K-->>CP: pod started (pod IP)
     R->>CP: connect (mTLS), Hello
     CP->>R: Assign (gateway URL, placeholder key), Prompts
@@ -74,9 +74,9 @@ sequenceDiagram
    the control plane first creates the base task's branch through the forge, unless it exists; a
    refusal ends the run `failed` with `base branch: <reason>`. For a writable workspace it ensures
    the task volume exists; a [read-only workspace](#read-only-workspaces) gets no volume. It
-   creates the sandbox pod (the
-   project's image with the runtime and harness mounted read-only, the configured runtime class) and a
-   NetworkPolicy for the run.
+   creates a NetworkPolicy for the run, then the sandbox pod (the
+   project's image with the runtime and harness mounted read-only, the configured runtime class and
+   the run's [sidecars](#runs-with-sidecars)), and makes the pod the policy's owner.
 3. **Connecting.** The runtime dials the control plane with its pod certificate. The control plane
    resolves the certificate to the run and sends the `Assign`: repository URL through the Git proxy,
    branches, the project's hidden paths, the commit identity (the run's persona identity: display name and commit email, copied onto the run when it is created; a run without one is not started and the runtime fails an `Assign` that has none), system prompt (with a `Sandbox` section when paths are hidden), harness settings, the harness environment (the gateway's
@@ -152,6 +152,38 @@ sequenceDiagram
    session into the report instead. The control plane deletes the pod; the task volume of a
    writable workspace stays for the next run.
 
+## Runs with sidecars
+
+A run of a task takes its project's [sidecars](../using/sidecars.md) when it is created and keeps
+them; a chat run gets none. Each is an init container with `restartPolicy: Always` (a Kubernetes
+native sidecar) with a start probe, so the sidecars start one after another and the agent container
+starts after the last probe passed. They stop when the agent container ends. The repository files
+of their file entries go into one `ConfigMap` per run, owned by the pod.
+
+```mermaid
+sequenceDiagram
+    participant CP as Control plane
+    participant F as Forge
+    participant K as Kubernetes
+    participant S as Sidecars
+    participant R as Agent container
+    CP->>F: read sidecar files at the base branch commit
+    CP->>K: check the pod against the ResourceQuotas
+    CP->>K: NetworkPolicy, pod, files ConfigMap
+    loop each sidecar, in order
+        K->>S: start, wait for the start probe
+    end
+    K->>R: start the runtime
+    R->>CP: connect
+    Note over CP,S: a sidecar that fails before this ends the run with its name
+    R->>K: agent container ends
+    K->>S: stop
+```
+
+The connect deadline of such a run is `runs.connectTimeoutSeconds` plus the sum of the sidecars'
+start timeouts plus 30 s. After the agent container started, the kubelet restarts a sidecar that
+exits, and the run goes on.
+
 ## How a run ends
 
 | Outcome | Task status afterwards |
@@ -184,6 +216,11 @@ Mistral Vibe `mcp_factory.<tool>`); every other call is a harness call, also a c
 code calls factory tools. `ext` is registered in `session/new` and `session/load` for every harness,
 and only for runs whose `Assign` carries the endpoint (a server enabled during a run reaches the
 next run's `Assign`).
+
+Each [sidecar](../using/sidecars.md) MCP server of the run is registered after `factory` and `ext`
+in the same way, under its own name: `factory-agent mcp-relay` with the sidecar's loopback URL, over
+plain HTTP and without a CA. After a sidecar restart the relay opens a new MCP session by itself; a
+call during the restart fails with an error that names the endpoint.
 
 | Tool | Purpose |
 | --- | --- |

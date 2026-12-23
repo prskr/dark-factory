@@ -30,7 +30,15 @@ flowchart LR
 | DNS | Denied | NetworkPolicy |
 
 The pod spec sets `HTTPS_PROXY` and `HTTP_PROXY` to the gateway's ClusterIP and `NO_PROXY` plus
-`hostAliases` for allowed cluster services, so no name needs DNS.
+`hostAliases` for allowed cluster services, so no name needs DNS. `NO_PROXY` also lists
+`localhost`, `127.0.0.1` and `::1`, which never leave the pod.
+
+The control plane creates a run's `NetworkPolicy` before its pod and makes the pod its owner once it
+exists. That guarantees the order of the objects, not when the network plugin enforces the policy:
+Kubernetes gives no signal for it. A plugin that computes a new pod's rules while it sets up the pod's
+network (Cilium, Calico) applies the existing policy from the start; a plugin that reconciles
+asynchronously may leave a short window. A default-deny `NetworkPolicy` in the sandbox namespace,
+which the chart renders with `sandboxNamespace.create: true`, closes it.
 
 ## What the proxy checks
 

@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::os::unix::fs::symlink;
 
 use super::*;
@@ -119,7 +120,7 @@ fn artifact_path_refuses_directories_and_missing_files() {
 #[test]
 fn artifact_path_rejects_a_file_over_8_mib_before_reading() {
     let roots = Roots::new();
-    let file = std::fs::File::create(roots.tmp.path().join("big.md")).unwrap();
+    let file = File::create(roots.tmp.path().join("big.md")).unwrap();
     // A sparse file: the size is checked from the descriptor, nothing is read.
     file.set_len(MAX_ARTIFACT_BYTES + 1).unwrap();
     let err = roots.read(&roots.tmp.path().join("big.md")).unwrap_err();
@@ -152,6 +153,53 @@ async fn write_artifact_fails_locally_for_a_pdf_naming_the_allowed_types() {
         .unwrap_err();
 
     assert!(err.contains("PNG, JPEG, WebP or GIF"), "{err}");
+}
+
+#[tokio::test]
+async fn a_file_in_a_mounted_shared_directory_is_sent_as_attachment() {
+    let repo = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let png = shared.path().join("login.png");
+    std::fs::write(&png, PNG_SIGNATURE).unwrap();
+    let args = serde_json::json!({ "name": "login.png", "path": png }).to_string();
+    // Without the `/tmp` root, which would cover the temporary directory on its own.
+    let without_tmp = |shared: Option<PathBuf>| {
+        let mut roots = artifact_roots(repo.path().into(), shared);
+        roots.retain(|root| root != Path::new("/tmp"));
+        roots
+    };
+    let mounted = without_tmp(Some(shared.path().into()));
+
+    let prepared = prepare_write_artifact(&mounted, &args).await.unwrap();
+
+    assert_eq!(prepared.attachment.as_deref(), Some(PNG_SIGNATURE));
+    let sent: Value = serde_json::from_str(&prepared.arguments_json).unwrap();
+    assert_eq!(sent, serde_json::json!({ "name": "login.png" }));
+    let err = prepare_write_artifact(&without_tmp(None), &args)
+        .await
+        .unwrap_err();
+    assert!(err.contains("must be inside one of"), "{err}");
+}
+
+#[test]
+fn a_file_that_grows_after_the_size_check_is_refused() {
+    let roots = Roots::new();
+    let path = roots.tmp.path().join("trace.zip");
+    let limit = usize::try_from(MAX_ARTIFACT_BYTES).unwrap();
+    std::fs::write(&path, vec![b'a'; limit]).unwrap();
+    let file = open_checked(&roots.roots(), path.to_str().unwrap()).unwrap();
+    let mut sidecar = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    sidecar.write_all(b"more").unwrap();
+
+    let err = read_bounded(file).unwrap_err();
+
+    assert!(
+        err.contains(&format!("limit of {MAX_ARTIFACT_BYTES} bytes")),
+        "{err}"
+    );
 }
 
 #[tokio::test]

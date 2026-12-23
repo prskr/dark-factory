@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT task_id, state, stop_requested_at, connected_at, started_at,\n               provisioning_started_at, sandbox_started_at, finalize_reason\n        FROM runs WHERE id = $1 FOR UPDATE\n        ",
+  "query": "\n        SELECT task_id, state, stop_requested_at, connected_at, started_at,\n               provisioning_started_at, sandbox_started_at, finalize_reason, sidecars\n        FROM runs WHERE id = $1 FOR UPDATE\n        ",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,17 @@
             "name": "finalize_reason"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "sidecars",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "sidecars"
+          }
+        }
       }
     ],
     "parameters": {
@@ -105,8 +116,9 @@
       false,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "8dc2a1d6ef5659930862f0678746297a19c304be53b673cf7840a1feef3ddf73"
+  "hash": "1f750fe6f103a880ba594ba0249beb07ac91ad149749a2ec6acce543abfb9183"
 }

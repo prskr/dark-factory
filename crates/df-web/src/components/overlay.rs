@@ -32,6 +32,21 @@ pub fn dialog(id: &str, title: &str, body: Markup) -> Markup {
 
 /// A dialog in the given [`DialogStyle`].
 pub fn dialog_with(id: &str, title: &str, style: DialogStyle, body: Markup) -> Markup {
+    framed_dialog(id, title, style, html! {}, body)
+}
+
+/// A [`DialogStyle::Wide`] dialog with `action` in its header, before the close button.
+pub fn wide_dialog_with_action(id: &str, title: &str, action: Markup, body: Markup) -> Markup {
+    framed_dialog(id, title, DialogStyle::Wide, action, body)
+}
+
+fn framed_dialog(
+    id: &str,
+    title: &str,
+    style: DialogStyle,
+    action: Markup,
+    body: Markup,
+) -> Markup {
     let title_id = format!("{id}-title");
     let class = match style {
         DialogStyle::Sheet => {
@@ -59,7 +74,10 @@ pub fn dialog_with(id: &str, title: &str, style: DialogStyle, body: Markup) -> M
             } @else if matches!(style, DialogStyle::Wide | DialogStyle::Wider) {
                 div class="flex items-center justify-between gap-2 border-b border-border pt-4 pr-3 pb-3 pl-4 md:pl-6" {
                     h2 id=(title_id) class="text-lg font-semibold" { (title) }
-                    (dialog_close())
+                    div class="flex items-center gap-2" {
+                        (action)
+                        (dialog_close())
+                    }
                 }
                 (body)
             } @else {

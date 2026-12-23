@@ -251,6 +251,26 @@ tests:
           pattern: 'pvcSize: "20Gi"\n  readOnlyDataSizeLimit: "10Gi"\n'
         documentIndex: 0
 
+  - it: renders the shared directory limit and the sidecar default resources
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'sharedDirSizeLimit: "1Gi"\n  sidecarDefaultResources:\n    requests:\n      "cpu": "100m"\n      "memory": "128Mi"\n    limits:\n      "cpu": "1"\n      "memory": "1Gi"\n'
+        documentIndex: 0
+
+  - it: renders sidecar default resources without entries as empty maps
+    template: configmap.yaml
+    set:
+      sandboxNamespace.create: false
+      sandbox.sidecarDefaultResources.requests: null
+      sandbox.sidecarDefaultResources.limits: null
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'sidecarDefaultResources:\n    requests: \{\}\n    limits: \{\}\n'
+        documentIndex: 0
+
   - it: renders a custom size limit of the data volume of read-only workspaces
     template: configmap.yaml
     set:

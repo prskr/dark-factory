@@ -407,6 +407,12 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Config - Routines / Phone · new routine | `/routines/new` | as Routines · new, next-firing preview | 390 |
 | Config - Routines / Desktop · created by a routine | `/tasks/<id>` | DF-41 (persona CEO) created by routine "Nightly deps", which exists. Partial board: details Properties only | 1440 |
 | Config - Routines / Desktop · created by a deleted routine | `/tasks/<id>` | as above after "Nightly deps" was deleted. Partial board: details Properties only | 1440 |
+| Config - Project sidecars / Projects · settings page, sidecars | `/projects/<key>?tab=sidecars` | login as admin; `DF` with sidecars `playwright` (image `mcr.microsoft.com/playwright/mcp@sha256:…`, port 8931, MCP endpoint 8931 `/mcp`, requests `500m`/`1Gi`, limits `2`/`2Gi`, shared directory) and `postgres` (image `postgres@sha256:…`, port 5432, no resources); chart defaults of `sandbox.sidecarDefaultResources` | 1440 |
+| Config - Project sidecars / Projects · settings page, sidecars, empty | `/projects/<key>?tab=sidecars` | `DF` without sidecars, login as admin. Partial board: main column only | 1440 |
+| Config - Project sidecars / Sidecars · delete confirmation | `/projects/<key>?tab=sidecars` | as Projects · settings page, sidecars; Delete of `playwright` clicked. Partial board: dialog only | 1440 |
+| Config - Project sidecars / Phone · project settings page, sidecars | `/projects/<key>?tab=sidecars` | as Projects · settings page, sidecars | 390 |
+| Config - Project sidecars / Sidecar page · new, Playwright | `/projects/<key>/sidecars/new` | login as admin; "Add sidecar" clicked, the Playwright example entered (args `--headless`, `--no-sandbox`, `--host 0.0.0.0`, `--port 8931`, `--output-dir /var/factory/shared`, `--proxy-server=$(HTTPS_PROXY)`; requests `500m`/`1Gi`, limits `2`/`2Gi`; MCP 8931 `/mcp`; shared directory on) | 1440 |
+| Config - Project sidecars / Sidecar page · new, errors | `/projects/<key>/sidecars/new` | `DF` with sidecar `postgres` (port 5432) and hidden path `secrets/**`; new sidecar `agent`, image `postgres:17`, port 5432, env `HTTPS_PROXY`, memory request `4Gi` limit `2Gi`, start timeout 400, scratch path `/var/factory/shared` with the shared directory on, MCP port 9000, file entries `../secrets.env`, `dev/dex` at `/etc/dex`, `dev/dex.yaml` at `/etc/dex/config.yaml`, `dev/app.yaml` at `/var/factory/shared/a.yml`, `db/init` (executable), `secrets/seed.sql`; saved. Partial board: main column only | 1440 |
 | Empty states / Empty · no routines | `/routines` | no routine | 1440 |
 | Tasks / Desktop · persona identity | `/tasks/<id>` | as Desktop · light, personas with handles: rows show the persona avatar before the time, transcript author "Linus @linus", details Persona "Linus @linus" with avatar | 1440 |
 | Tasks - Details Sidebar / Desktop · run usage, requests without usage | `/tasks/<id>` | manual seed (not built): run #8 with usage records and two records without usage. Partial board: details only | 1440 |
@@ -477,6 +483,9 @@ The rows with the route `/personas/<id>/edit` are the boards of the persona edit
 | Config - Project retention / Settings · retention, board member | `/projects/<key>` (General tab) | as above without the role `admin`. Partial board: main column only | 1440 |
 | Config - Project retention / Settings · retention, save confirmation | `/projects/<key>` (General tab) | admin sets 30 days, Save clicked. Partial board: dialog only | 1440 |
 | Config - Project retention / Phone · retention | `/projects/<key>` (General tab) | as Settings · retention, admin | 390 |
+| Tasks - Sidecars / Task details · sidecars | `/tasks/<key>` | task `DF-7` with run 3 active, sidecars `playwright` (running, no restarts) and `postgres` (running, 2 restarts). Partial board: details only | 1440 |
+| Tasks - Sidecars / Task details · sidecars, logs gone | `/tasks/<key>` | as Task details · sidecars after run 3 ended and its pod was deleted. Partial board: Sidecars section only | 1440 |
+| Tasks - Sidecars / Sidecar log · postgres | `/tasks/<key>` | as Task details · sidecars; "Log" of `postgres` clicked; the log holds init-script lines, a line longer than the modal and a line with `<script>alert(1)</script>`. Partial board: modal only | 1440 |
 
 The remaining boards follow the same pattern.
 

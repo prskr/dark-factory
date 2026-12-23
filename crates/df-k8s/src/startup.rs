@@ -124,6 +124,36 @@ pub const SANDBOX_PERMISSIONS: &[RequiredPermission] = &[
         resource: "events",
         verb: "watch",
     },
+    RequiredPermission {
+        group: "",
+        resource: "pods/log",
+        verb: "get",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "resourcequotas",
+        verb: "list",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "limitranges",
+        verb: "list",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "configmaps",
+        verb: "create",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "configmaps",
+        verb: "get",
+    },
+    RequiredPermission {
+        group: "",
+        resource: "configmaps",
+        verb: "delete",
+    },
 ];
 
 /// Required permissions checked in the build namespace at startup while image builds are enabled
@@ -693,6 +723,62 @@ mod tests {
         );
         drop(client);
         responder.await.unwrap();
+    }
+
+    /// The permissions missing when `resource` can't be `verb`ed in the sandbox namespace.
+    async fn missing_in_sandbox(resource: &'static str, verb: &'static str) -> StartupCheckError {
+        let (mock_service, handle) = mock::pair();
+        let responder = spawn_ssar_responder(handle, move |ns, r, v| {
+            !(ns == Some("sandboxes") && r == resource && v == verb)
+        });
+        let client = Client::new(mock_service, "default");
+        let targets = ClusterTargetsConfig::default();
+        let err = verify_startup(&client, "sandboxes", "instance", &targets)
+            .await
+            .unwrap_err();
+        drop(client);
+        responder.await.unwrap();
+        err
+    }
+
+    fn missing(permission: &str) -> StartupCheckError {
+        StartupCheckError::MissingPermissions {
+            missing: vec![format!("{permission} in namespace `sandboxes`")],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_pod_log_permission_is_named() {
+        assert_eq!(
+            missing_in_sandbox("pods/log", "get").await,
+            missing("get pods/log")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_quota_permission_is_named() {
+        assert_eq!(
+            missing_in_sandbox("resourcequotas", "list").await,
+            missing("list resourcequotas")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_limit_range_permission_is_named() {
+        assert_eq!(
+            missing_in_sandbox("limitranges", "list").await,
+            missing("list limitranges")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_config_map_permission_is_named() {
+        for verb in ["create", "get", "delete"] {
+            assert_eq!(
+                missing_in_sandbox("configmaps", verb).await,
+                missing(&format!("{verb} configmaps"))
+            );
+        }
     }
 
     #[tokio::test]

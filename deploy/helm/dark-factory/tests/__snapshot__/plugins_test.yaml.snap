@@ -58,6 +58,14 @@ renders the instance config the same way twice:
           limits:
             "cpu": "2"
             "memory": "4Gi"
+        sharedDirSizeLimit: "1Gi"
+        sidecarDefaultResources:
+          requests:
+            "cpu": "100m"
+            "memory": "128Mi"
+          limits:
+            "cpu": "1"
+            "memory": "1Gi"
       runs:
         keepAliveSeconds: 600
         chatKeepAliveSeconds: 1800

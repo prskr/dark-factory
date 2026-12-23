@@ -36,6 +36,9 @@ pub struct RunSnapshot {
     /// A message of the task is undelivered. Read for [`FinalizeReason::Idle`] only.
     pub undelivered_messages: bool,
     pub started_at: Timestamp,
+    /// Added to the connect timeout for the start of the run's sidecars
+    /// ([`crate::sidecar::connect_allowance_seconds`]).
+    pub connect_allowance_seconds: u64,
 }
 
 impl RunSnapshot {
@@ -286,19 +289,19 @@ pub fn overdue(run: &RunSnapshot, now: Timestamp, cfg: &RunsConfig) -> Option<Ru
     let stop_timeout = run
         .stop_requested_at
         .and_then(|at| after(at, STOP_TIMEOUT_SECONDS));
+    let connect_seconds = cfg
+        .connect_timeout_seconds
+        .saturating_add(run.connect_allowance_seconds);
     let end = if unconnected && run.stop_requested_at.is_some() {
         // A human stopped a run that has no connection to send `Cancel` to.
         RunEnd::failure(run.run_id, RunOutcome::Cancelled, "stopped")
     } else if is_before(stop_timeout, now) {
         RunEnd::failure(run.run_id, RunOutcome::Cancelled, "stop-timeout")
-    } else if unconnected && is_before(after(run.started_at, cfg.connect_timeout_seconds), now) {
+    } else if unconnected && is_before(after(run.started_at, connect_seconds), now) {
         RunEnd::failure(
             run.run_id,
             RunOutcome::ConnectTimeout,
-            format!(
-                "the sandbox did not connect within {} s",
-                cfg.connect_timeout_seconds
-            ),
+            format!("the sandbox did not connect within {connect_seconds} s"),
         )
     } else if connected && is_before(hard_stop(run.budget_start(), cfg), now) {
         RunEnd::failure(

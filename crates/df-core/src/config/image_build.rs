@@ -151,14 +151,7 @@ impl ImageBuildConfig {
         }
         sandbox_pod::validate_node_selector("imageBuild.nodeSelector", &self.node_selector)?;
         sandbox_pod::validate_tolerations("imageBuild.tolerations", &self.tolerations)?;
-        sandbox_pod::validate_resources(&self.resources).map_err(|e| match e {
-            ConfigError::Invalid(msg) => ConfigError::Invalid(msg.replacen(
-                "`sandbox.resources.",
-                "`imageBuild.resources.",
-                1,
-            )),
-            other => other,
-        })
+        sandbox_pod::validate_resources("imageBuild.resources", &self.resources)
     }
 }
 

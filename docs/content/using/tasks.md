@@ -329,6 +329,14 @@ The three-dot menu at the end of the task header holds the actions that are not 
 | **Reset workspace** | Deletes the task's volume (not possible while a run is active). Committed work and the WIP snapshot stay in Git; the next run clones again. Not offered for a chat or a read-only subtask, which have no volume; a request for one is refused. |
 | **Delete** | Opens the [delete confirmation](#delete-a-task). Disabled with the reason when the task is not deletable. |
 
+## Sidecar logs
+
+While the task's current run has a pod with [sidecars](sidecars.md), the Overview of the task page
+lists them after the properties, each with its state and restart count (desktop only). **Log** opens
+the last 500 lines (at most 256 KiB) of that sidecar, without escape codes; **Refresh** loads them
+again. The log is not followed and not stored: once the pod is gone, the section says **Logs are
+gone with the sandbox.** Reload the page to update states and restart counts.
+
 ## When something fails
 
 When an action or a partial load fails (for example removing a queued message of a task that no

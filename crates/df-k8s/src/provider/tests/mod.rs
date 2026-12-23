@@ -14,6 +14,9 @@ mod identity;
 mod lifecycle;
 mod pull_events;
 mod reachability;
+mod sidecar_events;
+mod sidecar_files;
+mod sidecar_log;
 
 const SANDBOX_NS: &str = "dark-factory-dev-sandboxes";
 
@@ -54,6 +57,8 @@ fn df1_run_spec(harness: Option<String>) -> RunSandboxSpec {
         data_volume: DataVolume::Pvc {
             claim_name: task.volume_name,
         },
+        sidecars: Vec::new(),
+        sidecar_files: Vec::new(),
         labels: BTreeMap::new(),
     }
 }

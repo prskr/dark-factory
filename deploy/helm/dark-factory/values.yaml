@@ -136,6 +136,18 @@ sandbox:
   # sandbox.gitNetworkTimeoutSeconds in the instance config, passed to the sandbox as
   # DF_GIT_NETWORK_TIMEOUT_SECONDS.
   gitNetworkTimeoutSeconds: 1800
+  # Size limit of the shared directory of a run with sidecars (/var/factory/shared, an emptyDir).
+  # A Kubernetes quantity above zero.
+  sharedDirSizeLimit: '1Gi'
+  # Requests and limits a sidecar gets for what its definition doesn't set, merged per resource.
+  # Remove an entry with `null`.
+  sidecarDefaultResources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: '1'
+      memory: 1Gi
   # Empty: the cluster's default runtime. Set to e.g. "kata" for microVM isolation.
   runtimeClassName: ''
   # Zero-privilege ServiceAccount of sandbox pods; the chart creates it in the sandbox namespace

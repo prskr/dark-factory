@@ -10,6 +10,7 @@ use df_core::harness::{
 use df_core::mcp::MCP_PATH;
 use df_core::model_provider::{ProviderKind, ProviderModel};
 use df_core::run_transition::RunEnd;
+use df_core::sidecar::SidecarSpec;
 use df_core::skill::{
     BASICS_SKILL, DARK_FACTORY_VERSION, MAX_RUN_SKILLS_BYTES, SkillScope, always_builtin_skills,
     builtin_skill, split_frontmatter,
@@ -21,7 +22,7 @@ use df_db::mcp_servers::project_mcp_server_ids;
 use df_db::memories::ensure_run_memory_context;
 use df_db::model_providers::ModelProviderRecord;
 use df_db::push_checks::push_policy;
-use df_db::runs::previous_harness_session_id;
+use df_db::runs::{previous_harness_session_id, run_sidecars};
 use df_db::skills::{RunSkill, RunSkills, snapshot_run_skills};
 use df_db::task_session_states::for_assign;
 use df_db::{TaskMessageRow, claim_held_back_messages, list_undelivered_messages};
@@ -30,14 +31,17 @@ use df_orchestrator::run_context::RunContext;
 use df_orchestrator::runs::finish_run;
 use df_proto::agent::v1::{
     AcpHarness, Assign, Budgets, CommitIdentity, Continuation, Harness, HarnessFile, Prompt,
-    RewritePolicy as RewritePolicyProto, Skill as SkillProto, SkillFile as SkillFileProto, TaskRef,
-    ToolAnnotations, ToolDescriptor, Workspace, harness as harness_kind,
+    RewritePolicy as RewritePolicyProto, SidecarMcpServer, Skill as SkillProto,
+    SkillFile as SkillFileProto, TaskRef, ToolAnnotations, ToolDescriptor, Workspace,
+    harness as harness_kind,
 };
 use df_proto::pbjson_types::Duration;
 use df_proto::time::to_proto;
 use df_proto::transcript::v1 as transcript;
 use df_sandbox_contract::LandlockMode;
-use df_sandbox_contract::paths::{INSTANCE_CA_PATH, SANDBOX_HOME_DIR, SANDBOX_REPO_DIR};
+use df_sandbox_contract::paths::{
+    INSTANCE_CA_PATH, SANDBOX_HOME_DIR, SANDBOX_REPO_DIR, SANDBOX_SHARED_DIR,
+};
 use serde::Deserialize;
 use sqlx::PgPool;
 
@@ -351,6 +355,8 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
     let skills = run_skills(ctx, rc).await?;
     let memory = ensure_run_memory_context(&ctx.pool, rc.run.id).await?;
     let read_only = rc.read_only_workspace();
+    // The snapshot the run's pod was built from, not the project's current list.
+    let sidecars = run_sidecars(&ctx.pool, rc.run.id).await?.sidecars;
     if rc.project.mounts_harness() {
         // Paths into the harness image: absent with the project's own adapter.
         env.extend(
@@ -382,6 +388,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
                     &skills,
                     memory.memory_on,
                     config_file(profile, &base_url, &model, provider.input.kind),
+                    &sidecars,
                 ),
                 mcp_endpoint: if has_mcp_servers {
                     mcp_endpoint_url(&config.git_proxy)
@@ -398,6 +405,7 @@ pub async fn build_assign(ctx: &ChannelContext, rc: &RunContext) -> Result<Assig
                 } else {
                     Vec::new()
                 },
+                sidecar_mcp_servers: sidecar_mcp_servers(&sidecars),
             })),
         }),
         tools: tool_descriptors_for(ToolSet::of_run(rc), memory.memory_on),
@@ -546,6 +554,10 @@ fn skills_section(profile: &HarnessProfile, skills: &[RunSkill]) -> Option<Strin
 /// The files below `HOME` of the harness: the system prompt at the profile's path (persona
 /// prompt, skills section, chat instructions), for Claude Code the configured `settings.json`,
 /// the configuration document when a file carries it, and the profile's fixed files.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each input is one part of the run's harness files, resolved by `assign`"
+)]
 fn harness_files(
     ctx: &ChannelContext,
     rc: &RunContext,
@@ -554,6 +566,7 @@ fn harness_files(
     skills: &[RunSkill],
     memory_on: bool,
     document: Option<(&'static str, String)>,
+    sidecars: &[SidecarSpec],
 ) -> Vec<HarnessFile> {
     let mut files = Vec::new();
     let persona_prompt = [
@@ -567,7 +580,7 @@ fn harness_files(
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join("\n\n");
-    let prompt = system_prompt(&persona_prompt, hidden_paths, ctx.config.landlock);
+    let prompt = system_prompt(&persona_prompt, hidden_paths, ctx.config.landlock, sidecars);
     if !prompt.is_empty() {
         files.push(HarnessFile {
             path: profile.system_prompt_path.to_string(),
@@ -599,9 +612,14 @@ fn harness_files(
 }
 
 /// The persona's `prompt`, followed by the sandbox section: the hidden paths (hidden-paths design
-/// D8) and, with Landlock enforced, the writable directories (Landlock design D6). The sandbox
-/// pods always have the default layout, so the paths are fixed.
-fn system_prompt(prompt: &str, hidden_paths: &[String], landlock: LandlockMode) -> String {
+/// D8), with Landlock enforced the writable directories (Landlock design D6), and the run's
+/// sidecars. The sandbox pods always have the default layout, so the paths are fixed.
+fn system_prompt(
+    prompt: &str,
+    hidden_paths: &[String],
+    landlock: LandlockMode,
+    sidecars: &[SidecarSpec],
+) -> String {
     let mut section = Vec::new();
     if !hidden_paths.is_empty() {
         section.push(format!(
@@ -612,11 +630,19 @@ fn system_prompt(prompt: &str, hidden_paths: &[String], landlock: LandlockMode) 
         ));
     }
     if landlock == LandlockMode::Enforce {
+        let shared = if sidecars.iter().any(|sidecar| sidecar.shared_dir) {
+            format!(", {SANDBOX_SHARED_DIR} (shared with the sidecars)")
+        } else {
+            String::new()
+        };
         section.push(format!(
-            "Writable: {SANDBOX_REPO_DIR} (workspace), {SANDBOX_HOME_DIR} (your home), /tmp. \
-             Everything else is read-only or inaccessible on purpose; don't try to change \
-             permissions."
+            "Writable: {SANDBOX_REPO_DIR} (workspace), {SANDBOX_HOME_DIR} (your home), \
+             /tmp{shared}. Everything else is read-only or inaccessible on purpose; don't try \
+             to change permissions."
         ));
+    }
+    if !sidecars.is_empty() {
+        section.push(sidecars_part(sidecars));
     }
     if section.is_empty() {
         return prompt.to_owned();
@@ -626,6 +652,54 @@ fn system_prompt(prompt: &str, hidden_paths: &[String], landlock: LandlockMode) 
         "{prompt}{separator}## Sandbox\n\n{}\n",
         section.join("\n\n")
     )
+}
+
+/// The MCP servers of the sidecars, in the order of the snapshot.
+fn sidecar_mcp_servers(sidecars: &[SidecarSpec]) -> Vec<SidecarMcpServer> {
+    sidecars
+        .iter()
+        .filter_map(|sidecar| {
+            sidecar.mcp.as_ref().map(|mcp| SidecarMcpServer {
+                name: sidecar.name.clone(),
+                url: format!("http://localhost:{}{}", mcp.port, mcp.path),
+            })
+        })
+        .collect()
+}
+
+/// The "Sidecars" part of the sandbox section (design D12): one entry per sidecar.
+fn sidecars_part(sidecars: &[SidecarSpec]) -> String {
+    let mut part = "Sidecar services run next to you in this pod. Reach them at localhost; their \
+                    ports are taken."
+        .to_string();
+    for sidecar in sidecars {
+        let mut facts = Vec::new();
+        if !sidecar.ports.is_empty() {
+            let ports: Vec<String> = sidecar.ports.iter().map(ToString::to_string).collect();
+            facts.push(format!("ports {}.", ports.join(", ")));
+        }
+        // On one line, so the purpose can't break the list.
+        let mut purpose = sidecar
+            .purpose
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if sidecar.mcp.is_some() && !purpose.is_empty() && !purpose.ends_with(['.', '!', '?']) {
+            purpose.push('.');
+        }
+        if !purpose.is_empty() {
+            facts.push(purpose);
+        }
+        if sidecar.mcp.is_some() {
+            facts.push(format!("MCP server \"{}\".", sidecar.name));
+        }
+        let colon = if facts.is_empty() { "" } else { ": " };
+        part += &["\n- ", &sidecar.name, colon, &facts.join(" ")].concat();
+        if sidecar.shared_dir {
+            part += &["\n  Shared directory: ", SANDBOX_SHARED_DIR, "."].concat();
+        }
+    }
+    part
 }
 
 /// The persona's model provider and the model it selects.

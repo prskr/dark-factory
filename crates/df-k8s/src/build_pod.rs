@@ -63,11 +63,11 @@ fn labels(spec: &BuildPodSpec, instance: &str) -> BTreeMap<String, String> {
 }
 
 /// The key of file `index` in the `ConfigMap`: paths contain `/`, which keys cannot.
-fn file_key(index: usize) -> String {
+pub(crate) fn file_key(index: usize) -> String {
     format!("f{index}")
 }
 
-fn check_path(path: &str) -> Result<(), BuildRenderError> {
+pub(crate) fn check_path(path: &str) -> Result<(), BuildRenderError> {
     let bad = path.is_empty()
         || path.starts_with('/')
         || path

@@ -1,20 +1,25 @@
 //! Sandbox provider implementation for Kubernetes: one plain Pod per run.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use df_core::TaskVolumeSpec;
 use df_core::ids::RunId;
-use df_core::seams::{PeerIdentity, ProviderError, RunSandboxSpec, SandboxEvent, SandboxProvider};
+use df_core::seams::{
+    PeerIdentity, ProviderError, RunSandboxSpec, SandboxEvent, SandboxProvider, SidecarLog,
+};
 use futures::stream::{BoxStream, Stream};
 use futures::{StreamExt as _, future};
-use k8s_openapi::api::core::v1::{Event, PersistentVolumeClaim, Pod, Service, ServicePort};
+use k8s_openapi::api::core::v1::{
+    ConfigMap, Event, LimitRange, PersistentVolumeClaim, Pod, ResourceQuota, Service, ServicePort,
+};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::api::networking::v1::NetworkPolicy;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::Client;
 use kube::api::{Api, DeleteParams, Patch, PatchParams, PostParams};
@@ -22,19 +27,25 @@ use kube::runtime::WatchStreamExt as _;
 use kube::runtime::reflector::{self, ObjectRef, Store};
 use kube::runtime::watcher;
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tracing::{info, warn};
 
 use crate::K8S_API_TIMEOUT;
 use crate::config::ProvisioningConfig;
+use crate::quota;
 use crate::render::{
-    RenderError, ResolvedClusterTarget, render_network_policy, render_pod, render_pvc,
+    RenderError, ResolvedClusterTarget, files_config_map_name, render_files_config_map,
+    render_network_policy, render_pod, render_pvc,
 };
 
 mod pull_events;
+mod sidecar_events;
+mod sidecar_log;
 
 pub use pull_events::map_image_pull_event;
+use sidecar_events::{SidecarFailure, map_probe_event, sidecar_failure};
 
 /// Trait providing resolved cluster targets for sandbox provisioning.
 ///
@@ -348,10 +359,7 @@ pub struct ClusterTargetResolver {
     last_good: std::sync::Mutex<LastGood>,
 }
 
-type LastGood = std::collections::HashMap<
-    Option<String>,
-    std::collections::HashMap<ClusterServiceRef, ResolvedClusterTarget>,
->;
+type LastGood = HashMap<Option<String>, HashMap<ClusterServiceRef, ResolvedClusterTarget>>;
 
 impl ClusterTargetResolver {
     pub fn new(client: Client) -> Self {
@@ -517,7 +525,15 @@ pub fn map_pod_event(pod: &Pod) -> Option<SandboxEvent> {
         });
     }
 
-    // 4. Container waiting errors (e.g. ErrImagePull, ImagePullBackOff, CreateContainerConfigError)
+    // 4. A sidecar that did not start. One killed by a signal is not reported here: the tracker
+    //    waits for the probe event first.
+    match sidecar_failure(pod) {
+        Some(SidecarFailure::Now(reason)) => return Some(SandboxEvent::Gone { run_id, reason }),
+        Some(SidecarFailure::AwaitProbeEvent(_)) => return None,
+        None => {}
+    }
+
+    // 5. Container waiting errors (e.g. ErrImagePull, ImagePullBackOff, CreateContainerConfigError)
     {
         for cs in status.container_statuses.iter().flatten() {
             if let Some(ref state) = cs.state
@@ -536,7 +552,7 @@ pub fn map_pod_event(pod: &Pod) -> Option<SandboxEvent> {
         }
     }
 
-    // 5. Running with IP -> Started
+    // 6. Running with IP -> Started
     if status.phase.as_deref() == Some("Running")
         && let Some(ref ip_str) = status.pod_ip
         && let Ok(ip) = ip_str.parse::<IpAddr>()
@@ -649,6 +665,77 @@ impl K8sSandboxProvider {
         Api::namespaced(self.client.clone(), &self.config.sandbox.namespace)
     }
 
+    /// Refuses a pod that the namespace's quotas can never admit, as an invalid specification:
+    /// unlike a quota rejection it is not retried as `capacity`.
+    async fn check_quota(&self, pod: &Pod) -> Result<(), ProviderError> {
+        let namespace = &self.config.sandbox.namespace;
+        let quotas: Api<ResourceQuota> = Api::namespaced(self.client.clone(), namespace);
+        let ranges: Api<LimitRange> = Api::namespaced(self.client.clone(), namespace);
+        let params = kube::api::ListParams::default();
+        let quotas = api_call("list ResourceQuotas", quotas.list(&params)).await?;
+        let ranges = api_call("list LimitRanges", ranges.list(&params)).await?;
+        let Some(spec) = &pod.spec else {
+            return Ok(());
+        };
+        quota::check_quota(spec, &quotas.items, &ranges.items).map_err(ProviderError::InvalidSpec)
+    }
+
+    /// Creates the run's policy without an owner. A policy of an earlier attempt is kept; the
+    /// apply that sets the owner brings it up to date.
+    async fn create_policy(
+        &self,
+        netpols: &Api<NetworkPolicy>,
+        spec: &RunSandboxSpec,
+        pod_name: &str,
+        targets: &[ResolvedClusterTarget],
+    ) -> Result<(), ProviderError> {
+        let mut netpol = render_network_policy(
+            spec.run_id,
+            &spec.task_key,
+            pod_name,
+            "",
+            targets,
+            &self.config,
+        );
+        netpol.metadata.owner_references = None;
+        api_call(&format!("create NetworkPolicy `{pod_name}`"), async {
+            match netpols.create(&PostParams::default(), &netpol).await {
+                Err(kube::Error::Api(status)) if status.code == 409 => Ok(()),
+                other => other.map(drop),
+            }
+        })
+        .await
+    }
+
+    /// Deletes the policies of a run that no pod owns: provisioning stopped before the pod
+    /// existed or before it became the owner.
+    async fn delete_ownerless_policies(&self, run_id: RunId) -> Result<(), ProviderError> {
+        let netpols: Api<NetworkPolicy> =
+            Api::namespaced(self.client.clone(), &self.config.sandbox.namespace);
+        let selector = kube::api::ListParams::default().labels(&format!(
+            "dark-factory.io/instance={},dark-factory.io/run-id={run_id}",
+            self.config.instance_name
+        ));
+        let policies =
+            api_call("list NetworkPolicies for teardown", netpols.list(&selector)).await?;
+        for policy in policies {
+            if policy.metadata.owner_references.is_some() {
+                continue;
+            }
+            let Some(name) = policy.metadata.name else {
+                continue;
+            };
+            api_call(&format!("delete NetworkPolicy `{name}`"), async {
+                match netpols.delete(&name, &DeleteParams::default()).await {
+                    Err(kube::Error::Api(status)) if status.code == 404 => Ok(()),
+                    other => other.map(drop),
+                }
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
     /// The pods of this instance labelled with `run_id`.
     async fn list_run_pods(
         &self,
@@ -660,6 +747,67 @@ impl K8sSandboxProvider {
             self.config.instance_name
         ));
         api_call(what, self.pod_api().list(&list_params)).await
+    }
+
+    fn config_map_api(&self) -> Api<ConfigMap> {
+        Api::namespaced(self.client.clone(), &self.config.sandbox.namespace)
+    }
+
+    /// Creates the `ConfigMap` with the sidecar files, owned by the pod: the kubelet mounts it
+    /// as soon as it exists, and it goes with the pod. An existing one is kept.
+    async fn create_files_config_map(
+        &self,
+        spec: &RunSandboxSpec,
+        pod_name: &str,
+        pod_uid: &str,
+    ) -> Result<(), ProviderError> {
+        let owner = OwnerReference {
+            api_version: "v1".to_string(),
+            kind: "Pod".to_string(),
+            name: pod_name.to_string(),
+            uid: pod_uid.to_string(),
+            ..Default::default()
+        };
+        let map = render_files_config_map(spec, &self.config, owner)
+            .map_err(|e| ProviderError::InvalidSpec(e.to_string()))?;
+        let Some(map) = map else {
+            return Ok(());
+        };
+        let maps = self.config_map_api();
+        api_call(
+            &format!("create the files ConfigMap of pod `{pod_name}`"),
+            async {
+                match maps.create(&PostParams::default(), &map).await {
+                    Err(kube::Error::Api(status)) if status.code == 409 => Ok(()),
+                    other => other.map(drop),
+                }
+            },
+        )
+        .await
+    }
+
+    /// Whether `pod` still waits to start and the files `ConfigMap` it mounts is missing: the
+    /// provisioning was interrupted between the two and has to run again.
+    async fn lacks_files_config_map(&self, pod: &Pod) -> Result<bool, ProviderError> {
+        let phase = pod
+            .status
+            .as_ref()
+            .and_then(|status| status.phase.as_deref());
+        let Some(name) = pod.metadata.name.as_deref() else {
+            return Ok(false);
+        };
+        let map = files_config_map_name(name);
+        let mounts_it = pod
+            .spec
+            .iter()
+            .flat_map(|spec| spec.volumes.iter().flatten())
+            .any(|volume| volume.config_map.as_ref().is_some_and(|c| c.name == map));
+        if !mounts_it || !matches!(phase, None | Some("Pending")) {
+            return Ok(false);
+        }
+        let maps = self.config_map_api();
+        let found = api_call(&format!("get ConfigMap `{map}`"), maps.get_opt(&map)).await?;
+        Ok(found.is_none())
     }
 }
 
@@ -681,6 +829,14 @@ impl SandboxProvider for K8sSandboxProvider {
 
         info!(task_key = %task.task_key, volume = %name, "task PVC ensured");
         Ok(())
+    }
+
+    async fn sidecar_logs(&self, run_id: RunId, name: &str) -> Result<SidecarLog, ProviderError> {
+        let pods = self.list_run_pods(run_id, "list pods of a run").await?;
+        let pod = pods.items.first().ok_or_else(|| {
+            ProviderError::NotFound(format!("the sandbox of run {run_id} is gone"))
+        })?;
+        sidecar_log::read(&self.pod_api(), pod, name).await
     }
 
     async fn delete_task_volume(&self, task: &TaskVolumeSpec) -> Result<(), ProviderError> {
@@ -727,7 +883,9 @@ impl SandboxProvider for K8sSandboxProvider {
                     "headless service `{namespace}/{service}` not allowed without allowDns"
                 ))
             }
-            e @ RenderError::NoHarnessImage { .. } => ProviderError::InvalidSpec(e.to_string()),
+            e @ (RenderError::NoHarnessImage { .. } | RenderError::InvalidFilePath(_)) => {
+                ProviderError::InvalidSpec(e.to_string())
+            }
         })?;
 
         let pod_name = pod
@@ -735,6 +893,10 @@ impl SandboxProvider for K8sSandboxProvider {
             .name
             .clone()
             .ok_or_else(|| ProviderError::InvalidSpec("pod name is missing".to_string()))?;
+        self.check_quota(&pod).await?;
+        // The policy exists before the pod, so no container of the run starts without it.
+        self.create_policy(&netpols, spec, &pod_name, &targets)
+            .await?;
         // A pod spec is immutable, so the pod is created, not applied: an existing pod of the
         // run is kept (its UID is needed for the policy's owner reference either way).
         let pods = self.pod_api();
@@ -772,6 +934,9 @@ impl SandboxProvider for K8sSandboxProvider {
         )
         .await?;
 
+        self.create_files_config_map(spec, &pod_name, &pod_uid)
+            .await?;
+
         info!(run_id = %spec.run_id, pod = %pod_name, "pod and network policy provisioned");
         Ok(())
     }
@@ -806,11 +971,16 @@ impl SandboxProvider for K8sSandboxProvider {
             }
         }
 
-        Ok(())
+        self.delete_ownerless_policies(run_id).await
     }
 
     async fn sandbox_exists(&self, run_id: RunId) -> Result<bool, ProviderError> {
         let matching = self.list_run_pods(run_id, "list pods of a run").await?;
+        for pod in &matching.items {
+            if self.lacks_files_config_map(pod).await? {
+                return Ok(false);
+            }
+        }
         Ok(!matching.items.is_empty())
     }
 
@@ -893,7 +1063,13 @@ struct EventTracker {
     pods: HashSet<RunId>,
     /// Runs returned between `Init` and `InitDone` of the current relist.
     relisted_pods: HashSet<RunId>,
+    /// Sidecar terminations waiting for the event of a failed startup probe: when to report
+    /// them, and the reason then.
+    awaiting_probe: HashMap<RunId, (Instant, String)>,
 }
+
+/// How long a killed sidecar waits for the kubelet's probe event.
+const PROBE_EVENT_WAIT: Duration = Duration::from_secs(5);
 
 impl EventTracker {
     fn dedupe(&mut self, event: SandboxEvent) -> Option<SandboxEvent> {
@@ -926,6 +1102,45 @@ impl EventTracker {
         map_image_pull_event(event, pod).and_then(|event| self.dedupe(event))
     }
 
+    /// Like [`Self::image_pull_event`], with the event of a failed startup probe of a sidecar.
+    fn probe_event(&mut self, event: &Event, pod: Option<&Pod>) -> Option<SandboxEvent> {
+        map_probe_event(event, pod).and_then(|event| self.dedupe(event))
+    }
+
+    /// Starts the wait for a probe event, if `pod` has a killed sidecar. Later updates of the
+    /// pod do not restart it.
+    fn await_probe_event(&mut self, pod: &Pod) {
+        if let Some(run_id) = run_id_from_metadata(&pod.metadata)
+            && let Some(SidecarFailure::AwaitProbeEvent(reason)) = sidecar_failure(pod)
+        {
+            let deadline = Instant::now() + PROBE_EVENT_WAIT;
+            self.awaiting_probe
+                .entry(run_id)
+                .or_insert((deadline, reason));
+        }
+    }
+
+    fn next_probe_deadline(&self) -> Option<Instant> {
+        self.awaiting_probe.values().map(|(at, _)| *at).min()
+    }
+
+    /// The terminations no probe event arrived for. A run reported `Gone` meanwhile is dropped.
+    fn probe_wait_over(&mut self) -> Vec<SandboxEvent> {
+        let now = Instant::now();
+        let due: Vec<(RunId, String)> = self
+            .awaiting_probe
+            .iter()
+            .filter(|(_, (at, _))| *at <= now)
+            .map(|(run_id, (_, reason))| (*run_id, reason.clone()))
+            .collect();
+        due.into_iter()
+            .filter_map(|(run_id, reason)| {
+                self.awaiting_probe.remove(&run_id);
+                self.dedupe(SandboxEvent::Gone { run_id, reason })
+            })
+            .collect()
+    }
+
     fn pod_event(&mut self, event: watcher::Event<Pod>) -> Vec<SandboxEvent> {
         let events: Vec<SandboxEvent> = match event {
             watcher::Event::Init => {
@@ -937,12 +1152,14 @@ impl EventTracker {
                     self.relisted_pods.insert(run_id);
                     self.pods.insert(run_id);
                 }
+                self.await_probe_event(&pod);
                 map_pod_event(&pod).into_iter().collect()
             }
             watcher::Event::Apply(pod) => {
                 if let Some(run_id) = run_id_from_metadata(&pod.metadata) {
                     self.pods.insert(run_id);
                 }
+                self.await_probe_event(&pod);
                 map_pod_event(&pod).into_iter().collect()
             }
             watcher::Event::Delete(pod) => {
@@ -995,7 +1212,18 @@ async fn forward_events<P, E>(
         pods.map(|item| Watched::Pod(Box::new(item))),
         pod_events.map(|item| Watched::Event(Box::new(item))),
     );
-    while let Some(item) = watched.next().await {
+    loop {
+        let deadline = tracker.next_probe_deadline();
+        let item = tokio::select! {
+            item = watched.next() => item,
+            () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)),
+                if deadline.is_some() =>
+            {
+                tracker.probe_wait_over().into_iter().for_each(&emit);
+                continue;
+            }
+        };
+        let Some(item) = item else { break };
         match item {
             Watched::Pod(item) => match *item {
                 Ok(event) => tracker.pod_event(event).into_iter().for_each(&emit),
@@ -1010,6 +1238,7 @@ async fn forward_events<P, E>(
                     tracker
                         .image_pull_event(&event, pod.as_deref())
                         .into_iter()
+                        .chain(tracker.probe_event(&event, pod.as_deref()))
                         .for_each(&emit);
                 }
                 Err(err) => warn!(error = %err, "pod event watcher error"),

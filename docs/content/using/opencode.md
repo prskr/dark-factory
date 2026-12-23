@@ -80,6 +80,13 @@ The reference table is in [Agent channel configuration](../reference/agent-chann
 | `webfetch` tool | allowed | It goes through the egress proxy like every other outbound request: allow the host in [Network access](network-access.md). |
 | MCP servers of the repository | allowed | Remote servers fail at the egress policy unless the host is allowed and only log warnings. The factory MCP server is always available. |
 
+## Sidecars
+
+`opencode acp` may start an internal HTTP server on a loopback port. Whether it does, and whether it
+asks for authentication, has not been verified. [Sidecars](sidecars.md) share the pod's `localhost`,
+so a sidecar, or a page its browser loads, could drive such a server. Dark Factory does not block the
+combination; see [Sidecars](../security/sandbox.md#sidecars) on the security page.
+
 ## Session resume
 
 OpenCode keeps its session state below `HOME` (`/data/home`), in `.local/share/opencode` (a SQLite

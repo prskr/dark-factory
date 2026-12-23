@@ -47,7 +47,7 @@ mod tests {
 
     const BASE: &str = "database: {host: pg, port: 5432, database: d, user: u, passwordFile: /p, schema: s, maxConnections: 4, migrate: {appRole: u, manageAppRole: false}}
 runs: {chatKeepAliveSeconds: 1800}
-sandbox: {namespace: sb, instanceNamespace: df, runtimeImage: r, issuerName: i, readOnlyDataSizeLimit: 10Gi, gitNetworkTimeoutSeconds: 1800}
+sandbox: {namespace: sb, instanceNamespace: df, runtimeImage: r, issuerName: i, readOnlyDataSizeLimit: 10Gi, gitNetworkTimeoutSeconds: 1800, sharedDirSizeLimit: 1Gi, sidecarDefaultResources: {}}
 ";
 
     fn r(text: &str) -> SecretRef {

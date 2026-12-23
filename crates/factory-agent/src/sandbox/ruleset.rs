@@ -53,13 +53,18 @@ pub fn list_root(root: &Path) -> io::Result<Vec<RootEntry>> {
         .collect()
 }
 
-/// The rules for `layout`. Every top-level directory that is not a symlink gets read and
+/// The rules for `layout` and, when the pod mounts it, the sidecars' `shared` directory. Every top-level directory that is not a symlink gets read and
 /// execute, except the ancestors of the data, run and TLS directories, which only get the
 /// grants below them. `/tmp` and `/dev` get full access when they are top-level directories.
 ///
 /// A rule binds to the inode its path resolves to, so a top-level symlink (`/x` to `/`) would
 /// be a grant on its target and is skipped.
-pub fn ruleset(root: &Path, layout: &Layout, entries: &[RootEntry]) -> Vec<(PathBuf, Rights)> {
+pub fn ruleset(
+    root: &Path,
+    layout: &Layout,
+    entries: &[RootEntry],
+    shared: Option<&Path>,
+) -> Vec<(PathBuf, Rights)> {
     let protected = [&layout.data_dir, &layout.run_dir, &layout.tls_dir];
     let mut dirs: Vec<&RootEntry> = entries
         .iter()
@@ -83,7 +88,15 @@ pub fn ruleset(root: &Path, layout: &Layout, entries: &[RootEntry]) -> Vec<(Path
     rules.push((layout.repo_dir(), Rights::Full));
     rules.push((layout.home_dir(), Rights::Full));
     rules.push((layout.ca_dir(), Rights::Read));
+    rules.extend(shared.map(|dir| (dir.to_path_buf(), Rights::Full)));
     rules
+}
+
+/// Whether `mountinfo` (`/proc/self/mountinfo`) lists a mount at `path`.
+pub fn is_mount_point(mountinfo: &str, path: &Path) -> bool {
+    mountinfo
+        .lines()
+        .any(|line| line.split(' ').nth(4).map(Path::new) == Some(path))
 }
 
 /// Checks that the writable roots of the layout are directories without a symlink in their path.
@@ -120,7 +133,7 @@ mod tests {
     }
 
     fn rules(layout: &Layout, spec: &[(&str, EntryKind)]) -> Vec<(String, Rights)> {
-        ruleset(Path::new("/"), layout, &root(spec))
+        ruleset(Path::new("/"), layout, &root(spec), None)
             .into_iter()
             .map(|(path, rights)| (path.display().to_string(), rights))
             .collect()
@@ -203,6 +216,27 @@ mod tests {
     fn a_symlinked_tmp_gets_no_rule() {
         let rules = rules(&layout(), &[("usr", Dir), ("tmp", Symlink)]);
         assert!(!mentions(&rules, "/tmp"));
+    }
+
+    #[test]
+    fn only_a_mounted_shared_directory_is_writable() {
+        let shared = Path::new("/var/factory/shared");
+        let rules = |shared| -> Vec<(PathBuf, Rights)> {
+            ruleset(Path::new("/"), &layout(), &root(&[("var", Dir)]), shared)
+        };
+        let full = (shared.to_path_buf(), Rights::Full);
+        assert!(rules(Some(shared)).contains(&full));
+        assert!(!rules(None).iter().any(|(path, _)| path == shared));
+    }
+
+    #[test]
+    fn a_mount_point_is_the_fifth_field_of_mountinfo() {
+        let mountinfo = "22 1 0:21 / / rw - overlay overlay rw\n\
+             40 22 0:35 / /var/factory/shared rw,relatime - tmpfs tmpfs rw\n\
+             41 22 0:36 /var/factory/other /data rw - ext4 /dev/sda rw\n";
+        assert!(is_mount_point(mountinfo, Path::new("/var/factory/shared")));
+        assert!(!is_mount_point(mountinfo, Path::new("/var/factory/other")));
+        assert!(!is_mount_point(mountinfo, Path::new("/var/factory")));
     }
 
     fn temp_layout(dir: &Path) -> Layout {

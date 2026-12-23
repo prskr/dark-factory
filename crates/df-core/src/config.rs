@@ -17,12 +17,13 @@ use crate::secret_ref::SecretRef;
 
 mod data_key;
 mod image_build;
-mod quantity;
+pub(crate) mod quantity;
 mod sandbox_pod;
 mod secret_store;
 
 pub use data_key::DataKeyConfig;
 pub use image_build::{BuildContainerConfig, ImageBuildConfig};
+pub use quantity::quantity_nanos;
 
 pub use secret_store::{
     BASE_URL_SETTING, MAX_CACHE_TTL_SECONDS, SecretStoreConfig, SecretStorePluginConfig,
@@ -485,8 +486,8 @@ pub struct SandboxSectionConfig {
 ///
 /// This is the single place for provisioning defaults: every key missing from the YAML takes
 /// its value from [`Default`], except `runtimeImage` and `issuerName` (they follow the release) and
-/// `readOnlyDataSizeLimit` and `gitNetworkTimeoutSeconds` (the chart owns them): they have no
-/// default and are required. `storageClass` and `runtimeClassName` default to `None` (empty
+/// `readOnlyDataSizeLimit`, `gitNetworkTimeoutSeconds`, `sharedDirSizeLimit` and
+/// `sidecarDefaultResources` (the chart owns them): they have no default and are required. `storageClass` and `runtimeClassName` default to `None` (empty
 /// string counts as unset) and then fall back to the cluster's default `StorageClass` and runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -534,6 +535,11 @@ pub struct SandboxProvisioningConfig {
     pub affinity: Option<serde_json::Value>,
     /// Requests and limits of the agent container. No defaults: the chart sets them.
     pub resources: SandboxResources,
+    /// Size limit of the shared directory's `emptyDir` (a Kubernetes quantity).
+    pub shared_dir_size_limit: String,
+    /// Requests and limits a sidecar gets for what it doesn't set itself. Required, but may be
+    /// empty; `None` only until validation.
+    pub sidecar_default_resources: Option<SandboxResources>,
 }
 
 impl SandboxProvisioningConfig {
@@ -542,6 +548,7 @@ impl SandboxProvisioningConfig {
             ("runtimeImage", &self.runtime_image),
             ("issuerName", &self.issuer_name),
             ("readOnlyDataSizeLimit", &self.read_only_data_size_limit),
+            ("sharedDirSizeLimit", &self.shared_dir_size_limit),
         ] {
             if value.trim().is_empty() {
                 return Err(ConfigError::Invalid(format!(
@@ -560,6 +567,16 @@ impl SandboxProvisioningConfig {
             "sandbox.readOnlyDataSizeLimit",
             &self.read_only_data_size_limit,
         )?;
+        quantity::validate_positive_quantity(
+            "sandbox.sharedDirSizeLimit",
+            &self.shared_dir_size_limit,
+        )?;
+        let Some(sidecar_defaults) = &self.sidecar_default_resources else {
+            return Err(ConfigError::Invalid(
+                "`sandbox.sidecarDefaultResources` is required: the chart renders it".into(),
+            ));
+        };
+        sandbox_pod::validate_resources("sandbox.sidecarDefaultResources", sidecar_defaults)?;
         if let Some(name) = self
             .image_pull_secrets
             .iter()
@@ -572,7 +589,7 @@ impl SandboxProvisioningConfig {
         }
         sandbox_pod::validate_node_selector("sandbox.nodeSelector", &self.node_selector)?;
         sandbox_pod::validate_tolerations("sandbox.tolerations", &self.tolerations)?;
-        sandbox_pod::validate_resources(&self.resources)?;
+        sandbox_pod::validate_resources("sandbox.resources", &self.resources)?;
         match &self.affinity {
             Some(serde_json::Value::Object(_)) | None => Ok(()),
             Some(_) => Err(ConfigError::Invalid(
@@ -647,6 +664,8 @@ impl Default for SandboxProvisioningConfig {
             tolerations: Vec::new(),
             affinity: None,
             resources: SandboxResources::default(),
+            shared_dir_size_limit: String::new(),
+            sidecar_default_resources: None,
         }
     }
 }

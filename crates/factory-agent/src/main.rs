@@ -92,7 +92,7 @@ async fn run_command(cli: Cli) -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::McpRelay { url, ca } => {
-            if let Err(e) = mcp_relay::run(&url, &ca).await {
+            if let Err(e) = mcp_relay::run(&url, ca.as_deref()).await {
                 eprintln!("mcp-relay: {e:#}");
                 return ExitCode::FAILURE;
             }

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-use df_core::config::SandboxToleration;
+use df_core::config::{SandboxResources, SandboxToleration};
 use df_core::seams::{DataVolume, RunSandboxSpec};
 use df_core::{RunId, TaskKey, TaskVolumeSpec};
 use k8s_openapi::api::core::v1::{
@@ -23,6 +23,8 @@ use thiserror::Error;
 
 use crate::config::ProvisioningConfig;
 
+mod sidecars;
+
 /// Errors encountered while rendering resources.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RenderError {
@@ -30,7 +32,11 @@ pub enum RenderError {
     HeadlessServiceNotAllowed { namespace: String, service: String },
     #[error("no image is configured for harness `{harness}`")]
     NoHarnessImage { harness: String },
+    #[error("sidecar file path `{0}` leaves its mount")]
+    InvalidFilePath(String),
 }
+
+pub use sidecars::{files_config_map_name, render_files_config_map};
 
 /// A resolved cluster service target for network wiring and policies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +96,15 @@ pub fn render_pvc(task: &TaskVolumeSpec, config: &ProvisioningConfig) -> Persist
     }
 }
 
+/// The name of the run's pod.
+fn pod_name(spec: &RunSandboxSpec) -> String {
+    format!(
+        "run-{}-{}",
+        spec.task_key.to_string().to_lowercase(),
+        spec.run_number
+    )
+}
+
 /// Renders the plain `Pod` of a run (`restartPolicy: Never`, no owner).
 pub fn render_pod(
     spec: &RunSandboxSpec,
@@ -105,14 +120,18 @@ pub fn render_pod(
         }
     }
 
-    let name = format!(
-        "run-{}-{}",
-        spec.task_key.to_string().to_lowercase(),
-        spec.run_number
-    );
+    let name = pod_name(spec);
     let labels = run_labels(spec, config);
     let (host_aliases, no_proxy_entries) = cluster_target_networking(cluster_targets, config);
-    let (volume_mounts, volumes) = agent_volumes(spec, config)?;
+    let (mut volume_mounts, mut volumes) = agent_volumes(spec, config)?;
+    if let Some((mount, volume)) = sidecars::shared_directory(&spec.sidecars, config) {
+        volume_mounts.push(mount);
+        volumes.push(volume);
+    }
+    let proxy_env = proxy_env(config, &no_proxy_entries.join(","));
+    let (sidecar_containers, sidecar_volumes) =
+        sidecars::sidecar_containers(spec, config, &proxy_env);
+    volumes.extend(sidecar_volumes);
 
     let pod_spec = PodSpec {
         restart_policy: Some("Never".to_string()),
@@ -131,11 +150,12 @@ pub fn render_pod(
             ..Default::default()
         }),
         host_aliases: Some(host_aliases),
+        init_containers: (!sidecar_containers.is_empty()).then_some(sidecar_containers),
         containers: vec![agent_container(
             spec,
-            agent_env(config, &no_proxy_entries.join(",")),
+            agent_env(config, proxy_env),
             volume_mounts,
-            effective_resources(spec, config),
+            to_requirements(&config.sandbox.resources),
         )],
         volumes: Some(volumes),
         image_pull_secrets: image_pull_secrets(config),
@@ -205,6 +225,8 @@ fn cluster_target_networking(
         config.control_plane_ip.to_string(),
         config.gateway_git_host.clone(),
     ];
+    // The sidecars of the run listen on the pod's loopback.
+    no_proxy_entries.extend(["localhost", "127.0.0.1", "::1"].map(String::from));
 
     for target in cluster_targets {
         let fqdn = format!(
@@ -227,21 +249,32 @@ fn cluster_target_networking(
     (host_aliases, no_proxy_entries)
 }
 
-/// Environment of the agent container: proxy settings, control plane address and logging.
-fn agent_env(config: &ProvisioningConfig, no_proxy: &str) -> Vec<EnvVar> {
-    let proxy_url = format!("http://{}:{}", config.gateway_ip, config.gateway_proxy_port);
-    let var = |name: &str, value: String| EnvVar {
+fn env_var(name: &str, value: String) -> EnvVar {
+    EnvVar {
         name: name.to_string(),
         value: Some(value),
         ..Default::default()
-    };
+    }
+}
+
+/// The proxy settings of the agent container and of every sidecar.
+fn proxy_env(config: &ProvisioningConfig, no_proxy: &str) -> Vec<EnvVar> {
+    let proxy_url = format!("http://{}:{}", config.gateway_ip, config.gateway_proxy_port);
     vec![
-        var("HTTP_PROXY", proxy_url.clone()),
-        var("HTTPS_PROXY", proxy_url.clone()),
-        var("http_proxy", proxy_url.clone()),
-        var("https_proxy", proxy_url),
-        var("NO_PROXY", no_proxy.to_string()),
-        var("no_proxy", no_proxy.to_string()),
+        env_var("HTTP_PROXY", proxy_url.clone()),
+        env_var("HTTPS_PROXY", proxy_url.clone()),
+        env_var("http_proxy", proxy_url.clone()),
+        env_var("https_proxy", proxy_url),
+        env_var("NO_PROXY", no_proxy.to_string()),
+        env_var("no_proxy", no_proxy.to_string()),
+    ]
+}
+
+/// Environment of the agent container: proxy settings, control plane address and logging.
+fn agent_env(config: &ProvisioningConfig, proxy_env: Vec<EnvVar>) -> Vec<EnvVar> {
+    let var = env_var;
+    let mut env = proxy_env;
+    env.extend([
         // Names and meaning: crates/factory-agent/docs/configuration.md.
         var(
             "DF_CONTROL_PLANE_ADDR",
@@ -258,7 +291,8 @@ fn agent_env(config: &ProvisioningConfig, no_proxy: &str) -> Vec<EnvVar> {
             "DF_GIT_NETWORK_TIMEOUT_SECONDS",
             config.sandbox.git_network_timeout_seconds.to_string(),
         ),
-    ]
+    ]);
+    env
 }
 
 /// Volume mounts of the agent container and the volumes of the pod.
@@ -424,12 +458,8 @@ pub(crate) fn tolerations(configured: &[SandboxToleration]) -> Option<Vec<Tolera
     })
 }
 
-/// The resources of the run's agent container. Today the instance-wide `sandbox.resources`;
-/// sandbox profiles will resolve theirs here (design D5).
-fn effective_resources(
-    _spec: &RunSandboxSpec,
-    config: &ProvisioningConfig,
-) -> Option<ResourceRequirements> {
+/// Configured resources as a container's requirements; `None` when there are none.
+fn to_requirements(resources: &SandboxResources) -> Option<ResourceRequirements> {
     let to_quantities = |entries: &BTreeMap<String, String>| {
         (!entries.is_empty()).then(|| {
             entries
@@ -438,7 +468,6 @@ fn effective_resources(
                 .collect::<BTreeMap<_, _>>()
         })
     };
-    let resources = &config.sandbox.resources;
     let requests = to_quantities(&resources.requests);
     let limits = to_quantities(&resources.limits);
     (requests.is_some() || limits.is_some()).then_some(ResourceRequirements {
@@ -465,12 +494,17 @@ fn agent_container(
         env: Some(env),
         volume_mounts: Some(volume_mounts),
         resources,
-        security_context: Some(SecurityContext {
-            allow_privilege_escalation: Some(false),
-            capabilities: Some(Capabilities {
-                drop: Some(vec!["ALL".to_string()]),
-                ..Default::default()
-            }),
+        security_context: Some(restricted_security_context()),
+        ..Default::default()
+    }
+}
+
+/// The security context of every container of the pod: unprivileged, all capabilities dropped.
+fn restricted_security_context() -> SecurityContext {
+    SecurityContext {
+        allow_privilege_escalation: Some(false),
+        capabilities: Some(Capabilities {
+            drop: Some(vec!["ALL".to_string()]),
             ..Default::default()
         }),
         ..Default::default()

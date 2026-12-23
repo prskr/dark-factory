@@ -247,21 +247,41 @@ Fails with the new home of a value that moved or went away. Renders nothing othe
 {{- end }}
 
 {{/*
-Fails when sandbox.resources lacks a cpu or memory request or limit: the sandbox ResourceQuota
-rejects every pod without all four.
+Fails when sandbox.resources or sandbox.sidecarDefaultResources lacks a cpu or memory request
+or limit: the sandbox ResourceQuota rejects every pod with a container without all four.
 */}}
 {{- define "dark-factory.sandbox.checkQuota" -}}
-{{- $resources := .Values.sandbox.resources | default dict }}
 {{- $missing := list }}
+{{- range $key := list "resources" "sidecarDefaultResources" }}
+{{- $resources := get $.Values.sandbox $key | default dict }}
 {{- range $kind := list "requests" "limits" }}
 {{- range $name := list "cpu" "memory" }}
 {{- if not (get (get $resources $kind | default dict) $name) }}
-{{- $missing = append $missing (printf "sandbox.resources.%s.%s" $kind $name) }}
+{{- $missing = append $missing (printf "sandbox.%s.%s.%s" $key $kind $name) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- if $missing }}
 {{- fail (printf "the sandbox ResourceQuota needs a cpu and a memory request and limit on every sandbox pod, but %s are not set: set them, or use an existing namespace (sandboxNamespace.create=false)" (join ", " $missing)) }}
+{{- end }}
+{{- end }}
+
+{{/*
+The `requests` and `limits` maps of a resources value, at the indentation of a `sandbox` key.
+*/}}
+{{- define "dark-factory.sandbox.resourceMaps" -}}
+{{- $resources := . | default dict }}
+{{- range $kind := list "requests" "limits" }}
+{{- $entries := get $resources $kind | default dict }}
+{{- if $entries }}
+    {{ $kind }}:
+{{- range $name, $quantity := $entries }}
+      {{ $name | quote }}: {{ $quantity | quote }}
+{{- end }}
+{{- else }}
+    {{ $kind }}: {}
+{{- end }}
 {{- end }}
 {{- end }}
 
@@ -317,18 +337,10 @@ sandbox:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   resources:
-    {{- $resources := .Values.sandbox.resources | default dict }}
-    {{- range $kind := list "requests" "limits" }}
-    {{- $entries := get $resources $kind | default dict }}
-    {{- if $entries }}
-    {{ $kind }}:
-      {{- range $name, $quantity := $entries }}
-      {{ $name | quote }}: {{ $quantity | quote }}
-      {{- end }}
-    {{- else }}
-    {{ $kind }}: {}
-    {{- end }}
-    {{- end }}
+    {{- include "dark-factory.sandbox.resourceMaps" .Values.sandbox.resources }}
+  sharedDirSizeLimit: {{ .Values.sandbox.sharedDirSizeLimit | quote }}
+  sidecarDefaultResources:
+    {{- include "dark-factory.sandbox.resourceMaps" .Values.sandbox.sidecarDefaultResources }}
   {{- if .Values.sandboxNamespace.controlPlaneIp }}
   controlPlaneIp: {{ .Values.sandboxNamespace.controlPlaneIp | quote }}
   {{- end }}

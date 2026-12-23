@@ -4,6 +4,7 @@
 //! The path comes from the harness, so everything it can influence is untrusted: the file is
 //! opened with `openat2` beneath its root, refusing every symlink, and only then read.
 
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -54,8 +55,21 @@ pub async fn prepare_write_artifact(
     })
 }
 
+/// The directories artifact files may come from: the checkout, `/tmp` and the sidecars' shared
+/// directory when the pod mounts it.
+pub fn artifact_roots(repo_dir: PathBuf, shared: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut roots = vec![repo_dir, PathBuf::from("/tmp")];
+    roots.extend(shared);
+    roots
+}
+
 /// Reads the regular file `path` if it lies beneath one of `roots` without passing a symlink.
 pub fn read_artifact_file(roots: &[PathBuf], path: &str) -> Result<Vec<u8>, String> {
+    read_bounded(open_checked(roots, path)?)
+}
+
+/// Opens `path` and checks that it is a regular file of at most the artifact limit.
+fn open_checked(roots: &[PathBuf], path: &str) -> Result<File, String> {
     let path = Path::new(path);
     if !path.is_absolute() {
         return Err("path must be absolute".into());
@@ -86,6 +100,10 @@ pub fn read_artifact_file(roots: &[PathBuf], path: &str) -> Result<Vec<u8>, Stri
             metadata.len()
         ));
     }
+    Ok(file)
+}
+
+fn read_bounded(file: File) -> Result<Vec<u8>, String> {
     // One byte more than the limit, so a file that grows after the check is still caught.
     let mut bytes = Vec::new();
     file.take(MAX_ARTIFACT_BYTES + 1)

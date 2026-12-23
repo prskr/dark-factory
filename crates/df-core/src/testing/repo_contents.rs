@@ -21,6 +21,8 @@ pub(super) struct FakeRepo {
     nodes: BTreeMap<(String, String), RepoContent>,
     /// The project's plugin has no `contents` capability.
     unsupported: bool,
+    /// The forge can't be reached.
+    unreachable: bool,
 }
 
 impl FakeForgeClient {
@@ -28,6 +30,11 @@ impl FakeForgeClient {
     /// the `contents` capability.
     pub fn set_repo_reads_unsupported(&self, p: &ProjectId) {
         self.with_repo(p, |repo| repo.unsupported = true);
+    }
+
+    /// Makes the repository reads of the project fail like a forge that can't be reached.
+    pub fn set_repo_reads_unreachable(&self, p: &ProjectId) {
+        self.with_repo(p, |repo| repo.unreachable = true);
     }
 
     /// Makes branch `name` of the project's repository point at `commit`.
@@ -109,6 +116,9 @@ impl FakeRepo {
             return Err(IntegrationError::Unsupported(
                 "the plugin has no `contents` capability".into(),
             ));
+        }
+        if self.unreachable {
+            return Err(IntegrationError::Transport("connection refused".into()));
         }
         let found = match rev {
             Revision::Branch(name) => self.branches.get(name).cloned(),

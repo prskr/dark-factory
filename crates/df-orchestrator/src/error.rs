@@ -28,6 +28,9 @@ pub enum OrchestratorError {
     /// The project has no usable image at provisioning, although the start query found one.
     #[error("no project image: {0}")]
     NoImage(String),
+    /// The repository files of the run's sidecars can't be used; the run fails with this reason.
+    #[error("{0}")]
+    SidecarFiles(String),
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
     /// A stored value is not a known enum value.

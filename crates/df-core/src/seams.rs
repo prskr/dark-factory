@@ -14,6 +14,7 @@ use thiserror::Error;
 use crate::ids::{CredentialRefId, ImageBuildId, PersonaId, ProjectId, RunId};
 use crate::keys::{ProjectKey, TaskKey};
 use crate::secret_ref::SecretRef;
+use crate::sidecar::{SidecarFile, SidecarSpec};
 
 // ---------------------------------------------------------------------------
 // SandboxProvider
@@ -54,7 +55,29 @@ pub struct RunSandboxSpec {
     pub harness: Option<String>,
     /// What backs `/data`.
     pub data_volume: DataVolume,
+    /// The run's snapshot of its project's sidecars, in start order.
+    pub sidecars: Vec<SidecarSpec>,
+    /// The repository files read for the file entries of `sidecars`.
+    pub sidecar_files: Vec<SidecarFile>,
     pub labels: BTreeMap<String, String>,
+}
+
+/// State of a sidecar's container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidecarState {
+    Running,
+    /// Not running yet or between restarts, with the reason (`CrashLoopBackOff`).
+    Waiting(String),
+    /// Ended, with the reason (`Completed`, `Error`).
+    Terminated(String),
+}
+
+/// The log of a sidecar of a run's sandbox.
+pub struct SidecarLog {
+    pub state: SidecarState,
+    pub restart_count: u32,
+    /// The last lines of the container's output; not followed.
+    pub lines: BoxStream<'static, Result<String, ProviderError>>,
 }
 
 /// The volume a sandbox pod mounts at `/data`.
@@ -111,9 +134,12 @@ pub trait SandboxProvider: Send + Sync {
     async fn delete_task_volume(&self, task: &TaskVolumeSpec) -> Result<(), ProviderError>;
     async fn provision(&self, spec: &RunSandboxSpec) -> Result<(), ProviderError>;
     async fn teardown(&self, run_id: RunId) -> Result<(), ProviderError>;
-    /// Whether a sandbox of the run exists (one existence check). The scheduler provisions a stale
-    /// run again only when it does not.
+    /// Whether a sandbox of the run exists. The scheduler provisions a stale run again only when
+    /// it does not, so one that an interrupted provisioning left incomplete counts as none.
     async fn sandbox_exists(&self, run_id: RunId) -> Result<bool, ProviderError>;
+    /// The log and state of sidecar `name` of the run's sandbox. [`ProviderError::NotFound`] when
+    /// the sandbox or the sidecar is gone.
+    async fn sidecar_logs(&self, run_id: RunId, name: &str) -> Result<SidecarLog, ProviderError>;
     /// Peer = URI SAN from the client cert + peer IP. `None` = reject.
     async fn resolve_identity(&self, peer: &PeerIdentity) -> Option<RunId>;
     /// Stream of `Started { run_id, pod_ip }` and `Gone { run_id, reason }` transitions.

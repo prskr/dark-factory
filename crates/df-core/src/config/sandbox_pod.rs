@@ -159,7 +159,11 @@ pub(super) fn validate_tolerations(
     Ok(())
 }
 
-pub(super) fn validate_resources(resources: &SandboxResources) -> Result<(), ConfigError> {
+/// Checks resource names and quantities; `option` names them in the error (`sandbox.resources`).
+pub(super) fn validate_resources(
+    option: &str,
+    resources: &SandboxResources,
+) -> Result<(), ConfigError> {
     for (map, entries) in [
         ("requests", &resources.requests),
         ("limits", &resources.limits),
@@ -167,12 +171,12 @@ pub(super) fn validate_resources(resources: &SandboxResources) -> Result<(), Con
         for (name, quantity) in entries {
             if !is_qualified_name(name) {
                 return Err(ConfigError::Invalid(format!(
-                    "`sandbox.resources.{map}` entry {name:?} is not a valid resource name"
+                    "`{option}.{map}` entry {name:?} is not a valid resource name"
                 )));
             }
             if !QUANTITY.is_match(quantity) {
                 return Err(ConfigError::Invalid(format!(
-                    "`sandbox.resources.{map}` entry {name:?} has the invalid quantity {quantity:?}: \
+                    "`{option}.{map}` entry {name:?} has the invalid quantity {quantity:?}: \
                      use a number with an optional suffix such as `250m`, `4Gi` or `1.5`"
                 )));
             }

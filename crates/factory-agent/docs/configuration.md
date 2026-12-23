@@ -27,8 +27,8 @@ A missing required variable makes `run` log `invalid configuration` and exit wit
 
 | Input | Source | Effect |
 |-------|--------|--------|
-| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (and lowercase) | environment | Forwarded to git and the harness. The `mcp-relay` subcommand ignores them: it connects directly to the gateway. |
-| `factory-agent mcp-relay --url <endpoint> --ca <file>` | command line | Started by the harness as the stdio MCP server `ext` when `Assign` carries a gateway MCP endpoint (`AcpHarness.mcp_endpoint`): forwards every JSON-RPC line to `<endpoint>` and writes the answers back, trusting only the CA in `<file>` (`/run/factory/ca/ca.crt`, the copy of the instance CA). Exits `0` when stdin ends and non-zero, naming the path, when the CA file cannot be read. See [MCP endpoint](../../security/mcp-endpoint.md). |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` (and lowercase) | environment | Forwarded to git and the harness. The `mcp-relay` subcommand ignores them: it connects directly to its endpoint. |
+| `factory-agent mcp-relay --url <endpoint> [--ca <file>]` | command line | Started by the harness as the stdio MCP server `ext` when `Assign` carries a gateway MCP endpoint (`AcpHarness.mcp_endpoint`), and once per sidecar MCP server (`AcpHarness.sidecar_mcp_servers`) under its name: forwards every JSON-RPC line to `<endpoint>` and writes the answers back, including those sent as an event stream. An `https` endpoint needs `--ca`, the only CA trusted (`/run/factory/ca/ca.crt`, the copy of the instance CA); `http` is accepted only for `localhost`, `127.0.0.1` and `::1`, without `--ca`. When the endpoint answers `404` for its session, the relay initializes a new session and sends the request again, once. Exits `0` when stdin ends and non-zero for a refused URL or, naming the path, when the CA file cannot be read. See [MCP endpoint](../../security/mcp-endpoint.md). |
 
 ## Fixed settings
 
@@ -94,8 +94,9 @@ of the run's persona identity (`design/agent-run.md` §12).
   itself with the command (exit status 125, command not run, on any setup failure, including a
   symlink in the path of `repo/` or `home/`). The domain grants read and execute on every top-level
   directory that is not a symlink, except those holding `$DF_DATA_DIR`, `$DF_RUN_DIR` and
-  `$DF_TLS_DIR`; full access to `repo/`, `home/`, `/tmp` and `/dev`; read access to
-  `$DF_RUN_DIR/ca/`; and scopes signals and abstract Unix sockets. In both modes the harness
+  `$DF_TLS_DIR`; full access to `repo/`, `home/`, `/tmp`, `/dev` and, only when it is a mount
+  point (the pod mounts the sidecars' shared directory there), `/var/factory/shared`; read access
+  to `$DF_RUN_DIR/ca/`; and scopes signals and abstract Unix sockets. In both modes the harness
   environment has no `DF_*` variable except `DF_RUNTIME_SOCK`, `DF_RUN_DIR`, `DF_LOG_FORMAT`
   and `DF_HARNESS_CA_FILE` (the wrapper removes the runtime's own with `enforce`, the runtime
   itself with `disabled`); the harness

@@ -46,6 +46,7 @@ mod providers;
 mod push_policy;
 mod retention;
 mod routines;
+mod sidecars;
 mod signing_key;
 mod skill_choice;
 mod skill_files;
@@ -60,6 +61,7 @@ pub(crate) fn routes() -> Router<WebState> {
     Router::new()
         .merge(providers::routes())
         .merge(mcp_servers::routes())
+        .merge(sidecars::routes())
         .merge(memory_tab::routes())
         .merge(credentials::routes())
         .route("/projects", get(projects_list::list).post(project_create))
@@ -946,6 +948,7 @@ fn project_form(
         });
     }
     if let (Editing::AsAdmin, Some(project)) = (editing, project) {
+        tabs.push(sidecars::tab(&project.key));
         tabs.push(Tab {
             id: "integrations",
             label: "Integrations",
@@ -955,14 +958,7 @@ fn project_form(
                 (project_webhook::group(state, project))
             },
         });
-    }
-    if let (Editing::AsAdmin, Some(project)) = (editing, project) {
-        tabs.push(Tab {
-            id: "mcp-servers",
-            label: "MCP servers",
-            saves: false,
-            panel: mcp_servers::project_tab::panel(&project.key),
-        });
+        tabs.push(mcp_servers::project_tab::tab(&project.key));
     }
     if let Some(skills) = skills {
         tabs.push(Tab {
