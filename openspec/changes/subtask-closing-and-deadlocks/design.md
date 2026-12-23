@@ -205,12 +205,12 @@ Decided by Peter Kurfer on 2026-12-23. A subtask whose base task is its parent s
 | `awaiting_input` | no | the runtime has pushed before it reports this state |
 | `awaiting_job` (`run-job-tool`) | no | the turn has ended and its commits are pushed; the function lists the states that hold back, so this one needs no change |
 | `finalizing` | yes | the last push runs here |
-| no run, or a final one | no | nothing will be pushed |
+| no run, or a final one | no | no turn is open; a later run of the parent can still push (see Risks) |
 
 - **A parent that gets its next turn at once:** if the runtime already has the message, the run stays `running`. If not, the run is `awaiting_input` with an undelivered message until the next turn starts. The row for this case is necessary: a `push.rejected` message is queued while the runtime pushes, just before it reports `awaiting_input`. Without the row, the subtask could start in that gap.
 - **Nothing holds the subtask back for good.** A turn ends by itself, by a stop, by the wall-clock budget or with a lost sandbox. A run that never connects ends at the connect timeout, and a stopped or finalizing run at its hard stop (`list_overdue_runs`). An undelivered message in `awaiting_input` starts a turn, or the run ends. If the parent is itself held back by its own parent, the same holds one level up, and the tree has an end. The subtask is also free when the parent becomes final, because its run ends.
 
-**First start.** `due_tasks` gets one more condition: a task is not due while its parent is its base task and at work, if it has undelivered messages and the parent's agent is the author of all of them. The assignment is such a message, so this covers the first start and a later round without an open run. The scheduler tick finds the task when the parent's turn is over; the start needs no notification.
+**First start.** `due_tasks` gets one more condition: a task is not due while its parent is its base task and at work, if it has undelivered messages and each of them is its assignment (`task.assigned`) or a message of the parent's agent. This covers the first start and a later round without an open run. The scheduler tick finds the task when the parent's turn is over; the start needs no notification.
 
 **Open run.** `claim_held_back_messages` leaves out the messages of the parent's agent while the parent is at work, unless the run of the subtask is still `preparing`. Other messages pass. Sessions have no tick, so the session of the subtask must hear that the parent's turn or run has ended. This event exists: every change of a run's state publishes `RunChanged` with the id of its task. The session treats a `RunChanged` of its parent like a message queued for its own task, if the parent is its base task. It must subscribe before it looks for messages the first time; today it subscribes afterwards, so it could miss the event during a reconnect. The idle deadline does not end the run meanwhile, because it never ends a run with an undelivered message.
 
@@ -232,7 +232,7 @@ Alternatives:
 
 The base skill, the playbook and the description of `create_task` say the same. The rule "Base subtasks on your own branch (`base_task`: your own key) only when their work belongs into it (iterations of a feature)" forbids the review if it is read literally. In "Delegating" it becomes:
 
-> - Base a subtask on your own branch (`base_task`: your own key) only when it needs your commits: a review of your own work, or an iteration of your feature. It starts after your turn has ended. Never add your own task to `depends_on`.
+> - Base a subtask on your own branch (`base_task`: your own key) only when it needs your commits: a review of your own work, or an iteration of your feature. It starts after your turn has ended.
 > - To have your own work reviewed, create the review as the **last step**, when all work is finished and committed: `create_task` with a reviewer persona, `base_task`: your own key and `read_only: true`. Then end your turn; the review starts after it. If it has findings, fix them, commit, ask for the next round with `send_message` and end your turn. Call `complete_task` when no findings are left.
 
 **`create_task` description:** "Without depends_on it starts at once" gets "unless base_task is your own key: then it starts after your turn". The recipe follows in the words of the second bullet. The `base_task` argument names both uses of the own key. **`send_message` description:** "A message to a subtask on your own branch is delivered after your turn has ended, so commit first."
@@ -243,7 +243,8 @@ The base skill, the playbook and the description of `create_task` say the same. 
 
 ## Risks / Trade-offs
 
-- [A push fails and the parent gets no new turn: the forge is down, the push is no fast-forward, or it is the fourth rejection in a row] → Accepted. The subtask starts on older commits. If they contain no changes, it reports that (D10). With a finding of a push check the parent gets `push.rejected` and a new turn, so the subtask still waits.
+- [A push fails and the parent gets no new turn: the forge is down, the push is no fast-forward, or it is the fourth rejection in a row] → Accepted. The subtask starts on older commits. If they contain no changes, it reports that (D10). After a turn, a finding of a push check gives the parent `push.rejected` and a new turn, so the subtask still waits.
+- [The parent's run has ended and the parent gets a new run, for example after a lost sandbox or a rejection of the last push] → Accepted. The subtask can start before that run and then works on older commits. A `queued` parent does not hold it back.
 - [An agent waits for its subtask inside the same turn] → The subtask can't start before the turn ends, at the latest by the budget. The description of `create_task` already says to end the turn and not to poll.
 - [An agent forgets `base_task` or `read_only` for a review] → The reviewer gets a checkout without the commits. The three texts say what to set; a separate tool can follow.
 - [A subtask changes between the dialog and the confirmation of "Mark done"] → It can be cancelled although the dialog did not show it. The time is short, and a message reopens it.
