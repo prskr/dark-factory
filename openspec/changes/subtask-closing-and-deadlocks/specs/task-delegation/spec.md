@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Messages from a parent to its children
-The agent of a task SHALL be able to queue a message on any of its own children, and on no other task, unless the child works on the agent's branch and the agent's commits are not pushed (`factory-tools`). Such a message SHALL be authored by that agent and SHALL have the same effects as a board member's message on the child: delivery between turns, status change, and reopening of an `in_review`, Done or `cancelled` child.
+The agent of a task SHALL be able to queue a message on any of its own children, and on no other task. Such a message SHALL be authored by that agent and SHALL have the same effects as a board member's message on the child: delivery between turns, status change, and reopening of an `in_review`, Done or `cancelled` child. A child on the agent's own branch gets it only after the agent's turn (`run-orchestration`, "Subtasks on the parent's branch wait for the parent's turn").
 
 #### Scenario: Relay to the implementer
 - **WHEN** the agent of `DF-19` sends "address the review findings on PR #12" to its child `DF-20`, which is `in_review`
