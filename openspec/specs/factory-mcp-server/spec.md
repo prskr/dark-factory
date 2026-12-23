@@ -36,7 +36,7 @@ Each `tools/call` SHALL become a `ToolCallRequest` with a new UUIDv7 `call_id`; 
 - **THEN** the harness receives an MCP result with a text content item and an image content item of type `image/png`
 
 ### Requirement: Artifact files read by the runtime
-For `write_artifact` with `path`, the runtime SHALL read the file itself and send its bytes as the request's attachment, without `path`. The path SHALL be absolute, SHALL resolve beneath the workspace or `/tmp` without passing through any symlink, and SHALL name a regular file of at most 8 MiB, checked before reading. Otherwise the call SHALL fail locally with an error result and nothing SHALL be sent.
+For `write_artifact` with `path`, the runtime SHALL read the file itself and send its bytes as the request's attachment, without `path`. The path SHALL be absolute, SHALL resolve beneath the workspace, `/tmp` or a mounted `/var/factory/shared` without passing through any symlink, and SHALL name a regular file of at most 8 MiB, checked before and during the read. Otherwise the call SHALL fail locally with an error result and nothing SHALL be sent.
 
 #### Scenario: Screenshot in /tmp
 - **WHEN** the harness calls `write_artifact` with `path: "/tmp/login.png"`, a regular file
@@ -53,6 +53,14 @@ For `write_artifact` with `path`, the runtime SHALL read the file itself and sen
 #### Scenario: Directory
 - **WHEN** `path` names a directory in the workspace
 - **THEN** the call fails with an error that the path is not a regular file
+
+#### Scenario: Screenshot in the shared directory
+- **WHEN** the harness calls `write_artifact` with `path: "/var/factory/shared/login.png"`, a regular file written by a sidecar
+- **THEN** the control plane receives the request with the file's bytes as attachment and no `path`
+
+#### Scenario: File grows during the read
+- **WHEN** `/var/factory/shared/trace.zip` has 8 MiB at the size check and a sidecar appends to it while the runtime reads it
+- **THEN** the call fails with an error naming the 8 MiB limit, and nothing is sent
 
 ### Requirement: Early type check in the runtime
 Before sending a `write_artifact` call, the runtime SHALL check the content against the artifact types and return an error result for unsupported content without sending it. The control plane's own check SHALL stay authoritative.
