@@ -7,8 +7,8 @@
 - **Cancelling a subtree:** `cancel_subtree` (`crates/df-db/src/tasks/tree.rs`) locks the run rows of all descendants that are not final, then their task rows, reads the statuses again, and applies `Cancelled` parent before child. Because a parent is final before its child reports to it, nobody inside the subtree is woken (ADR-0055).
 - **Pull requests:** `tasks` stores the number, the URL and the merge time. It does not store that a pull request was closed, and without webhooks it does not learn of a merge. `ForgeClient::get_pull_request` (`crates/df-core/src/seams.rs`) returns `Open`, `Closed` or `Merged`. A plugin call may take up to `plugins.<name>.callTimeoutSeconds`.
 - **UI:** "Mark done" posts at once. `df-web` has the forge client (`WebState.forge`) but may not depend on `df-orchestrator` (`docs/architecture.md`). The details pane is a live region: every change of the task or of a direct subtask renders it again.
-- **Turn end in the runtime** (`crates/factory-agent/src/runner/turns.rs`): `run_turn` sends `TurnEnded`, pushes new commits (`push_new_commits`, with a `PushReport` if it tried), and then either starts the next turn at once, if a prompt is queued, or reports `AwaitingInput`. At the end of the run, finalize pushes again and `RunReport.workspace.task_branch_pushed` says whether the branch is on the remote.
-- **Queued messages:** a new run delivers the undelivered messages. A session with an open run takes them with `claim_held_back_messages` (`crates/df-db/src/tasks.rs`) between turns. Both react to the notification `TaskMessageQueued`.
+- **Pushes of the runtime:** the turn loop pushes new commits after each turn (`push_new_commits` in `crates/factory-agent/src/runner/turns.rs`), and finalize pushes once more. A subtask created during a turn starts at once, so it can check out the branch before that push.
+- **Tool calls in the runtime:** a call gets a `call_id`, waits in `OpenToolCalls` and is sent through the durable outbox. An interrupt answers every waiting call as cancelled.
 
 ## Goals / Non-Goals
 
@@ -16,7 +16,7 @@
 - `create_task` creates no task whose own dependencies form a deadlock with the open subtasks of the tasks above it.
 - After a parent becomes Done, its subtasks have a true status, and no open pull request loses its task.
 - One walk and one lock order for cancelling and closing a subtree.
-- An agent can have its own work reviewed: the subtask sees the commits of the turn that created or messaged it.
+- An agent can have its own work reviewed: the subtask sees every commit made before the call that created or messaged it.
 
 **Non-Goals:**
 - Every case in which a parent waits for good. Example: P creates A, and B with a `done` dependency on A. A completes without a pull request and stays `in_review`, so B never starts and P can't complete until a board member marks A done. No edge is wrong when B is created. `subtask-without-pr-done` solves it when A never pushed.
@@ -52,7 +52,7 @@ refuse(target, parent, edges):              # df-core, pure
 - Without a parent (a task of a board member) nothing waits for the new task; only the chat rule can apply.
 - Existing cycles don't make the search endless, because it visits each task once.
 - A task above P is always refused, also when a finished task between them means that it does not strictly wait for P. Such a dependency is of no use: when the task above becomes Done, closing (D3) cancels the waiting subtask.
-- The wait for the parent's push (D9) is no edge. It ends with a turn, not with a Completion.
+- **Delegated tasks are no edge.** `project-links-delegation` stops a delegated task from holding back its parent's Completion, so its pair (parent, subtask) must not count, or `create_task` would refuse valid dependencies. The query for the pairs therefore takes only pairs with both tasks in the project of the new task. Today that is every pair, so it can be written that way now.
 
 Alternatives:
 - **Refuse only the own task and the tasks above it:** about 20 lines less, but it misses the example "P creates A, and B that awaits A; A creates C that awaits B". Rejected.
@@ -66,17 +66,16 @@ Alternatives:
 | Problem | Text after "invalid dependency `<key>`: " |
 |---|---|
 | `Unknown`, `Twice` | as today |
-| `OwnTask` | "it is your own task. You can't complete while the new task is open, so it would never start. Leave this dependency out. If the new task needs your commits, set `base_task` to your own key: it then starts when your turn has ended and your commits are pushed." |
+| `OwnTask` | "it is your own task. You can't complete while the new task is open, so it would never start. Leave this dependency out. If the new task needs your commits, commit them and set `base_task` to your own key: this call pushes them, and the new task starts from them at once." |
 | `Above` | "it is a task above yours and can't complete before your subtasks have finished, so the new task would never start. Create it without this dependency, or leave the work to your parent and say so in your completion summary." |
 | `WaitsForCaller` | "it waits, directly or through other tasks, for your task or a task above it, so both would wait forever. Create the new task without this dependency, or leave the work to your parent and say so in your completion summary." |
 | `Chat` | "a chat never completes. Create the task without this dependency." |
 
-The description of `create_task` in `contract/mcp/factory-tools.v2.json` gets the short recipe of D10, and three of its arguments change:
+The description of `create_task` in `contract/mcp/factory-tools.v2.json` gets the short recipe of D10, and these parts change:
+- The general text explains kind `done` as "that task is done: its pull request merged, marked done by a board member, or closed with its parent task". Today it leaves the last case out.
 - `depends_on` states what is refused.
-- `base_task` says: with your own key, commit first and end your turn; the task starts when the turn has ended and your commits are pushed. The general text "Without depends_on it starts at once" names this exception.
+- `base_task` says: with your own key, commit first; the call pushes your commits, and commits you make later are not in the new task's first checkout.
 - `read_only` keeps "add the base task to `depends_on`" only for a base task that is another task.
-
-The results of `create_task` and `send_message` name the wait when there is one, so the agent does not poll for a subtask that can't start before its turn ends.
 
 ### D3: Status and pull request decide, in one walk
 
@@ -155,13 +154,17 @@ Alternative: rely on "the scheduler only sees committed rows" and cancel the rel
 
 ```text
 1. numbers = df-db: subtasks at any depth that are not final and have a pull request without a recorded merge
-2. states  = ask the forge for all of them in parallel, at most 3 s in total        (no transaction open)
+2. states  = ask the forge for all of them in parallel, within a time budget        (no transaction open)
 3. transaction: lock the subtree, read statuses and pull requests again, close with the states
 ```
 
 - **What changed in between:** the database wins. A recorded merge or a final status is taken from the row. A subtask or pull request that is new, or whose number is not in `states`, has no answer and stays open. If a new subtask has no pull request, its status decides as usual. A pull request that was closed, reopened or merged on the forge in the seconds between steps 2 and 3 is closed by the older answer; accepted, and a message reopens the task.
 - **All three paths ask:** "Mark done", the merge webhook and `merge_subtask_pr`. The webhook must ask too: with webhooks, merges are recorded, but a closing is not. A different rule per path would also give different results for the same tree. `merge_subtask_pr` asks after the forge merged and before `record_merge` opens its transaction.
-- **3 seconds in total**, not the plugin's timeout: the webhook is answered only after it is applied, so the forge waits for us, and so does a board member at the button. The delivery timeouts of the forges are (unverified); task 3.1 checks them. A webhook without any subtask to ask for makes no call.
+- **Time budget**, not the plugin's timeout:
+  - "Mark done" and `merge_subtask_pr`: 3 seconds per closing. A board member or an agent waits for the answer.
+  - Merge webhook: 2 seconds **per delivery**. The delivery is answered only after it is applied, and `WebhookApplier::apply` handles the matching projects and tasks one after the other, so one budget covers all of them. When it is used up, the remaining closings get no answer and their subtasks with a pull request stay open.
+  - Why 2 seconds: Forgejo waits 5 seconds for an answer (`[webhook] DELIVER_TIMEOUT`, default 5, [configuration cheat sheet](https://forgejo.org/docs/latest/admin/config-cheat-sheet/)), GitHub 10 seconds ([best practices for webhooks](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)); both checked on 2026-12-23. A delivery that takes longer counts as failed and can lose the merge itself (TD-115), which is worse than a subtask that stays open.
+  - A closing without any pull request to ask for makes no call.
 - **Where it lives:** `df-web`, `df-orchestrator` and `df-agent-channel` all need step 2, and `df-web` may not depend on `df-orchestrator`. It is a function over the `ForgeClient` trait in `crates/df-core/src/forge.rs`; step 1 is in `df-db`.
 - **Not polling:** this is one read at the moment of closing. ADR-0052 rejects a loop that asks the forge again and again to replace webhooks; the amendment there says so.
 
@@ -169,11 +172,12 @@ Alternative: rely on "the scheduler only sees committed rows" and cancel the rel
 
 - `mark_task_done` and the webhook path start with it.
 - **`record_merge` must change.** It calls `lock_task_status`, which locks the subtask's own run and task rows, before `complete_on_merge_as_tx`. Locking run rows of tasks below afterwards would break the order and could deadlock with a run end. `lock_task_status` therefore locks the subtree.
+- **`create_task` locks in the same order.** Today `create_task_on_tx` locks the parent and later the dependency targets. With a target that is older than the parent, a concurrent closing or cancelling, which locks tasks by id, can deadlock, and PostgreSQL aborts one side. One statement now locks the parent and the targets together (`ORDER BY id FOR SHARE`), at the place where the parent is locked today. This also closes the gap that cancelling has now.
 - A concurrent `pr.sync` job can't slip through: `record_pr` updates the task row and waits for the lock, and until it has written the number its job is still pending.
 
 ### D8: "Mark done" asks when it cancels something or does not know
 
-The button stays "Mark done", because the page can't know the answer without the forge. The work happens on the click, never while the pane is rendered:
+The button stays "Mark done", because the page can't know the answer without the forge. The work happens on the click, never while the pane is rendered. A task that can't be marked done (`queued`, `running`, already `completed`, deleted) is refused first, as today: no forge call and no confirmation. The status is checked again under the locks. Then:
 
 1. `POST /tasks/{key}/done` reads the states (D7, steps 1 and 2) and computes the result of the walk under the locks. If nothing would be cancelled and no state is unknown, it marks done.
 2. Otherwise it writes nothing (`mark_task_done` returns `DbError::ConfirmClosing` with the four lists) and answers 409 with `confirm_dialog`, already open. The button is disabled and shows that it works until the answer arrives.
@@ -186,45 +190,67 @@ The button stays "Mark done", because the page can't know the answer without the
 
 Alternatives: a preview rendered with the pane (rejected: a forge call per live update); a separate endpoint that loads the preview (rejected: the first POST does the same and needs no second route); always ask (rejected: people learn to click it away); never ask (rejected: a coordinator that is `waiting` usually has running subtasks).
 
-### D9: Subtasks on the parent's branch wait for its push
+### D9: `create_task` and `send_message` push first
 
-One wait per subtask covers the first start and the messages. It needs one message from the runtime, two columns and one SQL function.
+Before the runtime forwards a `create_task` or `send_message` call, it pushes the commits of the task branch. The subtask then starts, or gets its message, at once, and finds every commit that was made before the call. If the push fails, the control plane refuses the calls that need the commits. Commits made later in the same turn are not in the first checkout; accepted (decided on 2026-12-23).
 
-**Signal.** After the push step of every turn the runtime sends a new message `TaskBranchState { bool pushed = 1; }` (`AgentMessage.task_branch_state = <n1>`; the final number is assigned when the change is implemented). `pushed` means that HEAD is the last pushed commit, the same comparison as `RunReport.workspace.task_branch_pushed`. `AwaitingInput` is not enough: the runtime skips it when a prompt is already queued, and it does not say whether the push worked. A missing `PushReport` is not enough either: it also happens in a diverged workspace.
+The code allows it: `DriverRuntimeHandler::handle_mcp_call_tool` (`crates/factory-agent/src/runtime_handler.rs`) already prepares `write_artifact` before it sends the request, and `push_after_turn` (`crates/factory-agent/src/workspace.rs`) does nothing without new commits. Two things are missing: the handler can't reach the pushed state, which is a field of the turn loop, and it registers a call only after its preparation.
 
-**Columns on `tasks`.**
-- `branch_pushed_at`: when the runtime last said that everything is pushed. Set from `TaskBranchState { pushed: true }` and from a run end with `task_branch_pushed`.
-- `waits_for_push_since`: set on a subtask when its parent's agent creates it, or sends it a message, during a turn and `base_task_id = parent_id`. "During a turn" means that the calling run is not `awaiting_input` and has not ended, so a tool call that finishes after an interrupt does not set it. A board member's message clears it.
-
-**Rule**, as the SQL function `waits_for_parent_push(task)`, like `project_image_usable`:
+**The runtime reports, the control plane decides.** The runtime does not know which task a subtask is based on, so it does not read the arguments. It pushes before **every** `create_task` and `send_message` and adds what it found to the request:
 
 ```text
-waits_for_push_since is set
-  and the base task is not completed, failed or cancelled
-  and (branch_pushed_at of the base task is null or older than waits_for_push_since)
+ToolCallRequest.task_branch = <n1>          # the final number is assigned when the change is implemented
+TaskBranchCheck { string push_failure = 1; bool uncommitted_changes = 2; }
 ```
 
-**Used in three places:** `due_tasks` (`crates/df-db/src/runs.rs`) starts no run, `claim_held_back_messages` gives an open run no message, and the task page shows the reason. When the signal or the end of the parent's run arrives, the control plane publishes `TaskMessageQueued` and `TaskChanged` for its waiting subtasks, so the scheduler, the open session and the page react at once.
+- `push_failure` is empty if HEAD is the last pushed commit, else the reason.
+- The control plane knows the base task. If `push_failure` is set, it refuses `create_task` with the caller's own task as `base_task`, and `send_message` to a subtask whose base task is the caller's task. Nothing is created or sent.
+- Every other call goes through, so an agent with a diverged workspace can still message an unrelated subtask.
+- Without `task_branch` (read-only workspace, chat, a run that started before the upgrade) nothing is refused.
 
-- **No new lock:** the parent's session writes only the parent's row, and `create_task` and `send_message` write only the subtask's. The times come from one database clock. In the worst case of a race the subtask waits until the parent's next turn or run end, which is at most the keep-alive window away.
-- **Status:** none is added. `queued` fits, as for "Runs wait for the project image"; a task that also awaits a dependency is `awaiting_dependencies` first. A message to a subtask with an open run makes it `running`, as today. The line in "Now" gives the reason.
-- **Failed or rejected push:** the wait goes on. The runtime tries again after each turn and at the run end, and a rejection wakes the parent's agent with `push.rejected`.
-- **Turn followed at once by another turn:** the subtask starts after the first one. The runtime sends the signal before the next turn starts. The commits of the turn that asked for the review are there; waiting longer could take many turns.
-- **Run ends without a normal turn end:** finalize pushes also after a failed, stopped or limited run, so the wait normally ends with the run. If the sandbox is lost, the next run pushes what is left. If the parent becomes `failed` or another final status, nobody will push, and the subtask starts from what is on the forge.
-- **Way out for the rest** (diverged workspace, push rejected for good): a board member's message to the subtask starts it at once, and the page says so. A board member can also fix the parent or cancel the subtask.
-- **Keep-alive:** stays as it is. A message to an open run goes to the existing checkout, and the agent fetches it itself (`run-orchestration` "Read-only subtask instructions"). New is only that the message arrives after the push, so the fetch finds the commits. An open run with a waiting message is not released as idle, because it has an undelivered message.
-- **Writable subtasks** follow the same rule. `docs/content/using/build-a-feature.md` and the scripts `crates/fake-acp-agent/scripts/task-tree.yaml` and `read-only.yaml` create their subtasks and then end the turn, so no described flow needs an immediate start. In `task-tree.yaml` the first iteration starts a little later.
-- **Answers to questions** don't wait: a blocked subtask holds a run open, and the answer usually needs no new commit.
+The push before an unrelated `create_task` is not needed, but it does no harm: the turn end would push the same commits. One rule for both tools is simpler than comparing keys in the runtime.
+
+**One owner of the push.** A new `BranchPusher` in `crates/factory-agent/src/workspace.rs` holds `last_pushed_sha` and `diverged` behind one async lock, which is held during a push. The turn end, the tool handler and finalize all push through it. So two pushes never run at the same time, and the second one finds the commit already pushed. It also sends the `PushReport` and the timing and stores `last_pushed_sha` in the outbox state, as `push_new_commits` does today. A diverged workspace is not pushed and gives a `push_failure`.
+
+**Order in the handler:**
+
+```text
+1. register the call with a new call_id, or answer "cancelled" if the turn is interrupted
+2. push through BranchPusher in a spawned task; wait at most 2 minutes for it
+3. if the call is no longer registered, or the run is cancelled: answer "cancelled", send nothing
+4. send ToolCallRequest with task_branch
+```
+
+- **Order on the wire:** the `PushReport` goes into the outbox before the request, so the control plane has stored the push when it executes the call. The draft pull request can open earlier than today, which helps the reviewer.
+- **Reconnect:** only step 4 creates the request. It is sent again from the outbox with the same `call_id`, and the control plane executes a `call_id` once. The push is not repeated and no second task is created.
+- **Time:** a push normally takes seconds; the retries after connection errors wait 21 seconds in total. After 2 minutes the call goes on with the `push_failure` "the push did not finish within 2 minutes". The push itself is not killed. It ends in the background within its own limit (`DF_GIT_NETWORK_TIMEOUT_SECONDS`), and the next push waits for it.
+- **Interrupt:** the call is registered before the push, so an interrupt answers it at once with "Interrupted by …", like every open call. The push ends in the background, and step 3 sends nothing, also when the turn is over by then. A stop of the run is caught by the same check.
+
+**Error texts** (`crates/df-agent-channel/src/tools/delegation.rs`): "Nothing was created" or "Nothing was sent", then that the latest commits are not on the forge and the subtask would not see them, then the reason, then what to do:
+
+| Reason | What to do |
+|---|---|
+| starts with `df:` (push checks) | "Remove the findings from your unpushed commits (amend or rebase) and call again. If a human was asked to approve them, end your turn and call again after the approval." |
+| anything else (remote moved, diverged, forge down, not finished in time) | "Fix the cause if you can and call again. Otherwise ask a human with `ask_question`." |
+
+**`push.rejected`:** for a rejection by a push check the control plane also queues this message, and the agent gets it at the start of its next turn. Both texts carry the same `df:` findings; the message adds whether a human was asked. If the agent fixes the commits in the same turn, the message would report a problem that no longer exists. So an accepted push of the task branch also discards a `push.rejected` message that was not forwarded yet, where it closes the exception requests today (`push_accepted` in `crates/df-db/src/push_checks.rs`). If the push at the turn end is rejected again, no second message is queued while the first is undelivered, as today.
+
+**Uncommitted changes:** a successful call that concerns a subtask on the caller's branch gets one more sentence if `git status --porcelain` is not empty: "Your workspace has uncommitted changes; DF-21 does not see them." It is a note and not an error, because leftover files are common. New files that Git does not ignore count too, because a forgotten `git add` is the likely mistake.
+
+**Open run of the subtask (keep-alive):** as today, the message reaches the open run and the agent fetches by itself (`run-orchestration` "Read-only subtask instructions"). The commits are on the forge when the message arrives.
 
 Alternatives:
-- **A new dependency kind "pushed" or a parameter:** the agent must know and use it, and it does not cover messages. Rejected (decided on 2026-12-23).
-- **Wait until the parent is idle** (read its run state, no signal): waits through every following turn and can't see a failed push. Rejected.
-- **The parent's session clears a flag on each subtask:** locks parent and then child, against the order of a child that ends (child, then parent). Rejected.
-- **Push inside `create_task`:** the tool runs in the control plane, which can't push, and commits made later in the turn would be missing. Rejected.
+- **The subtask waits until the creator's turn has ended and its commits are pushed** (the design before 2026-12-23: a signal from the runtime, two columns, a rule in the scheduler). It would also include commits made after the call. Rejected after the review:
+  - A push can fail without a message to the parent's agent: non-fast-forward, forge failure, or after the third rejection message. Parent and subtask then wait for each other.
+  - One flag per task also holds back answers to questions.
+  - A tool call that overlaps the end of the parent's run can set a wait that nothing ends.
+- **The runtime refuses the call itself:** it would have to know the base task of every subtask, also of those from earlier runs. Rejected.
+- **`send_message` always goes through, with a warning:** the reviewer would start on old commits and waste the round. Rejected.
+- **The agent pushes by hand before the call:** it can forget it. Rejected.
 
 ### D10: Agents are taught the new way, in three texts that say the same
 
-A rule that only forbids the dependency on the own task leaves the agent without a way to get a review. So the recipe for it stands where an agent looks: in the base skill, in the playbook the skill comes from, and in short form in the `create_task` description, which the agent sees at the moment of the call. All three change in one task of the same group as D9 (task 5.9), because they describe behavior that exists only with D9.
+A rule that only forbids the dependency on the own task leaves the agent without a way to get a review. So the recipe for it stands where an agent looks: in the base skill, in the playbook the skill comes from, and in short form in the `create_task` description, which the agent sees at the moment of the call. All three change in one task of the same group as D9 (task 5.6), because they describe behavior that exists only with D9.
 
 **Base skill and playbook, section "Delegating".** The rule "Base subtasks on your own branch … only when their work belongs into it (iterations of a feature)" forbids the review if it is read literally. It becomes:
 
@@ -234,16 +260,16 @@ The recipe follows it:
 
 > To have your own work reviewed:
 > 1. Commit your work.
-> 2. Call `create_task` with a reviewer persona, `base_task` set to your own key and `read_only: true`. Leave `depends_on` out: a dependency on your own task is refused.
-> 3. End your turn. The review starts when your commits are pushed, and you are woken when it completes.
-> 4. If there are findings, fix them, commit, ask for the next round with `send_message`, and end your turn.
+> 2. Call `create_task` with a reviewer persona, `base_task` set to your own key and `read_only: true`. Leave `depends_on` out: a dependency on your own task is refused. The call pushes your commits and the review starts. If it returns an error because the push failed, nothing was created: fix the cause and call again.
+> 3. End your turn. You are woken when the review completes.
+> 4. If there are findings, fix them, commit, ask for the next round with `send_message` (it pushes your commits as well), and end your turn.
 > 5. Call `complete_task` when no findings are left, not before the review: it fails while the review is open.
 
 **`create_task` description**, added to the general text (the argument texts of D2 stay short):
 
-> To have your own work reviewed: commit, create the review with base_task set to your own key and read_only true, without depends_on, and end your turn. It starts when your commits are pushed, and you are woken when it completes. Fix the findings, commit, ask for the next round with send_message and end your turn. Call complete_task when no findings are left: it fails while the review is open.
+> To have your own work reviewed: commit, create the review with base_task set to your own key and read_only true, without depends_on. The call pushes your commits and the review starts; if the push fails, nothing is created. End your turn: you are woken when the review completes. Fix the findings, commit, ask for the next round with send_message and end your turn. Call complete_task when no findings are left: it fails while the review is open.
 
-The `send_message` description says that a message to a subtask on the own branch is delivered after the turn, once the commits are pushed. Today it says "delivered between turns".
+The `send_message` description says that the call pushes the caller's commits first, and that a message to a subtask on the caller's own branch is not sent if the push fails.
 
 ## Risks / Trade-offs
 
@@ -251,14 +277,14 @@ The `send_message` description says that a message to a subtask on the own branc
 - [Forge down while a parent is merged: subtasks with a pull request stay open below a Done parent, and nothing asks again] → They show up as "needs you" once they wait. A board member marks them done or cancels them.
 - [Without webhooks, a merged pull request of a subtask on the parent's branch also blocks the parent's `complete_task`, until a board member marks the subtask done] → Known to Peter Kurfer; handled separately: backlog (proposed at archive). TD-115 describes the related reconcile for missed webhooks.
 - [`create_task` in flight while the parent becomes Done] → The new subtask can appear right after the closing and then runs below a Done parent. The same gap exists for cancelling today. The parent's run is stopped or idle at that moment, so it is rare; a board member cancels the subtask.
-- [An agent waits inside its turn for a subtask on its own branch] → The subtask can't start before the turn ends, so this lasts until the turn budget is used up. The tool result and the description say to end the turn.
-- [A board member sends a note to a waiting subtask and starts it too early] → The page says that a message starts it now. A parent's later message brings the next round.
+- [Commits made after the call are missing in the first checkout] → Accepted. The descriptions say to commit first; a later `send_message` pushes and starts the next round.
+- [A push now runs inside a tool call] → It normally takes seconds, and the call waits at most 2 minutes.
+- [An agent whose branch can't be pushed can't message its subtasks on that branch at all] → Intended: they would work on old commits. The error says what to do, and a board member can still message them.
+- [A run that started before the upgrade sends no `task_branch`] → Its calls behave as today until the run ends.
 - [A subtask that stays open has a Done parent] → As today for "Mark done": its end wakes nobody, its questions go to humans, and with `subtask_merge: parent-agent` it needs a human once in review ("Needs you", "Parent agent gone").
 - [Pull request of a subtask into the branch of a merged parent] → It stays open and must be retargeted or closed by a human in the forge. This is not new; closing the subtask would hide it.
 - [Long lock lists for a large tree] → Bounded in practice by `tasks.maxDepth` and `tasks.maxOpenSubtasks`; the same as cancelling.
 
 ## Migration Plan
 
-- One forward-only migration: the two nullable columns and the SQL function of D9. Existing subtasks have no wait. No backfill: tasks that are deadlocked or were left open below a Done parent stay as they are.
-- A run that started before the upgrade has an old runtime that sends no `TaskBranchState`. Its subtasks start at the end of that run.
-- Rollback: restore the database backup taken before the upgrade (`docs/content/operations/upgrades.md`); there are no down migrations.
+No schema change and no backfill. Tasks that are deadlocked or were left open below a Done parent stay as they are; a board member cancels them or marks them done. Rollback: deploy the previous version; closed subtasks stay closed.

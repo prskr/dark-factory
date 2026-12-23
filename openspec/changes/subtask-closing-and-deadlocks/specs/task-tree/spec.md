@@ -82,11 +82,15 @@ Before subtasks are closed, the control plane SHALL read from the forge the stat
 - **THEN** `DF-31` becomes `cancelled`
 
 ### Requirement: Reading pull request states
-The forge SHALL be asked before any task is locked, for all subtasks at once and for at most 3 seconds in total. A PR without an answer by then, and a PR that the task got after the read, SHALL count as without an answer. Statuses and recorded merges SHALL be read again under the locks and SHALL win over the forge's answer.
+The forge SHALL be asked before any task is locked, for all subtasks at once, for at most 3 seconds, and for at most 2 seconds over all closings of one webhook delivery. A PR without an answer by then, and a PR that the task got after the read, SHALL count as without an answer. Statuses and recorded merges SHALL be read again under the locks and SHALL win over the forge's answer.
 
 #### Scenario: Slow forge
 - **WHEN** `DF-30` is marked done, the forge answers for `DF-31` (merged) at once and not within 3 seconds for `DF-32`
 - **THEN** `DF-31` is `completed`, `DF-32` stays open, and `DF-30` is `completed`
+
+#### Scenario: Two closings in one webhook delivery
+- **WHEN** one merge delivery completes `DF-30` and `OPS-7`, two projects on the same repository, and the forge doesn't answer about the PRs of their subtasks
+- **THEN** both are `completed`, their subtasks with a PR stay open, and the delivery is answered after at most 2 seconds of waiting for the forge
 
 #### Scenario: Pull request appears in between
 - **WHEN** the PR of `DF-31` is recorded after the states were read and before `DF-30` becomes Done
@@ -149,63 +153,13 @@ A Completion SHALL NOT close subtasks, also when it makes a read-only subtask Do
 - **WHEN** marking `DF-30` done cancelled `DF-33`, and a message then reopens `DF-30`
 - **THEN** `DF-30` is `queued` and `DF-33` stays `cancelled`
 
-### Requirement: Subtasks on the parent's branch wait for its push
-A subtask that an agent creates during a turn with its own task as base task SHALL NOT start a run before that turn has ended and all commits of the parent's task branch are on the forge. Meanwhile it SHALL have the status it would have without this wait. A subtask with another base task, or none, SHALL NOT wait.
+### Requirement: Subtasks on the parent's branch see its commits
+When an agent creates a subtask with its own task as base task, or sends a message to such a subtask, every commit it made on its task branch before the call SHALL be on the forge before the subtask starts or gets the message.
 
 #### Scenario: Review of the agent's own work
-- **WHEN** the agent of `DF-20` commits, creates read-only subtask `DF-21` with `base_task: "DF-20"`, commits again and ends its turn
-- **THEN** `DF-21` is `queued` without a run until both commits are pushed, and its first checkout contains both
-
-#### Scenario: Turn without new commits
-- **WHEN** the agent of `DF-30` has no unpushed commits, creates `DF-31` with `base_task: "DF-30"` and ends its turn
-- **THEN** a run of `DF-31` starts after the turn, although nothing was pushed
-
-#### Scenario: Next turn follows at once
-- **WHEN** a message for `DF-20` is queued during the turn that created `DF-21`, so that the next turn starts right after it
-- **THEN** a run of `DF-21` starts after the push of the first turn, while the next turn is running
-
-#### Scenario: Dependency as well
-- **WHEN** the agent of `DF-30` creates `DF-32` with `base_task: "DF-30"` and a `done` dependency on `DF-31`, and `DF-31` is merged three turns later
-- **THEN** `DF-32` is `awaiting_dependencies` until the merge and then starts without a further wait
-
-#### Scenario: Other base task
-- **WHEN** the agent of `DF-19` creates `DF-21` with `base_task: "DF-20"`
-- **THEN** `DF-21` starts during the turn of `DF-19`
-
-### Requirement: Messages to subtasks on the parent's branch wait for its push
-A message that an agent sends during a turn to a subtask based on its own task SHALL NOT reach that subtask's agent before the turn has ended and all commits of the parent's task branch are on the forge, neither in a new run nor in an open one. Other messages queued on the subtask meanwhile SHALL wait with it. Answers to questions SHALL NOT wait.
+- **WHEN** the agent of `DF-20` commits and, in the same turn, creates read-only subtask `DF-21` with `base_task: "DF-20"`
+- **THEN** `DF-21` starts without waiting for the end of the turn, and its first checkout contains the commit
 
 #### Scenario: Second review round
-- **WHEN** `DF-21` is `completed` without an open run, and the agent of `DF-20` commits a fix, sends "please look again" to `DF-21` and ends its turn
-- **THEN** `DF-21` is `queued`, its next run starts after the push, and its checkout contains the fix
-
-#### Scenario: Open run
-- **WHEN** the run of `DF-21` waits for input in its keep-alive window, and the agent of `DF-20` commits a fix and sends "please look again"
-- **THEN** the message reaches that run only after the push, so that a `git fetch` gets the fix, and the control plane does not refresh the checkout
-
-#### Scenario: Answer to a blocking question
-- **WHEN** the agent of `DF-20` answers a blocking question of `DF-21` during a turn
-- **THEN** `DF-21` gets the answer at once
-
-### Requirement: End of the wait for the parent's push
-A failed or rejected push, and a run that ends with unpushed commits, SHALL NOT end the wait; the next time all commits are pushed, at a turn end or a run end, SHALL. The wait SHALL also end when the parent becomes `completed`, `failed` or `cancelled`, and when a board member sends the subtask a message. The subtask then starts from what is on the forge.
-
-#### Scenario: Rejected push
-- **WHEN** the Git proxy rejects the push after the turn that created `DF-21`, and the push after the next turn is accepted
-- **THEN** no run of `DF-21` starts before the second push
-
-#### Scenario: Run stopped by a board member
-- **WHEN** a board member stops the run of `DF-20` during the turn that created `DF-21`, and the run's final push succeeds
-- **THEN** a run of `DF-21` starts
-
-#### Scenario: Sandbox lost
-- **WHEN** the sandbox of `DF-20` is lost during the turn that created `DF-21`, and `DF-20` resumes automatically
-- **THEN** `DF-21` waits until the resumed run has ended a turn with all commits pushed
-
-#### Scenario: Parent failed
-- **WHEN** the sandbox of `DF-20` is lost during the turn that created `DF-21`, and `DF-20` becomes `failed` after its last automatic resume
-- **THEN** a run of `DF-21` starts from the state of `factory/task/DF-20` on the forge
-
-#### Scenario: Diverged workspace
-- **WHEN** the workspace of `DF-20` is diverged, so that nothing is pushed, and its run ends
-- **THEN** `DF-21` stays `queued`, and a board member's message to `DF-21` starts its run
+- **WHEN** `DF-21` is `completed` without an open run, and the agent of `DF-20` commits a fix and sends "please look again" to `DF-21`
+- **THEN** a new run of `DF-21` starts, and its checkout contains the fix

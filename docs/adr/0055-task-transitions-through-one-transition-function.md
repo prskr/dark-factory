@@ -1,6 +1,6 @@
 # ADR-0055: Task transitions through one transition function
 
-- **Status:** Accepted (planned for iteration 3, `iter3-task-dependencies`)
+- **Status:** Accepted (planned for iteration 3, `iter3-task-dependencies`; amended 2026-12-23 by change `subtask-closing-and-deadlocks`)
 - **Date:** 2026-11-05
 - **Related:** [ADR-0016](0016-runs-and-triggers.md), [ADR-0043](0043-delegation-chain-chats-as-tasks.md), [ADR-0049](0049-lifecycle-events-outbox-and-ed25519-signatures.md), [ADR-0052](0052-dependencies-gate-the-first-start.md), [ADR-0053](0053-parallel-chats-topics-and-archiving.md)
 
@@ -23,7 +23,7 @@ The code doesn't treat it as one state machine. Eight statements in `df-db` (`cr
   - `TaskEvent` names what happened: created, message queued or withdrawn, run started, turn started or ended, run ended, marked done, cancelled, dependency satisfied, child ended.
   - `Transition` is the new status and resume time, plus **effects**: queue a message on a task, emit an event to another task, close pending requests, finalize the idle run, enqueue an outbox job (forge PR actions), publish, audit.
   - `Rejected` is a command the status doesn't allow (marking a running task done). An event that changes nothing returns an empty transition, not an error.
-- **One applier in `df-db`** (`apply_task_event`) locks the task (its run rows first, then the task row; for an event from another task only the task row), loads the snapshot, calls `transition`, writes the result and executes the effects **in the caller's transaction**. An effect on another task becomes an event for that task, applied in the same transaction from a work queue. Nothing is sent asynchronously.
+- **One applier in `df-db`** (`apply_task_event`) locks the task (its run rows first, then the task row; for an event from another task only the task row), loads the snapshot, calls `transition`, writes the result and executes the effects **in the caller's transaction**. An effect on another task becomes an event for that task, applied in the same transaction from a work queue. Nothing is sent asynchronously. For a list of events (cancelling a subtree, closing subtasks with their parent), all events of the list are applied first and their effects on other tasks afterwards, so a task that the same transaction cancels is never released or woken in between (change `subtask-closing-and-deadlocks`, not built yet).
 - **Other tasks' state is read inside the transaction, not through messages.** A dependency is satisfied according to its target's row (ADR-0052), and scope checks such as "the caller is the parent" read rows directly.
 - **Run state follows its own function** ([ADR-0061](0061-run-transitions-through-one-transition-function.md)). `runs.state` is not part of the task state machine; the scheduler's slot accounting stays outside both. A run raises task events.
 
