@@ -64,7 +64,8 @@ None.
 - `task-dependencies`: dependencies that can never be satisfied are refused; what "waits for" means; a `done` dependency is satisfied however its target became Done.
 - `task-tree`: closing subtasks with their parent; subtasks on the parent's branch see its commits; the scenario "Board member marks done".
 - `task-management`: "Mark a task done" and "Merged PR completes the task" close the subtasks.
-- `factory-mcp-server`: the runtime pushes before `create_task` and `send_message`; one push at a time; time limit and interrupt.
+- `factory-mcp-server`: the runtime pushes before `create_task` and `send_message`; one push at a time; time limit, interrupt and turn end.
+- `agent-channel`: "Runtime timings" also covers the push before a tool call.
 - `workspace-lifecycle`: a push before a tool call is no retry of a rejected push.
 - `push-checks`: an accepted push discards an obsolete `push.rejected` message.
 - `factory-tools`: errors, results and descriptions of `create_task` and `send_message`.
@@ -88,4 +89,5 @@ None.
   - Its proposal rejects "Completing a parent's subtasks when the parent becomes Done", because that would close subtasks whose own pull request is not merged. Subtasks with an open pull request stay open here, so that reason no longer applies; its author should drop the item.
   - Both change the glossary entry **Done**. The second to merge keeps both additions.
 - **`project-links-delegation`** excludes delegated tasks from cancelling a subtree. Closing must exclude them too, together with everything below them. Both walks use one query (design D5), so the exclusion is written once. A delegated task also must not count as something its parent waits for (design D1). Task 3.8 covers the order in which this change comes second. Both changes modify `task-ui` "Top-level tasks in the task list", `task-delegation` "Messages from a parent to its children" and `factory-tools` "send_message"; the one archived second merges the texts.
+- **`run-job-tool`** edits the same places: `crates/factory-agent/src/runtime_handler.rs` (it runs `run_job` and `cancel_job` there instead of forwarding them), the turn loop (`crates/factory-agent/src/runner/turns.rs`), the skill `dark-factory-basics` and the playbook. No requirement contradicts the other change; the second to merge rebases.
 - **`task-retention`** is built. Its closed time is set for every status change, so closed subtasks count from the moment their parent became Done. A subtask that stays open keeps its tree from being deleted, which is wanted. Deleted tasks are final, so closing does not change them and does not ask the forge about them.
