@@ -1,6 +1,6 @@
 # ADR-0034: Task hierarchy, subtask branches and merging
 
-- **Status:** Accepted (planned for iteration 3, amended by ADR-0041 and ADR-0043: no group tasks; amended 2026-11-02 for `iter3-task-tree`: `base_task` replaces `subtask_base`, `subtask_merge` per project, open subtasks, limits; amended 2026-12-22 by change `subtask-closing-and-deadlocks`, not built yet: subtasks are closed with their parent, own tool for subtasks on the own branch)
+- **Status:** Accepted (planned for iteration 3, amended by ADR-0041 and ADR-0043: no group tasks; amended 2026-11-02 for `iter3-task-tree`: `base_task` replaces `subtask_base`, `subtask_merge` per project, open subtasks, limits; amended 2026-12-22 by change `subtask-closing-and-deadlocks`, not built yet: subtasks are closed with their parent)
 - **Date:** 2026-10-17
 - **Related:** [ADR-0011](0011-authentication-authorization-personas.md), [ADR-0016](0016-runs-and-triggers.md), [ADR-0025](0025-pr-and-branch-handling.md), [ADR-0026](0026-chats-dependencies-project-context.md), [ADR-0033](0033-branch-rewrites-fan-out-and-merge-triggers.md), [ADR-0041](0041-tasks-based-on-another-tasks-branch.md), [ADR-0043](0043-delegation-chain-chats-as-tasks.md)
 
@@ -11,7 +11,7 @@ Delegation (ADR-0016) implied parents and children but never specified them. Big
 ## Decision
 
 - **Tree of tasks:** every task has an optional parent; any depth, any number of children. The tree groups work; ordering stays with `depends_on` dependencies (ADR-0026, ADR-0033, ADR-0052). Task keys stay flat per project (`DF-57`, not `DF-42.3`). Stored as a `parent_id` column, queried with recursive CTEs.
-- **Subtask branches:** a subtask branches off the default branch unless it is created with a `base_task` (ADR-0041). An agent that wants a subtask on its own branch (an iteration of a feature, or a review of its own work) uses the factory tool `create_subtask_on_my_branch`, which sets the caller's task as base task (change `subtask-closing-and-deadlocks`; until then it passes itself as `base_task` to `create_task`). There is no separate per-tree base setting: where a branch starts and where its PR targets loosens nothing, only merging does.
+- **Subtask branches:** a subtask branches off the default branch unless it is created with a `base_task` (ADR-0041). An agent that wants a subtask on its own branch (an iteration of a feature, or a review of its own work) passes itself as `base_task`. There is no separate per-tree base setting: where a branch starts and where its PR targets loosens nothing, only merging does.
 - **Merging (`subtask_merge`):** a project setting, `human` (default) or `parent-agent`. With `parent-agent`, an agent may merge a subtask's PR through the factory tool `merge_subtask_pr` when:
   - the caller is the subtask's parent;
   - the PR's base is the caller's own task branch;

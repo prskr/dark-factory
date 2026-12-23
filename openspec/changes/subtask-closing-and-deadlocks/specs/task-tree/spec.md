@@ -17,36 +17,6 @@
 - **WHEN** a board member marks `DF-30` done and confirms it while `DF-31` is open, `waiting` and without a PR
 - **THEN** `DF-30` becomes `completed` and `DF-31` becomes `cancelled`
 
-### Requirement: Base task at creation
-`create_task` SHALL accept an optional `base_task` (task key): a task of the run's project, other than the caller's own, that is not Done (`completed`), `failed` or `cancelled`. Any other value SHALL produce an error result naming the key and create nothing. A subtask on the caller's own branch is created with `create_subtask_on_my_branch` (`factory-tools`). The base task SHALL NOT change after creation. `base_task` and `branch` together SHALL produce an error result and create nothing.
-
-#### Scenario: Reviewer based on the implementation
-- **WHEN** the agent of `DF-19` creates `DF-21` with `base_task: "DF-20"`
-- **THEN** `DF-21` has base task `DF-20`
-
-#### Scenario: Iteration on the feature branch
-- **WHEN** the agent of `DF-30` creates `DF-31` with `create_subtask_on_my_branch`
-- **THEN** `DF-31` has parent `DF-30` and base task `DF-30`
-
-#### Scenario: Base task already done
-- **WHEN** `create_task` names `base_task: "DF-5"` and `DF-5` is `completed`
-- **THEN** the result has `is_error: true` naming `DF-5` and no task is created
-
-#### Scenario: Unknown base task
-- **WHEN** `create_task` names `base_task: "DF-999"`, which doesn't exist in the project
-- **THEN** the result has `is_error: true` naming `DF-999` and no task is created
-
-### Requirement: Read-only subtasks need a base task and are none
-A task of kind `task` with a read-only workspace SHALL have a base task. A task with a read-only workspace, chats included, SHALL NOT be the base task of another task: `create_task` naming one as `base_task` SHALL produce the invalid base task error, naming the read-only workspace as a possible reason, and create nothing. A read-only subtask created with `create_subtask_on_my_branch` SHALL have the caller's task as base task.
-
-#### Scenario: Read-only subtask as base task
-- **WHEN** an agent calls `create_task` with `base_task: "DF-21"` and `DF-21` is a read-only subtask
-- **THEN** the result has `is_error: true` naming `DF-21` and a read-only workspace as a reason, and no task is created
-
-#### Scenario: Read-only subtask on the caller's own branch
-- **WHEN** the agent of `DF-30` calls `create_subtask_on_my_branch` without `writable`
-- **THEN** a read-only subtask with parent `DF-30` and base task `DF-30` exists
-
 ## ADDED Requirements
 
 ### Requirement: Closing subtasks with their parent
@@ -182,14 +152,3 @@ A Completion SHALL NOT close subtasks, also when it makes a read-only subtask Do
 #### Scenario: Parent reopened
 - **WHEN** marking `DF-30` done cancelled `DF-33`, and a message then reopens `DF-30`
 - **THEN** `DF-30` is `queued` and `DF-33` stays `cancelled`
-
-### Requirement: Subtasks on the parent's branch see its commits
-When an agent creates a subtask on its own branch, or sends a message to such a subtask, every commit it made on its task branch before the call SHALL be on the forge before the subtask starts or gets the message.
-
-#### Scenario: Review of the agent's own work
-- **WHEN** the agent of `DF-20` commits and, in the same turn, creates `DF-21` with `create_subtask_on_my_branch`
-- **THEN** `DF-21` starts without waiting for the end of the turn, and its first checkout contains the commit
-
-#### Scenario: Second review round
-- **WHEN** `DF-21` is `completed` without an open run, and the agent of `DF-20` commits a fix and sends "please look again" to `DF-21`
-- **THEN** a new run of `DF-21` starts, and its checkout contains the fix

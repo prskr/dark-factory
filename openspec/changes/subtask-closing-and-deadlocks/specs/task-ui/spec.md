@@ -43,11 +43,11 @@ The details pane SHALL show the task status as a select above Project. Its menu 
 ## ADDED Requirements
 
 ### Requirement: Mark done asks before it cancels subtasks
-If "Mark done" would cancel subtasks, or if the forge gives no answer about the PR of a subtask, the page SHALL show a confirmation, and nothing SHALL change until it is accepted. The confirmation SHALL list the subtasks that are cancelled (with the reason, unfinished or PR closed without a merge), become done, stay open, and stay open because the state of their PR is unknown. Otherwise "Mark done" SHALL work without a confirmation.
+If "Mark done" would cancel subtasks, or if the forge gives no answer about the PR of a subtask, the page SHALL show a confirmation that lists both kinds, the cancelled ones with the reason (unfinished, or PR closed without a merge), and nothing SHALL change until it is accepted. Once accepted, the subtasks SHALL be closed by their state at that moment, without another question. Otherwise "Mark done" SHALL work without a confirmation.
 
 #### Scenario: Confirmation lists the subtasks
-- **WHEN** `DF-30` is `waiting`, its subtask `DF-33` is `running` without a PR, the PR of `DF-34` was closed without a merge, `DF-32` is `in_review` without a PR, `DF-31` has an open PR, and a board member presses "Mark done"
-- **THEN** a dialog says that `DF-33` (unfinished) and `DF-34` (PR closed without a merge) are cancelled, `DF-32` becomes done and `DF-31` stays open, and no status has changed
+- **WHEN** `DF-30` is `waiting`, its subtask `DF-33` is `running` without a PR, the PR of `DF-34` was closed without a merge, and a board member presses "Mark done"
+- **THEN** a dialog says that `DF-33` (unfinished) and `DF-34` (PR closed without a merge) are cancelled, and no status has changed
 
 #### Scenario: Confirmed
 - **WHEN** the board member accepts that confirmation
@@ -65,16 +65,9 @@ If "Mark done" would cancel subtasks, or if the forge gives no answer about the 
 - **WHEN** the dialog is open and a live update of the details pane arrives
 - **THEN** the dialog stays open
 
-### Requirement: Mark done confirms what was shown
-An accepted confirmation SHALL carry the subtasks it showed as cancelled and as unknown. If marking done would then cancel a subtask that was not shown as cancelled, or finds an unknown state that was not shown as unknown, nothing SHALL change and a new confirmation with the current subtasks SHALL be shown.
-
-#### Scenario: Pull request closed while the dialog is open
-- **WHEN** the dialog showed `DF-31` as staying open, its PR is closed without a merge, and the board member accepts
-- **THEN** no status changes and a new dialog shows `DF-31` as cancelled
-
-#### Scenario: Pull request merged while the dialog is open
-- **WHEN** the dialog showed `DF-31` as staying open and `DF-33` as cancelled, the PR of `DF-31` is merged, and the board member accepts
-- **THEN** `DF-30` and `DF-31` are `completed` and `DF-33` is `cancelled`
+#### Scenario: Subtask changed while the dialog is open
+- **WHEN** the dialog listed only `DF-33` (unfinished), `DF-33` became `in_review` without a PR and the PR of `DF-31` was closed without a merge meanwhile, and the board member accepts
+- **THEN** `DF-30` and `DF-33` are `completed` and `DF-31` is `cancelled`, without another dialog
 
 ### Requirement: Details rendering does not ask the forge
 Rendering or live-updating the details pane SHALL NOT read PR states from the forge; only pressing "Mark done" and accepting its confirmation SHALL.
@@ -82,10 +75,3 @@ Rendering or live-updating the details pane SHALL NOT read PR states from the fo
 #### Scenario: Live updates
 - **WHEN** the page of `DF-30`, whose subtask `DF-31` has a PR, is open and `DF-31` changes its status five times
 - **THEN** the forge gets no request for the PR of `DF-31`
-
-### Requirement: Delegation row of create_subtask_on_my_branch
-The transcript SHALL show a call of `create_subtask_on_my_branch` that created a task like one of `create_task`: with the created task's key, title and persona.
-
-#### Scenario: Review created
-- **WHEN** the agent of `DF-20` created `DF-21` "Review the login fix" for `reviewer` with `create_subtask_on_my_branch`
-- **THEN** the transcript of `DF-20` shows the row "Created DF-21 · Review the login fix · reviewer"
