@@ -44,7 +44,7 @@ image:
     # df-core default of harness.mistralVibe.image).
     mistralVibe:
       repository: ghcr.io/prskr/dark-factory/mistral-vibe-harness
-      tag: '3.2.7'
+      tag: '3.2.8'
       digest: ''
 
 database:
