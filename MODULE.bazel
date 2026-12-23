@@ -448,7 +448,7 @@ http_archive(
 # mistral-vibe-harness): a python-build-standalone prefix with the hash-locked wheels of
 # requirements.lock and a glibc runtime from the pinned Debian packages below. `check_versions.sh`
 # compares VIBE_VERSION with the other copies of the version.
-VIBE_VERSION = "3.2.7"
+VIBE_VERSION = "3.2.8"
 
 PBS_RELEASE = "20261215"
 
