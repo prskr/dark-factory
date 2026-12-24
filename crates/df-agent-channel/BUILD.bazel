@@ -63,6 +63,9 @@ rust_library(
 
 rust_test(
     name = "df_agent_channel_test",
+    # 900 s: on the CI runner it shares the CPUs and the test PostgreSQL with the other
+    # container-backed tests and times out at the 300 s of `medium`.
+    size = "large",
     compile_data = ["//contract:mcp"],
     crate = ":df_agent_channel_test_util",
     # `crate` does not pass on the library's features.
