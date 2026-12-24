@@ -33,13 +33,19 @@ async fn coordinator_delegates_implementation_and_review_and_relays_the_next_rou
 
             // The implementation completes, which releases the review; both wake the coordinator,
             // whose relay of the review reopens the implementation for a second completion.
+            // Neither child commits, so no run pushed its task branch: subtasks without a pull
+            // request, Done at once instead of `in_review`.
             let implementation = world.child_of(&coordinator, IMPLEMENTATION).await?;
             let review = world.child_of(&coordinator, REVIEW).await?;
-            world.wait_for_runs(&implementation, 2).await?;
-            world.wait_for_runs(&review, 1).await?;
+            world
+                .wait_for_runs(&implementation, 2, TaskStatus::Completed)
+                .await?;
+            world
+                .wait_for_runs(&review, 1, TaskStatus::Completed)
+                .await?;
             for key in [&implementation, &review] {
                 let status = db::task_status(&world.pool, key).await?;
-                assert_eq!(status, TaskStatus::InReview, "{key}");
+                assert_eq!(status, TaskStatus::Completed, "{key}");
             }
             let wakeups = db::system_messages(
                 &world.pool,

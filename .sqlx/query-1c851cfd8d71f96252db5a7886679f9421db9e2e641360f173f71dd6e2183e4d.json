@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status, resume_at, auto_resumes, pr_number IS NOT NULL AS \"has_pr!\",\n             pr_merged_at IS NOT NULL AS \"merged!\", parent_id IS NOT NULL AS \"has_parent!\",\n             kind, archived_at IS NOT NULL AS \"archived!\", read_only_workspace,\n             key, deleted_at IS NOT NULL AS \"deleted!\"\n         FROM tasks WHERE id = $1 FOR UPDATE",
+  "query": "SELECT t.status, t.resume_at, t.auto_resumes, t.pr_number IS NOT NULL AS \"has_pr!\",\n             t.pr_merged_at IS NOT NULL AS \"merged!\", t.parent_id IS NOT NULL AS \"has_parent!\",\n             t.kind, t.archived_at IS NOT NULL AS \"archived!\", t.read_only_workspace,\n             t.key, t.branch, t.deleted_at IS NOT NULL AS \"deleted!\",\n             (t.parent_id IS NULL OR p.kind = 'chat' OR p.project_id <> t.project_id)\n                 AS \"top_level!\"\n         FROM tasks t LEFT JOIN tasks p ON p.id = t.parent_id\n         WHERE t.id = $1 FOR UPDATE OF t",
   "describe": {
     "columns": [
       {
@@ -95,7 +95,24 @@
       },
       {
         "ordinal": 10,
+        "name": "branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "top_level!",
         "type_info": "Bool",
         "origin": "Expression"
       }
@@ -116,8 +133,10 @@
       null,
       false,
       false,
+      false,
+      null,
       null
     ]
   },
-  "hash": "5b1c3a4db227cdd6b90cef3fd443a02ac3b9c9afd1348272d5c586e266bdd784"
+  "hash": "1c851cfd8d71f96252db5a7886679f9421db9e2e641360f173f71dd6e2183e4d"
 }

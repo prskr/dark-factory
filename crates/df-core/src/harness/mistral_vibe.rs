@@ -5,8 +5,6 @@
 //! inference endpoint so first-party requests stay at the gateway, the persona's model as the
 //! only and active model, and every network feature off.
 
-use std::fmt::Write as _;
-
 use super::ConfigInput;
 use crate::model_provider::WireApi;
 
@@ -23,6 +21,47 @@ const BUILTIN_PROVIDER: &str = "mistral";
 /// repository's `AGENTS.md` and its `.vibe/` configuration without asking (design D2).
 pub(super) const TRUSTED_FOLDERS: &str = "trusted = [\"/data/repo\"]\nuntrusted = []\n";
 
+/// The document of design D2/D10 as a serde struct, serialized with `toml`: the serializer
+/// escapes the model ID and the base URLs, so neither can inject keys into the document. The
+/// field order is the document's order, values before the tables, as TOML requires.
+#[derive(serde::Serialize)]
+struct Config {
+    active_model: String,
+    default_approval_policy: &'static str,
+    enable_telemetry: bool,
+    enable_model_catalog: bool,
+    enable_builtin_models: bool,
+    enable_update_checks: bool,
+    enable_connectors: bool,
+    enable_pr_monitoring: bool,
+    enable_otel: bool,
+    vibe_base_url: String,
+    session_logging: SessionLogging,
+    providers: Vec<Provider>,
+    models: Vec<Model>,
+}
+
+#[derive(serde::Serialize)]
+struct SessionLogging {
+    generate_titles: bool,
+}
+
+#[derive(serde::Serialize)]
+struct Provider {
+    name: &'static str,
+    api_base: String,
+    api_key_env_var: &'static str,
+    api_style: &'static str,
+    backend: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct Model {
+    name: String,
+    provider: &'static str,
+    alias: String,
+}
+
 /// Renders the document of design D2/D10. `limits` are not rendered: the verified Vibe schema of
 /// task 1.7 takes no limit keys in the design's model entry, and the Mistral preset models carry
 /// none. The backend of the provider `df` follows the provider kind: `mistral` speaks Mistral's
@@ -32,45 +71,45 @@ pub(super) const TRUSTED_FOLDERS: &str = "trusted = [\"/data/repo\"]\nuntrusted 
 /// is a built-in connector in Vibe 3.2, off through `enable_connectors = false`; the document
 /// does not list it in `disabled_tools`, where Vibe warns that the name matches no tool.
 pub(super) fn render_config(input: &ConfigInput<'_>) -> String {
-    let model = toml_string(input.model_id);
-    let api_base = toml_string(&format!("{}/v1", input.base_url));
-    let base_url = toml_string(input.base_url);
+    let api_base = format!("{}/v1", input.base_url);
     let style = api_style(input.wire_api);
-    let backend = input.provider_kind.as_str();
-    format!(
-        "active_model = {model}\n\
-         default_approval_policy = \"auto-approve\"\n\
-         enable_telemetry = false\n\
-         enable_model_catalog = false\n\
-         enable_builtin_models = false\n\
-         enable_update_checks = false\n\
-         enable_connectors = false\n\
-         enable_pr_monitoring = false\n\
-         enable_otel = false\n\
-         vibe_base_url = {base_url}\n\
-         \n\
-         [session_logging]\n\
-         generate_titles = false\n\
-         \n\
-         [[providers]]\n\
-         name = \"{PROVIDER}\"\n\
-         api_base = {api_base}\n\
-         api_key_env_var = \"MISTRAL_API_KEY\"\n\
-         api_style = \"{style}\"\n\
-         backend = \"{backend}\"\n\
-         \n\
-         [[providers]]\n\
-         name = \"{BUILTIN_PROVIDER}\"\n\
-         api_base = {api_base}\n\
-         api_key_env_var = \"MISTRAL_API_KEY\"\n\
-         api_style = \"{style}\"\n\
-         backend = \"generic\"\n\
-         \n\
-         [[models]]\n\
-         name = {model}\n\
-         provider = \"{PROVIDER}\"\n\
-         alias = {model}\n",
-    )
+    let config = Config {
+        active_model: input.model_id.to_owned(),
+        default_approval_policy: "auto-approve",
+        enable_telemetry: false,
+        enable_model_catalog: false,
+        enable_builtin_models: false,
+        enable_update_checks: false,
+        enable_connectors: false,
+        enable_pr_monitoring: false,
+        enable_otel: false,
+        vibe_base_url: input.base_url.to_owned(),
+        session_logging: SessionLogging {
+            generate_titles: false,
+        },
+        providers: vec![
+            Provider {
+                name: PROVIDER,
+                api_base: api_base.clone(),
+                api_key_env_var: "MISTRAL_API_KEY",
+                api_style: style,
+                backend: input.provider_kind.as_str(),
+            },
+            Provider {
+                name: BUILTIN_PROVIDER,
+                api_base,
+                api_key_env_var: "MISTRAL_API_KEY",
+                api_style: style,
+                backend: "generic",
+            },
+        ],
+        models: vec![Model {
+            name: input.model_id.to_owned(),
+            provider: PROVIDER,
+            alias: input.model_id.to_owned(),
+        }],
+    };
+    toml::to_string(&config).expect("a struct of strings, booleans and lists always serializes")
 }
 
 /// The `api_style` of the provider for `wire_api` (verified against Vibe 3.2.4, task 1.7).
@@ -80,28 +119,6 @@ const fn api_style(wire_api: WireApi) -> &'static str {
         WireApi::OpenAiResponses => "openai-responses",
         WireApi::AnthropicMessages => "anthropic",
     }
-}
-
-/// `value` as a TOML basic string: quoted, with the escapes TOML defines, so a model ID or base
-/// URL cannot inject keys into the document.
-fn toml_string(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                write!(out, "\\u{:04X}", c as u32).expect("writing to a String cannot fail");
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 #[cfg(test)]
@@ -214,6 +231,29 @@ mod tests {
                 document["vibe_base_url"].as_str(),
                 Some(BASE_URL),
                 "{kind}: {document:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_rendered_document_round_trips_the_model_id_and_the_base_urls() {
+        // The serializer escapes what TOML defines; parsing the document back returns the
+        // values unchanged, also when they contain quotes, backslashes or control characters.
+        let model_id = "mistral-\"large\"\\\t4";
+        let document = parse(&render(
+            model_id,
+            WireApi::OpenAiChat,
+            ProviderKind::Generic,
+        ));
+        assert_eq!(document["active_model"].as_str(), Some(model_id));
+        let model = &document["models"][0];
+        assert_eq!(model["name"].as_str(), Some(model_id));
+        assert_eq!(model["alias"].as_str(), Some(model_id));
+        assert_eq!(document["vibe_base_url"].as_str(), Some(BASE_URL));
+        for provider in document["providers"].as_array().unwrap() {
+            assert_eq!(
+                provider["api_base"].as_str(),
+                Some("https://gateway.example:8443/inference/v1")
             );
         }
     }

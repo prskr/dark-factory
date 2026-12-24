@@ -27,7 +27,7 @@ use crate::pool::DbError;
 use crate::run_events::{RunEnv, apply_run_event};
 use crate::runs::{active_run_of_task, state_list};
 use crate::task_views::status_list;
-use crate::tasks::TaskMessageRow;
+use crate::tasks::{TaskMessageRow, on_existing_branch};
 use df_core::{ProjectId, PromptId, RunId, TaskKey, TaskStatus};
 use df_proto::prost::Message;
 use df_proto::transcript::v1::{ContentBlock, WebhookReceived};
@@ -378,11 +378,14 @@ async fn load_snapshot(
     reject_deleted: bool,
 ) -> Result<TaskSnapshot, DbError> {
     let row = sqlx::query!(
-        r#"SELECT status, resume_at, auto_resumes, pr_number IS NOT NULL AS "has_pr!",
-             pr_merged_at IS NOT NULL AS "merged!", parent_id IS NOT NULL AS "has_parent!",
-             kind, archived_at IS NOT NULL AS "archived!", read_only_workspace,
-             key, deleted_at IS NOT NULL AS "deleted!"
-         FROM tasks WHERE id = $1 FOR UPDATE"#,
+        r#"SELECT t.status, t.resume_at, t.auto_resumes, t.pr_number IS NOT NULL AS "has_pr!",
+             t.pr_merged_at IS NOT NULL AS "merged!", t.parent_id IS NOT NULL AS "has_parent!",
+             t.kind, t.archived_at IS NOT NULL AS "archived!", t.read_only_workspace,
+             t.key, t.branch, t.deleted_at IS NOT NULL AS "deleted!",
+             (t.parent_id IS NULL OR p.kind = 'chat' OR p.project_id <> t.project_id)
+                 AS "top_level!"
+         FROM tasks t LEFT JOIN tasks p ON p.id = t.parent_id
+         WHERE t.id = $1 FOR UPDATE OF t"#,
         task_id.as_uuid()
     )
     .fetch_optional(&mut **tx)
@@ -390,24 +393,17 @@ async fn load_snapshot(
     let Some(row) = row else {
         return Err(DbError::NotFound(format!("task `{task_id}` not found")));
     };
+    let key: TaskKey = row.key.parse()?;
+    let existing_branch = on_existing_branch(&key, &row.branch);
     if reject_deleted && row.deleted {
-        return Err(DbError::TaskDeleted(row.key.parse()?));
+        return Err(DbError::TaskDeleted(key));
     }
-    let active_run = sqlx::query_scalar!(
-        r#"SELECT CASE
-             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND stop_requested_at IS NULL
-                          AND state <> ALL($2))
-                 THEN 'connected'
-             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND stop_requested_at IS NOT NULL
-                          AND state <> ALL($3))
-                 THEN 'stop_requested'
-             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND state = 'finalizing')
-                 THEN 'finalizing'
-             ELSE 'none'
-         END AS "active_run!""#,
-        task_id.as_uuid(),
-        &state_list(RunState::NOT_COMMANDABLE),
-        &state_list(RunState::TERMINAL),
+    // A separate statement after the row lock: under READ COMMITTED a statement that waited for
+    // the lock re-reads only the locked row, so an `EXISTS` in the same statement can miss a
+    // child whose creation committed meanwhile. Read here, every committed child is seen.
+    let is_base_task = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM tasks c WHERE c.base_task_id = $1) AS "is_base_task!""#,
+        task_id.as_uuid()
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -453,13 +449,7 @@ async fn load_snapshot(
         status: row.status.parse()?,
         resume_at: row.resume_at.map(Into::into),
         auto_resumes: row.auto_resumes,
-        active_run: match active_run.as_str() {
-            "connected" => ActiveRun::Connected,
-            "stop_requested" => ActiveRun::StopRequested,
-            "finalizing" => ActiveRun::Finalizing,
-            "none" => ActiveRun::None,
-            other => return Err(DbError::InvalidData(format!("active run `{other}`"))),
-        },
+        active_run: active_run(tx, task_id).await?,
         ever_ran,
         unsatisfied_dependencies,
         undelivered_messages,
@@ -469,7 +459,69 @@ async fn load_snapshot(
             (true, true) => PrState::Merged,
         },
         has_parent: row.has_parent,
+        top_level: row.top_level,
+        existing_branch,
+        task_branch_ever_pushed: task_branch_ever_pushed(tx, task_id).await?,
+        is_base_task,
     })
+}
+
+/// The active run of the task, as the status rules see it.
+async fn active_run(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+) -> Result<ActiveRun, DbError> {
+    let active_run = sqlx::query_scalar!(
+        r#"SELECT CASE
+             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND stop_requested_at IS NULL
+                          AND state <> ALL($2))
+                 THEN 'connected'
+             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND stop_requested_at IS NOT NULL
+                          AND state <> ALL($3))
+                 THEN 'stop_requested'
+             WHEN EXISTS (SELECT 1 FROM runs WHERE task_id = $1 AND state = 'finalizing')
+                 THEN 'finalizing'
+             ELSE 'none'
+         END AS "active_run!""#,
+        task_id.as_uuid(),
+        &state_list(RunState::NOT_COMMANDABLE),
+        &state_list(RunState::TERMINAL),
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(match active_run.as_str() {
+        "connected" => ActiveRun::Connected,
+        "stop_requested" => ActiveRun::StopRequested,
+        "finalizing" => ActiveRun::Finalizing,
+        "none" => ActiveRun::None,
+        other => return Err(DbError::InvalidData(format!("active run `{other}`"))),
+    })
+}
+
+/// Whether a run of the task recorded a push of its task branch: a ref named
+/// `refs/heads/<branch>` in any push of the task's runs, whatever the verdict of the ref or of
+/// the push. A refused push can have reached the forge and can leave a pending exception request
+/// that a Done must not close, so every recorded push counts and a late verdict never hides
+/// work. An empty branch (a chat, a read-only subtask) matches no ref.
+async fn task_branch_ever_pushed(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM git_pushes p
+             JOIN runs r ON r.id = p.run_id
+             JOIN tasks t ON t.id = r.task_id
+             WHERE t.id = $1
+               AND EXISTS (
+                 SELECT 1 FROM jsonb_array_elements(p.refs) AS u(ref)
+                 WHERE u.ref ->> 'name' = 'refs/heads/' || t.branch
+               )
+           ) AS "pushed!""#,
+        task_id.as_uuid()
+    )
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 /// Whether an approval request of the task is pending.

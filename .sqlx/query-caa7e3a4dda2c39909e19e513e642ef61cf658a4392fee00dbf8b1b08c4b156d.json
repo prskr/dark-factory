@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM tasks\n         WHERE project_id = $1 AND key = $2 AND status <> ALL($3) AND NOT read_only_workspace",
+  "query": "SELECT id FROM tasks\n         WHERE project_id = $1 AND key = $2 AND status <> ALL($3) AND NOT read_only_workspace\n         FOR SHARE",
   "describe": {
     "columns": [
       {
@@ -26,5 +26,5 @@
       false
     ]
   },
-  "hash": "e080646c75d7f32d7b10065145342682adda7aea6b909d78dbd176f387566fe2"
+  "hash": "caa7e3a4dda2c39909e19e513e642ef61cf658a4392fee00dbf8b1b08c4b156d"
 }

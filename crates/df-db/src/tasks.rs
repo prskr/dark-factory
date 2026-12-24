@@ -133,8 +133,14 @@ impl TaskRow {
 
     /// Whether the task started on an existing branch rather than its own `factory/task/<KEY>`.
     pub fn on_existing_branch(&self) -> bool {
-        self.key.task_branch().is_some_and(|own| self.branch != own)
+        on_existing_branch(&self.key, &self.branch)
     }
+}
+
+/// Whether a task with `key` that commits to `branch` started on an existing branch rather than
+/// its own `factory/task/<KEY>`; a chat has no own branch, so never.
+pub(crate) fn on_existing_branch(key: &TaskKey, branch: &str) -> bool {
+    key.task_branch().is_some_and(|own| branch != own)
 }
 
 /// Stored prompt / message record from `task_messages`.

@@ -201,7 +201,7 @@ The scheduler tears the sandbox down at connect + `maxWallClock` + 2 x `cancelGr
 
 | Run outcome | Run state | Task status |
 |-------------|-----------|-------------|
-| `completed` | `succeeded` | `in_review` (`completed`, done, for a read-only subtask: it has no pull request to wait for) |
+| `completed` | `succeeded` | `in_review` (`completed`, done, for a subtask without a pull request: it has none to wait for) |
 | `end_turn` | `succeeded` | `waiting` |
 | `limit_reached` | `succeeded` | `limit_reached` |
 | `cancelled` | `cancelled` | `waiting` (`cancelled` if a board member cancelled the task) |

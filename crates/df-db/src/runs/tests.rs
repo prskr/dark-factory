@@ -13,6 +13,7 @@ mod chat_start;
 mod context_usage;
 mod continuation_summary;
 mod image_gate;
+mod no_pull_request;
 mod read_only_subtask;
 mod sidecars;
 
@@ -948,7 +949,9 @@ async fn a_completion_releases_the_dependent_and_wakes_the_parent_in_one_transac
         .await
         .unwrap();
 
-    assert_eq!(status_of(&pool, child.id).await, "in_review");
+    // A writable subtask without a pull request and without a push is Done at once
+    // (`run-orchestration`, "Subtask without a pull request").
+    assert_eq!(status_of(&pool, child.id).await, "completed");
     assert_eq!(status_of(&pool, review.id).await, "queued");
     assert_eq!(status_of(&pool, env.task.id).await, "queued");
     let woken: i64 = sqlx::query_scalar(

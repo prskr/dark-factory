@@ -41,6 +41,23 @@ pub struct TaskSnapshot {
     /// The task has a read-only workspace. A task of kind `task` with one is a read-only subtask:
     /// no pull request of its own, Done when its agent completes.
     pub read_only_workspace: bool,
+    /// No parent task of the same project: no parent at all, a chat as parent, or a parent in
+    /// another project (a delegated task). A human reviews a top-level task, so it stays
+    /// `in_review` without a pull request.
+    pub top_level: bool,
+    /// The task was started on an existing branch, which can hold commits of others that no pull
+    /// request shows. It stays `in_review`, whether or not the task pushed.
+    pub existing_branch: bool,
+    /// A run of the task recorded a push of its task branch, whatever the verdict of the ref or
+    /// of the push: a refused push can have reached the forge and can leave a pending exception
+    /// request that a Done must not close, so every recorded push counts and a late verdict never
+    /// hides work.
+    pub task_branch_ever_pushed: bool,
+    /// Another task builds on this one as its base task: the control plane creates its
+    /// `factory/task/<KEY>` branch through the forge and child pull requests are merged into it
+    /// there, so no push of its runs records the branch. It stays `in_review`, so the merged work
+    /// gets a pull request and a human reviews it.
+    pub is_base_task: bool,
 }
 
 impl TaskSnapshot {
@@ -60,12 +77,31 @@ impl TaskSnapshot {
             archived: false,
             pending_approvals: false,
             read_only_workspace: false,
+            top_level: true,
+            existing_branch: false,
+            task_branch_ever_pushed: false,
+            is_base_task: false,
         }
     }
 
     /// A read-only subtask: a task of kind `task` with a read-only workspace.
     const fn is_read_only_subtask(&self) -> bool {
         self.kind.is_read_only_subtask(self.read_only_workspace)
+    }
+
+    /// A subtask without a pull request: a read-only subtask, or a task of kind `task` whose
+    /// parent is a task of the same project, that has no pull request, was not started on an
+    /// existing branch, never recorded a push of its task branch and is not the base task of
+    /// another task (its branch is written through the forge, so no push of its runs records
+    /// it). Its Completion is Done at once.
+    fn has_no_pull_request(&self) -> bool {
+        self.is_read_only_subtask()
+            || (self.kind == TaskKind::Task
+                && !self.top_level
+                && self.pr == PrState::None
+                && !self.existing_branch
+                && !self.task_branch_ever_pushed
+                && !self.is_base_task)
     }
 }
 
@@ -538,14 +574,14 @@ fn run_ended(task: &TaskSnapshot, end: &RunEnded) -> Transition {
     let mut next = plan_resume(end, overridden, task.auto_resumes);
     next.touch = true;
     let completed = end.outcome == RunOutcome::Completed;
-    // A read-only subtask has no pull request that could wait for review: its completion is Done.
-    let done_at_once = task.is_read_only_subtask() && next.status == TaskStatus::InReview;
+    // A subtask without a pull request has none that could wait for review: its completion is Done.
+    let done_at_once = task.has_no_pull_request() && next.status == TaskStatus::InReview;
     if done_at_once {
         next.status = TaskStatus::Completed;
     }
-    // A cancelled task keeps its PR as it is; a read-only subtask has none.
+    // A cancelled task keeps its PR as it is; a subtask without a pull request has none.
     if task.status != TaskStatus::Cancelled
-        && !task.is_read_only_subtask()
+        && !task.has_no_pull_request()
         && (end.task_branch_pushed || completed)
     {
         next = next.with(Effect::EnqueuePrSync {
@@ -774,6 +810,8 @@ pub fn child_ended_text(child: &ChildEnded) -> String {
 
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod no_pull_request_tests;
 #[cfg(test)]
 mod read_only_tests;
 #[cfg(test)]

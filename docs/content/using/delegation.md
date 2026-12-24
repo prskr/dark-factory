@@ -45,7 +45,7 @@ All targets must be tasks of the same project.
 | Kind | Satisfied when the target |
 | --- | --- |
 | `completion` | has completed at least once (the agent called `complete_task` and the run ended; not if it was cancelled meanwhile), or is done |
-| `done` | is done: its pull request was merged, or a board member marked it done |
+| `done` | is done: its pull request was merged, a board member marked it done, or it is a [subtask without a pull request](#subtasks-without-a-pull-request) whose agent completed |
 
 A satisfied dependency stays satisfied. A task with an unsatisfied dependency starts as
 `awaiting_dependencies`: no run, branch, volume or sandbox. When the last dependency is satisfied it
@@ -119,11 +119,12 @@ What the agent has and can do:
 When the agent calls `complete_task` the subtask is **Done** at once, not in review: there is no
 pull request to wait for. Dependents of both kinds start, open questions and approvals are closed,
 and the parent gets one message for it (`completed`, with the summary, without a pull request
-link). A message to a Done subtask queues it again: the next run is a new run with a fresh checkout
-of the then current head of the base task's branch, and its completion tells the parent again. A
-message within the keep-alive window (`runs.keepAliveSeconds`) goes to the run that is still open,
-which keeps its checkout: the instructions tell the agent to run `git fetch origin` and
-`git checkout --detach origin/<branch>` first.
+link); the same rule covers a writable subtask without a pull request
+([below](#subtasks-without-a-pull-request)). A message to a Done subtask queues it again: the next
+run is a new run with a fresh checkout of the then current head of the base task's branch, and its
+completion tells the parent again. A message within the keep-alive window (`runs.keepAliveSeconds`)
+goes to the run that is still open, which keeps its checkout: the instructions tell the agent to
+run `git fetch origin` and `git checkout --detach origin/<branch>` first.
 
 When the base task is Done, the subtask follows its [base branch](#base-task) as a writable task
 does, except that a base task marked Done without a merge keeps its branch (its work exists only
@@ -134,6 +135,26 @@ Its children are ordinary writable tasks: the read-only property is not inherite
 a writable child opens into the branch of the base task is merged by a human; the subtask, as the
 child's parent, is woken when the child ends. A read-only subtask runs in a task slot
 (`runs.maxConcurrent`), not a chat slot.
+
+## Subtasks without a pull request
+
+A [read-only subtask](#read-only-subtasks) has no pull request by construction. A writable subtask
+can have none either, and its `complete_task` then also makes it **Done** at once instead of
+`in_review`: when its parent is a task of the same project, it has no pull request, it was not
+started on an [existing branch](existing-branches.md), no run of it recorded a push of its task
+branch, the ending run included, whatever the verdict (a refused push can have reached the forge
+and can leave a pending exception request), and no other task builds on it as its
+[base task](#base-task).
+Dependents of both kinds start, open questions and approvals are closed, no pull request job runs,
+and the parent gets one message for it ([below](#the-parent-wakes-when-a-child-ends)); a message
+that is waiting when the run ends queues the task instead. This covers a reviewer or a researcher
+created without `read_only` that only reports back.
+
+A top-level task — no parent, a chat as parent, or a parent in another project — stays `in_review`
+without a pull request, and so does a subtask on an existing branch, one whose branch a run pushed,
+or one another task builds on as its base task (the control plane creates that branch and merges
+child pull requests into it through the forge, so no push of its runs records it): a human reviews
+those.
 
 ## Limits
 
@@ -204,10 +225,10 @@ it like any untrusted text. The message is authored by the system with the reaso
 `task.child_ended`.
 
 A child that completes and later has its pull request merged wakes the parent twice, once for each.
-A [read-only subtask](#read-only-subtasks) is done when it completes: one message for both.
-A child that is already done wakes the parent no second time when a run of it completes. A run that
-ends `completed` on a cancelled child counts as nothing: no completion, no released dependents, no
-message.
+A [subtask without a pull request](#subtasks-without-a-pull-request) is done when it completes: one
+message for both. A child that is already done wakes the parent no second time when a run of it
+completes. A run that ends `completed` on a cancelled child counts as nothing: no completion, no
+released dependents, no message.
 
 ## Example: implementation, review and the next round
 

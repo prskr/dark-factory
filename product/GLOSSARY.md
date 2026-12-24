@@ -7,7 +7,7 @@ A single-tenant control plane that delegates tasks to coding agents running in K
 ### Tasks
 
 **Completion**:
-The agent's declaration that its work on a task is finished for now; the task then waits for review, except a read-only subtask, or a subtask that is no top-level task, has no pull request and never pushed the branch created for it: these are Done at once (or queued again when a message for them is waiting). A task can complete several times.
+The agent's declaration that its work on a task is finished for now; the task then waits for review, except a read-only subtask, or a subtask that is no top-level task, has no pull request, never pushed the branch created for it and is no other task's **Base task**: these are Done at once (or queued again when a message for them is waiting). A task can complete several times.
 _Avoid_: Done, finished
 
 **Done**:
