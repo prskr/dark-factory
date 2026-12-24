@@ -23,7 +23,7 @@ The time a task entered `completed`, `cancelled` or `failed` — a chat: the tim
 _Avoid_: Completion time, last update
 
 **Parent task**:
-The task another task reports to: it is woken whenever that task ends or stalls, and receives its escalated questions.
+The task another task reports to: it is woken whenever that task ends or stalls, except when its own agent cancelled it, and receives its escalated questions.
 _Avoid_: Creator, owner, supervisor
 
 **Stall**:
@@ -229,7 +229,7 @@ Ending a run early on a human's request. The agent's work so far is kept and the
 _Avoid_: Cancel, interrupt, kill
 
 **Cancel**:
-Ending a task for good, on a human's request or because a task above it was cancelled or became Done while this one was unfinished or its pull request was closed without a merge: its run stops and undelivered messages are discarded.
+Ending a task for good, on a human's request, by the agent of its parent task if it is a subtask, or because a task above it was cancelled or became Done while this one was unfinished or its pull request was closed without a merge: its run stops and undelivered messages are discarded.
 _Avoid_: Stop, abort, delete
 
 ### Transcript
