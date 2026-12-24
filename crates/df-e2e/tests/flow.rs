@@ -169,16 +169,19 @@ async fn assigned_task_body(world: Arc<World>) -> Result<()> {
 
     let branch = branch_of(&key);
     assert!(world.forgejo.branch_exists(&branch).await?, "{branch}");
-    let pull = pull_of_task(&world, &key)
-        .await?
-        .context("the pull request of the task")?;
+    // The `pr.sync` outbox job opens the draft PR after the run, so it can lag the status.
+    let pull = eventually("the pull request of the task", RUN_TIMEOUT, || {
+        pull_of_task(&world, &key)
+    })
+    .await?;
     assert_eq!(pull["base"]["ref"], data::BASE_BRANCH);
     assert_eq!(pull["draft"], true, "{:?}", pull["title"]);
     // `update_pull_request` of the script; a draft carries the `WIP: ` prefix of the plugin.
     assert_eq!(pull["title"], "WIP: Add a greeting");
-    let (number, _url) = db::task_pull_request(&world.pool, &key)
-        .await?
-        .context("the task links its pull request")?;
+    let (number, _url) = eventually("the task links its pull request", UI_TIMEOUT, || {
+        db::task_pull_request(&world.pool, &key)
+    })
+    .await?;
     assert_eq!(number, pull["number"].as_i64().context("number")?);
     // The task page links the pull request.
     world
