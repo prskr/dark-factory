@@ -93,5 +93,5 @@ User decision: Fix blocking + P1 (R2-S1).
   `docs/content/architecture/agent-runs.md`, `crates/df-agent-channel/docs/configuration.md`,
   `crates/df-core/docs/task-transitions.md`, `docs/architecture.md`
 - Tech debt: TD-153 fixed and deleted; no new entries (no P2 findings)
-- Deferred work: the failing `pr.sync` bug is proposed for the backlog at archive (proposal, Out of scope)
+- Deferred work: the failing `pr.sync` bug is DF-237 (created at archive); DF-110 lost its "special case" note, which this change built
 - Totals: fixed 8 (SP1, S1, S2, S3, S6, SP2, S7, R2-S1), cosmetic 2 (S4, R2-S2), rejected 2 (S5, toml byte-identity doubt)

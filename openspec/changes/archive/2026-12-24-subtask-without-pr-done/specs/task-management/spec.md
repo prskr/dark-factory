@@ -16,5 +16,5 @@ A task SHALL have exactly one status: `awaiting_dependencies` (unsatisfied depen
 - **THEN** its status is `awaiting_dependencies`
 
 #### Scenario: Subtask without a pull request completes
-- **WHEN** subtask `DF-77` without a PR and without a push ends a run `completed`
+- **WHEN** subtask `DF-77` of `DF-76` (same project), with a writable workspace, no PR, not on an existing branch, no push of `factory/task/DF-77`, and no message for `DF-77` undelivered, ends a run `completed`
 - **THEN** its status is `completed`, not `in_review`
