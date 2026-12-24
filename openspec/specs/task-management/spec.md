@@ -79,7 +79,7 @@ A human SHALL be able to queue a message on any task at any time. Each message S
 - **THEN** the task becomes `awaiting_dependencies`
 
 ### Requirement: Task status vocabulary
-A task SHALL have exactly one status: `awaiting_dependencies` (unsatisfied dependencies, never started), `queued` (pending work, no active run), `running` (a turn runs or is about to start), `waiting` (last turn ended, waits for a human; the run may be kept alive), `blocked` (no answer or approval within the idle deadline), `in_review` (`complete_task` called; the PR waits for review), `completed` (marked done or PR merged), `cancelled`, `rate_limited`, `limit_reached` or `failed`.
+A task SHALL have exactly one status: `awaiting_dependencies` (unsatisfied dependencies, never started), `queued` (pending work, no active run), `running` (a turn runs or is about to start), `waiting` (last turn ended, waits for a human; the run may be kept alive), `blocked` (no answer or approval within the idle deadline), `in_review` (`complete_task` called; the PR waits for review), `completed` (Done), `cancelled`, `rate_limited`, `limit_reached` or `failed`.
 
 #### Scenario: Status is always one of the defined values
 - **WHEN** any component writes a task status outside this set
@@ -92,6 +92,10 @@ A task SHALL have exactly one status: `awaiting_dependencies` (unsatisfied depen
 #### Scenario: New task with an unsatisfied dependency
 - **WHEN** a task is created with a dependency that is not satisfied
 - **THEN** its status is `awaiting_dependencies`
+
+#### Scenario: Subtask without a pull request completes
+- **WHEN** subtask `DF-77` of `DF-76` (same project), with a writable workspace, no PR, not on an existing branch, no push of `factory/task/DF-77`, and no message for `DF-77` undelivered, ends a run `completed`
+- **THEN** its status is `completed`, not `in_review`
 
 ### Requirement: Task status groups
 `awaiting_dependencies`, `waiting`, `blocked`, `in_review` and `limit_reached` SHALL form the "Waiting" group, `completed`, `cancelled` and `failed` the "Done" group. The project counters and the `waiting` link filter of the task list SHALL use the "Waiting" group; the task list's Active filter SHALL cover every status outside the "Done" group.
