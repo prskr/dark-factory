@@ -384,7 +384,7 @@ fn mistral_vibe_defaults_and_overrides_come_from_the_instance_config() {
     );
     assert_eq!(
         cfg.harness.mistral_vibe.image,
-        "ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.8"
+        "ghcr.io/prskr/dark-factory/mistral-vibe-harness:3.2.9"
     );
     assert!(cfg.harness.mistral_vibe.env.is_empty());
 

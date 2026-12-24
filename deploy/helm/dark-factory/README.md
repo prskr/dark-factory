@@ -36,7 +36,7 @@ Every key in `values.yaml` is documented below:
 | `image.harness.opencode.tag` | `string` | `"2.5.1"` | Tag of the OpenCode harness image when `digest` is empty (the OpenCode version). Required when `digest` is empty; the render fails otherwise. |
 | `image.harness.opencode.digest` | `string` | `""` | Immutable SHA-256 digest (`sha256:...`) overriding `image.harness.opencode.tag`. |
 | `image.harness.mistralVibe.repository` | `string` | `"ghcr.io/prskr/dark-factory/mistral-vibe-harness"` | OCI repository of the Mistral Vibe harness image (the Vibe prefix with its own Python and C runtime) that sandboxes mount at `/opt/harness/mistral-vibe`. Rendered as `harness.mistralVibe.image`. |
-| `image.harness.mistralVibe.tag` | `string` | `"3.2.8"` | Tag of the Mistral Vibe harness image when `digest` is empty (the Vibe version). Required when `digest` is empty; the render fails otherwise. |
+| `image.harness.mistralVibe.tag` | `string` | `"3.2.9"` | Tag of the Mistral Vibe harness image when `digest` is empty (the Vibe version). Required when `digest` is empty; the render fails otherwise. |
 | `image.harness.mistralVibe.digest` | `string` | `""` | Immutable SHA-256 digest (`sha256:...`) overriding `image.harness.mistralVibe.tag`. |
 | `database.host` | `string` | `"postgres.default.svc"` | PostgreSQL server hostname. |
 | `database.port` | `int` | `5432` | PostgreSQL server TCP port. |
