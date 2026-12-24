@@ -370,6 +370,14 @@ _Avoid_: Webhook proxy, webhook gateway, "the edge" as a noun ("edge" as an adje
 The receiver's on-disk queue of webhooks that the control plane has not yet confirmed. An event leaves the spool when the control plane confirms it or when a retention limit drops it.
 _Avoid_: Buffer, inbox, webhook queue
 
+**Delivery record**:
+The control plane's stored ID and outcome (applied or rejected) of one event from the webhook receiver. It is written in the transaction that applies the event, so an event the receiver sends again is acknowledged without being applied twice; records expire after `webhookReceiver.retention`.
+_Avoid_: Dedup entry, delivery log
+
+**Signature scheme**:
+How a forge plugin's webhooks prove they come from the forge: an HMAC-SHA256 signature in a header, or a static credential (Basic or raw) in a header. Each forge plugin exports its scheme, and the plugin host and the webhook receiver check deliveries by it.
+_Avoid_: Auth mode, webhook auth
+
 ### Network
 
 **Egress rule**:
