@@ -36,7 +36,11 @@ async fn a_reviewer_based_on_the_implementation_finds_its_commit_in_its_workspac
                 .child_of(&coordinator, data::TASK_TREE_IMPLEMENTATION)
                 .await?;
             let review = world.child_of(&coordinator, data::TASK_TREE_REVIEW).await?;
-            world.wait_for_runs(&review, 1).await?;
+            // The review commits nothing, so no run pushed its task branch: a subtask without a
+            // pull request, Done at once instead of `in_review`.
+            world
+                .wait_for_runs(&review, 1, TaskStatus::Completed)
+                .await?;
 
             assert_eq!(
                 db::base_task_of(&world.pool, &review).await?.as_deref(),

@@ -202,7 +202,7 @@ text.
 | `in_review` | The agent called `complete_task`; the pull request is ready for review |
 | `rate_limited` | The model provider's usage limit was hit; the task resumes automatically at the shown time |
 | `limit_reached` | A budget of the run, or the harness's token or turn limit, was reached; a message continues it |
-| `completed` | Marked done by a human, or its pull request was merged; a [read-only subtask](delegation.md#read-only-subtasks) is `completed` as soon as its agent called `complete_task` (it has no pull request to wait for), and a message queues it again |
+| `completed` | Marked done by a human, or its pull request was merged; a [subtask without a pull request](delegation.md#subtasks-without-a-pull-request) becomes `completed` when its run ends after `complete_task` (it has no pull request to wait for), unless a message is undelivered at that moment (then `queued`), and a message queues it again |
 | `cancelled` | Cancelled by a human |
 | `failed` | The run failed and automatic retries are exhausted |
 
@@ -254,8 +254,8 @@ collapsed row still tells. A resume time ("Resumes at ...") replaces that line. 
 A task needs you when it is `waiting`, `blocked` or `limit_reached` (a limit does not resume by
 itself; a message continues it), or when it is `in_review`, except:
 
-- a subtask in review with no pull request and no pending job that opens one (a research subtask
-  that only reports back), and
+- a subtask in review with no pull request and no pending job that opens one (a subtask on an
+  [existing branch](existing-branches.md), or one whose pull request job gave up), and
 - a subtask whose pull request its parent agent merges: the project's **Subtask merges** setting is
   *Parent agent*, the subtask's base task is its parent, and the parent is not done, failed or
   cancelled ([delegation](delegation.md#merge-subtask-pull-requests)). With *Human* merges, or after

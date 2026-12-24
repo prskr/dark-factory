@@ -17,7 +17,7 @@ stateDiagram-v2
     running --> waiting: TurnEnded (no message waits)
     waiting --> running: TurnStarted
     running --> in_review: RunEnded (completed)
-    running --> completed: RunEnded (completed, read-only subtask)
+    running --> completed: RunEnded (completed, subtask without a pull request)
     running --> waiting: RunEnded (end_turn, cancelled)
     running --> blocked: RunEnded (blocked)
     running --> limit_reached: RunEnded (limit_reached)
@@ -71,10 +71,17 @@ stateDiagram-v2
 | `Archived` | a human archives a chat | none; rejected while the chat is `queued` or `running` or has a pending request; sets `archived_at`; the effect outside the state machine: the run waiting in `awaiting_input` gets `ReleaseIdle` and is released even if messages wait (they stay queued until the unarchive) |
 | `Unarchived` | a human unarchives a chat | none, or `queued` as for `MessageQueued` when a message waits; clears `archived_at` |
 
-A task of kind `task` with a read-only workspace (a read-only subtask) has no pull request: its
-`RunEnded` with outcome `completed` makes it `completed` instead of `in_review`, enqueues no
-`pr.sync` job and closes its open requests as `MarkedDone` does (without the audit entry). A
-waiting message still makes it `queued`; a cancelled task stays `cancelled`.
+A subtask without a pull request has none that could wait for review: a read-only subtask (a task
+of kind `task` with a read-only workspace), or a task of kind `task` whose parent is a task of the
+same project, with no pull request, not started on an existing branch, with no recorded push of
+its task branch, whatever the verdict (a refused push can have reached the forge and can leave a
+pending exception request), and not the base task of another task, whose branch the control
+plane writes through the forge (`TaskSnapshot.has_no_pull_request`; the runtime's
+`task_branch_pushed` report is no evidence of a push, only the recorded pushes count). Its
+`RunEnded` with outcome `completed`
+makes it `completed` instead of `in_review`, enqueues no `pr.sync` job and closes its open requests
+as `MarkedDone` does (without the audit entry). A waiting message still makes it `queued`; a
+cancelled task stays `cancelled`.
 
 A task of kind `chat` rejects `MarkedDone` and `Cancelled` (`Rejected::Chat`); `Archived` and
 `Unarchived` are rejected for kind `task`.
@@ -87,7 +94,7 @@ transaction, dependents first, then the parent:
 | Event | `RecordFirst` | `NotifyDependents` | `NotifyParent` |
 | --- | --- | --- | --- |
 | `RunEnded` with outcome `completed` | `first_completed_at` | yes | completed |
-| `RunEnded` with outcome `completed`, read-only subtask that becomes `completed` | `first_completed_at` and `first_done_at` | once | completed (one message for both) |
+| `RunEnded` with outcome `completed`, subtask without a pull request that becomes `completed` | `first_completed_at` and `first_done_at` | once | completed (one message for both) |
 | `RunEnded` ending in `failed` | | | failed |
 | `MarkedDone` | `first_done_at` | yes | done |
 | `Cancelled` | | | cancelled |

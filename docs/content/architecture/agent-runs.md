@@ -188,7 +188,7 @@ exits, and the run goes on.
 
 | Outcome | Task status afterwards |
 | --- | --- |
-| `completed` (the agent called `complete_task`) | `in_review`; the pull request is marked ready and gets the completion summary of this run (see [Pull request actions](#pull-request-actions)). A [read-only subtask](#read-only-subtask-checkout) is `completed` (done) instead: it has no pull request, so no job runs, dependents of both kinds start and its open requests are closed |
+| `completed` (the agent called `complete_task`) | `in_review`; the pull request is marked ready and gets the completion summary of this run (see [Pull request actions](#pull-request-actions)). A subtask without a pull request is `completed` (done) instead: a [read-only subtask](#read-only-subtask-checkout), or a writable subtask whose parent is a task of the same project, that has no pull request, was not started on an existing branch, whose task branch no run recorded a push of, whatever the verdict, and that no other task builds on as its base task. No job runs for it, dependents of both kinds start and its open requests are closed |
 | `end_turn` (idle deadline passed) | `waiting` |
 | `blocked` (a blocking question was not answered in time) | `blocked` |
 | `rate_limited` (the model provider's usage limit) | `rate_limited`, with a resume time; the next run starts automatically and continues |
@@ -225,7 +225,7 @@ call during the restart fails with an error that names the endpoint.
 | Tool | Purpose |
 | --- | --- |
 | `update_pull_request`, `comment_on_issue`, `report_progress`, `set_task_title` | Shape the pull request, comment on the linked issue, set the status line and the title |
-| `complete_task` | Ends the run after the turn; the task goes to review (a [read-only subtask](#read-only-subtask-checkout) is done at once). Fails while the task has [open subtasks](../using/delegation.md#completing-with-open-subtasks) |
+| `complete_task` | Ends the run after the turn; the task goes to review (a subtask without a pull request, such as a [read-only subtask](#read-only-subtask-checkout), is done at once). Fails while the task has [open subtasks](../using/delegation.md#completing-with-open-subtasks) |
 | `ask_question`, `answer_question`, `request_approval` | [Requests](../using/requests.md). `ask_question` goes to the agent of the parent task by default (`to`: `parent` or `human`), otherwise to the humans of the task; the parent answers with `answer_question` ([questions to the parent](../using/requests.md#questions-to-the-parent-task)). `ask_question` takes a `kind` (`single_choice`, `multi_choice` or `text`), `options` with ids for the choice kinds, `allow_other`, `min_selected` / `max_selected`, and blocks by default; the answer arrives as a [JSON block](../using/requests.md#what-the-agent-receives) plus the readable answer. `request_approval` raises `network-access` requests only; issues are requested with `create_issue` |
 | `read_pull_request_feedback`, `comment_on_pull_request` | Read and answer reviews; for a read-only subtask on the pull request of its base task |
 | `list_pull_requests`, `read_ci_status`, `read_ci_log` | [CI reads](../integrations/forges/ci-reads.md): the open pull requests of the run's project, the CI checks of a pull request or ref, and the log of a job. Read-only, task runs only, never outside the project's repository; job logs are untrusted input |

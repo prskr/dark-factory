@@ -266,7 +266,10 @@ pub async fn lock_task_status(
 
 /// The id of the base task `key` of a new task in `project`: a task of the project that is not
 /// Done, failed or cancelled, with a writable workspace. A chat or a read-only subtask has no
-/// branch to build on, so it is no base task.
+/// branch to build on, so it is no base task. The `FOR SHARE` lock serializes with the run end
+/// of the base task, which locks its row `FOR UPDATE`: the creation either commits before that
+/// check (the base then sees the child and stays `in_review`) or reads the status the run end
+/// left (Done, and the creation is refused).
 pub(super) async fn resolve_base_task(
     tx: &mut Transaction<'_, Postgres>,
     project: df_core::ProjectId,
@@ -277,7 +280,8 @@ pub(super) async fn resolve_base_task(
     }
     let id = sqlx::query_scalar!(
         "SELECT id FROM tasks
-         WHERE project_id = $1 AND key = $2 AND status <> ALL($3) AND NOT read_only_workspace",
+         WHERE project_id = $1 AND key = $2 AND status <> ALL($3) AND NOT read_only_workspace
+         FOR SHARE",
         project.as_uuid(),
         key.to_string(),
         &status_list(TaskStatus::DONE)

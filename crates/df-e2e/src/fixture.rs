@@ -112,7 +112,9 @@ impl World {
     }
 
     /// Starts the research flow of project `RS`: the coordinator creates the researcher, which
-    /// writes `findings.md`. Returns once the researcher has finished its run.
+    /// writes `findings.md`. Returns once the researcher has finished its run. The researcher is a
+    /// subtask without a pull request (writable workspace, never pushes), so its run ending
+    /// `completed` makes it Done at once, not `in_review`.
     pub async fn start_research(&self) -> Result<Research> {
         let coordinator = self
             .session
@@ -124,7 +126,8 @@ impl World {
             )
             .await?;
         let researcher = self.child_of(&coordinator, data::RESEARCH_MARKER).await?;
-        self.wait_for_runs(&researcher, 1).await?;
+        self.wait_for_runs(&researcher, 1, df_core::TaskStatus::Completed)
+            .await?;
         Ok(Research {
             coordinator,
             researcher,
@@ -144,20 +147,28 @@ impl World {
         Ok(key)
     }
 
-    /// Waits until task `key` has ended `runs` runs and is in review; fails at once, naming the
-    /// status, when it ended in another final status.
-    pub async fn wait_for_runs(&self, key: &str, runs: i64) -> Result<()> {
+    /// Waits until task `key` has ended `runs` runs and has `end_status`; fails at once, naming
+    /// the status, when it ended in another final status. The caller names the status the product
+    /// gives that task: `in_review` for a task a human reviews (top-level, chat child, pushed
+    /// branch), `completed` for a subtask without a pull request, whose Completion is Done at
+    /// once.
+    pub async fn wait_for_runs(
+        &self,
+        key: &str,
+        runs: i64,
+        end_status: df_core::TaskStatus,
+    ) -> Result<()> {
         eventually(
-            &format!("task {key} to have {runs} finished run(s)"),
+            &format!("task {key} to have {runs} finished run(s) and be {end_status}"),
             crate::wait::RUN_TIMEOUT,
             || async {
                 // The count first: the status read then follows the runs it counted.
                 let ended = db::completed_runs(&self.pool, key).await?;
-                let in_review = crate::wait::status_reached(
+                let reached = crate::wait::status_reached(
                     db::task_status(&self.pool, key).await?,
-                    df_core::TaskStatus::InReview,
+                    end_status,
                 )?;
-                Ok((in_review.is_some() && ended >= runs).then_some(()))
+                Ok((reached.is_some() && ended >= runs).then_some(()))
             },
         )
         .await

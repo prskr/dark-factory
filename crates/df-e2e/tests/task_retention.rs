@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use df_core::TaskStatus;
 use df_e2e::browser::button;
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::UI_TIMEOUT;
@@ -33,7 +34,8 @@ async fn a_completed_task_is_exported_and_deleted_with_its_subtask() -> Result<(
         "a_completed_task_is_exported_and_deleted_with_its_subtask",
         |world| async move {
             // The research flow: the coordinator creates the researcher, which writes
-            // `findings.md` and completes (`in_review`).
+            // `findings.md` and completes. A subtask without a pull request (writable workspace,
+            // no push) is Done at once, not `in_review`.
             let coordinator = world
                 .session
                 .create_task(
@@ -44,21 +46,24 @@ async fn a_completed_task_is_exported_and_deleted_with_its_subtask() -> Result<(
                 )
                 .await?;
             let researcher = world.child_of(&coordinator, data::RESEARCH_MARKER).await?;
-            world.wait_for_runs(&researcher, 1).await?;
+            world
+                .wait_for_runs(&researcher, 1, TaskStatus::Completed)
+                .await?;
 
             // The follow-up is the researcher's coordinator turn: it creates a subtask of its
-            // own, which writes its own `findings.md` and completes.
+            // own, which writes its own `findings.md` and completes, Done at once like its parent.
             world.session.open_task(&world.env, &researcher).await?;
             world.session.send_message(DELEGATE).await?;
             let subtask = world.child_of(&researcher, data::RESEARCH_MARKER).await?;
-            world.wait_for_runs(&subtask, 1).await?;
+            world
+                .wait_for_runs(&subtask, 1, TaskStatus::Completed)
+                .await?;
 
             // The subtask's completion woke the researcher, whose turn read the artifact and
-            // ended. Both tasks are closed now; a wake-up that arrives once a task is completed
-            // changes nothing.
+            // ended (`waiting`). The subtask is already Done; the researcher is marked done by
+            // hand, as the export checks a completed task.
             db::wait_idle(&world.pool, &researcher).await?;
             world.mark_done(&researcher).await?;
-            world.mark_done(&subtask).await?;
 
             export_archive(&world, &researcher).await?;
 

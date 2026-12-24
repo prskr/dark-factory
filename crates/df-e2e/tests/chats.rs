@@ -106,7 +106,11 @@ async fn a_chat_delegates_is_archived_while_a_task_runs_and_wakes_when_unarchive
                 .session
                 .send_message(&format!("{} Finish the chart.", data::CHAT_FINISH))
                 .await?;
-            world.wait_for_runs(&implementation, 1).await?;
+            // The implementation's parent is the chat, not a task of the project: a top-level
+            // task, which stays `in_review` without a pull request.
+            world
+                .wait_for_runs(&implementation, 1, TaskStatus::InReview)
+                .await?;
 
             // The message of the completed child is queued on the archived chat, which starts no run.
             eventually(
