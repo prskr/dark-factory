@@ -23,8 +23,12 @@ The time a task entered `completed`, `cancelled` or `failed` — a chat: the tim
 _Avoid_: Completion time, last update
 
 **Parent task**:
-The task another task reports to: it is woken whenever that task ends and receives its escalated questions.
+The task another task reports to: it is woken whenever that task ends or stalls, and receives its escalated questions.
 _Avoid_: Creator, owner, supervisor
+
+**Stall**:
+The agent of a task with a parent task ends its turn without a Completion, and nothing else will continue the task: no message or request is open, no human is involved, and it has no open subtask. The parent's agent is told of the first two stalls in a row; after the third a human has to look.
+_Avoid_: Stop (a human's request), stopped subtask, hang, idle
 
 **Question**:
 A request from an agent for a decision, of one question kind, addressed to its parent task's agent or to a human. Answering it only delivers the structured answer to the asking agent. A question to a parent task that has reached a final state, or to an archived chat, goes to a human instead.
