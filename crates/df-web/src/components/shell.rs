@@ -52,11 +52,20 @@ pub(crate) const SETTINGS_SECTIONS: [(Nav, &str, &str, Icon); 7] = [
     ),
 ];
 
+/// The section that exists only with `webhookReceiver` configured.
+const RECEIVER_SECTION: (Nav, &str, &str, Icon) = (
+    Nav::WebhookReceiver,
+    "/webhook-receiver",
+    "Webhook receiver",
+    Icon::Webhook,
+);
+
 /// Whether `nav` is a page of the settings area.
 pub(crate) fn is_settings(nav: Nav) -> bool {
     let section = nav.settings_section();
     SETTINGS_SECTIONS
         .iter()
+        .chain([&RECEIVER_SECTION])
         .any(|(target, ..)| *target == section)
 }
 
@@ -126,13 +135,15 @@ pub fn rail(active: Nav, compose_href: &str, shell: &Shell) -> Markup {
 }
 
 /// The settings sidebar from 768 px: the sections of the settings area with the open one marked.
-pub fn settings_sidebar(active: Nav) -> Markup {
+/// `receiver` adds the last entry, "Webhook receiver".
+pub fn settings_sidebar(active: Nav, receiver: bool) -> Markup {
     let active = active.settings_section();
+    let receiver = receiver.then_some(RECEIVER_SECTION);
     html! {
         aside class="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col gap-1 border-r border-border bg-panel px-3 py-8 md:flex" {
             h2 class="mb-3.5 px-3 text-lg font-semibold" { "Settings" }
             nav id="settings-menu" aria-label="Settings" class="flex flex-col gap-1" {
-                @for (target, href, label, glyph) in SETTINGS_SECTIONS {
+                @for (target, href, label, glyph) in SETTINGS_SECTIONS.into_iter().chain(receiver) {
                     @let current = target == active;
                     a href=(href) aria-current=[current.then_some("page")]
                         class={"relative flex h-11 items-center gap-2.5 rounded-lg px-3 text-sm lg:h-9 [&_svg]:size-4 hover:bg-sunk " (if current { "bg-sunk font-medium text-text before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-full before:bg-accent" } else { "text-muted" })} {
@@ -384,13 +395,13 @@ mod tests {
             aside.contains("sticky") && aside.contains("z-30"),
             "{aside}"
         );
-        let sidebar = settings_sidebar(Nav::Personas).into_string();
+        let sidebar = settings_sidebar(Nav::Personas, false).into_string();
         assert!(!sidebar.contains("z-"), "{sidebar}");
     }
 
     #[test]
     fn settings_sidebar_links_are_touch_sized_below_1024_px() {
-        let html = settings_sidebar(Nav::Personas).into_string();
+        let html = settings_sidebar(Nav::Personas, false).into_string();
         let links = html.matches("<a ").count();
         assert_eq!(links, 7);
         assert_eq!(html.matches("h-11 ").count(), links, "{html}");

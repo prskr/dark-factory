@@ -36,7 +36,7 @@ use exports::darkfactory::integrations::pull_requests::{
     AuthorRole, Feedback, Guest as PullRequestsGuest, ListedPullRequest, NewPullRequest,
     OpenFilter, PostedComment, PullRequest, PullRequestUpdate,
 };
-use exports::darkfactory::integrations::webhooks::{Guest as WebhooksGuest, ParsedEvent};
+use exports::darkfactory::integrations::webhooks::{Guest as WebhooksGuest, ParsedEvent, Scheme};
 use wasi_transport::{WallClock, WasiTransport};
 
 pub use api::{Clock, GitHub, Method, Request, Response, Transport};
@@ -127,6 +127,10 @@ impl ContentsGuest for GitHubPlugin {
 }
 
 impl WebhooksGuest for GitHubPlugin {
+    fn signature_scheme() -> Scheme {
+        webhook::scheme()
+    }
+
     fn handle_webhook(
         headers: Vec<(String, String)>,
         body: Vec<u8>,

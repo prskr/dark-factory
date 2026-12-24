@@ -1,0 +1,24 @@
+{{- range $port := list "webhook" "grpc" }}
+{{- $service := (index $.Values $port).service }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "webhook-receiver.fullname" $ }}-{{ $port }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "webhook-receiver.labels" $ | nindent 4 }}
+  {{- with $service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $service.type }}
+  selector:
+    {{- include "webhook-receiver.selectorLabels" $ | nindent 4 }}
+  ports:
+    - name: {{ $port }}
+      port: {{ $service.port }}
+      targetPort: {{ $port }}
+      protocol: TCP
+{{- end }}

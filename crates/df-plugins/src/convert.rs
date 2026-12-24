@@ -1,6 +1,6 @@
 //! Mapping between the `df-core` seam types and the generated WIT types.
 
-use df_core::webhooks::{ParsedEvent, WebhookEvent};
+use df_core::webhooks::{CredentialFormat, ParsedEvent, SignatureScheme, WebhookEvent};
 
 use crate::host::{ci, contents, issues, pull_requests as prs, webhooks, wit};
 
@@ -292,6 +292,22 @@ fn from_verdict(verdict: prs::ReviewVerdict) -> df_core::ReviewVerdict {
         prs::ReviewVerdict::Approved => df_core::ReviewVerdict::Approved,
         prs::ReviewVerdict::ChangesRequested => df_core::ReviewVerdict::ChangesRequested,
         prs::ReviewVerdict::Commented => df_core::ReviewVerdict::Commented,
+    }
+}
+
+pub(crate) fn from_scheme(scheme: webhooks::Scheme) -> SignatureScheme {
+    match scheme {
+        webhooks::Scheme::HmacSha256(s) => SignatureScheme::HmacSha256 {
+            header: s.header,
+            prefix: s.prefix,
+        },
+        webhooks::Scheme::StaticCredential(s) => SignatureScheme::StaticCredential {
+            header: s.header,
+            format: match s.format {
+                webhooks::CredentialFormat::Basic => CredentialFormat::Basic,
+                webhooks::CredentialFormat::Raw => CredentialFormat::Raw,
+            },
+        },
     }
 }
 

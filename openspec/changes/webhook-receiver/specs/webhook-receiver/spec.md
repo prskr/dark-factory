@@ -264,19 +264,30 @@ The admin UI SHALL show the receiver's state: connected or not, time last seen, 
 
 #### Scenario: Connected
 - **WHEN** the control plane holds a stream and the receiver reported 3 spooled events
-- **THEN** the page shows "connected", a recent last-seen time and 3 events in the spool
+- **THEN** the page shows "Connected", a recent last-seen time ("last seen 12 s ago") and 3 events in the spool
 
 #### Scenario: Not connected
 - **WHEN** no stream is open
-- **THEN** the page shows "not connected" and the last time the receiver was seen
+- **THEN** the page shows "Not connected", the last time the receiver was seen, the note "The control plane retries with growing delay. Webhooks keep arriving at the receiver and wait in its spool. The values below are from the receiver's last status.", and the values of the last status
 
 #### Scenario: Trust level per plugin
 - **WHEN** `github` (`hmac-sha256`) and a `static-credential` plugin are routed through the receiver
-- **THEN** the page shows "signature checked again by the control plane" for `github` and "checked by the receiver only" for the other plugin
+- **THEN** the page shows "HMAC-SHA256: signature checked again by the control plane" for `github` and "Static credential (Basic): checked by the receiver only" for the other plugin (`Raw` for a `raw` credential)
 
 #### Scenario: Delivery records expire too early
 - **WHEN** the receiver reports a `retention.maxAge` of 14 days and `webhookReceiver.retention` is 7 days
-- **THEN** the page shows a warning naming both values, and the leader logs it
+- **THEN** the page shows, below the header, the warning "The receiver keeps events for 14 days (retention.maxAge), but delivery records expire after 7 days (webhookReceiver.retention). An event the receiver resends later is applied again. Set webhookReceiver.retention to at least 14 days.", and the leader logs it
+
+### Requirement: Receiver status page layout
+The status page "Webhook receiver" SHALL be the last entry of the settings sidebar, shown only when `webhookReceiver` is configured. It SHALL show the sections "Connection", "Spool" (rows "Events in spool", "Oldest event", "Dropped", "Rejected", "Retention") and "Routes" (one row per routed plugin), and the button "Download config bundle" in the page header.
+
+#### Scenario: Sections
+- **WHEN** an admin opens `/webhook-receiver` on an instance with `webhookReceiver` set
+- **THEN** the sidebar marks "Webhook receiver" current and the page shows the sections "Connection", "Spool" and "Routes" and the button "Download config bundle"
+
+#### Scenario: Not configured
+- **WHEN** `webhookReceiver` is not set and an admin opens the settings
+- **THEN** the sidebar has no "Webhook receiver" entry and `/webhook-receiver` answers `404`
 
 ### Requirement: Event ordering is not a promise across restarts
 Delivery order SHALL follow the ULID within one stream. A redelivery after a transient failure MAY arrive after later events. The control plane SHALL NOT rely on the order for correctness.

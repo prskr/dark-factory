@@ -146,16 +146,18 @@ plugins:
   github:
     extraHosts:
       - "*.actions.githubusercontent.com"
-      - "*.blob.core.windows.net"
+      - "productionresultssa*.blob.core.windows.net"
 ```
 
 GitHub's REST documentation says that the redirect URL expires after one minute but does not name
 the hosts. Measured on 2026-11-19: `GET repos/cli/cli/actions/jobs/135760686918/logs` answered
 `302` to `https://productionresultssa7.blob.core.windows.net/...`, an Azure blob account of the
 Actions results service (`productionresultssa<N>`). The defaults cover that host
-(`*.blob.core.windows.net`) and `*.actions.githubusercontent.com`, the host family job logs were
-served from before. If logs fail with a `transport` error that names a denied host, add that
-host. A GitHub Enterprise Server instance redirects to its own storage; add its host.
+(`productionresultssa*.blob.core.windows.net`: one label starting with `productionresultssa`, so
+other Azure storage accounts with another name stay unreachable) and
+`*.actions.githubusercontent.com`, the host family job logs were served from before. If logs fail
+with a `transport` error that names a denied host, add that host. A GitHub Enterprise Server
+instance redirects to its own storage; add its host.
 
 ## Limits
 

@@ -6,7 +6,8 @@ WASM_TOOLS_BIN="$(realpath "$2")"
 CONTROL_PLANE_IMAGE_DIR="$3"
 RUNTIME_IMAGE_DIR="$4"
 TEST_PROJECT_IMAGE_DIR="$5"
-shift 5
+RECEIVER_IMAGE_DIR="$6"
+shift 6
 # one name=dir=export per plugin: its OCI layout and the export its component must have
 PLUGINS=("$@")
 
@@ -74,6 +75,7 @@ echo "=== 1. Verifying multi-arch OCI indexes (amd64 + arm64) ==="
 verify_multiarch_index "$CONTROL_PLANE_IMAGE_DIR"
 verify_multiarch_index "$RUNTIME_IMAGE_DIR"
 verify_multiarch_index "$TEST_PROJECT_IMAGE_DIR"
+verify_multiarch_index "$RECEIVER_IMAGE_DIR"
 for plugin in "${PLUGINS[@]}"; do
   IFS='=' read -r _ plugin_dir _ <<<"$plugin"
   verify_multiarch_index "$plugin_dir"
@@ -97,6 +99,8 @@ for arch in amd64 arm64; do
   fi
   extract_local_layers_for_arch "$CONTROL_PLANE_IMAGE_DIR" "$arch" "$WORK_DIR/cp-$arch"
   verify_static_elf "$WORK_DIR/cp-$arch/dark-factory" "$expected_elf_arch"
+  extract_local_layers_for_arch "$RECEIVER_IMAGE_DIR" "$arch" "$WORK_DIR/receiver-$arch"
+  verify_static_elf "$WORK_DIR/receiver-$arch/df-webhook-receiver" "$expected_elf_arch"
 
   for plugin_spec in "${PLUGINS[@]}"; do
     IFS='=' read -r plugin_name plugin_dir plugin_export <<<"$plugin_spec"

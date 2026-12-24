@@ -46,7 +46,8 @@ pub(crate) struct State {
 
 /// The webhook a `handle-webhook` call parses: what `webhook-signature.verify` checks against.
 pub(crate) struct WebhookCall {
-    key: ring::hmac::Key,
+    /// `None` once the host checked a static credential: there is nothing left to verify.
+    key: Option<ring::hmac::Key>,
     body: Vec<u8>,
     verified: bool,
 }
@@ -54,9 +55,21 @@ pub(crate) struct WebhookCall {
 impl WebhookCall {
     pub(crate) fn new(secret: &SecretString, body: &[u8]) -> Self {
         Self {
-            key: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.expose_secret().as_bytes()),
+            key: Some(ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256,
+                secret.expose_secret().as_bytes(),
+            )),
             body: body.to_vec(),
             verified: false,
+        }
+    }
+
+    /// A delivery whose static credential the host accepted: `verify` answers `false`.
+    pub(crate) fn preverified() -> Self {
+        Self {
+            key: None,
+            body: Vec::new(),
+            verified: true,
         }
     }
 }
@@ -103,7 +116,10 @@ impl webhook_signature::Host for State {
             return false;
         };
         // `ring::hmac::verify` compares in constant time.
-        let valid = ring::hmac::verify(&webhook.key, &webhook.body, &signature).is_ok();
+        let valid = webhook
+            .key
+            .as_ref()
+            .is_some_and(|key| ring::hmac::verify(key, &webhook.body, &signature).is_ok());
         webhook.verified |= valid;
         valid
     }

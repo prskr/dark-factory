@@ -82,6 +82,17 @@ impl ForgeRouter {
         client.handle_webhook(headers, body).await
     }
 
+    /// [`PluginForgeClient::handle_preverified_webhook`] of the plugin `plugin`.
+    pub async fn handle_preverified_webhook(
+        &self,
+        plugin: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<Vec<ParsedEvent>, WebhookError> {
+        let client = self.clients.get(plugin).ok_or(WebhookError::NotFound)?;
+        client.handle_preverified_webhook(headers, body).await
+    }
+
     /// Login of the account `token` acts as on the Forgejo route whose API URL is `issuer`, for a
     /// token that is not stored yet (the account step of a connect, design D5). The credential
     /// must fit the route (`credential_fits`), else a `config` error and no request. The token is

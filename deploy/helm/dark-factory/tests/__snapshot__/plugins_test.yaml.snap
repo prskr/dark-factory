@@ -122,7 +122,7 @@ renders the instance config the same way twice:
           settings: {}
           hosts: [{"apiUrl":"https://api.github.com","host":"github.com"}]
           authScheme: "bearer"
-          extraHosts: ["*.actions.githubusercontent.com","*.blob.core.windows.net"]
+          extraHosts: ["*.actions.githubusercontent.com","productionresultssa*.blob.core.windows.net"]
           webhookSecret:
             ref: "k8s://RELEASE-NAME-dark-factory-webhook-github/secret"
             generate: true

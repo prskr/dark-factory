@@ -18,7 +18,6 @@ use openidconnect::core::{
 };
 use openidconnect::{AdditionalClaims, IdToken, IdTokenClaims, JsonWebKeyId, PrivateSigningKey};
 use rsa::pkcs1::EncodeRsaPrivateKey;
-use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -26,15 +25,17 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request as MockRequest, Respond, ResponseTemplate};
 
 use crate::auth::{Clock, OidcClient, SystemClock};
-use crate::webhooks::{WebhookReceiver, WebhookRejection, WebhookSetup};
+use crate::webhook_receiver::ReceiverSettings;
 use crate::{WebState, router};
 
 mod classes;
 mod oauth;
 mod sse;
+mod webhooks;
 pub(crate) use classes::{forbidden_class, forbidden_classes, selector_classes};
 pub(crate) use oauth::FakeOAuthConnector;
 pub(crate) use sse::SseReader;
+pub(crate) use webhooks::{FakeWebhooks, receiver_settings};
 
 pub(crate) const CLIENT_ID: &str = "dark-factory";
 
@@ -331,58 +332,13 @@ pub(crate) fn default_forge(plugin: &str) -> ForgeRoutes {
     forge_routes(&[(plugin, &[])], &[plugin])
 }
 
-/// The webhook endpoints of the plugins by name: how far each is set up and its secret.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct FakeWebhooks(BTreeMap<String, (WebhookSetup, Option<String>)>);
-
-impl FakeWebhooks {
-    /// `plugin` accepts deliveries signed with `secret`.
-    pub(crate) fn ready(plugin: &str, secret: &str) -> Self {
-        Self::with(plugin, WebhookSetup::Ready, Some(secret))
-    }
-
-    pub(crate) fn with(plugin: &str, setup: WebhookSetup, secret: Option<&str>) -> Self {
-        Self(BTreeMap::from([(
-            plugin.to_string(),
-            (setup, secret.map(str::to_string)),
-        )]))
-    }
-}
-
-#[async_trait::async_trait]
-impl WebhookReceiver for FakeWebhooks {
-    fn is_loaded(&self, plugin: &str) -> bool {
-        self.0.contains_key(plugin)
-    }
-
-    fn setup(&self, plugin: &str) -> WebhookSetup {
-        self.0
-            .get(plugin)
-            .map_or(WebhookSetup::NotLoaded, |(setup, _)| *setup)
-    }
-
-    fn secret(&self, plugin: &str) -> Option<SecretString> {
-        self.0
-            .get(plugin)
-            .and_then(|(_, secret)| secret.clone())
-            .map(SecretString::from)
-    }
-
-    async fn receive(
-        &self,
-        _plugin: &str,
-        _headers: &[(String, String)],
-        _body: &[u8],
-    ) -> Result<(), WebhookRejection> {
-        Ok(())
-    }
-}
-
 /// The webhook secret of `forgejo` in the default test app.
 pub(crate) const WEBHOOK_SECRET: &str = "whsec-test-0123456789";
 
 /// Settings of an app that most tests leave at their default.
 pub(crate) struct Extras {
+    /// `webhookReceiver`; `None` is an instance without one.
+    pub receiver: Option<Arc<ReceiverSettings>>,
     /// `publicUrl`; `None` is an instance without one.
     pub public_url: Option<String>,
     pub webhooks: FakeWebhooks,
@@ -404,6 +360,7 @@ pub(crate) struct Extras {
 impl Default for Extras {
     fn default() -> Self {
         Self {
+            receiver: None,
             public_url: Some("https://factory.test".into()),
             webhooks: FakeWebhooks::ready("forgejo", WEBHOOK_SECRET),
             lifecycle_public_key: None,
@@ -458,6 +415,22 @@ impl TestApp {
 
     pub(crate) async fn new() -> Self {
         Self::with_forges(default_forge("forgejo")).await
+    }
+
+    /// An app of an instance with `webhookReceiver` set.
+    pub(crate) async fn with_receiver(receiver: ReceiverSettings) -> Self {
+        Self::build(
+            default_forge("forgejo"),
+            None,
+            None,
+            false,
+            false,
+            Extras {
+                receiver: Some(Arc::new(receiver)),
+                ..Extras::default()
+            },
+        )
+        .await
     }
 
     /// A second replica of the instance of `other`: the same database and sessions, its own
@@ -664,6 +637,7 @@ impl TestApp {
             project_targets: extras.project_targets,
             public_url: public_url.as_deref().map(|u| url::Url::parse(u).unwrap()),
             webhooks: Arc::new(extras.webhooks),
+            receiver: extras.receiver,
             secrets: stores,
             oauth: Arc::new(oauth.clone()),
             data_keys: oauth.keys(),

@@ -507,6 +507,33 @@ Plugin image reference of the entry `.plugin` (supports digest or tag; an empty 
 {{- end }}
 
 {{/*
+The `webhookReceiver:` section of the instance configuration; nothing without an address.
+*/}}
+{{- define "dark-factory.webhookReceiverConfig" -}}
+{{- with .Values.webhookReceiver }}
+{{- if .address }}
+webhookReceiver:
+  address: {{ .address | quote }}
+  id: {{ required "webhookReceiver.id is required with webhookReceiver.address" .id | quote }}
+  {{- with .publicUrl }}
+  publicUrl: {{ . | quote }}
+  {{- end }}
+  {{- with .retention }}
+  retention: {{ . | quote }}
+  {{- end }}
+  {{- with .signingKey }}{{- with .ref }}
+  signingKey:
+    ref: {{ . | quote }}
+  {{- end }}{{- end }}
+  {{- with .tls }}{{- with .ca }}
+  tls:
+    ca: {{ . | quote }}
+  {{- end }}{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 The `plugins:` section of the instance configuration
 */}}
 {{- define "dark-factory.pluginsConfig" -}}
@@ -526,6 +553,12 @@ plugins:
     {{- end }}
     {{- with $plugin.extraHosts }}
     extraHosts: {{ toJson . }}
+    {{- end }}
+    {{- if $plugin.webhookReceiver }}
+    {{- if not ($.Values.webhookReceiver | default dict).address }}
+    {{- fail (printf "plugins.%s.webhookReceiver needs webhookReceiver.address, which is not set" $name) }}
+    {{- end }}
+    webhookReceiver: true
     {{- end }}
     {{- $webhook := $plugin.webhookSecret | default dict }}
     webhookSecret:

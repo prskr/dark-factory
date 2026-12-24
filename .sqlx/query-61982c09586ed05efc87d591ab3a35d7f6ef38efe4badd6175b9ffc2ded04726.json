@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE webhook_receiver_status SET connected = false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "61982c09586ed05efc87d591ab3a35d7f6ef38efe4badd6175b9ffc2ded04726"
+}

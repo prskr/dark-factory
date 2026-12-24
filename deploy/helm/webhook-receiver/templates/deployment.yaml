@@ -1,0 +1,108 @@
+{{- $webhookSecret := .Values.webhook.tls.existingSecret }}
+{{- $grpcSecret := include "webhook-receiver.grpcSecretName" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "webhook-receiver.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "webhook-receiver.labels" . | nindent 4 }}
+  annotations:
+    ignore-check.kube-linter.io/no-rolling-update-strategy: "one receiver owns the spool volume"
+spec:
+  # One receiver owns the spool.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "webhook-receiver.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "webhook-receiver.selectorLabels" . | nindent 8 }}
+      annotations:
+        # The config file is read at start: every change of the values rolls the pod.
+        checksum/values: {{ toJson .Values | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # The receiver gives running requests 20 s.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: webhook-receiver
+          {{- if .Values.image.digest }}
+          image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+          {{- else }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          {{- end }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: webhook
+              containerPort: 8080
+            - name: grpc
+              containerPort: 9443
+            - name: metrics
+              containerPort: 9464
+          livenessProbe:
+            tcpSocket:
+              port: webhook
+          readinessProbe:
+            tcpSocket:
+              port: webhook
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/df-webhook-receiver/receiver.toml
+              subPath: receiver.toml
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/df-webhook-receiver
+            {{- if $webhookSecret }}
+            - name: webhook-tls
+              mountPath: /etc/df-webhook-receiver/tls/webhook
+              readOnly: true
+            {{- end }}
+            {{- if $grpcSecret }}
+            - name: grpc-tls
+              mountPath: /etc/df-webhook-receiver/tls/grpc
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "webhook-receiver.fullname" . }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "webhook-receiver.fullname" . }}
+        {{- with $webhookSecret }}
+        - name: webhook-tls
+          secret:
+            secretName: {{ . }}
+        {{- end }}
+        {{- with $grpcSecret }}
+        - name: grpc-tls
+          secret:
+            secretName: {{ . }}
+        {{- end }}

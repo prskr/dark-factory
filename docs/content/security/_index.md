@@ -76,6 +76,29 @@ Users log in through OIDC (see [Authentication](../authentication/)); every page
 approve their own requests: approvals need a human, and the control plane applies the approved
 action itself.
 
+## Webhook receiver
+
+The optional [webhook receiver](../operations/webhook-receiver.md) is made to be the only public
+part of an instance. It serves `POST /webhooks/{plugin}` (and the ACME challenge), limits bodies
+to 1 MiB and requests per client address, and runs no plugin. Its gRPC port speaks TLS only and
+accepts a JWT signed by the control plane; it holds public keys only and has no credential for the
+control plane, which dials it. Limit that port to the control plane where you can.
+
+What a **compromised receiver** can do:
+
+- Read the webhook secrets of the opted-in plugins, which it holds in memory. Other plugins'
+  secrets never leave the control plane.
+- Read every delivery, and withhold, delay or replay it. A replayed review or comment wakes the task
+  again. With the secret it can also sign events of its own, as far as the forge could.
+- For a plugin with a **static credential**, inject any payload: the credential binds nothing to it
+  and the control plane does not check again. The status page shows the trust level of each plugin.
+  For HMAC plugins (the bundled `github` and `forgejo`) the control plane checks every signature
+  again.
+
+The spool holds delivery payloads and headers unencrypted until they are acked: protect its volume
+like the repository contents they describe. A static credential's header is removed before the
+event is written.
+
 ## Health ports
 
 The control plane and the gateway answer the kubelet's probes (`/healthz`, `/readyz`) on a port of

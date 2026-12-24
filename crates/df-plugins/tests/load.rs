@@ -52,6 +52,7 @@ fn load_logs_name_path_size_and_compile_time() -> anyhow::Result<()> {
         &path,
         Duration::from_secs(30),
         64 << 20,
+        &std::collections::BTreeMap::new(),
     )?;
 
     let log = String::from_utf8(captured.0.lock().expect("lock").clone())?;

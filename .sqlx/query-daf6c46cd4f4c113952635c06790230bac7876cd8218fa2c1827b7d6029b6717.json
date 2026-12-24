@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO webhook_receiver_status (connected, last_seen, spool_events, spool_bytes,\n             oldest_event, dropped_total, rejected_total, retention_max_age_seconds,\n             retention_max_bytes)\n         VALUES (true, now(), $1, $2, $3, $4, $5, $6, $7)\n         ON CONFLICT (singleton) DO UPDATE SET connected = true, last_seen = now(),\n             spool_events = $1, spool_bytes = $2, oldest_event = $3, dropped_total = $4,\n             rejected_total = $5, retention_max_age_seconds = $6, retention_max_bytes = $7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Timestamptz",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "daf6c46cd4f4c113952635c06790230bac7876cd8218fa2c1827b7d6029b6717"
+}

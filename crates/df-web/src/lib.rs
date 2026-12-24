@@ -44,6 +44,7 @@ mod task_pages;
 #[cfg(test)]
 mod testkit;
 pub mod transcript;
+pub mod webhook_receiver;
 pub mod webhooks;
 
 pub use assets::{app_css, get_asset};
@@ -124,7 +125,9 @@ pub struct WebState {
     pub public_url: Option<url::Url>,
     /// The webhook endpoints of the forge plugins: the settings page shows their state and
     /// reveals the secret to admins.
-    pub webhooks: Arc<dyn webhooks::WebhookReceiver>,
+    pub webhooks: Arc<dyn webhooks::WebhookIngest>,
+    /// The configured webhook receiver; `None` hides its settings page.
+    pub receiver: Option<Arc<webhook_receiver::ReceiverSettings>>,
     /// The secret stores: saving a persona creates its signing key in the default secret store
     /// (`generated`), rotating replaces it; the credential form checks references and offers the
     /// served schemes.
@@ -188,6 +191,7 @@ pub fn router(state: WebState) -> Router {
         .merge(minion_pages::routes())
         .merge(project_subscriptions::routes())
         .merge(project_webhook::routes())
+        .merge(webhook_receiver::routes())
         .merge(egress::routes())
         .merge(task_export::routes())
         .layer(middleware::from_fn_with_state(

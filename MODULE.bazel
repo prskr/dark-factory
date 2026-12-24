@@ -233,6 +233,7 @@ crate.from_cargo(
         "//crates/df-test-postgres:Cargo.toml",
         "//crates/df-tls:Cargo.toml",
         "//crates/df-web:Cargo.toml",
+        "//crates/df-webhook-receiver:Cargo.toml",
         "//crates/factory-agent:Cargo.toml",
         "//crates/fake-acp-agent:Cargo.toml",
         "//plugins/forge-common:Cargo.toml",
@@ -286,7 +287,10 @@ filegroup(
 )""",
     commit = "949aa8790a8382b195262b7b0655f7c91989fb62",
     remote = "https://github.com/datreeio/CRDs-catalog.git",
-    sparse_checkout_patterns = ["cert-manager.io"],
+    sparse_checkout_patterns = [
+        "cert-manager.io",
+        "gateway.networking.k8s.io",
+    ],
 )
 
 pull = use_repo_rule("@rules_img//img:pull.bzl", "pull")

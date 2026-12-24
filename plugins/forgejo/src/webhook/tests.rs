@@ -24,38 +24,7 @@ fn headers(raw: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// One line per event, so a test compares all fields at once.
-fn describe(events: &[ParsedEvent]) -> Vec<String> {
-    events
-        .iter()
-        .map(|e| {
-            let event = match &e.event {
-                WebhookEvent::ReviewSubmitted(r) => format!(
-                    "review {}/{}#{} head={} actor={} {:?}",
-                    r.pr.repo.owner, r.pr.repo.name, r.pr.number, r.head, r.actor, r.verdict
-                ),
-                WebhookEvent::PullRequestClosed(c) => format!(
-                    "closed {}/{}#{} head={} actor={} merged={}",
-                    c.pr.repo.owner, c.pr.repo.name, c.pr.number, c.head, c.actor, c.merged
-                ),
-                WebhookEvent::CiFailed(f) => format!(
-                    "ci-failed {}/{} head={} check={} url={}",
-                    f.repo.owner, f.repo.name, f.head, f.check, f.url
-                ),
-                WebhookEvent::CommentCreated(c) => format!(
-                    "comment {}/{}#{} pr={} actor={} mentions={}",
-                    c.issue.repo.owner,
-                    c.issue.repo.name,
-                    c.issue.number,
-                    c.is_pull_request,
-                    c.actor,
-                    c.mentions.join(",")
-                ),
-            };
-            format!("{} {event}", e.repo_url)
-        })
-        .collect()
-}
+forge_common::describe_events!();
 
 fn parse_fixture((headers, body): (Vec<(String, String)>, &[u8])) -> Vec<String> {
     describe(&parse(&headers, body).expect("parses"))

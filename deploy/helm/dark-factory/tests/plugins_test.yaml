@@ -109,7 +109,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'plugins:\n  "forgejo":\n    path: "/plugins/forgejo/plugin.wasm"\n    callTimeoutSeconds: 30\n    memoryMib: 64\n    settings: \{\}\n    webhookSecret:\n      ref: "k8s://RELEASE-NAME-dark-factory-webhook-forgejo/secret"\n      generate: true\n  "github":\n    path: "/plugins/github/plugin.wasm"\n    callTimeoutSeconds: 30\n    memoryMib: 64\n    settings: \{\}\n    hosts: \[\{"apiUrl":"https://api.github.com","host":"github.com"\}\]\n    authScheme: "bearer"\n    extraHosts: \["\*.actions.githubusercontent.com","\*.blob.core.windows.net"\]\n    webhookSecret:\n      ref: "k8s://RELEASE-NAME-dark-factory-webhook-github/secret"\n      generate: true\n'
+          pattern: 'plugins:\n  "forgejo":\n    path: "/plugins/forgejo/plugin.wasm"\n    callTimeoutSeconds: 30\n    memoryMib: 64\n    settings: \{\}\n    webhookSecret:\n      ref: "k8s://RELEASE-NAME-dark-factory-webhook-forgejo/secret"\n      generate: true\n  "github":\n    path: "/plugins/github/plugin.wasm"\n    callTimeoutSeconds: 30\n    memoryMib: 64\n    settings: \{\}\n    hosts: \[\{"apiUrl":"https://api.github.com","host":"github.com"\}\]\n    authScheme: "bearer"\n    extraHosts: \["\*.actions.githubusercontent.com","productionresultssa\*.blob.core.windows.net"\]\n    webhookSecret:\n      ref: "k8s://RELEASE-NAME-dark-factory-webhook-github/secret"\n      generate: true\n'
 
   - it: renders the generated webhook secret reference of the default release and no Secret for it
     template: configmap.yaml
@@ -207,7 +207,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'extraHosts: \["\*.actions.githubusercontent.com","\*.blob.core.windows.net"\]'
+          pattern: 'extraHosts: \["\*.actions.githubusercontent.com","productionresultssa\*.blob.core.windows.net"\]'
 
   - it: writes the extra hosts of a plugin entry and none for one without
     template: configmap.yaml

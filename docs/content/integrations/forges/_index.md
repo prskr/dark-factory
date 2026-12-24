@@ -112,7 +112,9 @@ plugins:
 
 **Plugin and control plane versions go together.** The interface the control plane calls
 (`pull-requests`) gained `merge` and `create-branch` for task trees; a plugin image built before
-that fails to load. Both in-tree plugins have them, so keep the plugin images at the chart's
+that fails to load. The same holds for `signature-scheme` of the `webhooks` interface
+([how a plugin authenticates deliveries](webhooks.md#how-a-plugin-authenticates-deliveries)).
+Both in-tree plugins have them, so keep the plugin images at the chart's
 `appVersion`; the contract is in `contract/README.md`.
 
 **Upgrade a plugin**: set the new `plugins.<name>.image.tag` (or `digest`) and run `helm upgrade`.

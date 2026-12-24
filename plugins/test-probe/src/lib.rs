@@ -67,7 +67,8 @@ use exports::darkfactory::integrations::pull_requests::{
 };
 #[cfg(not(any(feature = "issues-only", feature = "contents-only")))]
 use exports::darkfactory::integrations::webhooks::{
-    CiFailed, Guest as WebhooksGuest, ParsedEvent, WebhookEvent,
+    CiFailed, CredentialFormat, Guest as WebhooksGuest, HmacScheme, ParsedEvent, Scheme,
+    StaticCredentialScheme, WebhookEvent,
 };
 
 pub struct Probe;
@@ -519,9 +520,35 @@ fn rate_limited_on_429(path: &str) -> Result<(), Error> {
 /// `handle-webhook` selects its behaviour by the header `x-probe-mode`:
 /// `verify` checks the hex signature in `x-probe-signature`, `skip` returns an event without
 /// checking, `http` verifies and then requests `https://forge.test/`, `invalid` rejects the
-/// payload. Events are one `ci-failed` on `https://forge.test/o/r`, branch `main`.
+/// payload, `headers` returns an event whose check lists the header names it got. Events are one
+/// `ci-failed` on `https://forge.test/o/r`, branch `main`.
+///
+/// The setting `probe-signature-scheme` picks the declared scheme: `hmac` (default),
+/// `static-basic`, `static-raw` or `empty-header`.
 #[cfg(not(any(feature = "issues-only", feature = "contents-only")))]
 impl WebhooksGuest for Probe {
+    fn signature_scheme() -> Scheme {
+        let hmac = |header: &str| {
+            Scheme::HmacSha256(HmacScheme {
+                header: header.to_string(),
+                prefix: String::new(),
+            })
+        };
+        let static_credential = |header: &str, format| {
+            Scheme::StaticCredential(StaticCredentialScheme {
+                header: header.to_string(),
+                format,
+            })
+        };
+        let setting = wasi::config::store::get("probe-signature-scheme");
+        match setting.ok().flatten().as_deref() {
+            Some("static-basic") => static_credential("Authorization", CredentialFormat::Basic),
+            Some("static-raw") => static_credential("X-Probe-Token", CredentialFormat::Raw),
+            Some("empty-header") => hmac(""),
+            _ => hmac("X-Probe-Signature"),
+        }
+    }
+
     fn handle_webhook(
         headers: Vec<(String, String)>,
         _body: Vec<u8>,
@@ -540,9 +567,14 @@ impl WebhooksGuest for Probe {
                 Err(Error::Unauthorized("signature mismatch".to_string()))
             }
         };
+        let mut check = "ci".to_string();
         match header("x-probe-mode").as_str() {
             "verify" => verify()?,
             "skip" => {}
+            "headers" => {
+                let names: Vec<&str> = headers.iter().map(|(k, _)| k.as_str()).collect();
+                check = names.join(",");
+            }
             "http" => {
                 verify()?;
                 get("https://forge.test", "/", None)?;
@@ -558,7 +590,7 @@ impl WebhooksGuest for Probe {
                     name: "r".to_string(),
                 },
                 head: "main".to_string(),
-                check: "ci".to_string(),
+                check,
                 url: String::new(),
             }),
         }])

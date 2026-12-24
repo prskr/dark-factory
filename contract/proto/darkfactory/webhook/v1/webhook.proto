@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The link between the webhook receiver and the control plane (webhook-receiver, ADR-0074).
+// The receiver serves, the control plane dials out. Fields are only added, never renumbered, so
+// either side may be upgraded first and old spool files stay readable.
+
+syntax = "proto3";
+
+package darkfactory.webhook.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service WebhookReceiver {
+  // The JWT travels in the `authorization` metadata of this call, once per connection.
+  rpc Connect(stream ControlMessage) returns (stream ReceiverMessage);
+}
+
+message ControlMessage {
+  oneof message {
+    // Full replacement of the route list.
+    Routes routes = 1;
+    Ack ack = 2;
+  }
+}
+
+message Routes {
+  repeated Route routes = 1;
+}
+
+message Route {
+  string plugin = 1;
+  SignatureScheme scheme = 2;
+  // The webhook secret as stored (HMAC key or static credential). Memory only on the receiver.
+  string secret = 3;
+}
+
+// The WIT export `webhooks.signature-scheme` of the plugin.
+message SignatureScheme {
+  oneof scheme {
+    HmacSha256 hmac_sha256 = 1;
+    StaticCredential static_credential = 2;
+  }
+}
+
+message HmacSha256 {
+  string header = 1;
+  string prefix = 2;
+}
+
+message StaticCredential {
+  string header = 1;
+  CredentialFormat format = 2;
+}
+
+enum CredentialFormat {
+  CREDENTIAL_FORMAT_UNSPECIFIED = 0;
+  CREDENTIAL_FORMAT_BASIC = 1;
+  CREDENTIAL_FORMAT_RAW = 2;
+}
+
+message Ack {
+  string event_id = 1;
+  AckOutcome outcome = 2;
+}
+
+enum AckOutcome {
+  ACK_OUTCOME_UNSPECIFIED = 0;
+  ACK_OUTCOME_APPLIED = 1;
+  ACK_OUTCOME_REJECTED = 2;
+}
+
+message ReceiverMessage {
+  oneof message {
+    Event event = 1;
+    // Sent on connect and every 15 seconds.
+    Status status = 2;
+  }
+}
+
+message Event {
+  // ULID, the dedup key.
+  string event_id = 1;
+  string plugin = 2;
+  repeated Header headers = 3;
+  bytes body = 4;
+  google.protobuf.Timestamp received_at = 5;
+  // Static-credential route: the header is removed and the webhook receiver did the check.
+  bool verified_by_receiver = 6;
+}
+
+message Header {
+  string name = 1;
+  string value = 2;
+}
+
+message Status {
+  uint64 spool_events = 1;
+  uint64 spool_bytes = 2;
+  google.protobuf.Timestamp oldest_event = 3;
+  uint64 dropped_total = 4;
+  uint64 rejected_total = 5;
+  // Lets the control plane check that delivery records live at least this long.
+  google.protobuf.Duration retention_max_age = 6;
+  // Size limit of the spool; 0 means not reported (older receiver).
+  uint64 retention_max_bytes = 7;
+}
+
+// The content of one spool file of the receiver; not part of the stream.
+message SpoolRecord {
+  // For a static-credential route without the credential header.
+  Event event = 1;
+  // Spooled while the route had no secret.
+  bool unverified = 2;
+  // Unverified static-credential event only: SHA-256 of the normalised presented credential.
+  bytes credential_digest = 3;
+}

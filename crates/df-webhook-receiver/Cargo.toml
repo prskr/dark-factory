@@ -1,0 +1,55 @@
+[package]
+name = "df-webhook-receiver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["acme"]
+# Built-in ACME (TLS-ALPN-01) for both ports.
+acme = ["dep:instant-acme", "dep:rcgen"]
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+clap.workspace = true
+df-proto.workspace = true
+df-telemetry = { workspace = true, features = ["clap", "otel"] }
+df-tls.workspace = true
+futures.workspace = true
+hex.workspace = true
+instant-acme = { workspace = true, optional = true }
+ipnet.workspace = true
+jiff.workspace = true
+opentelemetry.workspace = true
+rcgen = { workspace = true, optional = true }
+ring.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-stream.workspace = true
+toml.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+ulid.workspace = true
+x509-parser.workspace = true
+
+[dev-dependencies]
+df-telemetry = { workspace = true, features = ["test-util"] }
+df-tls = { workspace = true, features = ["test-util"] }
+rcgen = { workspace = true, features = ["x509-parser"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic.workspace = true
+tower.workspace = true

@@ -15,6 +15,9 @@ mounts:
   - source: ../crates/df-agent-channel/docs
     target: content/reference/agent-channel
     files: [configuration.md]
+  - source: ../crates/df-webhook-receiver/docs
+    target: content/reference/webhook-receiver
+    files: [configuration.md]
   # Next to content/integrations/forges/_index.md; Hugo merges both mounts into one section.
   - source: ../crates/df-plugins/docs
     target: content/integrations/forges

@@ -44,7 +44,7 @@ For a `static-credential` plugin the `webhookSecret` SHALL hold the credential: 
 
 #### Scenario: Basic credential on the project page
 - **WHEN** an admin opens the "Integrations" tab of a project served by a `basic` plugin
-- **THEN** the group shows the stored user and the masked password, each with a copy button
+- **THEN** the group shows the field "User" with the stored user and a copy button, and the field "Password" masked with "Show password" and "Copy password" buttons, in place of the field "Secret"; the intro says "credential" instead of "secret"
 
 ### Requirement: One transaction per delivery
 On both paths the writes of one delivery (queued messages, merge completions) SHALL commit in one database transaction, so a delivery is applied completely or not at all. Forge lookups of the filters SHALL run before that transaction.
@@ -162,4 +162,4 @@ The "Incoming webhook" group of a project's "Integrations" tab SHALL show, with 
 
 #### Scenario: Receiver URL missing
 - **WHEN** the plugin is opted in and `webhookReceiver.publicUrl` is unset
-- **THEN** the group shows `/webhooks/github` and a hint naming `webhookReceiver.publicUrl`
+- **THEN** the group shows `/webhooks/github` and the hint "Only the path is known: set webhookReceiver.publicUrl in the instance config to show the full URL."

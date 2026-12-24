@@ -20,6 +20,8 @@ mod image_build;
 pub(crate) mod quantity;
 mod sandbox_pod;
 mod secret_store;
+mod webhook_receiver;
+pub use webhook_receiver::{ReceiverTls, SigningKeyReference, WebhookReceiverConfig};
 
 pub use data_key::DataKeyConfig;
 pub use image_build::{BuildContainerConfig, ImageBuildConfig};
@@ -101,6 +103,8 @@ pub struct InstanceConfig {
     /// Integration plugins by name (`forgejo`, ...).
     #[serde(default)]
     pub plugins: BTreeMap<String, PluginConfig>,
+    /// The link to the webhook receiver; absent: none.
+    pub webhook_receiver: Option<WebhookReceiverConfig>,
     /// Secret store plugins, the read cache and the default secret store.
     #[serde(default)]
     pub secret_store: SecretStoreConfig,
@@ -173,6 +177,7 @@ impl InstanceConfig {
                 )));
             }
         }
+        webhook_receiver::validate(&cfg)?;
         Ok(cfg)
     }
 
@@ -1226,15 +1231,18 @@ pub struct PluginConfig {
     /// How the host sends the forge credential.
     #[serde(default)]
     pub auth_scheme: AuthSchemeSetting,
-    /// Hosts the plugin may also reach over HTTPS, without the forge credential: a host name or
-    /// `*.suffix` for every subdomain (not the suffix itself). For storage hosts a forge
-    /// redirects to, e.g. GitHub's job logs.
+    /// Hosts the plugin may also reach over HTTPS, without the forge credential: a host name,
+    /// `*.suffix` for every subdomain (not the suffix itself) or `prefix*.suffix` for one label
+    /// starting with `prefix`. For storage hosts a forge redirects to, e.g. GitHub's job logs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_hosts: Vec<String>,
     /// Secret reference of the webhook secret, read at startup. Unset: no webhook endpoint
     /// for the plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webhook_secret: Option<WebhookSecretConfig>,
+    /// Route the plugin's webhooks through the webhook receiver. Default `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhook_receiver: bool,
 }
 
 /// Where a plugin's webhook secret lives.
@@ -1260,6 +1268,7 @@ impl PluginConfig {
             auth_scheme: AuthSchemeSetting::default(),
             extra_hosts: Vec::new(),
             webhook_secret: None,
+            webhook_receiver: false,
         }
     }
 }

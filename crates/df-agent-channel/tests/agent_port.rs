@@ -842,6 +842,43 @@ async fn shutdown_does_not_wait_for_open_streams() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn once_shutdown_started_no_new_session_starts_while_a_busy_one_drains() -> anyhow::Result<()>
+{
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let mut h = Harness::start(pool.clone()).await?;
+    let channel = h.server.channel(&h.pki, Some(&h.client)).await?;
+    let (mut runtime, _) = h.handshake().await?;
+    // Holds the task row, so the tool call below stays in flight and the session stays busy.
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(h.env.task.id.as_uuid())
+        .execute(&mut *tx)
+        .await?;
+    runtime
+        .send(agent_message::Body::ToolCallRequest(ToolCallRequest {
+            call_id: uuid::Uuid::now_v7().to_string(),
+            tool_name: "report_progress".into(),
+            arguments_json: r#"{"summary":"still busy"}"#.into(),
+            attachment: Vec::new().into(),
+        }))
+        .await;
+    df_test_postgres::wait_for_lock_wait(&pool).await;
+
+    assert!(!h.server.stop(Duration::from_millis(500)).await, "draining");
+
+    // A connection that is open already is told so.
+    let refused = RuntimeClient::open(channel).await.err().unwrap();
+    assert_eq!(refused.code(), Code::Unavailable);
+    assert_eq!(refused.message(), "shutting down");
+    // And the listener is closed already, not only after the sessions ended.
+    assert!(tokio::net::TcpStream::connect(h.server.addr).await.is_err());
+
+    tx.rollback().await?;
+    assert!(h.server.stop(Duration::from_secs(10)).await);
+    Ok(())
+}
+
 // --- 3. Phases and run end ------------------------------------------------------------------
 
 async fn run_state(pool: &PgPool, run_id: RunId) -> RunState {

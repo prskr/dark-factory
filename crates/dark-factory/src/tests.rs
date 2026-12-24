@@ -239,6 +239,59 @@ fn the_flush_gets_what_is_left_of_the_grace_period() {
 }
 
 #[tokio::test]
+async fn a_webhook_receiver_without_leader_election_is_warned_about() -> anyhow::Result<()> {
+    let (logs, _guard) = df_telemetry::testing::capture("warn");
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = df_orchestrator::testing::Env::new(pool.clone()).await;
+    let dir = tempfile::tempdir()?;
+    let cfg = serve_config(&pool, dir.path(), None);
+    let backends = fake_backends(&pool);
+    let oauth = oauth_grants(&cfg, &pool, &backends.secrets).await?;
+    let receiver = webhook_link::Link::new(
+        &serde_json::from_value(serde_json::json!({
+            "address": "https://receiver.test:8443",
+            "id": "df",
+        }))?,
+        "test-instance",
+        &webhook_link::generate()?,
+        Vec::new(),
+        backends.webhooks,
+        pool.clone(),
+    )?;
+    let mut listeners = JoinSet::new();
+
+    let wiring = SandboxWiring {
+        provider: backends.provider.clone(),
+        kubernetes_secrets: Arc::new(df_core::testing::FakeSecretStore::new()),
+        tasks: Vec::new(),
+        services: None,
+        is_leader: None,
+        builds: None,
+    };
+
+    spawn_leader_tasks(
+        &mut listeners,
+        &env.ctx,
+        &wiring,
+        &watch::channel(false).1,
+        (
+            lifecycle_events::Delivery::default(),
+            oauth.refresh_sweep,
+            backends.minion,
+            Some(receiver),
+        ),
+    )?;
+
+    assert!(
+        logs.text().contains("has no leader election"),
+        "{}",
+        logs.text()
+    );
+    assert!(listeners.is_empty(), "nothing dials the receiver");
+    Ok(())
+}
+
+#[tokio::test]
 async fn supervise_listeners_detects_exited_listener_task() {
     let mut set = JoinSet::new();
     // Spawn a task that exits immediately
@@ -299,6 +352,24 @@ pub(crate) fn forgejo_component() -> PathBuf {
     path
 }
 
+/// The prebuilt test probe: `TEST_PROBE_WASM` (set by Bazel), else the output of
+/// `cargo build --target wasm32-wasip2 -p test-probe-plugin`.
+pub(crate) fn probe_component() -> PathBuf {
+    let path = std::env::var_os("TEST_PROBE_WASM").map_or_else(
+        || {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/wasm32-wasip2/debug/test_probe_plugin.wasm")
+        },
+        PathBuf::from,
+    );
+    assert!(
+        path.exists(),
+        "missing {}: run `cargo build --target wasm32-wasip2 -p test-probe-plugin` first",
+        path.display()
+    );
+    path
+}
+
 /// The prebuilt test probe that exports `issues` only: `TEST_PROBE_ISSUES_ONLY_WASM` (set by
 /// Bazel), else the output of `cargo build --target wasm32-wasip2 --no-default-features
 /// --features issues-only -p test-probe-plugin --target-dir target/probe-issues-only`.
@@ -338,6 +409,7 @@ pub(crate) fn test_secret_store_component() -> PathBuf {
 
 fn fake_backends(pool: &PgPool) -> WebBackends {
     WebBackends {
+        receiver: None,
         forges: df_core::routing::ForgeRoutes::default(),
         forge: Arc::new(df_core::testing::FakeForgeClient::new()),
         provider: Arc::new(df_core::testing::FakeSandboxProvider::new()),
@@ -423,7 +495,7 @@ impl df_web::oauth_connect::OAuthConnector for UnusedConnector {
 struct AcceptingWebhooks;
 
 #[async_trait::async_trait]
-impl df_web::webhooks::WebhookReceiver for AcceptingWebhooks {
+impl df_web::webhooks::WebhookIngest for AcceptingWebhooks {
     fn is_loaded(&self, plugin: &str) -> bool {
         plugin == "forgejo"
     }
@@ -440,13 +512,14 @@ impl df_web::webhooks::WebhookReceiver for AcceptingWebhooks {
         None
     }
 
-    async fn receive(
+    async fn ingest(
         &self,
         _plugin: &str,
         _headers: &[(String, String)],
         _body: &[u8],
-    ) -> Result<(), df_web::webhooks::WebhookRejection> {
-        Ok(())
+        _origin: &df_web::webhooks::Origin,
+    ) -> df_web::webhooks::Outcome {
+        df_web::webhooks::Outcome::Applied
     }
 }
 

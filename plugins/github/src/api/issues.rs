@@ -7,6 +7,7 @@ use crate::darkfactory::integrations::types::{Error, IssueRef, RepoRef};
 use crate::exports::darkfactory::integrations::issues::{
     Issue, IssueFilter, IssuePage, IssueState, NewIssue, StateFilter,
 };
+use forge_common::cursor::Position;
 use forge_common::log::Log;
 use forge_common::url;
 
@@ -19,34 +20,6 @@ const MAX_PAGES: usize = 5;
 const MAX_LABEL_PAGES: usize = 50;
 /// GitHub's search returns at most this many results of a query.
 const SEARCH_CAP: usize = 1000;
-
-/// Where a listing resumes: a forge page and the index of the next raw item in it (counted before
-/// dropping pull requests), written `page:offset`.
-struct Position {
-    page: usize,
-    offset: usize,
-}
-
-impl Position {
-    fn parse(cursor: Option<&str>) -> Result<Self, Error> {
-        let Some(cursor) = cursor else {
-            return Ok(Self { page: 1, offset: 0 });
-        };
-        cursor
-            .split_once(':')
-            .and_then(|(page, offset)| {
-                Some(Self {
-                    page: page.parse().ok().filter(|p| *p >= 1)?,
-                    offset: offset.parse().ok()?,
-                })
-            })
-            .ok_or_else(|| Error::InvalidInput(format!("invalid cursor `{cursor}`")))
-    }
-
-    fn cursor(&self) -> String {
-        format!("{}:{}", self.page, self.offset)
-    }
-}
 
 /// One forge page of a listing.
 struct Fetched {
@@ -72,7 +45,7 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
             return Err(Error::InvalidInput("limit must be at least 1".into()));
         }
         let limit = limit as usize;
-        let mut at = Position::parse(cursor)?;
+        let mut at = Position::parse(cursor).map_err(Error::InvalidInput)?;
         let search = search_query(repo, filter)?;
         let mut issues = Vec::new();
         for _ in 0..MAX_PAGES {
@@ -81,15 +54,11 @@ impl<T: Transport, C: Clock, L: Log> GitHub<T, C, L> {
                 None => self.repo_page(repo, filter, at.page)?,
             };
             let raw_len = fetched.items.len();
-            for item in fetched.items.into_iter().skip(at.offset) {
-                let wanted = item.pull_request.is_none();
-                if wanted && issues.len() == limit {
-                    return Ok(page(issues, Some(&at), true));
-                }
-                if wanted {
-                    issues.push(issue_of(repo, item));
-                }
-                at.offset += 1;
+            let full = at.take(fetched.items, limit, &mut issues, |item| {
+                item.pull_request.is_none().then(|| issue_of(repo, item))
+            });
+            if full {
+                return Ok(page(issues, Some(&at), true));
             }
             let next = Position {
                 page: at.page + 1,

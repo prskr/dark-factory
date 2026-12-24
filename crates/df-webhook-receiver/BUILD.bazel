@@ -1,0 +1,98 @@
+load("@crates//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+exports_files(["Cargo.toml"])
+
+rust_library(
+    name = "df_webhook_receiver",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    aliases = aliases(),
+    crate_features = ["acme"],
+    crate_name = "df_webhook_receiver",
+    edition = "2024",
+    lint_config = ":lints",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = all_crate_deps(normal = True) + [
+        "//crates/df-proto:df_proto",
+        "//crates/df-telemetry:df_telemetry",
+        "//crates/df-tls:df_tls",
+    ],
+)
+
+# For the tests of `dark-factory`, which dial a real receiver and see the `test-util` variants
+# of `df-tls` and `df-telemetry`.
+rust_library(
+    name = "df_webhook_receiver_test_util",
+    testonly = True,
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    aliases = aliases(),
+    crate_features = ["acme"],
+    crate_name = "df_webhook_receiver",
+    edition = "2024",
+    lint_config = ":lints",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    visibility = ["//crates:__subpackages__"],
+    deps = all_crate_deps(normal = True) + [
+        "//crates/df-proto:df_proto",
+        "//crates/df-telemetry:df_telemetry_test_util",
+        "//crates/df-tls:df_tls_test_util",
+    ],
+)
+
+rust_binary(
+    name = "df-webhook-receiver",
+    srcs = ["src/main.rs"],
+    aliases = aliases(),
+    edition = "2024",
+    lint_config = ":lints",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    deps = all_crate_deps(normal = True) + [
+        ":df_webhook_receiver",
+        "//crates/df-proto:df_proto",
+        "//crates/df-telemetry:df_telemetry",
+        "//crates/df-tls:df_tls",
+    ],
+)
+
+# Rebuilt from source so that the tests can use the `test-util` variants of `df-tls` (test PKI)
+# and `df-telemetry` (log capture, metric probe) without the library linking them.
+rust_test(
+    name = "df_webhook_receiver_test",
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/main.rs"],
+    ),
+    aliases = aliases(),
+    crate_features = ["acme"],
+    crate_name = "df_webhook_receiver",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    lint_config = ":lints",
+    proc_macro_deps = all_crate_deps(
+        proc_macro = True,
+        proc_macro_dev = True,
+    ),
+    deps = all_crate_deps(
+        normal = True,
+        normal_dev = True,
+    ) + [
+        "//crates/df-proto:df_proto",
+        "//crates/df-telemetry:df_telemetry_test_util",
+        "//crates/df-tls:df_tls_test_util",
+    ],
+)

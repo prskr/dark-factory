@@ -6,6 +6,7 @@ use crate::darkfactory::integrations::types::{Error, IssueRef, RepoRef};
 use crate::exports::darkfactory::integrations::issues::{
     Issue, IssueFilter, IssuePage, IssueState, NewIssue, StateFilter,
 };
+use forge_common::cursor::Position;
 use forge_common::log::Log;
 use forge_common::url;
 
@@ -16,34 +17,6 @@ const MAX_PAGES: usize = 5;
 /// Pages of the label listing read to resolve names, so a forge that never ends one can't loop
 /// the plugin.
 const MAX_LABEL_PAGES: usize = 50;
-
-/// Where a listing resumes: a forge page and the index of the next raw item in it (counted before
-/// dropping pull requests), written `page:offset`.
-struct Position {
-    page: usize,
-    offset: usize,
-}
-
-impl Position {
-    fn parse(cursor: Option<&str>) -> Result<Self, Error> {
-        let Some(cursor) = cursor else {
-            return Ok(Self { page: 1, offset: 0 });
-        };
-        cursor
-            .split_once(':')
-            .and_then(|(page, offset)| {
-                Some(Self {
-                    page: page.parse().ok().filter(|p| *p >= 1)?,
-                    offset: offset.parse().ok()?,
-                })
-            })
-            .ok_or_else(|| Error::InvalidInput(format!("invalid cursor `{cursor}`")))
-    }
-
-    fn cursor(&self) -> String {
-        format!("{}:{}", self.page, self.offset)
-    }
-}
 
 impl<T: Transport, L: Log> Forgejo<T, L> {
     /// At most `limit` issues (never pull requests), newest first, from the position of `cursor`.
@@ -58,7 +31,7 @@ impl<T: Transport, L: Log> Forgejo<T, L> {
             return Err(Error::InvalidInput("limit must be at least 1".into()));
         }
         let limit = limit as usize;
-        let mut at = Position::parse(cursor)?;
+        let mut at = Position::parse(cursor).map_err(Error::InvalidInput)?;
         let query = list_query(filter);
         let mut issues = Vec::new();
         for _ in 0..MAX_PAGES {
@@ -72,20 +45,17 @@ impl<T: Transport, L: Log> Forgejo<T, L> {
                 None,
             )?;
             let raw_len = raw.len();
-            for item in raw.into_iter().skip(at.offset) {
+            let full = at.take(raw, limit, &mut issues, |item| {
                 // Forgejo's `type=issues` already excludes pull requests; the field is a guard.
                 let wanted = item.pull_request.is_none()
                     && filter
                         .labels
                         .iter()
                         .all(|l| item.labels.iter().any(|have| &have.name == l));
-                if wanted && issues.len() == limit {
-                    return Ok(page(issues, Some(&at), true));
-                }
-                if wanted {
-                    issues.push(issue_of(repo, item));
-                }
-                at.offset += 1;
+                wanted.then(|| issue_of(repo, item))
+            });
+            if full {
+                return Ok(page(issues, Some(&at), true));
             }
             // Forgejo may cap a page below the requested size (`MAX_RESPONSE_ITEMS`), so only an
             // empty page is the end.

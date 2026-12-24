@@ -80,7 +80,7 @@ plugins:
 
 **Signing key.** Like the data key and the persona keys (`GeneratedSecrets`, `crates/df-core/src/secret_stores.rs`), the key needs no configuration: without `signingKey` the control plane reads `k8s://df-webhook-receiver-key/key` (or `<secretStore.generatedPrefix>/df-webhook-receiver-key`) and creates it with create-if-absent when it does not exist, so concurrent replicas end with one key. `signingKey.ref` points to a key the operator manages; that one is only read, never generated. The value is a PKCS#8 PEM P-384 private key. A key that cannot be read or created fails startup naming `webhookReceiver.signingKey` and the reference. (Board member, 2026-12-15: no `ref`/`generate` boilerplate; this replaces the `{ref, generate}` form of decision 9.) Startup validation: `plugins.<name>.webhookReceiver: true` needs `webhookReceiver.address`, an exported `webhooks` interface and a `webhookSecret` (spec `forge-webhooks`). The key names, the in-flight window, the rate limit, the `X-Forwarded-For` rule, the status table, the trait rename and the client location (D10) were confirmed by the board member (2026-12-13).
 
-**Receiver certificate.** The JWT authenticates only the control plane; the receiver is authenticated by its gRPC certificate, and right after the handshake the leader pushes every opted-in secret. So the client always verifies the certificate and the host name of `address`: against `webhookReceiver.tls.ca` (PEM bundle) when set, else against the system's trusted CAs. There is no setting that skips verification. With the receiver chart's cert-manager `issuerRef` on a private CA (for example the Dark Factory CA), the operator sets `tls.ca` to that CA. The client uses `df-tls` for the rustls client config.
+**Receiver certificate.** The JWT authenticates only the control plane; the receiver is authenticated by its gRPC certificate, and right after the handshake the leader pushes every opted-in secret. So the client always verifies the certificate and the host name of `address`: against `webhookReceiver.tls.ca` (PEM bundle) when set, else against the system's trusted CAs. There is no setting that skips verification. With the receiver chart's cert-manager `issuerRef` on a private CA (for example the Dark Factory CA), the operator sets `tls.ca` to that CA. The client uses tonic's `ClientTlsConfig`, not `df-tls`.
 
 ### D3: Wire protocol
 
@@ -128,7 +128,7 @@ message Event {
   repeated Header headers = 3;
   bytes body = 4;
   google.protobuf.Timestamp received_at = 5;
-  bool verified_by_receiver = 6;  // static-credential route: header removed, check done at the edge (D13)
+  bool verified_by_receiver = 6;  // static-credential route: header removed, check done by the receiver (D13)
 }
 message Header { string name = 1; string value = 2; }
 message Status {
@@ -138,6 +138,7 @@ message Status {
   uint64 dropped_total = 4;
   uint64 rejected_total = 5;
   google.protobuf.Duration retention_max_age = 6;  // lets the control plane check D8's retention rule
+  uint64 retention_max_bytes = 7;  // size limit of the spool, shown on the status page
 }
 ```
 
@@ -180,19 +181,26 @@ Per event: first send at once, then after 1 s, doubling to a cap of 5 min, reset
 
 ### D8: Delivery table
 
-Migration adds `webhook_deliveries (receiver_id text, event_id text, outcome text, applied_at timestamptz, primary key (receiver_id, event_id))`. `outcome` is `applied` or `rejected`. A rejected event is recorded too (in its own short transaction, nothing else is written), so a redelivery does not re-run the plugin; a known ULID is acked with its stored outcome. Queries live in a new `df-db` module `webhook_deliveries` (checked `query!`, `.sqlx/` regenerated). The leader prunes rows older than `webhookReceiver.retention` hourly.
+Migration adds `webhook_deliveries (receiver_id text, event_id text, outcome text, recorded_at timestamptz, primary key (receiver_id, event_id))`. `outcome` is `applied` or `rejected`. A rejected event is recorded too (in its own short transaction, nothing else is written), so a redelivery does not re-run the plugin; a known ULID is acked with its stored outcome. Queries live in the new `df-db` modules `webhook_deliveries` and `webhook_receiver_status` (checked `query!`, `.sqlx/` regenerated). The leader prunes rows older than `webhookReceiver.retention` hourly.
 
 The rows must live at least as long as the receiver may still resend the event, that is the receiver's `retention.maxAge`. The control plane cannot read the receiver's file, so the receiver reports `retention_max_age` in `Status`; when it is longer than `webhookReceiver.retention`, the leader logs a warning and the admin status page shows it. Both defaults are 7 days.
 
 ### D9: Admin UI
 
-An admin page "Webhook receiver" shows connected, last seen (last `Status`), spool events, lag (age of the oldest event), dropped and rejected totals, the routes with their trust level (D13), from the last `Status` held in memory by the leader. Other replicas read it from the database: the leader stores the last `Status` and connection time in a one-row table `webhook_receiver_status` (migration with D8). The page has a "Download config bundle" button: a TOML file with the public key (derived from the signing key), the receiver ID, and the receiver's `retention.maxAge` set to the control plane's `webhookReceiver.retention` (so the bundle never sets up the case D8 warns about); no private key and no secret.
+An admin page "Webhook receiver" shows connected, last seen (last `Status`), spool events, lag (age of the oldest event), dropped and rejected totals, the retention limits and the routes with their trust level (D13). Every replica, the leader included, reads the values from the database: the leader stores the last `Status` and connection time in a one-row table `webhook_receiver_status` (migration with D8). "Connected" means the row says connected and `last_seen` is less than 45 s old. The page has a "Download config bundle" button: a TOML file with the public key (derived from the signing key), the receiver ID, and the receiver's `retention.maxAge` set to the control plane's `webhookReceiver.retention` (so the bundle never sets up the case D8 warns about); no private key and no secret.
 
 ### D10: Receiver crate and dependencies
 
 `crates/df-webhook-receiver` (library plus binary): modules `config` (its own config types: the crate may not depend on `df-core`; architecture rule 7 is amended to say so, as for `factory-agent`), `http` (axum, the webhook port), `spool`, `verify`, `link` (tonic server), `auth` (JWT), `tls` (wires up `df-tls`, which owns certificate files and their reload; ACME stays in this module behind the `acme` feature, since no other crate uses it, and architecture rule 4 names that exception), `metrics`. Allowed dependencies: `df-proto`, `df-tls`, `df-telemetry`; no `df-core`, `df-db` or `df-plugins` (it must stay small and carry no control plane code). The client side (module `webhook_link`: JWT signing, the stream, ack mapping, prune and status persistence) lives in `dark-factory`, next to `ForgeWebhooks` (D1). `dark-factory` already depends on `df-proto`, `df-tls`, `df-orchestrator` and `df-db`, so no crate edge is added, and `df-orchestrator` keeps no gRPC wire types (architecture rule 3).
 
-New third-party dependencies, each checked against `cargo deny` and maintenance state at implementation (unverified, task 2.1): a JWT library with ES384 (candidate `jsonwebtoken`, or `p384` plus `ecdsa` directly), a ULID generator (candidate `ulid`; first weigh the workspace's `uuid` with `v7`, which is time-ordered and already referenced, and record why it is not enough if `ulid` is added: D5 needs monotonic order within one millisecond), a rate limiter (small own token bucket per IP, no crate), and an ACME client (candidate `rustls-acme`, to confirm it supports the TLS-ALPN-01 or HTTP-01 flow this design needs). ACME is a separate cargo feature of the receiver (`acme`, default on in the static binary) so a build without it is possible.
+Dependency choices (task 2.1, each checked with `cargo deny`):
+
+- **JWT (ES384): no library.** `ring` (already in the workspace) signs and verifies the fixed-length P-384 signature that JWS uses, so the receiver parses the three parts itself, as `df-plugins` does for its RS256 App token; the public key PEM is read with `x509-parser`. Rejected: `jsonwebtoken` 12 (its `aws_lc_rs` backend is banned, its `rust_crypto` backend pulls `rsa`, `ed25519-dalek` and `p256`), `p384` plus `ecdsa` (a second crypto stack for one signature).
+- **ULID: `ulid` 3.** `uuid` v7 is monotonic within a process as well, but it is not a ULID, which the spec, ADR-0074 and the wire contract name as the event ID; `ulid::Generator` gives monotonic order within one millisecond.
+- **Rate limiter:** own token bucket per IP, no crate.
+- **ACME: `instant-acme` 0.8** (maintained by the rustls maintainer djc) with its `ring` feature, challenge TLS-ALPN-01, which the webhook port answers itself, so no extra port or path. Rejected: `rustls-acme` 0.16 (depends on `aws-lc-rs`, banned by `deny.toml`, and on `chrono`). ACME is a cargo feature of the receiver (`acme`, default on) so a build without it is possible.
+- **Configuration convention:** no binary of the workspace overlays environment variables on a config file yet (the control plane reads one YAML file with `camelCase` keys). The receiver reads TOML with `camelCase` keys; `DF_WEBHOOK_RECEIVER__<SECTION>__<KEY>` names a key in upper snake case (`DF_WEBHOOK_RECEIVER__RATE_LIMIT__PER_MINUTE` is `rateLimit.perMinute`).
+- **Metrics:** `df-telemetry` (`otel`), configured by the `OTEL_*` variables like the control plane and the gateway.
 
 ### D11: Deployment
 
@@ -201,7 +209,7 @@ New third-party dependencies, each checked against `cargo deny` and maintenance 
 - **Compose:** `deploy/compose/webhook-receiver/compose.yaml` with a volume for the spool, ports for both listeners and an example config. The webhook port and the gRPC port are separate; only the webhook port must be public.
 - Image: static musl image from Bazel, same pattern as the existing images in `deploy/images`.
 - **Version skew.** The receiver and the control plane are upgraded separately. Both the stream messages and the spool records are protobuf with fields only added, so either may be upgraded first; a field the other side does not know is ignored.
-- Configuration: one TOML file with `DF_WEBHOOK_RECEIVER__<SECTION>__<KEY>` environment overrides (convention check against how other binaries read config at task 2.1).
+- Configuration: one TOML file with `DF_WEBHOOK_RECEIVER__<SECTION>__<KEY>` environment overrides (D10).
 - **Setup order.** The receiver link is instance configuration, read at startup like `webhookSecret`. (1) Set `webhookReceiver` (`address`, `id`, `publicUrl`; no key setting needed) and deploy the control plane: one restart; it creates the signing key and keeps dialing with backoff, the status page shows "not connected". (2) Download the config bundle. (3) Deploy the receiver with it; the next dial connects and pushes the routes, no further restart. Opting in another plugin restarts the control plane; key rotation with an operator-managed key (`signingKey.ref`): add the new public key to the receiver and restart it, switch `signingKey.ref` and restart the control plane, then remove the old public key; no link gap. With the generated key the new public key exists only after the control plane created it: delete the key, restart the control plane, download the bundle, add the public key to the receiver and restart it. The link is down in between; events keep spooling, within `retention.maxAge` and `retention.maxBytes` (D5), so the gap must stay shorter than `retention.maxAge`. The operator docs (task 5.2) describe this order. Configuring the link in the admin UI without a restart is a backlog idea (DF-213).
 - Rate limit: token bucket per client IP, default 600 requests per minute (`rateLimit.perMinute`). GitHub delivers from a small set of addresses, so the default is generous; the client IP comes from the socket, or from `X-Forwarded-For` only when `trustedProxies` lists the peer (default none).
 
@@ -214,7 +222,7 @@ Published docs (verified with `just docs-build`): new `docs/content/operations/w
 Azure DevOps service hooks sign nothing and send HTTP Basic auth; GitLab sends a fixed token in `X-Gitlab-Token`. The scheme a plugin declares is therefore a variant (WIT and proto):
 
 ```wit
-variant signature-scheme {
+variant scheme { // returned by `signature-scheme: func() -> scheme`
     hmac-sha256(hmac-scheme),
     static-credential(static-credential-scheme),
 }
@@ -243,11 +251,11 @@ enum credential-format { basic, raw }
 
 ## Risks / Trade-offs
 
-- **Secrets at the edge.** A compromised receiver reads the secrets of opted-in plugins. Mitigation: opt-in, memory only, small code, the control plane re-verifies. Residual: an attacker with the secret can send events the forge would send; the control plane routes them as any signed event.
+- **Secrets on the public host.** A compromised receiver reads the secrets of opted-in plugins. Mitigation: opt-in, memory only, small code, the control plane re-verifies. Residual: an attacker with the secret can send events the forge would send; the control plane routes them as any signed event.
 - **Static credentials trust the receiver.** For a `static-credential` plugin a compromised receiver can inject any payload: the credential binds nothing, and the control plane does not check again. This is no worse than what the receiver already holds (the credential) and is shown per plugin in the admin UI. HMAC plugins keep the end-to-end check.
 - **Single receiver, single disk.** Losing the PVC loses unacked events. Accepted; the forge's redelivery covers the gap manually.
 - **Replay by a compromised receiver.** `webhook_deliveries` stops duplicates of one ULID, not a replay under a new ULID: a compromised receiver can resend a signed body it saw. A merge completes a task once (`complete_on_merge_tx` is idempotent); a review or comment would queue a second wake-up message. Accepted: the same attacker holds the secret and could sign new events anyway.
 - **A transient failure that never heals** (for example a forge lookup of the wake filter that keeps failing) is resent with backoff until `retention.maxAge` drops it and counts it. The dropped counter and the status page make it visible.
 - **Reordered events** (redelivery after later events) are possible; the existing ingest handles each event independently.
 - **New WIT export is breaking** for out-of-tree plugins. Pre-MVP; the WIT version stays `0.1.0` (draft).
-- **Open at implementation:** the JWT, ULID and ACME crates and the config convention of other binaries (task 2.1).
+- **ACME issuance** is tested against a fake ACME server in the crate's tests, not against a real CA.

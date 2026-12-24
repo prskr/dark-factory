@@ -37,13 +37,14 @@ Cloud forges can only deliver webhooks to a public URL. Today that URL is `POST 
 - **Dependencies:** an ES384 JWT implementation and an ACME client (design D10, decided at implementation, each checked with `cargo deny`). No SQLite.
 - **Docs:** published docs (design D12) and crate references.
 - **Domain model:** adds the glossary terms **Webhook receiver** and **Spool**; adds ADR-0074 "Edge webhook receiver".
-- **Tech debt:** TD-115 (`crates/dark-factory/src/forge.rs`, `crates/df-web/src/webhooks.rs`) stays: the fix covers only receiver-routed forges, the direct endpoint still answers `500` and loses the event. Task 3.6 updates the entry. TD-107 (`complete_on_merge_tx` outside `tasks.rs`) was deleted by `read-only-subtasks`, which moved the function; this change touches neither.
+- **Tech debt:** TD-115 (`crates/dark-factory/src/forge.rs`, `crates/df-web/src/webhooks.rs`) stays: the fix covers only receiver-routed forges, the direct endpoint still answers `500` and loses the event. Task 3.6 updates the entry. TD-107 (`complete_on_merge_tx` outside `tasks.rs`) was deleted by `read-only-subtasks`, which moved the function; this change touches neither. Fixed and deleted by this change, because it touches their code: TD-106, TD-112 and TD-130 (shared webhook and cursor code of the forge plugins, task 1.8), TD-127 (`extraHosts` of the GitHub plugin, task 1.9), TD-10 (streams opened during shutdown, task 2.8), TD-20 (CA issuer of the control plane chart, task 4.4).
 
 ## Out of Scope
 
 - Alert rules for the receiver's metrics: no backlog task (rejected by the board member, 2026-12-14); the metrics and the status page are the visibility.
 - Several receivers per instance, or several receivers sharing a spool: rejected (one receiver per instance, ADR-0074).
 - Receiver high availability (several replicas): rejected; the spool is local disk and one replica is the design.
+- TD-49, TD-76, TD-89, TD-92, TD-97, TD-98, TD-120, TD-122, TD-128, TD-131, TD-132, TD-134, TD-138, TD-139, TD-142, TD-145, TD-146, TD-147, TD-148, TD-150, TD-151, TD-152, TD-154, TD-155: not touched; they match only through a directory this change names (`crates/df-db/`, `crates/df-web/`, `crates/df-plugins/`, `crates/df-orchestrator/`, `deploy/e2e/`).
 - Fixing TD-115 for the direct endpoint: stays tracked as tech debt in `docs/tech-debt/TD-115.md` (its fix: reconcile of `in_review` tasks), no backlog task.
 - Azure DevOps and GitLab forge plugins: not part of this change; the `static-credential` scheme is ready for them.
 - Configuring the receiver link in the admin UI without a control plane restart: backlog DF-213 (`idea`).

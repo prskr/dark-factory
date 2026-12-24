@@ -69,6 +69,80 @@ async fn the_group_shows_the_full_url_from_the_public_url_and_the_shared_secret_
     );
 }
 
+/// An app whose receiver routes `forgejo`, which serves project `DF`.
+async fn receiver_app(public_url: Option<&str>) -> TestApp {
+    let mut settings = crate::testkit::receiver_settings();
+    settings.public_url = public_url.map(|url| url.parse().unwrap());
+    let scheme = settings.routes["github"].clone();
+    settings.routes.insert("forgejo".into(), scheme);
+    let app = TestApp::with_receiver(settings).await;
+    seed(&app.pool).await;
+    give_forge_credential(&app).await;
+    app
+}
+
+#[tokio::test]
+async fn an_opted_in_plugin_shows_the_url_of_the_receiver() {
+    let app = Box::pin(receiver_app(Some("https://hooks.example.org/"))).await;
+
+    let html = text(app.get(PAGE, &app.login_admin().await).await).await;
+    let group = group(&html);
+
+    assert!(
+        group.contains("value=\"https://hooks.example.org/webhooks/forgejo\""),
+        "{group}"
+    );
+    assert!(!group.contains("Only the path is known"), "{group}");
+}
+
+#[tokio::test]
+async fn an_opted_in_plugin_without_a_receiver_url_shows_the_path_and_names_the_key() {
+    let app = Box::pin(receiver_app(None)).await;
+
+    let html = text(app.get(PAGE, &app.login_admin().await).await).await;
+    let group = group(&html);
+
+    assert!(group.contains("value=\"/webhooks/forgejo\""), "{group}");
+    assert!(
+        group.contains(
+            "Only the path is known: set webhookReceiver.publicUrl in the instance config to \
+             show the full URL."
+        ),
+        "{group}"
+    );
+}
+
+#[tokio::test]
+async fn a_basic_credential_shows_as_user_and_masked_password() {
+    let app = TestApp::with_webhooks(
+        default_forge("forgejo"),
+        None,
+        FakeWebhooks::ready("forgejo", "hook-user:hook-password"),
+    )
+    .await;
+    seed(&app.pool).await;
+    give_forge_credential(&app).await;
+    let cookie = app.login_admin().await;
+
+    let html = text(app.get(PAGE, &cookie).await).await;
+    let group = group(&html);
+
+    for part in [
+        "value=\"hook-user\"",
+        "Copy user",
+        ">Password<",
+        "Show password",
+        "Copy password",
+        "URL and credential",
+    ] {
+        assert!(group.contains(part), "{part}: {group}");
+    }
+    assert!(!group.contains(">Secret<"), "{group}");
+    assert!(!group.contains("hook-password"), "{group}");
+    let password = text(app.get(SECRET, &cookie).await).await;
+    assert_eq!(password, "hook-password");
+}
+
 #[tokio::test]
 async fn without_a_public_url_the_group_shows_the_path_and_a_hint_naming_it() {
     let app = TestApp::with_webhooks(

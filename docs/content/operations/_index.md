@@ -13,3 +13,4 @@ weight: 7
 - [Image builds](image-builds.md): build namespace, push Secret, registry and the settings that let a project build its image from its repository.
 - [Task retention](task-retention.md): the optional automatic deletion of closed tasks and archived chats, what stays and what is removed, and rolling back after the artifact move.
 - [Sandbox nodes and resources](sandbox-nodes-and-resources.md): dedicated nodes, spreading, sandbox size and anti-affinity of the control plane and gateway.
+- [Webhook receiver](webhook-receiver.md): the webhook receiver takes forge webhooks in public, so the control plane can stay private (optional).

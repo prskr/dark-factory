@@ -64,6 +64,108 @@ Reviews and comments written by the bot account itself are ignored. For a
 apply whoever triggered them. Reviews, closes and CI runs of pull requests from a fork are ignored,
 even if the fork's branch is named `factory/task/<key>`.
 
+## How a plugin authenticates deliveries
+
+For plugin authors. A plugin that exports `webhooks` declares with `signature-scheme` how its
+deliveries are authenticated. The host calls it once when it loads the plugin, with the plugin's
+settings and no project, credential or network. It refuses a plugin that declares an empty header
+name, and one built before this export existed; the error names the plugin.
+
+| Scheme | Fields | Who checks |
+| --- | --- | --- |
+| `hmac-sha256` | `header`, `prefix` (empty for none) | `handle-webhook` decodes the hex value after `prefix` (header name matched case-insensitively, value trimmed) and passes it to `webhook-signature.verify`. The host accepts events only if that returned `true`. |
+| `static-credential` | `header`, `format` (`basic` or `raw`) | The host, before it calls the plugin. `handle-webhook` gets the delivery without that header and must not call `verify`, which returns `false`. |
+
+Declare `static-credential` only for a forge that signs nothing and sends a fixed credential (HTTP
+Basic authentication, or a token header). The credential is the plugin's `webhookSecret`: the token
+for `raw`, `user:password` for `basic`, compared in constant time. A generated `basic` secret is
+`dark-factory:` followed by 64 hex characters. It proves who sends a delivery but not what it
+contains, so prefer `hmac-sha256` whenever the forge can sign.
+
+The bundled plugins use `hmac-sha256`: `github` with header `X-Hub-Signature-256` and prefix
+`sha256=`, `forgejo` with header `X-Forgejo-Signature` and no prefix.
+
+## Webhook receiver
+
+A [webhook receiver](../../operations/webhook-receiver.md) takes the deliveries of a forge in a
+place the forge can reach, so the control plane needs no inbound path for it: the web UI and login
+can stay on a private network while a cloud forge delivers. The control plane dials the receiver,
+never the other way round. `/webhooks/<plugin>` of the control plane stays available for every
+plugin. A plugin uses the receiver only when it opts in (`plugins.<name>.webhookReceiver: true`);
+then register `<webhookReceiver.publicUrl>/webhooks/<plugin>` in the forge instead of the control
+plane's URL. Deploy targets, TLS, key rotation and retention:
+[Webhook receiver](../../operations/webhook-receiver.md).
+
+The replica that leads holds one gRPC stream to the receiver:
+
+- The connection is TLS, checked against the system's CAs or `webhookReceiver.tls.ca`. The control
+  plane signs in with an ES384 JWT (issuer: the instance name, audience: the receiver ID, lifetime
+  5 minutes).
+- It sends the receiver the route of every opted-in, loaded plugin: the signature scheme and the
+  webhook secret.
+- It applies the events one after the other and acks each one after its writes are committed. An
+  event that may succeed later (database or forge lookup down) is not acked, so the receiver sends
+  it again.
+- It records every event ID, so a resent event is applied once. A record lives for
+  `webhookReceiver.retention`. Keep it at least as long as the receiver's `retention.maxAge`; the
+  control plane logs a warning otherwise.
+- An HMAC signature is checked again by the control plane. A static credential binds nothing to the
+  payload, and the receiver removes its header, so the control plane trusts the receiver's check.
+  A receiver event for a plugin that is not opted in is refused.
+- While the receiver is unreachable, the control plane dials again after 1 s, doubling to 60 s.
+
+An event that keeps failing stays in the receiver until it is acked or dropped by the receiver's
+retention.
+
+### URL and credential in the web UI
+
+For an opted-in plugin the group **Incoming webhook** of a project shows
+`<webhookReceiver.publicUrl>/webhooks/<plugin>`; without `publicUrl` only the path. For a plugin
+whose credential is `user:password` (`static-credential` with format `basic`) it shows the fields
+**User** and **Password** instead of **Secret**, and **Show password** reveals the password only.
+
+### Status page and config bundle
+
+With `webhookReceiver` configured, admins find **Settings → Webhook receiver**: whether the leader
+holds a stream and when the receiver last reported, the spool (events and bytes, age of the oldest
+event, dropped and rejected totals, how long the receiver keeps events), and the routed plugins with
+who checks their deliveries. A warning appears when the receiver keeps events longer than
+`webhookReceiver.retention`.
+
+**Download config bundle** saves `df-webhook-receiver.toml`: the receiver ID, the public key and
+`retention.maxAge` set to `webhookReceiver.retention`. It holds no private key and no webhook
+secret. Add `dataDir`, `[webhook]` and `[grpc]`
+([receiver configuration](../../reference/webhook-receiver/configuration.md)).
+
+Set the link up in this order: set `webhookReceiver` and deploy the control plane (it creates the
+signing key; the page shows "Not connected"), download the bundle, then deploy the receiver with it.
+
+### Receiver settings
+
+The [`dark-factory` chart](https://github.com/prskr/dark-factory/blob/main/deploy/helm/dark-factory/README.md#webhook-receiver)
+has values of the same names (`webhookReceiver.*`, `plugins.<name>.webhookReceiver`). Without
+`webhookReceiver.address` it renders no section, and an opted-in plugin fails the render.
+`webhookReceiver.tls.ca` is a path in the control plane container:
+`/etc/dark-factory/tls/ca.crt` is the CA of the chart's issuer, and the chart mounts no other CA
+file. The receiver itself is deployed by the chart
+[`webhook-receiver`](https://github.com/prskr/dark-factory/blob/main/deploy/helm/webhook-receiver/README.md).
+
+| Key | Required | Default | Effect |
+| --- | --- | --- | --- |
+| `webhookReceiver` | no | unset | The link to a receiver. |
+| `webhookReceiver.address` | in the section | none | The receiver's gRPC endpoint, an `https://` URL. |
+| `webhookReceiver.id` | in the section | none | The receiver ID. |
+| `webhookReceiver.publicUrl` | no | unset | The public base URL of the receiver's webhook port. |
+| `webhookReceiver.retention` | no | `168h` | Lifetime of a delivery record. Must be positive. |
+| `webhookReceiver.signingKey.ref` | no | generated | Secret reference of an existing ES384 (P-384) private key as PKCS#8 PEM. It is only read. |
+| `webhookReceiver.tls.ca` | no | the system's CAs | PEM bundle of the CA of the receiver's certificate. |
+| `plugins.<name>.webhookReceiver` | no | `false` | Opts the plugin in. Needs `webhookReceiver`, `plugins.<name>.webhookSecret` and a plugin that exports `webhooks`. |
+
+Without `signingKey`, the control plane creates the key once, at `k8s://df-webhook-receiver-key/key`
+(with `secretStore.generatedPrefix`: `<generatedPrefix>/df-webhook-receiver-key`), and never changes
+an existing value. A key that cannot be read or created, or is no P-384 private key, stops the start
+and names `webhookReceiver.signingKey` and the reference.
+
 ## Set the webhook secret
 
 One secret per plugin signs all its deliveries (HMAC-SHA256). Every repository the plugin serves
@@ -136,7 +238,7 @@ project. The web UI calls it for **Show secret** and **Copy secret**.
 | Property | Value |
 | --- | --- |
 | Access | role `admin` (`403` otherwise; nothing is audited) |
-| Response | the secret, `Content-Type: text/plain; charset=utf-8`, `Cache-Control: no-store` |
+| Response | the secret (of a `user:password` credential: the password), `Content-Type: text/plain; charset=utf-8`, `Cache-Control: no-store` |
 | Audit | each successful read writes the entry `webhook_secret.read` (resource type `webhook_secret`, actor: the user with their roles; resource the plugin; details: project and plugin, never the secret). If the entry cannot be stored, the request fails with `500` and the secret is not returned. |
 | `404` | the project does not exist, or it has no webhook secret to show: no forge credential, no plugin serves it, the plugin did not load, exports no webhooks or has no secret |
 
@@ -254,8 +356,9 @@ stderr"). Make the bot account repository admin, or choose *Anyone*
 ## Troubleshooting
 
 The metric `df.webhook.requests` (Prometheus: `df_webhook_requests_total`) counts requests by
-`plugin` and `outcome` ([Telemetry](../../observability/telemetry.md)). Requests for a plugin that
-is not loaded are counted as `plugin="unknown"`; a loaded plugin keeps its name.
+`plugin`, `outcome` and `origin` (`direct` for `/webhooks/<plugin>`, `receiver` for events of the
+[webhook receiver](#webhook-receiver)) ([Telemetry](../../observability/telemetry.md)). Requests for
+a plugin that is not loaded are counted as `plugin="unknown"`; a loaded plugin keeps its name.
 
 | Outcome | Cause |
 | --- | --- |
@@ -264,6 +367,7 @@ is not loaded are counted as `plugin="unknown"`; a loaded plugin keeps its name.
 | `invalid` | The plugin could not parse the payload: content type is not JSON, or the event header is missing. |
 | `too_large` | Body over 1 MiB. |
 | `error` | Storing the events or a forge lookup failed; the control plane logs a warning. Neither forge redelivers on its own: [redeliver it](#redeliver-a-failed-delivery) once the cause is fixed. |
+| `duplicate` | A receiver event that was applied or rejected before. Nothing to do. |
 | `accepted` but the task does not wake | See the debug log below. |
 
 Accepted events that do not wake a task are logged at `debug`. Raise the level of these modules:

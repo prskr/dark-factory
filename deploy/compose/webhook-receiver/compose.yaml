@@ -1,0 +1,28 @@
+# The webhook receiver on a host of its own, e.g. in a DMZ. Setup: README.md next to this file.
+services:
+  webhook-receiver:
+    # A release of Dark Factory, the same as the control plane or any other (either may be upgraded
+    # first).
+    image: ghcr.io/prskr/dark-factory/webhook-receiver:${DF_VERSION:?set DF_VERSION to a release}
+    restart: unless-stopped
+    # The image does not name a user of its own.
+    user: "65532:65532"
+    # The receiver gives running requests 20 s.
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      # Webhooks: the only port the forge must reach.
+      - "8080:8080"
+      # gRPC: the control plane dials it.
+      - "9443:9443"
+    volumes:
+      - ./receiver.toml:/etc/df-webhook-receiver/receiver.toml:ro
+      - ./tls:/etc/df-webhook-receiver/tls:ro
+      # Spool and routes. `/home/nonroot` is the directory of the image that its user (65532) owns,
+      # so a new volume is writable.
+      - data:/home/nonroot
+
+volumes:
+  data:

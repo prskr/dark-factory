@@ -2,9 +2,12 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use df_core::webhooks::{ParsedEvent, WebhookEvent};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use df_core::webhooks::{CredentialFormat, ParsedEvent, SignatureScheme, WebhookEvent};
 use df_core::{AuthorRole, ForgeClient, IntegrationError, ProjectId};
 use df_plugins::{Capabilities, PluginEngine, PluginForgeClient, PluginHost, WebhookError};
 use secrecy::SecretString;
@@ -318,6 +321,208 @@ async fn github_component_verifies_and_parses_a_signed_example_delivery() -> any
         matches!(result, Err(WebhookError::Unverified)),
         "{result:?}"
     );
+    Ok(())
+}
+
+fn hmac_scheme(header: &str, prefix: &str) -> SignatureScheme {
+    SignatureScheme::HmacSha256 {
+        header: header.to_string(),
+        prefix: prefix.to_string(),
+    }
+}
+
+#[test]
+fn the_forge_plugins_declare_their_signature_scheme() -> anyhow::Result<()> {
+    let github = client_of(&common::github(), Some(SECRET))?;
+    assert_eq!(
+        github.signature_scheme(),
+        Some(&hmac_scheme("X-Hub-Signature-256", "sha256="))
+    );
+    let forgejo = client_of(&common::forgejo(), Some(SECRET))?;
+    assert_eq!(
+        forgejo.signature_scheme(),
+        Some(&hmac_scheme("X-Forgejo-Signature", ""))
+    );
+    Ok(())
+}
+
+/// The plugin's `handle-webhook` reads exactly what its scheme declares: a delivery signed that
+/// way passes, one with the signature only in `other` does not.
+async fn assert_scheme_matches_the_check(
+    component: &[u8],
+    event: (&str, &str),
+    body: &[u8],
+    other: &str,
+) -> anyhow::Result<()> {
+    let client = client_of(component, Some(SECRET))?;
+    let Some(SignatureScheme::HmacSha256 { header, prefix }) = client.signature_scheme() else {
+        anyhow::bail!("not an HMAC plugin: {:?}", client.signature_scheme());
+    };
+    let delivery = |name: &str| {
+        vec![
+            (event.0.to_string(), event.1.to_string()),
+            (
+                name.to_string(),
+                format!(" {prefix}{} ", signature(SECRET, body)),
+            ),
+        ]
+    };
+    client
+        .handle_webhook(&delivery(&header.to_ascii_lowercase()), body)
+        .await?;
+    let result = client.handle_webhook(&delivery(other), body).await;
+    assert!(
+        matches!(result, Err(WebhookError::Unverified)),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn github_scheme_matches_the_signature_check_of_the_plugin() -> anyhow::Result<()> {
+    assert_scheme_matches_the_check(
+        &common::github(),
+        ("X-GitHub-Event", "pull_request"),
+        GITHUB_CLOSED,
+        "X-Hub-Signature",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn forgejo_scheme_matches_the_signature_check_of_the_plugin() -> anyhow::Result<()> {
+    assert_scheme_matches_the_check(
+        &common::forgejo(),
+        ("X-Forgejo-Event", "pull_request"),
+        FORGEJO_BODY,
+        "X-Gitea-Signature",
+    )
+    .await
+}
+
+fn load_error(component: &[u8], scheme: &str) -> String {
+    let settings = BTreeMap::from([("probe-signature-scheme".to_string(), scheme.to_string())]);
+    let engine = PluginEngine::new().expect("engine");
+    PluginHost::from_bytes_with_settings(
+        &engine,
+        "tracker",
+        component,
+        Duration::from_secs(30),
+        64 << 20,
+        &settings,
+    )
+    .err()
+    .expect("the plugin is refused")
+    .to_string()
+}
+
+#[test]
+fn an_empty_signature_header_refuses_the_load_naming_the_plugin() {
+    let error = load_error(&common::probe(), "empty-header");
+    assert!(
+        error.contains("`tracker`") && error.contains("empty header"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_plugin_built_before_the_export_is_refused_naming_plugin_and_export() {
+    // What an older component exports: `webhooks` without `signature-scheme`.
+    let old = br#"(component
+        (instance $empty)
+        (export "darkfactory:integrations/pull-requests@0.1.0" (instance $empty))
+        (export "darkfactory:integrations/webhooks@0.1.0" (instance $empty)))"#;
+    let error = load_error(old, "hmac");
+    assert!(
+        error.contains("`tracker`") && error.contains("`signature-scheme`"),
+        "{error}"
+    );
+}
+
+fn static_client(scheme: &str, secret: &str) -> anyhow::Result<PluginForgeClient> {
+    Ok(common::probe_client(scheme)?.with_webhook_secret(SecretString::from(secret)))
+}
+
+fn delivery(mode: &str, header: Option<(&str, &str)>) -> Vec<(String, String)> {
+    let mut headers = vec![("x-probe-mode".to_string(), mode.to_string())];
+    headers.extend(header.map(|(name, value)| (name.to_string(), value.to_string())));
+    headers
+}
+
+#[test]
+fn the_probe_declares_a_static_credential_scheme() -> anyhow::Result<()> {
+    assert_eq!(
+        static_client("static-basic", SECRET)?.signature_scheme(),
+        Some(&SignatureScheme::StaticCredential {
+            header: "Authorization".to_string(),
+            format: CredentialFormat::Basic,
+        })
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_correct_basic_credential_reaches_the_plugin_without_its_header() -> anyhow::Result<()> {
+    let value = format!("basic {}", BASE64.encode("df:pa55"));
+    let events = static_client("static-basic", "df:pa55")?
+        .handle_webhook(&delivery("headers", Some(("Authorization", &value))), BODY)
+        .await?;
+    let [event] = events.as_slice() else {
+        anyhow::bail!("{events:?}");
+    };
+    assert!(
+        matches!(&event.event, WebhookEvent::CiFailed { check, .. } if check == "x-probe-mode"),
+        "{event:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wrong_or_missing_static_credential_never_reaches_the_plugin() -> anyhow::Result<()> {
+    let wrong_password = format!("Basic {}", BASE64.encode("df:pa56"));
+    for (scheme, header) in [
+        ("static-raw", Some(("X-Probe-Token", "other-token"))),
+        ("static-raw", None),
+        (
+            "static-basic",
+            Some(("Authorization", wrong_password.as_str())),
+        ),
+        ("static-basic", None),
+    ] {
+        // Mode `invalid` answers `invalid-input`, so a plugin call would show.
+        let result = static_client(scheme, "df:pa55")?
+            .handle_webhook(&delivery("invalid", header), BODY)
+            .await;
+        assert!(
+            matches!(result, Err(WebhookError::Unverified)),
+            "{scheme} {header:?}: {result:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_correct_raw_token_is_accepted_trimmed() -> anyhow::Result<()> {
+    let events = static_client("static-raw", "t0ken")?
+        .handle_webhook(&delivery("skip", Some(("x-probe-token", " t0ken "))), BODY)
+        .await?;
+    assert_eq!(events.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_the_receiver_checked_reaches_only_a_static_credential_plugin()
+-> anyhow::Result<()> {
+    // The receiver removed the header; the host must not ask for it.
+    let events = static_client("static-raw", "t0ken")?
+        .handle_preverified_webhook(&delivery("skip", None), BODY)
+        .await?;
+    assert_eq!(events.len(), 1);
+
+    let hmac = webhook_client()?
+        .handle_preverified_webhook(&delivery("skip", None), BODY)
+        .await;
+    assert!(matches!(hmac, Err(WebhookError::Unverified)), "{hmac:?}");
     Ok(())
 }
 

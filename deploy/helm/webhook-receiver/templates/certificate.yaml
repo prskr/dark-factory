@@ -1,0 +1,26 @@
+{{- $certManager := .Values.grpc.tls.certManager }}
+{{- if $certManager.issuerRef.name }}
+{{- $service := printf "%s-grpc" (include "webhook-receiver.fullname" .) }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $service }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "webhook-receiver.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "webhook-receiver.grpcSecretName" . }}
+  issuerRef:
+    {{- toYaml $certManager.issuerRef | nindent 4 }}
+  dnsNames:
+    - {{ $service }}
+    - {{ $service }}.{{ .Release.Namespace }}.svc
+    {{- range $certManager.dnsNames }}
+    - {{ . | quote }}
+    {{- end }}
+  usages: ["server auth"]
+  privateKey:
+    rotationPolicy: Always
+  duration: {{ $certManager.duration }}
+  renewBefore: {{ $certManager.renewBefore }}
+{{- end }}

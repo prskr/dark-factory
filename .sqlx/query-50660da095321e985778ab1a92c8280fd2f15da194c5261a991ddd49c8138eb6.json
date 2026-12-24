@@ -1,0 +1,117 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (connected AND last_seen > now() - interval '45 seconds') AS \"connected!\",\n             last_seen, spool_events, spool_bytes, oldest_event, dropped_total, rejected_total,\n             retention_max_age_seconds, retention_max_bytes\n         FROM webhook_receiver_status",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "connected!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "last_seen",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "webhook_receiver_status",
+            "name": "last_seen"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "spool_events",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "webhook_receiver_status",
+            "name": "spool_events"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "spool_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "webhook_receiver_status",
+            "name": "spool_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "oldest_event",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "webhook_receiver_status",
+            "name": "oldest_event"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "dropped_total",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "webhook_receiver_status",
+            "name": "dropped_total"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "rejected_total",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "webhook_receiver_status",
+            "name": "rejected_total"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "retention_max_age_seconds",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "webhook_receiver_status",
+            "name": "retention_max_age_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "retention_max_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "webhook_receiver_status",
+            "name": "retention_max_bytes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "50660da095321e985778ab1a92c8280fd2f15da194c5261a991ddd49c8138eb6"
+}

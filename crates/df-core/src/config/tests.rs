@@ -1374,3 +1374,99 @@ fn data_key_id_0_fails_naming_data_key() {
         assert!(err.contains("dataKey"), "{body}: {err}");
     }
 }
+
+const RECEIVER: &str =
+    "webhookReceiver:\n  address: https://receiver.example.org:9443\n  id: df-prod\n";
+
+const SECRET: &str = "    webhookSecret:\n      ref: k8s://wh/secret\n";
+
+/// A config with an opted-in `github`, then the plugin lines `plugin_body` and `rest`.
+fn opted_in(plugin_body: &str, rest: &str) -> Result<InstanceConfig, ConfigError> {
+    InstanceConfig::from_yaml_str(&format!(
+        "{VALID_FIXTURE}plugins:\n  github:\n    path: /g.wasm\n    webhookReceiver: true\n{plugin_body}{rest}"
+    ))
+}
+
+#[test]
+fn webhook_receiver_is_absent_and_plugins_are_not_opted_in_by_default() {
+    let cfg = InstanceConfig::from_yaml_str(VALID_FIXTURE).unwrap();
+    assert_eq!(cfg.webhook_receiver, None);
+    assert!(!plugin("").unwrap().webhook_receiver);
+}
+
+#[test]
+fn webhook_receiver_section_is_read_with_its_defaults() {
+    let receiver = opted_in(SECRET, RECEIVER)
+        .unwrap()
+        .webhook_receiver
+        .unwrap();
+    assert_eq!(
+        receiver.address.as_str(),
+        "https://receiver.example.org:9443/"
+    );
+    assert_eq!(receiver.id, "df-prod");
+    assert_eq!(receiver.public_url, None);
+    assert_eq!(receiver.retention, SignedDuration::from_hours(168));
+    assert_eq!(receiver.signing_key, None);
+    assert_eq!(receiver.tls_ca(), None);
+}
+
+#[test]
+fn webhook_receiver_section_takes_public_url_retention_signing_key_and_ca() {
+    let section = format!(
+        "{RECEIVER}  publicUrl: https://hooks.example.org\n  retention: 336h\n  signingKey:\n    ref: bao://kv/df/receiver-key\n  tls:\n    ca: /etc/df/ca.pem\n"
+    );
+    let receiver = opted_in(SECRET, &section)
+        .unwrap()
+        .webhook_receiver
+        .unwrap();
+    assert_eq!(
+        receiver.public_url.as_ref().map(url::Url::as_str),
+        Some("https://hooks.example.org/")
+    );
+    assert_eq!(receiver.retention, SignedDuration::from_hours(336));
+    assert_eq!(
+        receiver
+            .signing_key
+            .as_ref()
+            .map(|key| key.reference.as_str()),
+        Some("bao://kv/df/receiver-key")
+    );
+    assert_eq!(receiver.tls_ca(), Some(Path::new("/etc/df/ca.pem")));
+}
+
+#[test]
+fn an_invalid_webhook_receiver_setting_is_rejected_naming_it() {
+    let cases = [
+        (
+            "webhookReceiver:\n  address: http://r:9443\n  id: df\n".to_string(),
+            "webhookReceiver.address",
+        ),
+        (
+            "webhookReceiver:\n  address: https://r:9443\n  id: ''\n".to_string(),
+            "webhookReceiver.id",
+        ),
+        (
+            format!("{RECEIVER}  retention: 0s\n"),
+            "webhookReceiver.retention",
+        ),
+    ];
+    for (section, setting) in cases {
+        let err = opted_in(SECRET, &section).unwrap_err().to_string();
+        assert!(err.contains(setting), "{section}: {err}");
+    }
+}
+
+#[test]
+fn opt_in_without_a_secret_or_a_receiver_address_fails_naming_the_plugin_setting() {
+    for (case, result) in [
+        ("no secret", opted_in("", RECEIVER)),
+        ("no receiver", opted_in(SECRET, "")),
+    ] {
+        let err = result.unwrap_err().to_string();
+        assert!(
+            err.contains("plugins.github.webhookReceiver"),
+            "{case}: {err}"
+        );
+    }
+}

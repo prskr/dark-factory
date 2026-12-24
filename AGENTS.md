@@ -84,7 +84,7 @@ Place new code in the crate that owns it per `docs/architecture.md`; a new works
 - **CLI:** `clap` (derive)
 - **Errors:** `thiserror` in library code, `anyhow` at application edges
 - **Logging:** `tracing` (subscriber set up in the binary)
-- **Deployment:** Helm chart in `deploy/helm/dark-factory`
+- **Deployment:** Helm charts in `deploy/helm/dark-factory` and `deploy/helm/webhook-receiver`, Compose example in `deploy/compose/webhook-receiver`
 
 ## Building, testing and hooks
 

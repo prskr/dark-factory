@@ -26,6 +26,7 @@ Forges send webhooks for CI results, PR reviews and issue comments. Not every ev
 
 - Routing is deterministic because Dark Factory knows the branches and PRs it works on.
 - Event payloads never enter the model context directly.
+- Amended by [ADR-0074](0074-edge-webhook-receiver.md): a plugin declares its signature scheme; for a static credential the host checks it before the call and the plugin does not call the verification function, and the endpoint can sit in a separate webhook receiver.
 
 ## Alternatives considered
 

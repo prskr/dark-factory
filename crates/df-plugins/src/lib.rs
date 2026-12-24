@@ -6,6 +6,7 @@
 
 mod auth;
 mod convert;
+mod credential;
 mod forge;
 mod host;
 mod policy;

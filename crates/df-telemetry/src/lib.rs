@@ -6,8 +6,8 @@
 //! - [`otel`] (`otel`): OpenTelemetry metrics and traces from the `OTEL_*` variables.
 //! - `clap`: `clap::ValueEnum` for [`logging::LogFormat`].
 //!
-//! Only the control plane and the gateway enable `http` and `otel`: the shipped sandbox runtime
-//! enables only `clap` and so links neither OpenTelemetry nor axum. Its tests enable `test-util`,
+//! Only the control plane and the gateway enable `http`, and they and the webhook receiver enable
+//! `otel`: the shipped sandbox runtime enables only `clap` and so links neither OpenTelemetry nor axum. Its tests enable `test-util`,
 //! which pulls in OpenTelemetry for the metric probe.
 
 #[cfg(feature = "http")]

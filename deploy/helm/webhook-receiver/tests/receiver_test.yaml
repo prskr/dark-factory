@@ -1,0 +1,263 @@
+suite: Webhook receiver Helm Chart
+templates:
+  - configmap.yaml
+  - deployment.yaml
+  - pvc.yaml
+  - service.yaml
+  - httproute.yaml
+  - certificate.yaml
+  - netpol.yaml
+release:
+  name: df
+  namespace: edge
+values:
+  - values/required.yaml
+tests:
+  - it: deploys one replica that is recreated, not rolled
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/prskr/dark-factory/webhook-receiver:0.0.0
+      - equal:
+          path: spec.template.spec.securityContext.fsGroup
+          value: 65532
+
+  - it: keeps the spool on a PersistentVolumeClaim
+    asserts:
+      - hasDocuments:
+          count: 1
+        template: pvc.yaml
+      - equal:
+          path: spec.resources.requests.storage
+          value: 2Gi
+        template: pvc.yaml
+      - notExists:
+          path: spec.storageClassName
+        template: pvc.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: data
+            persistentVolumeClaim:
+              claimName: df-webhook-receiver
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: data
+            mountPath: /var/lib/df-webhook-receiver
+        template: deployment.yaml
+
+  - it: has one Service for the webhook port
+    template: service.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: metadata.name
+          value: df-webhook-receiver-webhook
+      - equal:
+          path: spec.ports
+          value:
+            - name: webhook
+              port: 8080
+              targetPort: webhook
+              protocol: TCP
+
+  - it: has one Service for the gRPC port
+    template: service.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: df-webhook-receiver-grpc
+      - equal:
+          path: spec.ports
+          value:
+            - name: grpc
+              port: 9443
+              targetPort: grpc
+              protocol: TCP
+
+  - it: renders two Services, and no HTTPRoute, Certificate or NetworkPolicy by default
+    asserts:
+      - hasDocuments:
+          count: 2
+        template: service.yaml
+      - hasDocuments:
+          count: 0
+        template: httproute.yaml
+      - hasDocuments:
+          count: 0
+        template: certificate.yaml
+      - hasDocuments:
+          count: 0
+        template: netpol.yaml
+
+  - it: takes the receiver ID, the public keys and the retention from the values
+    template: configmap.yaml
+    set:
+      retention.maxAge: 72h
+    asserts:
+      - matchRegex:
+          path: data["receiver.toml"]
+          pattern: |-
+            \[auth\]
+            id = "df-prod"
+            publicKeys = \["-----BEGIN PUBLIC KEY-----\\nAAAA\\n-----END PUBLIC KEY-----\\n"\]
+      - matchRegex:
+          path: data["receiver.toml"]
+          pattern: |-
+            \[retention\]
+            maxAge = "72h"
+            maxBytes = 1073741824
+      - matchRegex:
+          path: data["receiver.toml"]
+          pattern: |-
+            \[grpc.tls\]
+            certFile = "/etc/df-webhook-receiver/tls/grpc/tls.crt"
+            keyFile = "/etc/df-webhook-receiver/tls/grpc/tls.key"
+      - notMatchRegex:
+          path: data["receiver.toml"]
+          pattern: webhook\.tls|\[acme\]
+
+  - it: routes the HTTPRoute to the webhook port and never the gRPC port
+    template: httproute.yaml
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs: [{name: public, namespace: gateway-system}]
+      httpRoute.hostnames: [hooks.example.org]
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.hostnames
+          value: [hooks.example.org]
+      - lengthEqual:
+          path: spec.rules
+          count: 1
+      - equal:
+          path: spec.rules[0].backendRefs
+          value:
+            - name: df-webhook-receiver-webhook
+              port: 8080
+
+  - it: requests the gRPC certificate from the issuer and serves its Secret
+    set:
+      grpc.tls.existingSecret: ''
+      grpc.tls.certManager.issuerRef.name: dark-factory-ca
+      grpc.tls.certManager.dnsNames: [receiver.example.org]
+    asserts:
+      - equal:
+          path: spec.issuerRef
+          value:
+            name: dark-factory-ca
+            kind: ClusterIssuer
+            group: cert-manager.io
+        template: certificate.yaml
+      - equal:
+          path: spec.secretName
+          value: df-webhook-receiver-grpc-tls
+        template: certificate.yaml
+      - equal:
+          path: spec.dnsNames
+          value:
+            - df-webhook-receiver-grpc
+            - df-webhook-receiver-grpc.edge.svc
+            - receiver.example.org
+        template: certificate.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: grpc-tls
+            secret:
+              secretName: df-webhook-receiver-grpc-tls
+        template: deployment.yaml
+
+  - it: fails without a gRPC certificate source
+    template: configmap.yaml
+    set:
+      grpc.tls.existingSecret: ''
+    asserts:
+      - failedTemplate:
+          errorPattern: grpc\.tls needs exactly one certificate source
+
+  - it: fails with two gRPC certificate sources
+    template: configmap.yaml
+    set:
+      grpc.tls.certManager.issuerRef.name: dark-factory-ca
+    asserts:
+      - failedTemplate:
+          errorPattern: grpc\.tls needs exactly one certificate source
+
+  - it: fails without a receiver ID
+    template: configmap.yaml
+    set:
+      auth.id: ''
+    asserts:
+      - failedTemplate:
+          errorPattern: auth\.id is required
+
+  - it: fails without a public key
+    template: configmap.yaml
+    set:
+      auth.publicKeys: []
+    asserts:
+      - failedTemplate:
+          errorPattern: auth\.publicKeys is required
+
+  - it: serves ACME certificates on both ports
+    template: configmap.yaml
+    set:
+      grpc.tls.existingSecret: ''
+      grpc.tls.acme: true
+      webhook.tls.acme: true
+      acme.domains: [hooks.example.org]
+    asserts:
+      - matchRegex:
+          path: data["receiver.toml"]
+          pattern: |-
+            \[webhook.tls\]
+            acme = true
+      - matchRegex:
+          path: data["receiver.toml"]
+          pattern: |-
+            \[acme\]
+            domains = \["hooks.example.org"\]
+
+  - it: fails ACME on the gRPC port without ACME on the webhook port
+    template: configmap.yaml
+    set:
+      grpc.tls.existingSecret: ''
+      grpc.tls.acme: true
+      acme.domains: [hooks.example.org]
+    asserts:
+      - failedTemplate:
+          errorPattern: webhook\.tls\.acme must be true
+
+  - it: allows only the listed peers with the NetworkPolicy
+    template: netpol.yaml
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.grpcFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: df}}}]
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - {protocol: TCP, port: webhook}
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: df
+              ports:
+                - {protocol: TCP, port: grpc}

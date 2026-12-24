@@ -93,6 +93,7 @@ impl TelemetryError {
 pub enum Component {
     ControlPlane,
     Gateway,
+    WebhookReceiver,
 }
 
 impl Component {
@@ -101,6 +102,7 @@ impl Component {
         match self {
             Component::ControlPlane => "dark-factory-control-plane",
             Component::Gateway => "dark-factory-gateway",
+            Component::WebhookReceiver => "dark-factory-webhook-receiver",
         }
     }
 }

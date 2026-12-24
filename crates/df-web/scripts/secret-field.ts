@@ -1,6 +1,6 @@
-// Alpine component of the "Incoming webhook" group (`x-data='secretField("<secret url>", "<webhook url>", "<mask>")'`,
-// see `project_webhook.rs`). The page holds only the mask; the secret is fetched when an admin shows or
-// copies it.
+// Alpine component of the "Incoming webhook" group (`x-data='secretField("<secret url>", "<webhook url>", "<mask>",
+// "<user>")'`, see `project_webhook.rs`). The page holds only the mask; the secret is fetched when an admin shows
+// or copies it. Of a `basic` credential the page holds the user and the secret is the password.
 //
 // State: `shown` and `secret` (empty while masked: hiding drops the value), `copied` (`'url'` or
 // `'secret'` for 2 s after a copy), `error` (shown at the field), `canCopy` (the browser offers the
@@ -11,7 +11,7 @@
 const COPIED_MS = 2000;
 
 document.addEventListener('alpine:init', () => {
-  Alpine.data('secretField', (secretUrl: string, webhookUrl: string, mask: string) => ({
+  Alpine.data('secretField', (secretUrl: string, webhookUrl: string, mask: string, user: string = '') => ({
     mask,
     shown: false,
     secret: '',
@@ -44,7 +44,8 @@ document.addEventListener('alpine:init', () => {
     async copy(what: string): Promise<void> {
       this.error = '';
       try {
-        const value = what === 'url' ? webhookUrl : this.shown ? this.secret : await this.fetchSecret();
+        const plain: Record<string, string> = { url: webhookUrl, user };
+        const value = plain[what] ?? (this.shown ? this.secret : await this.fetchSecret());
         await navigator.clipboard.writeText(value);
       } catch {
         this.error = what === 'url' ? 'Could not copy the URL.' : 'Could not copy the secret.';

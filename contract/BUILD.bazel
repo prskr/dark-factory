@@ -63,6 +63,16 @@ proto_library(
     ],
 )
 
+proto_library(
+    name = "webhook_v1_proto",
+    srcs = ["proto/darkfactory/webhook/v1/webhook.proto"],
+    strip_import_prefix = "proto",
+    deps = [
+        "@protobuf//:duration_proto",
+        "@protobuf//:timestamp_proto",
+    ],
+)
+
 # Runs on the machine running Bazel: the buf toolchain is downloaded for that host only, so under
 # `--config=rbe` from a client that is not amd64 Linux it has no matching execution platform. Such clients
 # exclude the tag with `--build_tag_filters=-no-remote-exec` (docs/development.md).
@@ -75,6 +85,7 @@ buf_lint_test(
         ":gateway_v1_proto",
         ":inference_v1_proto",
         ":transcript_v1_proto",
+        ":webhook_v1_proto",
     ],
 )
 

@@ -93,6 +93,9 @@ data:
       anyNamespace: {{ .Values.clusterTargets.anyNamespace }}
       namespaces: {{ .Values.clusterTargets.namespaces | toJson }}
     {{- include "dark-factory.pluginsConfig" . | nindent 4 }}
+    {{- with include "dark-factory.webhookReceiverConfig" . }}
+    {{- . | trim | nindent 4 }}
+    {{- end }}
     {{- include "dark-factory.secretStoreConfig" . | nindent 4 }}
     {{- with .Values.dataKey }}
     {{- if or .id .algorithm .discardUnreadable }}

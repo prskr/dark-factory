@@ -1,0 +1,27 @@
+# Every key: crates/df-webhook-receiver/docs/configuration.md.
+dataDir = "/home/nonroot"
+# The reverse proxy in front of the webhook port, if there is one.
+# trustedProxies = ["172.16.0.0/12"]
+
+# The webhook port speaks plain HTTP: put a proxy that ends TLS in front, or uncomment.
+# [webhook.tls]
+# certFile = "/etc/df-webhook-receiver/tls/webhook.crt"
+# keyFile = "/etc/df-webhook-receiver/tls/webhook.key"
+
+# Required. The certificate names the host of the control plane's `webhookReceiver.address`.
+[grpc.tls]
+certFile = "/etc/df-webhook-receiver/tls/grpc.crt"
+keyFile = "/etc/df-webhook-receiver/tls/grpc.key"
+
+# Replace `[auth]` and `[retention]` with the two sections of the config bundle
+# (admin UI, "Settings → Webhook receiver", "Download config bundle").
+[auth]
+id = "df-prod"
+publicKeys = ['''
+-----BEGIN PUBLIC KEY-----
+REPLACE WITH THE PUBLIC KEY OF THE BUNDLE
+-----END PUBLIC KEY-----
+''']
+
+[retention]
+maxAge = "168h"

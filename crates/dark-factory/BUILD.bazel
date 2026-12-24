@@ -76,16 +76,21 @@ rust_test(
     size = "large",
     srcs = glob(["src/**/*.rs"]),
     aliases = aliases(),
-    compile_data = ["//plugins/forgejo:tests/fixtures/webhooks/pull_request_closed.json"],
+    compile_data = [
+        "//plugins/forgejo:tests/fixtures/webhooks/pull_request_closed.json",
+        "//plugins/forgejo:tests/fixtures/webhooks/review_request_changes.json",
+    ],
     crate_root = "src/main.rs",
     data = [
         "//plugins/forgejo",
+        "//plugins/test-probe",
         "//plugins/test-probe:test-probe-issues-only",
         "//plugins/test-secret-store",
     ],
     edition = "2024",
     env = {
         "FORGEJO_PLUGIN_WASM": "$(rootpath //plugins/forgejo)",
+        "TEST_PROBE_WASM": "$(rootpath //plugins/test-probe)",
         "TEST_PROBE_ISSUES_ONLY_WASM": "$(rootpath //plugins/test-probe:test-probe-issues-only)",
         "TEST_SECRET_STORE_WASM": "$(rootpath //plugins/test-secret-store)",
     },
@@ -113,6 +118,7 @@ rust_test(
         "//crates/df-test-postgres:df_test_postgres",
         "//crates/df-tls:df_tls_test_util",
         "//crates/df-web:df_web_test_util",
+        "//crates/df-webhook-receiver:df_webhook_receiver_test_util",
     ],
 )
 

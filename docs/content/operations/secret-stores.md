@@ -59,7 +59,7 @@ secretStore:
 | `settings` | Settings the plugin reads through `wasi:config/store`. `base-url` is required. |
 | `settingsDir` | Directory whose files are settings too (file name is the key, content without trailing line breaks the value). A mounted Kubernetes Secret fits. Files starting with `.` are skipped, so the `..data` layout works; symbolic links are followed. |
 | `settingFiles` | Setting name to file path. |
-| `extraHosts` | Further HTTPS hosts (`host` or `*.suffix`, port 443) the plugin may reach. |
+| `extraHosts` | Further HTTPS hosts (`host`, `*.suffix` or `prefix*.suffix` for one label starting with `prefix`, port 443) the plugin may reach. |
 | `callTimeoutSeconds` | Upper bound of one call, 1 to 300, default 30. |
 | `memoryMib` | Memory limit of an instance, default 64. |
 

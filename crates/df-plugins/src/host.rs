@@ -1,14 +1,16 @@
 //! Loading, validating and calling plugin components.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use df_core::webhooks::SignatureScheme;
 use futures::future::BoxFuture;
 use wasmtime::component::{Component, Instance, InstancePre, Linker};
 use wasmtime::{Config, Engine, Store, StoreLimitsBuilder};
 
+use crate::convert;
 use crate::policy::HttpPolicy;
 use crate::state::{State, WebhookCall};
 
@@ -179,6 +181,9 @@ pub enum LoadError {
     /// Exports neither `pull-requests` nor `issues`.
     #[error("plugin exports no capability interface (`pull-requests` or `issues`)")]
     NoCapability,
+    /// Exports `webhooks` without a usable `signature-scheme`.
+    #[error("plugin `{plugin}`: {reason}")]
+    SignatureScheme { plugin: String, reason: String },
 }
 
 /// Capability interfaces a component exports.
@@ -394,25 +399,34 @@ fn invalid(e: &wasmtime::Error) -> LoadError {
 pub struct PluginHost {
     component: PluginComponent,
     capabilities: Capabilities,
+    signature_scheme: Option<SignatureScheme>,
 }
 
 impl PluginHost {
     /// Reads and validates the component at `path` and logs its size and the load time
-    /// (`compile_ms`): everything after the file read, i.e. import validation, compilation and
-    /// pre-instantiation.
+    /// (`compile_ms`): everything after the file read, i.e. import validation, compilation,
+    /// pre-instantiation and the `signature-scheme` call.
     pub fn load(
         engine: &PluginEngine,
         name: &str,
         path: &Path,
         call_timeout: Duration,
         memory_limit: usize,
+        settings: &BTreeMap<String, String>,
     ) -> Result<Self, LoadError> {
         let bytes = std::fs::read(path).map_err(|source| LoadError::Read {
             path: path.display().to_string(),
             source,
         })?;
         let started = std::time::Instant::now();
-        let host = Self::from_bytes(engine, name, &bytes, call_timeout, memory_limit)?;
+        let host = Self::from_bytes_with_settings(
+            engine,
+            name,
+            &bytes,
+            call_timeout,
+            memory_limit,
+            settings,
+        )?;
         tracing::info!(
             plugin = name,
             path = %path.display(),
@@ -423,13 +437,33 @@ impl PluginHost {
         Ok(host)
     }
 
-    /// Validates `bytes` (a binary or text component) and prepares it for calls.
+    /// Like [`Self::from_bytes_with_settings`] without settings.
     pub fn from_bytes(
         engine: &PluginEngine,
         name: &str,
         bytes: &[u8],
         call_timeout: Duration,
         memory_limit: usize,
+    ) -> Result<Self, LoadError> {
+        Self::from_bytes_with_settings(
+            engine,
+            name,
+            bytes,
+            call_timeout,
+            memory_limit,
+            &BTreeMap::new(),
+        )
+    }
+
+    /// Validates `bytes` (a binary or text component), prepares it for calls and reads the
+    /// signature scheme of a plugin with `webhooks`, which sees `settings`.
+    pub fn from_bytes_with_settings(
+        engine: &PluginEngine,
+        name: &str,
+        bytes: &[u8],
+        call_timeout: Duration,
+        memory_limit: usize,
+        settings: &BTreeMap<String, String>,
     ) -> Result<Self, LoadError> {
         let component = PluginComponent::parse(engine, bytes)?;
         PluginComponent::check_imports(engine, &component, ALLOWED_IMPORTS)?;
@@ -439,6 +473,7 @@ impl PluginHost {
         if !capabilities.pull_requests && !capabilities.issues {
             return Err(LoadError::NoCapability);
         }
+        let webhooks = exports_signature_scheme(&component, &exports, name)?;
 
         let component = PluginComponent::prepare(
             engine,
@@ -463,10 +498,20 @@ impl PluginHost {
                 .map_err(|e| invalid(&e))?;
         }
 
+        let signature_scheme = webhooks
+            .then(|| read_signature_scheme(&component, settings))
+            .transpose()?;
+
         Ok(Self {
             component,
             capabilities,
+            signature_scheme,
         })
+    }
+
+    /// How the plugin's deliveries are authenticated; `None` without `webhooks`.
+    pub fn signature_scheme(&self) -> Option<&SignatureScheme> {
+        self.signature_scheme.as_ref()
     }
 
     /// The capability interfaces the component exports.
@@ -496,6 +541,75 @@ impl PluginHost {
             .await
             .map_err(|RunFailure(what)| wit::Error::Internal(what))?
     }
+}
+
+/// Whether the component exports `webhooks`; one that does must export `signature-scheme` in it.
+fn exports_signature_scheme(
+    component: &Component,
+    exports: &[String],
+    plugin: &str,
+) -> Result<bool, LoadError> {
+    let Some(webhooks) = exports
+        .iter()
+        .find(|e| e.starts_with("darkfactory:integrations/webhooks@"))
+    else {
+        return Ok(false);
+    };
+    component
+        .get_export_index(None, webhooks)
+        .and_then(|index| component.get_export_index(Some(&index), "signature-scheme"))
+        .ok_or_else(|| LoadError::SignatureScheme {
+            plugin: plugin.to_string(),
+            reason: "exports `webhooks` without `signature-scheme`; rebuild it against the \
+                     current contract"
+                .to_string(),
+        })?;
+    Ok(true)
+}
+
+/// Calls `signature-scheme` on an instance with `settings` and no policy or webhook. On its own
+/// thread and runtime, so that loading stays synchronous.
+fn read_signature_scheme(
+    component: &PluginComponent,
+    settings: &BTreeMap<String, String>,
+) -> Result<SignatureScheme, LoadError> {
+    let refused = |reason: String| LoadError::SignatureScheme {
+        plugin: component.name.clone(),
+        reason,
+    };
+    let spec = InstanceSpec {
+        policy: None,
+        settings: settings.clone().into_iter().collect(),
+        webhook: None,
+    };
+    let scheme = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .map_err(|e| format!("starting a runtime: {e}"))?;
+                runtime
+                    .block_on(component.run(spec, Forge::load, |plugin, store| {
+                        Box::pin(
+                            plugin
+                                .darkfactory_integrations_webhooks()
+                                .call_signature_scheme(store),
+                        )
+                    }))
+                    .map_err(|RunFailure(what)| what)
+            })
+            .join()
+            .map_err(|_panic| "the call panicked".to_string())?
+    })
+    .map_err(|what| refused(format!("`signature-scheme` failed: {what}")))?;
+    let scheme = convert::from_scheme(scheme);
+    if scheme.header().trim().is_empty() {
+        return Err(refused(
+            "`signature-scheme` declares an empty header".to_string(),
+        ));
+    }
+    Ok(scheme)
 }
 
 /// Epoch ticks until `timeout` expires, plus one: the epoch advances at an arbitrary point within
@@ -698,6 +812,15 @@ mod tests {
             "darkfactory:integrations/contents@0.1.0",
         ]);
         assert!(with.contents);
+    }
+
+    #[test]
+    fn a_component_without_webhooks_has_no_signature_scheme_to_call() -> anyhow::Result<()> {
+        let engine = PluginEngine::new()?;
+        let component = PluginComponent::parse(&engine, b"(component)")?;
+        let exports = ["darkfactory:integrations/issues@0.1.0".to_string()];
+        assert!(!exports_signature_scheme(&component, &exports, "tracker")?);
+        Ok(())
     }
 
     #[test]

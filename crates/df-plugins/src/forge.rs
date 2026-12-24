@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
 use df_core::routing::credential_fits;
-use df_core::webhooks::ParsedEvent;
+use df_core::webhooks::{ParsedEvent, SignatureScheme};
 use df_core::{
     AuthScheme, AuthorRole, CiJobLog, CiStatus, Comment, CredentialKind, CredentialRef,
     CredentialToken, CredentialTokenError, CredentialTokens, Feedback, ForgeKind, IntegrationError,
@@ -15,10 +15,11 @@ use df_core::{
     RepoFile, RepoListing, RepoRef, Revision,
 };
 use futures::future::BoxFuture;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 use wasmtime::Store;
 
 use crate::convert;
+use crate::credential;
 use crate::host::{CiProvider, ContentsProvider, Export, Forge, InstanceSpec, PluginHost, wit};
 use crate::policy::HttpPolicy;
 use crate::retry::{Sleeper, TokioSleeper, with_retries};
@@ -89,7 +90,8 @@ impl PluginForgeClient {
         self
     }
 
-    /// Lets the plugin reach `hosts` (`host` or `*.suffix`) without the forge credential.
+    /// Lets the plugin reach `hosts` (`host`, `*.suffix` or `prefix*.suffix`) without the forge
+    /// credential.
     #[must_use]
     pub fn with_extra_hosts(mut self, hosts: Vec<String>) -> Self {
         self.extra_hosts = hosts;
@@ -108,6 +110,11 @@ impl PluginForgeClient {
         self.host.capabilities().webhooks
     }
 
+    /// How the plugin's deliveries are authenticated; `None` without `webhooks`.
+    pub fn signature_scheme(&self) -> Option<&SignatureScheme> {
+        self.host.signature_scheme()
+    }
+
     /// The secret webhook deliveries are verified with, only for a plugin that exports
     /// `webhooks`; the settings page of a project reveals it to admins.
     pub fn webhook_secret(&self) -> Option<&SecretString> {
@@ -117,21 +124,68 @@ impl PluginForgeClient {
     }
 
     /// Parses one webhook delivery on an instance without project, credential or allowed hosts.
-    /// Events count only if the plugin verified the signature through the host.
+    /// Events count only if the plugin verified the signature through the host, or, for a static
+    /// credential, if the host accepted it before the call.
     pub async fn handle_webhook(
         &self,
         headers: &[(String, String)],
         body: &[u8],
     ) -> Result<Vec<ParsedEvent>, WebhookError> {
         let secret = self.webhook_secret().ok_or(WebhookError::NotFound)?;
+        let mut headers = headers.to_vec();
+        let webhook = match self.signature_scheme() {
+            Some(SignatureScheme::StaticCredential { header, format }) => {
+                let declared = |(name, _): &(String, String)| name.eq_ignore_ascii_case(header);
+                let accepted = headers
+                    .iter()
+                    .find(|h| declared(h))
+                    .is_some_and(|(_, value)| {
+                        credential::matches(*format, value, secret.expose_secret())
+                    });
+                if !accepted {
+                    return Err(WebhookError::Unverified);
+                }
+                // The plugin never sees the credential.
+                headers.retain(|h| !declared(h));
+                WebhookCall::preverified()
+            }
+            _ => WebhookCall::new(secret, body),
+        };
+        self.parse(headers, body, webhook).await
+    }
+
+    /// [`Self::handle_webhook`] for a delivery the webhook receiver already checked and stripped
+    /// of its credential header. Only a `static-credential` plugin takes one.
+    pub async fn handle_preverified_webhook(
+        &self,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<Vec<ParsedEvent>, WebhookError> {
+        self.webhook_secret().ok_or(WebhookError::NotFound)?;
+        if !matches!(
+            self.signature_scheme(),
+            Some(SignatureScheme::StaticCredential { .. })
+        ) {
+            return Err(WebhookError::Unverified);
+        }
+        self.parse(headers.to_vec(), body, WebhookCall::preverified())
+            .await
+    }
+
+    async fn parse(
+        &self,
+        headers: Vec<(String, String)>,
+        body: &[u8],
+        webhook: WebhookCall,
+    ) -> Result<Vec<ParsedEvent>, WebhookError> {
         let mut settings: HashMap<String, String> = self.settings.clone().into_iter().collect();
         settings.remove(BOT_LOGIN);
         let spec = InstanceSpec {
             policy: None,
             settings,
-            webhook: Some(WebhookCall::new(secret, body)),
+            webhook: Some(webhook),
         };
-        let (headers, body) = (headers.to_vec(), body.to_vec());
+        let body = body.to_vec();
         let (events, verified) = self
             .host
             .run(spec, |plugin: &Forge, store| {

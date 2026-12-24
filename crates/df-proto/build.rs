@@ -10,6 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         proto_root.join("darkfactory/agent/v1/agent.proto"),
         proto_root.join("darkfactory/inference/v1/inference.proto"),
         proto_root.join("darkfactory/gateway/v1/gateway.proto"),
+        proto_root.join("darkfactory/webhook/v1/webhook.proto"),
     ];
 
     for proto in &protos {
@@ -34,6 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ".darkfactory.gateway.v1.ForgeCredential",
             ".darkfactory.gateway.v1.ProviderCredential",
             ".darkfactory.gateway.v1.McpServer",
+            // Implemented in `lib.rs` without the secret.
+            ".darkfactory.webhook.v1.Route",
         ])
         .file_descriptor_set_path(&descriptor_path)
         .compile_with_config(config, &protos, &[proto_root])?;

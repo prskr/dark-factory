@@ -58,6 +58,22 @@ To go back, restore the database backup taken before the upgrade, then roll back
 - To go back to an earlier version, restore the database backup, as
   [above](#rolling-back).
 
+### Webhook receiver and signature schemes
+
+- **Breaking:** the `webhooks` interface of forge plugins has a new export, `signature-scheme`
+  ([how a plugin authenticates deliveries](../integrations/forges/webhooks.md#how-a-plugin-authenticates-deliveries)).
+  The control plane does not load a plugin built before it. The chart's plugin images follow the
+  release; update a plugin image you pinned, and rebuild plugins of your own.
+- The migration adds the tables `webhook_deliveries` and `webhook_receiver_status`. Rolling back
+  means restoring the database backup, as always.
+- A webhook delivery is now applied in one transaction: it wakes all its tasks or none.
+- The metric `df.webhook.requests` has the new label `origin` (`direct`, `receiver`) and the new
+  outcome `duplicate`. Check dashboards and alerts that sum it.
+- The default `plugins.github.extraHosts` is narrower
+  (`productionresultssa*.blob.core.windows.net`). If you override it, check your value.
+- The [webhook receiver](webhook-receiver.md) is optional and off: nothing changes until you set
+  `webhookReceiver`. It is upgraded separately from the control plane, in either order.
+
 ### Transcript items
 
 The transcript is stored as one row per item (message, thought, tool call, plan, notice, turn start
