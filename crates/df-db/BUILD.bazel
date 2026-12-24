@@ -73,6 +73,9 @@ rust_library(
 
 rust_test(
     name = "df_db_test",
+    # 900 s: on the CI runner it shares the CPUs and the test PostgreSQL with the other
+    # container-backed tests and times out at the 300 s of `medium`.
+    size = "large",
     compile_data = DF_DB_COMPILE_DATA,
     crate = ":df_db",
     lint_config = ":lints",
