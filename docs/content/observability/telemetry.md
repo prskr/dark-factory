@@ -14,7 +14,7 @@ flowchart LR
     cp -- "after commit" --> meters[OTel meter provider]
     gw[Gateway] --> meters
     meters -- "GET /metrics :9464" --> prom[Prometheus]
-    meters -- "OTLP/gRPC push" --> coll[OTel Collector]
+    meters -- "OTLP push (gRPC :4317 or HTTP :4318)" --> coll[OTel Collector]
 ```
 
 ## Configuration
@@ -28,7 +28,7 @@ Standard `OTEL_*` variables; Helm renders them from `telemetry.*` (see `deploy/h
 | `OTEL_EXPORTER_PROMETHEUS_PORT` | no | `9464` | Port of `GET /metrics`, separate from all other listeners. |
 | `OTEL_TRACES_EXPORTER` | no | `none` | `otlp` exports spans; `none` installs no exporter and opens no connection. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | no | `parentbased_always_on` | `always_on`, `always_off`, `traceidratio` (argument: ratio from 0 to 1, default 1), each also with the prefix `parentbased_`. Other values stop the process at startup. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`, `_HEADERS`, `_INSECURE`, `_TIMEOUT` | with `otlp` | none | OTLP over gRPC. `OTEL_EXPORTER_OTLP_PROTOCOL` (also `_METRICS_PROTOCOL`, `_TRACES_PROTOCOL`) accepts only `grpc`; any other value stops the process at startup. An endpoint without scheme uses `https`; the native root store and a mounted private CA are honoured. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `_HEADERS`, `_INSECURE`, `_TIMEOUT` | with `otlp` | `grpc`, no endpoint | OTLP over `grpc` (default, port 4317) or `http/protobuf` (port 4318). The signal variables `OTEL_EXPORTER_OTLP_METRICS_*` and `OTEL_EXPORTER_OTLP_TRACES_*` override the general variable with the same suffix for their signal only. Any other protocol value stops the process at startup, the error names the variable. Over gRPC an endpoint without scheme uses `https`; over HTTP the endpoint must start with `http://` or `https://`, otherwise the process stops at startup (the error names the variable), and `_INSECURE` is ignored. Over HTTP the signal path (`/v1/metrics`, `/v1/traces`) is appended to the general endpoint, while a signal endpoint (`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is used unchanged and needs the full path. The native root store and a private CA (`SSL_CERT_FILE`) are honoured. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | no | `60000` (ms) | Push interval of the `otlp` metrics exporter. |
 | `OTEL_SERVICE_NAME` | no | `dark-factory-control-plane` / `dark-factory-gateway` | `service.name`. |
 | `OTEL_RESOURCE_ATTRIBUTES` | no | none | Extra resource attributes. |
@@ -129,7 +129,7 @@ Spans of the runtime and trace context propagation over the agent channel are no
 
 ## How to enable tracing
 
-1. Run an OTLP/gRPC collector that Jaeger, Tempo or similar reads from.
+1. Run an OTLP collector (gRPC on port 4317, HTTP on 4318) that Jaeger, Tempo or similar reads from.
 2. Set the endpoint and enable traces, in Helm:
 
    ```yaml
@@ -143,6 +143,9 @@ Spans of the runtime and trace context propagation over the agent channel are no
    ```
 
    or as variables: `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT=...`.
+   Over HTTP instead of gRPC: `protocol: http/protobuf` with `endpoint: http://otel-collector.observability.svc:4318`
+   (or `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and an `http://` or `https://` endpoint; over HTTP the
+   scheme is required and `OTEL_EXPORTER_OTLP_INSECURE` is ignored).
 3. Look for `service.name` `dark-factory-control-plane` and `dark-factory-gateway`.
 
 Spans pass the same `RUST_LOG` filter as log events: `RUST_LOG=info` exports the INFO spans listed above.

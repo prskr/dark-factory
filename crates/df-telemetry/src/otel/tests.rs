@@ -11,6 +11,14 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::*;
 
+/// The variables that select the OTLP transport: the general one first, then the
+/// per-signal ones.
+const PROTOCOL_VARS: [&str; 3] = [
+    "OTEL_EXPORTER_OTLP_PROTOCOL",
+    "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+    "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+];
+
 fn settings(env: &[(&str, &str)]) -> std::result::Result<Settings, TelemetryError> {
     Settings::from_lookup(Component::Gateway, |key| {
         env.iter()
@@ -115,12 +123,165 @@ fn the_cause_is_rendered_once_through_the_error_chain() {
 }
 
 #[test]
-fn only_the_grpc_protocol_is_accepted() -> Result<()> {
-    settings(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")])?;
+fn the_protocol_defaults_to_grpc_per_signal() -> Result<()> {
+    let s = settings(&[])?;
+    assert_eq!(s.metrics_protocol, Protocol::Grpc);
+    assert_eq!(s.traces_protocol, Protocol::Grpc);
+    Ok(())
+}
+
+#[test]
+fn an_empty_protocol_value_counts_as_unset() -> Result<()> {
+    let s = settings(&[
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", " "),
+        ("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", ""),
+    ])?;
+    assert_eq!(s.metrics_protocol, Protocol::Grpc);
+    assert_eq!(s.traces_protocol, Protocol::Grpc);
+    // An empty signal variable falls back to the general one.
+    let s = settings(&[
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", " "),
+    ])?;
+    assert_eq!(s.traces_protocol, Protocol::HttpProtobuf);
+    Ok(())
+}
+
+#[test]
+fn http_protobuf_on_the_general_variable_applies_to_both_signals() -> Result<()> {
+    let s = settings(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")])?;
+    assert_eq!(s.metrics_protocol, Protocol::HttpProtobuf);
+    assert_eq!(s.traces_protocol, Protocol::HttpProtobuf);
+    Ok(())
+}
+
+#[test]
+fn an_unsupported_protocol_names_its_variable() {
+    // All three variables are checked even though no signal is exported here.
     for var in PROTOCOL_VARS {
-        let err = format!("{:#}", settings(&[(var, "http/protobuf")]).unwrap_err());
-        assert!(err.contains(var) && err.contains("http/protobuf"), "{err}");
+        let err = format!("{:#}", settings(&[(var, "http/json")]).unwrap_err());
+        assert!(err.contains(var) && err.contains("http/json"), "{err}");
     }
+}
+
+#[test]
+fn a_signal_protocol_wins_over_the_general_one() -> Result<()> {
+    let s = settings(&[
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
+        ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf"),
+    ])?;
+    assert_eq!(s.metrics_protocol, Protocol::Grpc);
+    assert_eq!(s.traces_protocol, Protocol::HttpProtobuf);
+    let s = settings(&[
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "grpc"),
+    ])?;
+    assert_eq!(s.metrics_protocol, Protocol::Grpc);
+    assert_eq!(s.traces_protocol, Protocol::HttpProtobuf);
+    Ok(())
+}
+
+#[test]
+fn an_endpoint_without_scheme_over_http_names_its_variable() {
+    let err = format!(
+        "{:#}",
+        settings(&[
+            ("OTEL_TRACES_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "collector:4318"),
+        ])
+        .unwrap_err()
+    );
+    assert!(
+        err.contains("OTEL_EXPORTER_OTLP_ENDPOINT") && err.contains("collector:4318"),
+        "{err}"
+    );
+    // The signal variable wins over the general one and is the one named.
+    let err = format!(
+        "{:#}",
+        settings(&[
+            ("OTEL_TRACES_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
+            ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "collector:4318"),
+        ])
+        .unwrap_err()
+    );
+    assert!(
+        err.contains("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") && err.contains("collector:4318"),
+        "{err}"
+    );
+    let err = format!(
+        "{:#}",
+        settings(&[
+            ("OTEL_METRICS_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "http/protobuf"),
+            ("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "collector:4318"),
+        ])
+        .unwrap_err()
+    );
+    assert!(
+        err.contains("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") && err.contains("collector:4318"),
+        "{err}"
+    );
+}
+
+#[test]
+fn an_http_endpoint_with_a_scheme_is_accepted() -> Result<()> {
+    for endpoint in ["http://collector:4318", "https://collector:4318"] {
+        settings(&[
+            ("OTEL_TRACES_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint),
+        ])?;
+    }
+    // A valid signal endpoint overrides an invalid general one: the endpoint that applies
+    // is the signal's.
+    settings(&[
+        ("OTEL_TRACES_EXPORTER", "otlp"),
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "collector:4318"),
+        (
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "http://collector:4318",
+        ),
+    ])?;
+    Ok(())
+}
+
+#[test]
+fn an_endpoint_without_scheme_over_grpc_is_accepted() -> Result<()> {
+    settings(&[
+        ("OTEL_TRACES_EXPORTER", "otlp"),
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "collector:4317"),
+    ])?;
+    Ok(())
+}
+
+#[test]
+fn an_unset_endpoint_keeps_the_library_default() -> Result<()> {
+    settings(&[
+        ("OTEL_TRACES_EXPORTER", "otlp"),
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+    ])?;
+    Ok(())
+}
+
+#[test]
+fn an_endpoint_is_not_checked_when_its_signal_is_not_exported() -> Result<()> {
+    // No signal is exported over OTLP here.
+    settings(&[
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "collector:4318"),
+        ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "collector:4318"),
+    ])?;
+    // Metrics go to Prometheus only: the OTLP metric endpoint is not checked.
+    settings(&[
+        ("OTEL_METRICS_EXPORTER", "prometheus"),
+        ("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "collector:4318"),
+    ])?;
     Ok(())
 }
 

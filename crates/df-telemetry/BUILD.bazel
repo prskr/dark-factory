@@ -123,6 +123,28 @@ rust_test(
     ) + [":df_telemetry"],
 )
 
+# The export tests re-execute their own binary as a child process (design D4 of
+# `otlp-http-export`); the binary is part of its own runfiles. They use the test PKI of
+# `df-tls`, so the test-util variant of that workspace crate is a dependency too (workspace
+# crates are not part of `all_crate_deps`).
+rust_test(
+    name = "export_test",
+    srcs = ["tests/export.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    proc_macro_deps = all_crate_deps(
+        proc_macro = True,
+        proc_macro_dev = True,
+    ),
+    deps = all_crate_deps(
+        normal = True,
+        normal_dev = True,
+    ) + [
+        ":df_telemetry",
+        "//crates/df-tls:df_tls_test_util",
+    ],
+)
+
 # Pass with and without `--//build:version=…`: compare `VERSION` with the flag's env file. The
 # slim library is the one the shipped `factory-agent` links. The `stamped_*` wrappers build the
 # test through a transition with `//build:version=2026.11.0` (whatever the command line sets); it
