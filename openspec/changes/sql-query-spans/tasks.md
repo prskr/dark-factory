@@ -2,7 +2,7 @@
 
 ## 1. Filters per layer
 
-- [ ] 1.1 Write failing tests, then move the `RUST_LOG` filter from the whole subscriber to the log layer and the span layer (design D2, `crates/df-telemetry/src/logging.rs`, `src/otel.rs`, and the caller in `crates/dark-factory/src/main.rs`). Verify with tests that a DEBUG event of `sqlx::query` reaches a layer with its own filter while the log at the default level has no line for it, that an invalid `RUST_LOG` still falls back to `info` with a warning, and that the existing tests in `crates/df-telemetry/tests/spans.rs` pass.
+- [x] 1.1 Write failing tests, then move the `RUST_LOG` filter from the whole subscriber to the log layer and the span layer (design D2, `crates/df-telemetry/src/logging.rs`, `src/otel.rs`, and the caller in `crates/dark-factory/src/main.rs`). Verify with tests that a DEBUG event of `sqlx::query` reaches a layer with its own filter while the log at the default level has no line for it, that an invalid `RUST_LOG` still falls back to `info` with a warning, and that the existing tests in `crates/df-telemetry/tests/spans.rs` pass.
 
 ## 2. Query and wait spans
 

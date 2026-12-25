@@ -197,10 +197,13 @@ async fn main() -> ExitCode {
     };
     let telemetry = match telemetry {
         Ok(telemetry) => {
-            let layer = telemetry
-                .as_ref()
-                .and_then(telemetry::Telemetry::trace_layer);
-            logging::init_tracing(cli.log_format, layer);
+            let mut extra = logging::ExtraLayers::default();
+            extra.rust_log.extend(
+                telemetry
+                    .as_ref()
+                    .and_then(telemetry::Telemetry::trace_layer),
+            );
+            logging::init_tracing(cli.log_format, extra);
             if let Some(addr) = telemetry
                 .as_ref()
                 .and_then(telemetry::Telemetry::metrics_addr)
@@ -210,7 +213,7 @@ async fn main() -> ExitCode {
             telemetry
         }
         Err(err) => {
-            logging::init_tracing(cli.log_format, None);
+            logging::init_tracing(cli.log_format, logging::ExtraLayers::default());
             error!(
                 error = format!("{err:#}"),
                 "invalid telemetry configuration"

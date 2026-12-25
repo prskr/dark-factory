@@ -49,6 +49,8 @@ The subscriber gets three layers, each with its own filter:
 | Spans (`tracing_opentelemetry`) | `RUST_LOG`, without the exporters' own targets and without `sqlx::query` and `sqlx::pool::acquire` |
 | Queries (D1) | fixed: the two `sqlx` targets from DEBUG (`Targets`) |
 
+The extra layers reach the registry as one `Option<Vec<BoxedLayer>>` in a single `.with()` (`logging.rs`): an empty `Vec` reports `Interest::never()` for every callsite and would disable all events, so the `Vec` stays `None` when there are no extra layers.
+
 The span layer leaves out the `sqlx` targets, because a slow query would otherwise be in the trace twice, as a span and as an event. Without tracing the subscriber has only the log layer.
 
 A span that `RUST_LOG` disables (for example `RUST_LOG=warn`) is not exported today. Then its queries have no parent and get no span either.
