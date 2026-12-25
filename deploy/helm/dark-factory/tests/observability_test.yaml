@@ -212,6 +212,18 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
+            name: OTEL_LOGS_EXPORTER
+            value: none
+        template: control-plane-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_LOGS_EXPORTER
+            value: none
+        template: gateway-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
             name: OTEL_EXPORTER_PROMETHEUS_PORT
             value: "9464"
         template: gateway-deployment.yaml
@@ -358,6 +370,31 @@ tests:
             name: OTEL_EXPORTER_OTLP_INSECURE
             value: "true"
         template: control-plane-deployment.yaml
+
+  - it: rejects enabled logs without an OTLP endpoint
+    template: control-plane-deployment.yaml
+    set:
+      telemetry.logs.enabled: true
+    asserts:
+      - failedTemplate: {}
+
+  - it: enables the logs export with the OTLP endpoint
+    set:
+      telemetry.logs.enabled: true
+      telemetry.otlp.endpoint: otel.example.org:4317
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_LOGS_EXPORTER
+            value: otlp
+        template: control-plane-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_LOGS_EXPORTER
+            value: otlp
+        template: gateway-deployment.yaml
 
   - it: renders no ServiceMonitor by default
     template: servicemonitor.yaml

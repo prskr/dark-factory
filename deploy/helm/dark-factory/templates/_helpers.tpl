@@ -431,6 +431,8 @@ Arguments: dict "ctx" <root context> "component" <service name suffix>
   value: {{ $t.traces.samplerArg | quote }}
 {{- end }}
 {{- end }}
+- name: OTEL_LOGS_EXPORTER
+  value: {{ if $t.logs.enabled }}"otlp"{{ else }}"none"{{ end }}
 {{- if $t.otlp.endpoint }}
 - name: OTEL_EXPORTER_OTLP_ENDPOINT
   value: {{ $t.otlp.endpoint | quote }}
