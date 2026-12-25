@@ -1,5 +1,7 @@
 //! `ci.status` from commit statuses and `ci.job-log` from the Actions API.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 
 use crate::darkfactory::integrations::types::{Error, RepoRef};
@@ -25,7 +27,6 @@ impl<T: Transport, L: Log> Forgejo<T, L> {
             repo_path(repo),
             url::encode(git_ref)
         );
-        let mut sha = String::new();
         let mut statuses = Vec::new();
         for page in 1.. {
             let combined: ApiCombinedStatus = self.call(
@@ -36,23 +37,18 @@ impl<T: Transport, L: Log> Forgejo<T, L> {
             if combined.statuses.is_empty() {
                 break;
             }
-            sha = combined.sha;
             statuses.extend(combined.statuses);
         }
         let jobs = if statuses.is_empty() || self.major_version()? < ACTIONS_API_VERSION {
-            Vec::new()
+            HashMap::new()
         } else {
-            match self.jobs_of(repo, &sha) {
-                // Actions are disabled for the repository: the statuses come from elsewhere.
-                Err(Error::NotFound(_)) => Vec::new(),
-                other => other?,
-            }
+            self.jobs_by_run(repo, &statuses)?
         };
         let checks: Vec<Check> = statuses
             .into_iter()
             .map(|s| Check {
                 state: check_state(&s.status),
-                job_id: jobs.iter().find(|j| j.context == s.context).map(|j| j.id),
+                job_id: job_id(&s, &jobs),
                 url: Some(s.target_url).filter(|u| !u.is_empty()),
                 name: s.context,
             })
@@ -87,47 +83,95 @@ impl<T: Transport, L: Log> Forgejo<T, L> {
         })
     }
 
-    /// The jobs of the Actions runs of commit `sha`, by the status context they report.
-    // shortcut: the first page of 50 runs, when a commit has more runs than that, page.
-    fn jobs_of(&self, repo: &RepoRef, sha: &str) -> Result<Vec<Job>, Error> {
-        let runs: ApiRuns = self.call(
-            Method::Get,
-            format!(
-                "{}/actions/runs?head_sha={}&limit={PAGE_SIZE}",
-                repo_path(repo),
-                url::encode(sha)
-            ),
-            None,
-        )?;
-        let mut jobs = Vec::new();
-        for run in runs.workflow_runs {
-            let listed: ApiJobs = self.call(
-                Method::Get,
-                format!("{}/actions/runs/{}/jobs", repo_path(repo), run.id),
-                None,
-            )?;
-            for job in listed.jobs {
-                for workflow in run.workflow_names() {
-                    jobs.push(Job {
-                        context: format!("{workflow} / {} ({})", job.name, run.event),
-                        id: job.id,
-                    });
-                }
+    /// The jobs of every Actions run the `statuses` link to, by run number.
+    fn jobs_by_run(
+        &self,
+        repo: &RepoRef,
+        statuses: &[ApiStatus],
+    ) -> Result<HashMap<u64, Vec<ApiJob>>, Error> {
+        let mut jobs = HashMap::new();
+        for (run_number, _) in statuses
+            .iter()
+            .filter_map(|s| run_and_position(&s.target_url))
+        {
+            if jobs.contains_key(&run_number) {
+                continue;
             }
+            let of_run = match self.jobs_of_run(repo, run_number) {
+                // The run is gone, or Actions are disabled for the repository.
+                Err(Error::NotFound(_)) => Vec::new(),
+                // The checks are worth more than their job ids. Other errors fail the call: the
+                // host retries a rate limit, and an answer that can't be read is a bug.
+                Err(e @ (Error::Unauthorized(_) | Error::Upstream(_))) => {
+                    self.log.warn(&format!(
+                        "cannot read the jobs of Actions run {run_number}, its checks have no job \
+                         id: {e:?}"
+                    ));
+                    Vec::new()
+                }
+                other => other?,
+            };
+            jobs.insert(run_number, of_run);
         }
         Ok(jobs)
     }
+
+    /// The jobs of the run with `run_number`, the number in its web URL, in the order of their
+    /// positions. The jobs endpoint wants the run's id, which only the run itself tells.
+    fn jobs_of_run(&self, repo: &RepoRef, run_number: u64) -> Result<Vec<ApiJob>, Error> {
+        let runs: ApiRuns = self.call(
+            Method::Get,
+            format!(
+                "{}/actions/runs?run_number={run_number}&limit=1",
+                repo_path(repo)
+            ),
+            None,
+        )?;
+        let Some(run) = runs.workflow_runs.first() else {
+            return Ok(Vec::new());
+        };
+        self.call(
+            Method::Get,
+            format!("{}/actions/runs/{}/jobs", repo_path(repo), run.id),
+            None,
+        )
+    }
 }
 
-struct Job {
-    /// `<workflow> / <job> (<event>)`
-    context: String,
-    id: u64,
+/// Run number and job position from the URL Forgejo Actions gives a commit status:
+/// `/<owner>/<repo>/actions/runs/<run number>/jobs/<position>`. It has no host: a URL with one is
+/// from another CI, maybe another Forgejo.
+fn run_and_position(target_url: &str) -> Option<(u64, usize)> {
+    let (path, run) = target_url.rsplit_once("/actions/runs/")?;
+    if !path.starts_with('/') {
+        return None;
+    }
+    let (number, job) = run.split_once("/jobs/")?;
+    let position = job.split('/').next()?;
+    Some((number.parse().ok()?, position.parse().ok()?))
+}
+
+/// The id of the job `status` links to: the job at the linked position if the status context
+/// (`<workflow> / <job> (<event>)`) names it, else the only job of the run that it names. Positions
+/// move when Forgejo expands a dynamic matrix, and the links of older statuses stay as they were.
+fn job_id(status: &ApiStatus, jobs_by_run: &HashMap<u64, Vec<ApiJob>>) -> Option<u64> {
+    let (run_number, position) = run_and_position(&status.target_url)?;
+    let jobs = jobs_by_run.get(&run_number)?;
+    let (workflow_and_job, _event) = status.context.rsplit_once(" (")?;
+    let is_named = |job: &&ApiJob| workflow_and_job.ends_with(&format!("/ {}", job.name));
+    if let Some(job) = jobs.get(position).filter(is_named) {
+        return Some(job.id);
+    }
+    let mut named = jobs.iter().filter(is_named);
+    match (named.next(), named.next()) {
+        (Some(job), None) => Some(job.id),
+        _ => None,
+    }
 }
 
 fn check_state(status: &str) -> CiState {
     match status {
-        "success" | "warning" => CiState::Success,
+        "success" | "warning" | "skipped" => CiState::Success,
         "failure" | "error" => CiState::Failure,
         _ => CiState::Pending,
     }
@@ -149,8 +193,6 @@ fn combined_state(checks: &[Check]) -> CiState {
 
 #[derive(Deserialize)]
 struct ApiCombinedStatus {
-    #[serde(default)]
-    sha: String,
     #[serde(default, deserialize_with = "null_as_empty")]
     statuses: Vec<ApiStatus>,
 }
@@ -172,32 +214,6 @@ struct ApiRuns {
 #[derive(Deserialize)]
 struct ApiRun {
     id: u64,
-    #[serde(default)]
-    name: String,
-    /// Workflow file, e.g. `.forgejo/workflows/ci.yml`.
-    #[serde(default)]
-    path: String,
-    #[serde(default)]
-    event: String,
-}
-
-impl ApiRun {
-    /// What the status context may call the workflow: its `name`, else its file's stem.
-    fn workflow_names(&self) -> Vec<String> {
-        let file = self.path.rsplit('/').next().unwrap_or_default();
-        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-        [self.name.as_str(), stem]
-            .into_iter()
-            .filter(|n| !n.is_empty())
-            .map(str::to_string)
-            .collect()
-    }
-}
-
-#[derive(Deserialize)]
-struct ApiJobs {
-    #[serde(default, deserialize_with = "null_as_empty")]
-    jobs: Vec<ApiJob>,
 }
 
 #[derive(Deserialize)]

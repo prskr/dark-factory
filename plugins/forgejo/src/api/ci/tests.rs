@@ -13,9 +13,16 @@ const STATUS: &str = "/api/v1/repos/o/r/commits/feature%2Fx/status";
 struct Routes {
     responses: RefCell<HashMap<String, Response>>,
     requests: RefCell<Vec<Request>>,
+    warnings: RefCell<Vec<String>>,
 }
 
 use super::super::Response;
+
+impl Log for &Routes {
+    fn warn(&self, message: &str) {
+        self.warnings.borrow_mut().push(message.to_string());
+    }
+}
 
 impl Transport for &Routes {
     fn send(&self, request: Request) -> Result<Response, Error> {
@@ -43,6 +50,13 @@ impl Routes {
         self.responses
             .borrow_mut()
             .insert(path.to_string(), json_response(200, body));
+    }
+
+    fn fail(&self, path: &str, status: u16) {
+        self.responses.borrow_mut().insert(
+            path.to_string(),
+            json_response(status, &json!({"message": "refused"})),
+        );
     }
 
     fn version(&self, version: &str) {
@@ -73,31 +87,40 @@ fn repo() -> RepoRef {
     }
 }
 
-fn forgejo(routes: &Routes) -> Forgejo<&Routes, StderrLog> {
-    Forgejo::new(routes, StderrLog, Vec::new())
+fn forgejo(routes: &Routes) -> Forgejo<&Routes, &Routes> {
+    Forgejo::new(routes, routes, Vec::new())
 }
 
 fn statuses() -> Value {
     json!({
         "state": "failure", "sha": "abc123",
         "statuses": [
-            {"context": "ci / test (pull_request)", "status": "failure", "target_url": "https://git/o/r/actions/runs/5/jobs/1"},
-            {"context": "ci / lint (pull_request)", "status": "success", "target_url": ""},
+            {"context": "ci / test (pull_request)", "status": "failure", "target_url": "/o/r/actions/runs/5/jobs/1"},
+            // A workflow without `name:` has an empty name in its context.
+            {"context": "/ lint (pull_request)", "status": "success", "target_url": "/o/r/actions/runs/5/jobs/0"},
             {"context": "deploy-preview", "status": "pending", "target_url": "https://preview"},
         ]
     })
 }
 
+/// Run number 5 of the repository, in the shape Forgejo 16 and 17 answer (checked against
+/// codeberg.org): the run has no workflow name, its jobs are a bare array in the order of the job
+/// positions.
 fn actions(routes: &Routes) {
     routes.get(
         "/api/v1/repos/o/r/actions/runs",
-        &json!({"workflow_runs": [
-            {"id": 5, "name": "ci", "path": ".forgejo/workflows/ci.yml", "event": "pull_request"}
-        ]}),
+        &json!({"total_count": 1, "workflow_runs": [{
+            "id": 9005, "index_in_repo": 5, "title": "Fix it", "workflow_id": "ci.yml",
+            "event": "pull_request", "trigger_event": "pull_request", "commit_sha": "abc123",
+            "html_url": "https://git/o/r/actions/runs/5",
+        }]}),
     );
     routes.get(
-        "/api/v1/repos/o/r/actions/runs/5/jobs",
-        &json!({"jobs": [{"id": 812, "name": "test"}, {"id": 813, "name": "lint"}]}),
+        "/api/v1/repos/o/r/actions/runs/9005/jobs",
+        &json!([
+            {"id": 811, "run_id": 9005, "name": "lint", "status": "success"},
+            {"id": 812, "run_id": 9005, "name": "test", "status": "failure"},
+        ]),
     );
 }
 
@@ -123,13 +146,13 @@ fn v16_checks_carry_the_job_id_of_forgejo_actions_jobs() -> anyhow::Result<()> {
                 "ci / test (pull_request)",
                 CiState::Failure,
                 Some(812),
-                Some("https://git/o/r/actions/runs/5/jobs/1")
+                Some("/o/r/actions/runs/5/jobs/1")
             ),
             (
-                "ci / lint (pull_request)",
+                "/ lint (pull_request)",
                 CiState::Success,
-                Some(813),
-                None
+                Some(811),
+                Some("/o/r/actions/runs/5/jobs/0")
             ),
             (
                 "deploy-preview",
@@ -139,12 +162,143 @@ fn v16_checks_carry_the_job_id_of_forgejo_actions_jobs() -> anyhow::Result<()> {
             ),
         ]
     );
-    assert!(
-        routes
-            .paths()
-            .contains(&"/api/v1/repos/o/r/actions/runs?head_sha=abc123&limit=50".to_string())
+    // Both checks belong to run 5: it is read once.
+    let actions: Vec<_> = routes
+        .paths()
+        .into_iter()
+        .filter(|p| p.contains("/actions/"))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            "/api/v1/repos/o/r/actions/runs?run_number=5&limit=1",
+            "/api/v1/repos/o/r/actions/runs/9005/jobs"
+        ]
     );
     Ok(())
+}
+
+#[test]
+fn a_status_of_another_ci_whose_url_looks_like_a_run_has_no_job_id() -> anyhow::Result<()> {
+    let routes = Routes::default();
+    routes.version("17.0.5");
+    routes.get(
+        STATUS,
+        &json!({"sha": "abc123", "statuses": [{
+            // The same run number, position and job name as the local run 5.
+            "context": "ci / test (push)", "status": "success",
+            "target_url": "https://elsewhere/o/r/actions/runs/5/jobs/1",
+        }]}),
+    );
+    actions(&routes);
+
+    let status = forgejo(&routes).ci_status(&repo(), "feature/x")?;
+
+    assert_eq!(status.checks[0].job_id, None);
+    Ok(())
+}
+
+#[test]
+fn a_refused_or_failed_actions_lookup_keeps_the_checks_and_warns() -> anyhow::Result<()> {
+    for code in [403, 500] {
+        let routes = Routes::default();
+        routes.version("17.0.5");
+        routes.get(STATUS, &statuses());
+        routes.fail("/api/v1/repos/o/r/actions/runs", code);
+
+        let status = forgejo(&routes).ci_status(&repo(), "feature/x")?;
+
+        assert_eq!((status.state, status.checks.len()), (CiState::Failure, 3));
+        assert!(status.checks.iter().all(|c| c.job_id.is_none()));
+        let warnings = routes.warnings.borrow();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("run 5") && warnings[0].contains("refused"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rate_limited_actions_lookup_fails_so_the_host_retries_it() {
+    let routes = Routes::default();
+    routes.version("17.0.5");
+    routes.get(STATUS, &statuses());
+    routes.fail("/api/v1/repos/o/r/actions/runs", 429);
+
+    let err = forgejo(&routes)
+        .ci_status(&repo(), "feature/x")
+        .unwrap_err();
+
+    assert!(matches!(err, Error::RateLimited(_)), "{err:?}");
+}
+
+/// Forgejo replaces the placeholder of a dynamic matrix by its jobs, so later jobs move up while
+/// the links of older statuses keep the old position.
+#[test]
+fn a_moved_job_is_found_by_its_exact_name() {
+    let job = |id, name: &str| ApiJob {
+        id,
+        name: name.into(),
+    };
+    let jobs = HashMap::from([(
+        5,
+        vec![
+            job(1, "build (arm)"),
+            job(2, "build"),
+            job(3, "twice"),
+            job(4, "twice"),
+        ],
+    )]);
+    let id = |context: &str, position: usize| {
+        let status = ApiStatus {
+            context: context.into(),
+            status: "failure".into(),
+            target_url: format!("/o/r/actions/runs/5/jobs/{position}"),
+        };
+        job_id(&status, &jobs)
+    };
+
+    assert_eq!(id("ci / build (arm) (push)", 1), Some(1));
+    assert_eq!(id("ci / build (push)", 0), Some(2));
+    assert_eq!(id("ci / build (push)", 9), Some(2));
+    // The position tells jobs with the same name apart; without it the job stays unknown.
+    assert_eq!(id("ci / twice (push)", 3), Some(4));
+    assert_eq!(id("ci / twice (push)", 0), None);
+    assert_eq!(id("ci / gone (push)", 1), None);
+}
+
+#[test]
+fn a_skipped_job_does_not_keep_the_ref_pending() -> anyhow::Result<()> {
+    let routes = Routes::default();
+    routes.version("17.0.5");
+    routes.get(
+        STATUS,
+        &json!({"sha": "abc123", "statuses": [
+            {"context": "ci / test (push)", "status": "success", "target_url": ""},
+            {"context": "ci / release (push)", "status": "skipped", "target_url": ""},
+        ]}),
+    );
+
+    let status = forgejo(&routes).ci_status(&repo(), "feature/x")?;
+
+    assert_eq!(status.state, CiState::Success);
+    Ok(())
+}
+
+#[test]
+fn the_run_and_job_position_are_read_from_the_target_url() {
+    assert_eq!(run_and_position("/o/r/actions/runs/5/jobs/1"), Some((5, 1)));
+    assert_eq!(
+        run_and_position("/git/o/r/actions/runs/5/jobs/1/attempt/2"),
+        Some((5, 1))
+    );
+    // Forgejo's own links have no host.
+    assert_eq!(
+        run_and_position("https://git/o/r/actions/runs/5/jobs/1"),
+        None
+    );
+    assert_eq!(run_and_position("/o/r/actions/runs/5"), None);
+    assert_eq!(run_and_position("https://preview"), None);
+    assert_eq!(run_and_position(""), None);
 }
 
 #[test]
