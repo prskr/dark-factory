@@ -20,6 +20,7 @@ otel = [
     "dep:opentelemetry-prometheus",
     "dep:opentelemetry_sdk",
     "dep:prometheus",
+    "dep:reqwest-otlp",
     "dep:thiserror",
     "dep:tokio",
     "dep:tracing-opentelemetry",
@@ -34,16 +35,34 @@ opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry-prometheus = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
 prometheus = { workspace = true, optional = true }
+# No code of this crate uses `reqwest-otlp` directly: the dependency exists so that Cargo unifies
+# its features (`blocking`, `rustls-no-provider`) into the `reqwest` 0.13 that
+# `opentelemetry-otlp` builds its HTTP exporter on (design D1 of `otlp-http-export`).
+reqwest-otlp = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tracing.workspace = true
 tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber.workspace = true
 
+[package.metadata.cargo-machete]
+# Feature unification only, see the comment on the dependency above.
+ignored = ["reqwest-otlp"]
+
 [dev-dependencies]
 anyhow.workspace = true
 axum.workspace = true
+bytes.workspace = true
 df-telemetry = { path = ".", features = ["http", "otel", "test-util"] }
+df-tls = { workspace = true, features = ["test-util"] }
+http-body-util.workspace = true
+hyper.workspace = true
+# `server-auto` serves HTTP/1.1 and HTTP/2 (gRPC) on one port in the export tests.
+hyper-util = { workspace = true, features = ["server-auto"] }
+opentelemetry.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
+rustls.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
