@@ -115,12 +115,71 @@ tests:
     asserts:
       - failedTemplate: {}
 
-  - it: rejects an OTLP protocol other than grpc
+  - it: rejects an unsupported OTLP protocol
+    template: control-plane-deployment.yaml
+    set:
+      telemetry.otlp.protocol: http/json
+    asserts:
+      - failedTemplate: {}
+
+  - it: renders OTLP over HTTP with the protocol and the endpoint
+    set:
+      telemetry.traces.enabled: true
+      telemetry.otlp.protocol: http/protobuf
+      telemetry.otlp.endpoint: https://otel.example.org:4318
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_PROTOCOL
+            value: http/protobuf
+        template: control-plane-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_PROTOCOL
+            value: http/protobuf
+        template: gateway-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: https://otel.example.org:4318
+        template: control-plane-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: https://otel.example.org:4318
+        template: gateway-deployment.yaml
+
+  - it: rejects an OTLP endpoint without scheme over HTTP
+    template: control-plane-deployment.yaml
+    set:
+      telemetry.otlp.protocol: http/protobuf
+      telemetry.otlp.endpoint: otel.example.org:4318
+    asserts:
+      - failedTemplate: {}
+
+  - it: rejects the insecure flag over HTTP
+    template: control-plane-deployment.yaml
+    set:
+      telemetry.otlp.protocol: http/protobuf
+      telemetry.otlp.endpoint: http://otel.example.org:4318
+      telemetry.otlp.insecure: true
+    asserts:
+      - failedTemplate: {}
+
+  - it: renders with only the HTTP protocol set
     template: control-plane-deployment.yaml
     set:
       telemetry.otlp.protocol: http/protobuf
     asserts:
-      - failedTemplate: {}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_METRICS_EXPORTER
+            value: prometheus
 
   - it: renders Prometheus metrics and no tracing by default
     set:

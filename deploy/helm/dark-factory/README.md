@@ -69,10 +69,10 @@ Every key in `values.yaml` is documented below:
 | `telemetry.traces.enabled` | `bool` | `false` | Export spans of the control plane and gateway over OTLP (`OTEL_TRACES_EXPORTER=otlp`); otherwise `none`. Needs `telemetry.otlp.endpoint`. |
 | `telemetry.traces.sampler` | `string` | `parentbased_always_on` | `OTEL_TRACES_SAMPLER`, only rendered with enabled traces. |
 | `telemetry.traces.samplerArg` | `string` | `''` | `OTEL_TRACES_SAMPLER_ARG`, e.g. `0.1` with `traceidratio`. Empty: not set. |
-| `telemetry.otlp.endpoint` | `string` | `''` | `OTEL_EXPORTER_OTLP_ENDPOINT`. A value without scheme uses `https`. Required with the `otlp` metrics exporter or enabled traces (schema validation fails otherwise). |
-| `telemetry.otlp.protocol` | `grpc` | `grpc` | `OTEL_EXPORTER_OTLP_PROTOCOL`. Only gRPC is supported. |
-| `telemetry.otlp.insecure` | `bool` | `false` | `OTEL_EXPORTER_OTLP_INSECURE`: connect without TLS. |
-| `telemetry.otlp.headersSecret` | `string` | `''` | Name of an existing Secret in the release namespace whose key `headers` becomes `OTEL_EXPORTER_OTLP_HEADERS` (gRPC metadata, e.g. `authorization=Bearer ...`). |
+| `telemetry.otlp.endpoint` | `string` | `''` | `OTEL_EXPORTER_OTLP_ENDPOINT`. Required with the `otlp` metrics exporter or enabled traces (schema validation fails otherwise). Over `grpc` a value without scheme uses `https`; over `http/protobuf` it must start with `http://` or `https://` (schema validation fails otherwise). |
+| `telemetry.otlp.protocol` | `grpc`/`http/protobuf` | `grpc` | `OTEL_EXPORTER_OTLP_PROTOCOL`: gRPC (port 4317) or HTTP/protobuf (port 4318). Other values fail schema validation. |
+| `telemetry.otlp.insecure` | `bool` | `false` | `OTEL_EXPORTER_OTLP_INSECURE`: connect without TLS, only over `grpc`; over `http/protobuf` the schema rejects it (the scheme of the endpoint decides). |
+| `telemetry.otlp.headersSecret` | `string` | `''` | Name of an existing Secret in the release namespace whose key `headers` becomes `OTEL_EXPORTER_OTLP_HEADERS` (gRPC metadata or HTTP request headers, e.g. `authorization=Bearer ...`). |
 | `sandbox.logLevel` | `string` | `info` | Rendered as `sandbox.logLevel` in the instance config; the control plane sets it as `RUST_LOG` of every sandbox. DEBUG adds agent message chunks. |
 | `sandbox.gitNetworkTimeoutSeconds` | `int` | `1800` | Time limit of a Git command that talks to the remote in a sandbox (clone, fetch, push, the checkout of a blobless clone). Rendered as `sandbox.gitNetworkTimeoutSeconds` in the instance config; the control plane sets it as `DF_GIT_NETWORK_TIMEOUT_SECONDS` of every sandbox. Local Git commands keep a fixed limit of 5 minutes. Above zero. |
 | `sandbox.sharedDirSizeLimit` | `string` | `"1Gi"` | Size limit of the shared directory (`/var/factory/shared`) of a run with sidecars. A Kubernetes quantity above zero; the control plane checks it at startup. Rendered as `sandbox.sharedDirSizeLimit` in the instance config. |
@@ -271,7 +271,8 @@ networkPolicy:
 
 ### Push to an OTel Collector
 
-Push metrics and spans over gRPC OTLP; keep or drop the scrape endpoint with `exporters`:
+Push metrics and spans to an OTel Collector over gRPC (default, port 4317) or HTTP/protobuf
+(port 4318); keep or drop the scrape endpoint with `exporters`:
 
 ```yaml
 telemetry:
@@ -285,6 +286,9 @@ telemetry:
     endpoint: https://otel-collector.observability.svc:4317
     headersSecret: otel-auth # Secret with key `headers`
 ```
+
+Over HTTP instead: `protocol: http/protobuf` with `endpoint: http://otel-collector.observability.svc:4318`.
+The scheme is required over HTTP and `insecure` is rejected there (schema validation).
 
 ## Plugins
 
