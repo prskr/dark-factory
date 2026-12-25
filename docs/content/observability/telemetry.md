@@ -4,7 +4,7 @@ weight: 2
 ---
 
 The control plane (`dark-factory serve`) and the gateway (`dark-factory gateway`) export OpenTelemetry
-metrics and, optionally, traces. `migrate` and the sandbox runtime export nothing: the runtime sends its
+metrics and, optionally, traces and logs. `migrate` and the sandbox runtime export nothing: the runtime sends its
 measurements to the control plane over the agent channel (`RuntimeTiming`), and the control plane derives
 the run metrics from the messages it persists.
 
@@ -15,6 +15,8 @@ flowchart LR
     gw[Gateway] --> meters
     meters -- "GET /metrics :9464" --> prom[Prometheus]
     meters -- "OTLP push (gRPC :4317 or HTTP :4318)" --> coll[OTel Collector]
+    cp -- "OTLP logs (optional)" --> coll
+    gw -- "OTLP logs (optional)" --> coll
 ```
 
 ## Configuration
@@ -27,13 +29,14 @@ Standard `OTEL_*` variables; Helm renders them from `telemetry.*` (see `deploy/h
 | `OTEL_EXPORTER_PROMETHEUS_HOST` | no | `0.0.0.0` | Address of the scrape endpoint. |
 | `OTEL_EXPORTER_PROMETHEUS_PORT` | no | `9464` | Port of `GET /metrics`, separate from all other listeners. |
 | `OTEL_TRACES_EXPORTER` | no | `none` | `otlp` exports spans; `none` installs no exporter and opens no connection. |
+| `OTEL_LOGS_EXPORTER` | no | `none` | `otlp` also exports the log events over OTLP, with the trace ID of the surrounding span; `none` exports nothing. stdout does not change. See [Send logs to the collector](#send-logs-to-the-collector). |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | no | `parentbased_always_on` | `always_on`, `always_off`, `traceidratio` (argument: ratio from 0 to 1, default 1), each also with the prefix `parentbased_`. Other values stop the process at startup. |
-| `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `_HEADERS`, `_INSECURE`, `_TIMEOUT` | with `otlp` | `grpc`, no endpoint | OTLP over `grpc` (default, port 4317) or `http/protobuf` (port 4318). The signal variables `OTEL_EXPORTER_OTLP_METRICS_*` and `OTEL_EXPORTER_OTLP_TRACES_*` override the general variable with the same suffix for their signal only. Any other protocol value stops the process at startup, the error names the variable. Over gRPC an endpoint without scheme uses `https`; over HTTP the endpoint must start with `http://` or `https://`, otherwise the process stops at startup (the error names the variable), and `_INSECURE` is ignored. Over HTTP the signal path (`/v1/metrics`, `/v1/traces`) is appended to the general endpoint, while a signal endpoint (`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is used unchanged and needs the full path. The native root store and a private CA (`SSL_CERT_FILE`) are honoured. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `_HEADERS`, `_INSECURE`, `_TIMEOUT` | with `otlp` | `grpc`, no endpoint | OTLP over `grpc` (default, port 4317) or `http/protobuf` (port 4318). The signal variables `OTEL_EXPORTER_OTLP_METRICS_*`, `OTEL_EXPORTER_OTLP_TRACES_*` and `OTEL_EXPORTER_OTLP_LOGS_*` override the general variable with the same suffix for their signal only. Any other protocol value stops the process at startup, the error names the variable. Over gRPC an endpoint without scheme uses `https`; over HTTP the endpoint must start with `http://` or `https://`, otherwise the process stops at startup (the error names the variable), and `_INSECURE` is ignored. Over HTTP the signal path (`/v1/metrics`, `/v1/traces`, `/v1/logs`) is appended to the general endpoint, while a signal endpoint (`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) is used unchanged and needs the full path. The native root store and a private CA (`SSL_CERT_FILE`) are honoured. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | no | `60000` (ms) | Push interval of the `otlp` metrics exporter. |
 | `OTEL_SERVICE_NAME` | no | `dark-factory-control-plane` / `dark-factory-gateway` | `service.name`. |
 | `OTEL_RESOURCE_ATTRIBUTES` | no | none | Extra resource attributes. |
 
-Every metric and span carries the resource attributes `service.name`, `service.version` and
+Every metric, span and exported log record carries the resource attributes `service.name`, `service.version` and
 `service.instance.id` (pod name, else host name). `service.version` is the release version the binary was built
 with, `dev` for unstamped builds. Build-time variable `DF_VERSION` (optional, default `dev`; an empty value also
 gives `dev`): Bazel sets it from `--//build:version=<version>`, plain cargo with `DF_VERSION=<version> cargo build`.
@@ -156,6 +159,30 @@ The query and `db.acquire` spans are the exception: they are exported whatever `
 events the log contains. Each SQL query adds one span and each wait for a connection of 1 ms or longer adds
 one, so a request that runs many queries exports many spans; the sampler decides per request (parent-based):
 a request that is not sampled exports no query spans either.
+
+## Send logs to the collector
+
+Only with `OTEL_LOGS_EXPORTER=otlp` (Helm: `telemetry.logs.enabled: true`, which requires
+`telemetry.otlp.endpoint`). The control plane and the gateway then send their log events over OTLP as
+well, next to stdout: **stdout does not change**, and no log call in the code changes. `migrate` and the
+sandbox runtime never export logs.
+
+- The export carries the events `RUST_LOG` lets through, with the time the SDK observed the event (a
+  `tracing` event has no timestamp of its own), the level, the target, the message and the fields. The
+  events of the libraries that do the export (`opentelemetry_*`, `tonic`, `hyper`, `h2`, `tower`,
+  `reqwest`, `rustls`) stay on stdout only, so the export cannot feed on itself; a slow `sqlx` query event
+  is exported like any other event.
+- A log event inside a span carries the trace ID and the span ID of that span, so the collector links it
+  to the trace; an event outside of a span has neither. Mind the sampler: a request that is not sampled
+  has the trace ID in its log events but no trace in the backend.
+- A collector that does not answer never blocks or slows the component: the export queue drops what does
+  not fit (stdout has every event), and export failures are logged on stdout. On shutdown the pending
+  events are flushed last, after metrics and spans, within the grace period.
+
+There are now two ways to collect the logs of these pods: the node's log agent reads stdout, and the OTLP
+export sends the events to the collector. With both on, every line arrives twice — turn off one of the two
+ways for these pods (keep stdout for the node agent and leave `telemetry.logs.enabled` off, or enable the
+export and exclude these pods from the node agent).
 
 ## Find out why a view is slow
 

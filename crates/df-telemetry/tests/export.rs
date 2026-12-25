@@ -21,6 +21,9 @@ use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as AutoBuilder;
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
+use opentelemetry_proto::tonic::common::v1::any_value;
+use prost::Message as _;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::net::TcpListener;
@@ -34,9 +37,15 @@ const CHILD: &str = "DF_OTLP_EXPORT_CHILD";
 /// The gRPC service path of the OTLP metrics export; the stub records the path of every request.
 const GRPC_METRICS_EXPORT: &str = "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export";
 
+/// The gRPC service path of the OTLP logs export.
+const GRPC_LOGS_EXPORT: &str = "/opentelemetry.proto.collector.logs.v1.LogsService/Export";
+
+/// The target of the log event the child emits, set explicitly so the test can find it.
+const CHILD_LOG_TARGET: &str = "df_test_child";
+
 /// The child side of the export tests: no-op unless the parent re-executed this binary with
-/// `CHILD` set. Exports one counter and one span with the environment the parent chose and
-/// flushes both on shutdown, so the parent can check what the stub received.
+/// `CHILD` set. Exports one counter, one span and one log event with the environment the parent
+/// chose and flushes all of them on shutdown, so the parent can check what the stub received.
 #[tokio::test]
 async fn child() -> Result<()> {
     if std::env::var_os(CHILD).is_none() {
@@ -50,19 +59,22 @@ async fn child() -> Result<()> {
     let telemetry = Telemetry::start(Component::ControlPlane).await?;
     // The fmt layer goes to stderr, which the parent includes in its failure messages: an
     // export that fails inside the child must be diagnosable from the parent's output.
-    let subscriber = tracing_subscriber::registry()
-        .with(telemetry.trace_layer())
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(std::io::stderr)
-                .without_time(),
-        );
+    let mut layers: Vec<df_telemetry::logging::BoxedLayer> = Vec::new();
+    layers.extend(telemetry.trace_layer());
+    layers.extend(telemetry.logs_layer());
+    let subscriber = tracing_subscriber::registry().with(layers).with(
+        tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stderr)
+            .without_time(),
+    );
     tracing::subscriber::set_global_default(subscriber)?;
     tracing::info_span!("df.test.child").in_scope(|| {});
     opentelemetry::global::meter("df-test")
         .u64_counter("df.test.export")
         .build()
         .add(1, &[]);
+    // The last event before the shutdown: the flush must still export it.
+    tracing::info!(target: CHILD_LOG_TARGET, df_test_field = "field-value", "df test log event");
     telemetry.shutdown(Duration::from_secs(10)).await;
     Ok(())
 }
@@ -102,6 +114,7 @@ struct Recorded {
     path: String,
     content_type: String,
     headers: hyper::HeaderMap,
+    body: Bytes,
 }
 
 /// An in-process OTLP collector stub: it answers every POST with an empty protobuf response and
@@ -149,6 +162,7 @@ impl Stub {
                     path: r.path.clone(),
                     content_type: r.content_type.clone(),
                     headers: r.headers.clone(),
+                    body: r.body.clone(),
                 })
                 .collect()
         })
@@ -200,7 +214,10 @@ where
         let recorded = recorded.clone();
         async move {
             let (parts, body) = request.into_parts();
-            drop(body.collect().await);
+            let body = body
+                .collect()
+                .await
+                .map_or_else(|_| Bytes::new(), http_body_util::Collected::to_bytes);
             let content_type = parts
                 .headers
                 .get(hyper::header::CONTENT_TYPE)
@@ -212,6 +229,7 @@ where
                     path: parts.uri.path().to_string(),
                     content_type: content_type.clone(),
                     headers: parts.headers,
+                    body,
                 });
             }
             let response = Response::builder();
@@ -251,6 +269,123 @@ fn server_tls(pki: &TestPki) -> Result<rustls::ServerConfig> {
 /// The paths the stub saw.
 fn paths(stub: &Stub) -> Vec<String> {
     stub.requests().iter().map(|r| r.path.clone()).collect()
+}
+
+/// Decodes the body of an OTLP logs export request: raw protobuf over HTTP, one length-prefixed
+/// frame over gRPC.
+fn decode_logs(request: &Recorded) -> Result<ExportLogsServiceRequest> {
+    let body = &request.body;
+    let message = if request.content_type.starts_with("application/grpc") {
+        // Frame header: a compression flag and the big-endian message length.
+        const HEADER: usize = 5;
+        let header = body
+            .get(..HEADER)
+            .context("gRPC request shorter than the frame header")?;
+        let len = u32::from_be_bytes(
+            header
+                .get(1..HEADER)
+                .context("gRPC frame header without a length")?
+                .try_into()
+                .context("gRPC frame length is not four bytes")?,
+        ) as usize;
+        body.get(HEADER..HEADER + len)
+            .context("gRPC frame shorter than its header announces")?
+    } else {
+        body.as_ref()
+    };
+    Ok(ExportLogsServiceRequest::decode(message)?)
+}
+
+/// The string value of a log record body, if it is one.
+fn body_string(record: &opentelemetry_proto::tonic::logs::v1::LogRecord) -> Option<&str> {
+    match record.body.as_ref()?.value.as_ref()? {
+        any_value::Value::StringValue(v) => Some(v),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn export_logs_over_grpc_and_http() -> Result<()> {
+    for (protocol, path) in [("grpc", GRPC_LOGS_EXPORT), ("http/protobuf", "/v1/logs")] {
+        let stub = Stub::start(None).await?;
+        let endpoint = format!("http://127.0.0.1:{}", stub.addr.port());
+        let output = run_child(&[
+            ("OTEL_METRICS_EXPORTER", "none"),
+            ("OTEL_LOGS_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_PROTOCOL", protocol),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", &endpoint),
+        ])
+        .await?;
+        assert_child_ok(&output)?;
+        let seen = stub.requests();
+        let child_err = String::from_utf8_lossy(&output.stderr);
+        let request = seen
+            .iter()
+            .find(|r| r.path == path)
+            .with_context(|| format!("no {path} in {seen:?}; child stderr:\n{child_err}"))?;
+        let export = decode_logs(request)?;
+        // The event the child logged last, delivered by the flush at shutdown. The target
+        // becomes the name of the instrumentation scope of the record.
+        let scope = export
+            .resource_logs
+            .iter()
+            .flat_map(|r| &r.scope_logs)
+            .find(|s| {
+                s.scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.name == CHILD_LOG_TARGET)
+            })
+            .with_context(|| format!("no scope named {CHILD_LOG_TARGET} in {export:?}"))?;
+        let record = scope
+            .log_records
+            .iter()
+            .find(|r| body_string(r) == Some("df test log event"))
+            .context("no record with the child's message")?;
+        // A tracing event carries no timestamp of its own, so the record has the time the
+        // SDK observed it, not an event time.
+        assert!(
+            record.observed_time_unix_nano > 0,
+            "no observed time on {record:?}"
+        );
+        assert_eq!(record.severity_text, "INFO", "{record:?}");
+        let field = record
+            .attributes
+            .iter()
+            .find(|kv| kv.key == "df_test_field")
+            .context("no df_test_field attribute")?;
+        assert_eq!(
+            field.value.as_ref().and_then(|v| v.value.as_ref()),
+            Some(&any_value::Value::StringValue("field-value".into())),
+            "{field:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn logs_export_is_off_by_default() -> Result<()> {
+    let stub = Stub::start(None).await?;
+    let endpoint = format!("http://127.0.0.1:{}", stub.addr.port());
+    // Metrics and traces are exported; no OTEL_LOGS_EXPORTER is set.
+    let output = run_child(&[
+        ("OTEL_METRICS_EXPORTER", "otlp"),
+        ("OTEL_TRACES_EXPORTER", "otlp"),
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", &endpoint),
+    ])
+    .await?;
+    assert_child_ok(&output)?;
+    let seen = paths(&stub);
+    let child_err = String::from_utf8_lossy(&output.stderr);
+    assert!(seen.iter().any(|p| p == "/v1/metrics"), "{seen:?}");
+    assert!(seen.iter().any(|p| p == "/v1/traces"), "{seen:?}");
+    assert!(
+        !seen
+            .iter()
+            .any(|p| p == "/v1/logs" || p == GRPC_LOGS_EXPORT),
+        "logs were exported without OTEL_LOGS_EXPORTER: {seen:?}; child stderr:\n{child_err}"
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -385,5 +520,59 @@ async fn an_untrusted_server_certificate_sends_nothing() -> Result<()> {
         child_err.contains("ExportError"),
         "no export failure in the child's stderr:\n{child_err}"
     );
+    Ok(())
+}
+
+/// "Unreachable collector for logs": every event stays on the log output, the export failure is
+/// logged there too, and the failure itself is not exported again — the child must not loop on
+/// its own export errors and stretch the flush to the shutdown grace period (design D3).
+#[tokio::test]
+async fn an_unreachable_collector_for_logs_is_survived() -> Result<()> {
+    for protocol in ["grpc", "http/protobuf"] {
+        // A closed port: bind to find a free one, then release it.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        drop(listener);
+        let endpoint = format!("http://127.0.0.1:{port}");
+        let started = std::time::Instant::now();
+        let output = tokio::time::timeout(
+            Duration::from_secs(60),
+            run_child(&[
+                ("OTEL_METRICS_EXPORTER", "none"),
+                ("OTEL_LOGS_EXPORTER", "otlp"),
+                ("OTEL_EXPORTER_OTLP_PROTOCOL", protocol),
+                ("OTEL_EXPORTER_OTLP_ENDPOINT", &endpoint),
+                // Milliseconds in opentelemetry-otlp 0.33.
+                ("OTEL_EXPORTER_OTLP_TIMEOUT", "1000"),
+            ]),
+        )
+        .await
+        .context("the child did not finish")??;
+        assert_child_ok(&output)?;
+        let elapsed = started.elapsed();
+        // The child flushes with a grace period of 10s. Exporting the export's own failure
+        // events would keep the flush busy until the grace period ends.
+        assert!(
+            elapsed < Duration::from_secs(8),
+            "{protocol}: the child took {elapsed:?}, the export looped on its own failures"
+        );
+        let child_err = String::from_utf8_lossy(&output.stderr);
+        // Every event is on the log output, and the export failure is logged there too.
+        assert!(
+            child_err.contains("df test log event"),
+            "{protocol}: the event is missing from the child's log output:\n{child_err}"
+        );
+        // The SDK logs the failed export itself: the batch processor's ExportError event with
+        // the protocol-specific message (opentelemetry-sdk/-otlp 0.33, verified by running the
+        // child against a closed port).
+        let export_error = match protocol {
+            "grpc" => "TonicLogsClient export failed with gRPC code: Unavailable",
+            _ => "HTTP export failed: network error",
+        };
+        assert!(
+            child_err.contains("BatchLogProcessor.ExportError") && child_err.contains(export_error),
+            "{protocol}: no export failure in the child's log output:\n{child_err}"
+        );
+    }
     Ok(())
 }

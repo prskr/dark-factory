@@ -7,7 +7,7 @@ Read in the code of this repository and in the source of `opentelemetry-appender
 - `crates/df-telemetry/src/logging.rs` builds the subscriber from the log layer and `ExtraLayers`. The layers in `ExtraLayers::rust_log` get the `RUST_LOG` filter, each for itself (`sql-query-spans`, D2).
 - `crates/df-telemetry/src/otel.rs` has a protocol and an endpoint check per signal and builds the exporters with an explicit protocol (`otlp-http-export`, D2 and D3).
 - `opentelemetry-appender-tracing` has a layer that turns each `tracing` event into a log record. It needs no feature for that.
-- The SDK's logger adds the trace ID and the span ID of the current OpenTelemetry context to a record that has none. The span layer makes an entered span the current context, so no further code is needed (unverified until task 2.2).
+- The SDK's logger adds the trace ID and the span ID of the current OpenTelemetry context to a record that has none. The span layer makes an entered span the current context (context activation is on by default), so no further code is needed. Verified by `log_events_carry_the_trace_context_of_their_span` (task 2.2): the exported record carries the IDs of the exported span, and an event outside of a span has neither.
 - The SDK's batch processor for logs exports from a thread of its own, holds 2,048 events by default and drops what does not fit. `OTEL_BLRP_*` changes that.
 
 ## Goals / Non-Goals

@@ -16,6 +16,7 @@ http = ["dep:axum"]
 otel = [
     "dep:axum",
     "dep:opentelemetry",
+    "dep:opentelemetry-appender-tracing",
     "dep:opentelemetry-otlp",
     "dep:opentelemetry-prometheus",
     "dep:opentelemetry_sdk",
@@ -31,6 +32,7 @@ test-util = ["dep:opentelemetry", "dep:opentelemetry_sdk", "opentelemetry_sdk/te
 axum = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 opentelemetry = { workspace = true, optional = true }
+opentelemetry-appender-tracing = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry-prometheus = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
@@ -60,7 +62,9 @@ hyper.workspace = true
 # `server-auto` serves HTTP/1.1 and HTTP/2 (gRPC) on one port in the export tests.
 hyper-util = { workspace = true, features = ["server-auto"] }
 opentelemetry.workspace = true
+opentelemetry-proto.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
+prost.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

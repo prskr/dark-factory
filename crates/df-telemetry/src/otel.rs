@@ -15,10 +15,12 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::{Key, KeyValue};
+use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
 use opentelemetry_otlp::{
-    MetricExporter, Protocol as OtlpProtocol, SpanExporter, WithExportConfig as _,
+    LogExporter, MetricExporter, Protocol as OtlpProtocol, SpanExporter, WithExportConfig as _,
 };
 use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::resource::EnvResourceDetector;
 use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider};
@@ -162,12 +164,17 @@ pub struct Settings {
     pub metrics: Vec<MetricsExporter>,
     /// Spans are exported over OTLP.
     pub traces: bool,
+    /// Log events are exported over OTLP.
+    pub logs: bool,
     /// The transport of the OTLP metric exporter (`OTEL_EXPORTER_OTLP_METRICS_PROTOCOL`, else
     /// the general variable, else `grpc`).
     pub metrics_protocol: Protocol,
     /// The transport of the OTLP span exporter (`OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, else the
     /// general variable, else `grpc`).
     pub traces_protocol: Protocol,
+    /// The transport of the OTLP log exporter (`OTEL_EXPORTER_OTLP_LOGS_PROTOCOL`, else the
+    /// general variable, else `grpc`).
+    pub logs_protocol: Protocol,
     pub sampling: Sampling,
     pub prometheus: SocketAddr,
     /// `OTEL_SERVICE_NAME`, when set.
@@ -220,8 +227,14 @@ impl Settings {
             lookup("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"),
             general,
         )?;
+        let logs_protocol = signal_protocol(
+            "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
+            lookup("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL"),
+            general,
+        )?;
         let metrics = parse_metrics_exporters(lookup("OTEL_METRICS_EXPORTER").as_deref())?;
         let traces = parse_traces_exporter(lookup("OTEL_TRACES_EXPORTER").as_deref())?;
+        let logs = parse_logs_exporter(lookup("OTEL_LOGS_EXPORTER").as_deref())?;
         // Over HTTP the endpoint of an exported signal must be a URL with a scheme; over gRPC
         // any value is left to the library (design D3).
         let general_endpoint = lookup("OTEL_EXPORTER_OTLP_ENDPOINT");
@@ -239,11 +252,20 @@ impl Settings {
                 general_endpoint.as_deref(),
             )?;
         }
+        if logs && logs_protocol == Protocol::HttpProtobuf {
+            check_endpoint(
+                "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+                lookup("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT").as_deref(),
+                general_endpoint.as_deref(),
+            )?;
+        }
         Ok(Self {
             metrics,
             traces,
+            logs,
             metrics_protocol,
             traces_protocol,
+            logs_protocol,
             sampling: parse_sampling(
                 lookup("OTEL_TRACES_SAMPLER").as_deref(),
                 lookup("OTEL_TRACES_SAMPLER_ARG").as_deref(),
@@ -260,6 +282,7 @@ impl Settings {
 pub struct Telemetry {
     meters: Option<SdkMeterProvider>,
     tracer: Option<SdkTracerProvider>,
+    logger: Option<SdkLoggerProvider>,
     server: Option<MetricsServer>,
 }
 
@@ -283,6 +306,7 @@ impl Telemetry {
         let mut telemetry = Telemetry {
             meters: None,
             tracer: None,
+            logger: None,
             server: None,
         };
         if !settings.metrics.is_empty() {
@@ -307,7 +331,15 @@ impl Telemetry {
         }
         if settings.traces {
             let exporter = span_exporter(settings.traces_protocol)?;
-            telemetry.tracer = Some(tracer_provider(exporter, resource, settings.sampling));
+            telemetry.tracer = Some(tracer_provider(
+                exporter,
+                resource.clone(),
+                settings.sampling,
+            ));
+        }
+        if settings.logs {
+            let exporter = log_exporter(settings.logs_protocol)?;
+            telemetry.logger = Some(logger_provider(exporter, resource));
         }
         Ok(telemetry)
     }
@@ -327,12 +359,18 @@ impl Telemetry {
         self.tracer.as_ref().map(queries_layer)
     }
 
+    /// The layer that exports log events; `None` unless logs are enabled.
+    pub fn logs_layer(&self) -> Option<BoxedLayer> {
+        self.logger.as_ref().map(logs_layer)
+    }
+
     /// Flushes pending exports and stops the exporters, waiting at most `grace` (a collector
     /// that does not answer must not delay the shutdown).
     pub async fn shutdown(mut self, grace: Duration) {
         let meters = self.meters.take();
         let tracer = self.tracer.take();
-        if meters.is_none() && tracer.is_none() {
+        let logger = self.logger.take();
+        if meters.is_none() && tracer.is_none() && logger.is_none() {
             return;
         }
         let (done, flushed) = tokio::sync::oneshot::channel();
@@ -346,6 +384,11 @@ impl Telemetry {
                 }
                 if let Some(Err(err)) = tracer.map(|t| t.shutdown()) {
                     tracing::warn!(error = %err, "failed to flush spans");
+                }
+                // Logs last: a warning about a failed flush above can still be exported
+                // (design D4).
+                if let Some(Err(err)) = logger.map(|l| l.shutdown()) {
+                    tracing::warn!(error = %err, "failed to flush logs");
                 }
                 // The receiver is gone after the grace period; nothing left to tell.
                 done.send(()).ok(); // receiver may be gone
@@ -382,6 +425,32 @@ fn tracer_provider(
     SdkTracerProvider::builder()
         .with_resource(resource)
         .with_sampler(sampling.sampler())
+        .with_batch_exporter(exporter)
+        .build()
+}
+
+/// The layer that turns `tracing` events into log records and exports them (design D1). The
+/// trace ID and span ID of the entered span are added by the SDK (design, task 2.2).
+///
+/// Events of the exporters' own stack are left out, as the span layer leaves them out, and so
+/// is `rustls`: with HTTP the client runs on a thread of its own, where the SDK's own
+/// protection does not apply, and at `RUST_LOG=debug` rustls logs each handshake. All these
+/// events stay on stdout (design D3). The `sqlx` targets stay in: a slow query is a log event.
+pub fn logs_layer(provider: &SdkLoggerProvider) -> BoxedLayer {
+    OpenTelemetryTracingBridge::new(provider)
+        .with_filter(filter_fn(|meta| {
+            let target = meta.target();
+            !EXPORT_TARGETS.iter().any(|t| target.starts_with(t)) && !target.starts_with("rustls")
+        }))
+        .boxed()
+}
+
+fn logger_provider(
+    exporter: impl opentelemetry_sdk::logs::LogExporter + 'static,
+    resource: Resource,
+) -> SdkLoggerProvider {
+    SdkLoggerProvider::builder()
+        .with_resource(resource)
         .with_batch_exporter(exporter)
         .build()
 }
@@ -428,8 +497,9 @@ fn parse_metrics_exporters(raw: Option<&str>) -> Result<Vec<MetricsExporter>> {
     Ok(exporters)
 }
 
-/// Parses `OTEL_TRACES_EXPORTER`; `true` if traces are exported (only `otlp` does).
-fn parse_traces_exporter(raw: Option<&str>) -> Result<bool> {
+/// Parses an exporter variable that only `otlp` enables (`OTEL_TRACES_EXPORTER`,
+/// `OTEL_LOGS_EXPORTER`); unset or empty means off, unlike the OpenTelemetry default.
+fn parse_otlp_exporter(var: &'static str, raw: Option<&str>) -> Result<bool> {
     let raw = raw.map(str::trim).filter(|v| !v.is_empty());
     let Some(raw) = raw else {
         return Ok(false);
@@ -439,10 +509,20 @@ fn parse_traces_exporter(raw: Option<&str>) -> Result<bool> {
         match name {
             "otlp" => enabled = true,
             "none" => {}
-            other => return Err(TelemetryError::invalid("OTEL_TRACES_EXPORTER", other, None)),
+            other => return Err(TelemetryError::invalid(var, other, None)),
         }
     }
     Ok(enabled)
+}
+
+/// Parses `OTEL_TRACES_EXPORTER`; `true` if traces are exported (only `otlp` does).
+fn parse_traces_exporter(raw: Option<&str>) -> Result<bool> {
+    parse_otlp_exporter("OTEL_TRACES_EXPORTER", raw)
+}
+
+/// Parses `OTEL_LOGS_EXPORTER`; `true` if logs are exported (only `otlp` does).
+fn parse_logs_exporter(raw: Option<&str>) -> Result<bool> {
+    parse_otlp_exporter("OTEL_LOGS_EXPORTER", raw)
 }
 
 /// Parses `OTEL_TRACES_SAMPLER` and its argument; unset means `parentbased_always_on`.
@@ -561,6 +641,22 @@ fn span_exporter(protocol: Protocol) -> Result<SpanExporter> {
             .with_protocol(OtlpProtocol::HttpBinary)
             .build()
             .map_err(|e| TelemetryError::exporter("OTLP span exporter", e)),
+    }
+}
+
+/// The OTLP log exporter over `protocol`, see [`metric_exporter`].
+fn log_exporter(protocol: Protocol) -> Result<LogExporter> {
+    match protocol {
+        Protocol::Grpc => LogExporter::builder()
+            .with_tonic()
+            .with_protocol(OtlpProtocol::Grpc)
+            .build()
+            .map_err(|e| TelemetryError::exporter("OTLP log exporter", e)),
+        Protocol::HttpProtobuf => LogExporter::builder()
+            .with_http()
+            .with_protocol(OtlpProtocol::HttpBinary)
+            .build()
+            .map_err(|e| TelemetryError::exporter("OTLP log exporter", e)),
     }
 }
 
