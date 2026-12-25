@@ -106,8 +106,12 @@ telemetry:
     # OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG (empty: unset).
     sampler: parentbased_always_on
     samplerArg: ''
+  logs:
+    # Also export the log events over OTLP, next to stdout (stdout does not change); needs
+    # `otlp.endpoint`.
+    enabled: false
   otlp:
-    # OTEL_EXPORTER_OTLP_ENDPOINT; required with the otlp exporter or enabled traces. Over
+    # OTEL_EXPORTER_OTLP_ENDPOINT; required with the otlp exporter or enabled traces or logs. Over
     # `http/protobuf` it must start with `http://` or `https://` (schema validation fails
     # otherwise); over `grpc` a value without scheme uses `https`.
     endpoint: ''
