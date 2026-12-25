@@ -14,8 +14,8 @@
 
 ## 3. Helm chart
 
-- [ ] 3.1 Write failing tests in `deploy/helm/dark-factory/tests/observability_test.yaml`, then extend `values.schema.json` for "Unsupported OTLP protocol", "OTLP over HTTP", "Endpoint without scheme" and "Insecure flag over HTTP". The default values must still render, also with only `protocol: http/protobuf` set. Verify with the chart's Helm unit tests.
-- [ ] 3.2 Update the comments in `deploy/helm/dark-factory/values.yaml` and the values table and collector example in `deploy/helm/dark-factory/README.md`. Verify with the lefthook pre-commit checks of the chart.
+- [x] 3.1 Write failing tests in `deploy/helm/dark-factory/tests/observability_test.yaml`, then extend `values.schema.json` for "Unsupported OTLP protocol", "OTLP over HTTP", "Endpoint without scheme" and "Insecure flag over HTTP". The default values must still render, also with only `protocol: http/protobuf` set. Verify with the chart's Helm unit tests.
+- [x] 3.2 Update the comments in `deploy/helm/dark-factory/values.yaml` and the values table and collector example in `deploy/helm/dark-factory/README.md`. Verify with the lefthook pre-commit checks of the chart.
 
 ## 4. Integration check
 

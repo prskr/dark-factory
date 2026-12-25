@@ -107,11 +107,14 @@ telemetry:
     sampler: parentbased_always_on
     samplerArg: ''
   otlp:
-    # OTEL_EXPORTER_OTLP_ENDPOINT; required with the otlp exporter or enabled traces.
+    # OTEL_EXPORTER_OTLP_ENDPOINT; required with the otlp exporter or enabled traces. Over
+    # `http/protobuf` it must start with `http://` or `https://` (schema validation fails
+    # otherwise); over `grpc` a value without scheme uses `https`.
     endpoint: ''
-    # gRPC only.
+    # OTEL_EXPORTER_OTLP_PROTOCOL: `grpc` (port 4317) or `http/protobuf` (port 4318).
     protocol: grpc
-    # Plaintext connection (OTEL_EXPORTER_OTLP_INSECURE).
+    # Plaintext connection (OTEL_EXPORTER_OTLP_INSECURE), only over `grpc`: over `http/protobuf`
+    # the schema rejects it, the scheme of the endpoint decides.
     insecure: false
     # Secret in the release namespace with key `headers` (e.g. `authorization=Bearer ...`),
     # exported as OTEL_EXPORTER_OTLP_HEADERS.
