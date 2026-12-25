@@ -224,7 +224,7 @@
     },
     {
       "customType": "regex",
-      "description": "cert-manager, its CSI driver and the Forgejo chart of the e2e cluster (`# renovate:` comment above the variable)",
+      "description": "cert-manager, its CSI driver, the Forgejo chart and the Forgejo image of the e2e cluster (`# renovate:` comment above the variable)",
       "managerFilePatterns": [
         "/^deploy/e2e/e2e-local\\.sh$/"
       ],

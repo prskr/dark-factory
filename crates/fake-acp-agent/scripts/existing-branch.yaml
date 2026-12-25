@@ -51,8 +51,8 @@ sessions:
                 tool: read_ci_status
                 args:
                   ref: "${sha}"
-            # The job id is made up: Forgejo before v16 doesn't serve logs at all, and its Actions
-            # have no runner here, so either way the call is an error result that says why.
+            # The job id is made up: the e2e Forgejo has no Actions runner, so no job exists and the
+            # call is an error result that says so.
             - mcp:
                 server: factory
                 tool: read_ci_log
