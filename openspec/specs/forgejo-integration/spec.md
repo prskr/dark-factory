@@ -181,11 +181,15 @@ Every author SHALL get role `bot` if it is the account that owns the plugin's cr
 - **THEN** the result contains only #40
 
 ### Requirement: CI status from commit statuses
-`ci.status` SHALL read the combined commit status of the ref and return one check per status context with its state and target URL. For a check created by Forgejo Actions on v16 or later, it SHALL include the job id resolved through the Actions API.
+`ci.status` SHALL read the combined commit status of the ref and return one check per status context with its state and target URL. For a check created by Forgejo Actions on v16 or later, it SHALL include the job id resolved through the Actions API. When Forgejo refuses the Actions API or answers it with a server error, the checks SHALL be returned without job ids and the plugin SHALL log a warning.
 
 #### Scenario: Actions job failed
 - **WHEN** the head of PR #40 has status "ci / test (pull_request)" with state `failure` from Forgejo Actions on v16
 - **THEN** `ci.status` returns state `failure` and that check with its URL and job id
+
+#### Scenario: No access to Actions
+- **WHEN** the bot account may read the commit statuses, but Forgejo answers the Actions API with `403`
+- **THEN** the checks are returned with state and URL and without job ids, and a warning is logged
 
 #### Scenario: Older Forgejo
 - **WHEN** the same status exists on Forgejo v15

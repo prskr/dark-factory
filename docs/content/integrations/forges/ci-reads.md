@@ -122,11 +122,13 @@ A failure is a tool result with `is_error: true`; the run goes on.
 | GitHub | all filters | check runs and commit statuses combined; the `job_id` of a GitHub Actions check run is its job id | Actions job logs |
 
 **Forgejo.** Forgejo Actions report their jobs as commit statuses with the context
-`<workflow> / <job> (<event>)`. From v16 the plugin maps each such status to its job through the
-Actions API (`/actions/runs`, `/actions/runs/{id}/jobs`); a context that matches no job, for
-example after a renamed workflow, stays a check without `job_id`, and its `url` stays available. A
-repository without Actions has statuses without job ids. Logs are read from
-`/actions/jobs/{id}/logs` with `Range: bytes=-4194304`. The token needs `read:repository`.
+`<workflow> / <job> (<event>)` and a link to the run and the job. From v16 the plugin follows that
+link through the Actions API (`/actions/runs`, `/actions/runs/{id}/jobs`) to the job id. A status
+that links to no job, for example one of an external CI or of a deleted run, stays a check without
+`job_id`, and its `url` stays available. The same happens when Forgejo refuses the Actions API, for
+example because the bot account may not read Actions; the plugin then logs a warning. A skipped job
+counts as `success`. Logs are read from `/actions/jobs/{id}/logs` with `Range: bytes=-4194304`. The
+token needs `read:repository`.
 
 **GitHub.** The token needs the repository permissions Checks read, Commit statuses read and
 Actions read (classic token: `repo`). For `ci.status` the latest check run per name and the legacy
