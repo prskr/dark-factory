@@ -136,7 +136,7 @@
           "type": "object",
           "properties": {
             "endpoint": { "type": "string" },
-            "protocol": { "type": "string", "enum": ["grpc"] },
+            "protocol": { "type": "string", "enum": ["grpc", "http/protobuf"] },
             "insecure": { "type": "boolean" },
             "headersSecret": { "type": "string" }
           }
@@ -602,6 +602,10 @@
     {
       "if": { "properties": { "telemetry": { "properties": { "metrics": { "properties": { "exporters": { "contains": { "const": "otlp" } } } } } } } },
       "then": { "properties": { "telemetry": { "properties": { "otlp": { "required": ["endpoint"], "properties": { "endpoint": { "minLength": 1 } } } } } } }
+    },
+    {
+      "if": { "properties": { "telemetry": { "properties": { "otlp": { "properties": { "protocol": { "const": "http/protobuf" } } } } } } },
+      "then": { "properties": { "telemetry": { "properties": { "otlp": { "properties": { "endpoint": { "pattern": "^($|https?://)" }, "insecure": { "const": false } } } } } } }
     }
   ],
   "$defs": {
