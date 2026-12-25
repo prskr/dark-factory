@@ -5,9 +5,9 @@
 //! concurrent runs don't see each other's. The test touches only its own branch and pull request.
 //! Needs the environment of `E2eEnv`, so the test is ignored by default.
 //!
-//! The e2e Forgejo is v15 and has no Actions runner: a `ci-failed` event can't wake the task and
-//! no job log can be read. The failing check is a commit status the test posts, which has no job,
-//! and the log call is an error result that says why (spec `ci-reads`, "Old Forgejo").
+//! The e2e Forgejo has no Actions runner: a `ci-failed` event can't wake the task and no job log
+//! can be read. The failing check is a commit status the test posts, which has no job, and the log
+//! call for a made-up job is an error result that says why.
 
 use anyhow::{Context, Result};
 use df_e2e::fixture;
@@ -17,16 +17,16 @@ use df_e2e::{data, db};
 /// The context of the status the test posts: the check the agent must find.
 const CHECK: &str = "e2e / ci-reads (push)";
 
-/// Checks of spec `ci-reads` as far as one pull request and a Forgejo v15 allow: `read_ci_status`
-/// of the branch's head commit (a ref, not a pull request number) returns the failing check,
-/// `list_pull_requests` by head prefix lists the pull request (not a survey of several), and
-/// `read_ci_log` fails saying logs need Forgejo v16 ("Old Forgejo").
+/// Checks of spec `ci-reads` as far as one pull request and a Forgejo without a runner allow:
+/// `read_ci_status` of the branch's head commit (a ref, not a pull request number) returns the
+/// failing check, `list_pull_requests` by head prefix lists the pull request (not a survey of
+/// several), and `read_ci_log` of an unknown job fails saying its log is not available.
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
-async fn a_task_reads_the_failing_check_of_its_own_branch_and_is_told_logs_need_forgejo_16()
+async fn a_task_reads_the_failing_check_of_its_own_branch_and_is_told_a_job_has_no_log()
 -> Result<()> {
     fixture::run(
-        "a_task_reads_the_failing_check_of_its_own_branch_and_is_told_logs_need_forgejo_16",
+        "a_task_reads_the_failing_check_of_its_own_branch_and_is_told_a_job_has_no_log",
         |world| async move {
             let bot = world.forgejo_for(data::FORGE_EXISTING_BRANCH_REPO)?;
             let branch = format!("{}{}", data::CI_READS_BRANCH_PREFIX, world.suffix);
@@ -85,7 +85,7 @@ async fn a_task_reads_the_failing_check_of_its_own_branch_and_is_told_logs_need_
                 "the check {CHECK} of pull request #{number} is reported as failure"
             );
             assert!(
-                db::transcript_items_containing(pool, key, "job logs need Forgejo v16 or later")
+                db::transcript_items_containing(pool, key, "the log of job 1 is not available")
                     .await?
                     > 0,
                 "the log call says why it has no log"

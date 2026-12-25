@@ -35,6 +35,9 @@ cert_manager_version=v1.21.3
 csi_driver_version=v0.16.1
 # renovate: datasource=docker depName=code.forgejo.org/forgejo-helm/forgejo
 forgejo_chart_version=17.3.5
+# The chart installs the LTS release of Forgejo by default; the suite runs against the latest one.
+# renovate: datasource=docker depName=code.forgejo.org/forgejo/forgejo
+forgejo_version=17.0.5
 
 # Host ports of the NodePort Services (`extraPortMappings` of kind.yaml, `nodePort` in the manifests).
 pg_port=15432
@@ -286,7 +289,7 @@ install_infrastructure() {
   log "Installing Forgejo"
   hc upgrade --install forgejo "oci://code.forgejo.org/forgejo-helm/forgejo" \
     --version "$forgejo_chart_version" --namespace forgejo --create-namespace \
-    --values deploy/e2e/forgejo-values.yaml --wait --timeout 8m \
+    --values deploy/e2e/forgejo-values.yaml --set "image.tag=$forgejo_version" --wait --timeout 8m \
     --set "gitea.admin.username=$forgejo_admin" --set "gitea.admin.password=$forgejo_admin_password" \
     --set "gitea.config.webhook.ALLOWED_HOST_LIST=$release-control-plane.$namespace.svc"
   kc -n postgres wait --for=condition=Available deployment/postgres --timeout=300s

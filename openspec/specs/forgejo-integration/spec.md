@@ -328,11 +328,11 @@ The plugin host SHALL send an `oauth` credential's access token as `Authorizatio
 A Forgejo OAuth credential SHALL serve every forge call and Git operation of a project with only the requested scopes, on Forgejo 15 or later, without any Forgejo setting for scopes.
 
 #### Scenario: Scoped token on the e2e Forgejo
-- **WHEN** a project on the e2e Forgejo 15 uses a connected Forgejo OAuth credential
+- **WHEN** a project on the e2e Forgejo uses a connected Forgejo OAuth credential
 - **THEN** the plugin lists the project's pull requests and the agent's push through the Git proxy succeeds
 
 #### Scenario: Scopes enforced on the e2e Forgejo
-- **WHEN** a credential is connected to the e2e Forgejo 15, whose configuration does not set `ENABLE_ADDITIONAL_GRANT_SCOPES`
+- **WHEN** a credential is connected to the e2e Forgejo, whose configuration does not set `ENABLE_ADDITIONAL_GRANT_SCOPES`
 - **THEN** a request with its access token to an API that needs `read:notification` is refused by Forgejo
 
 ### Requirement: Repository contents
