@@ -13,6 +13,10 @@ share the same two settings.
 
 Clap usage errors are printed to stderr as plain text in both formats.
 
+The control plane and the gateway can additionally send their log events to an OTel collector, with the
+trace ID of the surrounding span; stdout does not change. See
+[Send logs to the collector](telemetry.md#send-logs-to-the-collector).
+
 ## Per-component levels
 
 | Component | Level source |
