@@ -11,7 +11,7 @@
 - With `reqwest-blocking-client` the library builds the blocking client on a thread of its own, so it can be built inside the tokio runtime.
 - `reqwest`'s feature `rustls` pulls in `aws-lc-rs`. The feature `rustls-no-provider` does not: it uses the rustls provider the process installed, and panics when there is none.
 
-A dependency resolution with these features added only `opentelemetry-http` and `reqwest` 0.13.5, and no `aws-lc-rs`. No export was run yet: HTTPS and the private CA are (unverified) until task 1.2.
+A dependency resolution with these features added only `opentelemetry-http` and `reqwest` 0.13.5, and no `aws-lc-rs`. Task 1.2 verified the export over HTTPS with a private CA from `SSL_CERT_FILE` end to end (`crates/df-telemetry/tests/export.rs`, "Export over HTTPS with a private CA").
 
 ## Goals / Non-Goals
 

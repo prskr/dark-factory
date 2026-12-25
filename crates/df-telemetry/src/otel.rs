@@ -15,7 +15,9 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry::{Key, KeyValue};
-use opentelemetry_otlp::{MetricExporter, SpanExporter};
+use opentelemetry_otlp::{
+    MetricExporter, Protocol as OtlpProtocol, SpanExporter, WithExportConfig as _,
+};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::resource::EnvResourceDetector;
@@ -35,12 +37,12 @@ const DEFAULT_PROMETHEUS_PORT: u16 = 9464;
 const TRACER_NAME: &str = "dark-factory";
 /// Targets whose events must not become spans: exporting them would produce more of them.
 const EXPORT_TARGETS: [&str; 6] = ["opentelemetry", "tonic", "hyper", "h2", "tower", "reqwest"];
-/// Variables that select the OTLP transport; only gRPC is built in.
-const PROTOCOL_VARS: [&str; 3] = [
-    "OTEL_EXPORTER_OTLP_PROTOCOL",
-    "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
-    "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
-];
+/// The OTLP transport of an exporter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    Grpc,
+    HttpProtobuf,
+}
 
 /// Why the telemetry could not be set up.
 #[derive(Debug, Error)]
@@ -156,6 +158,12 @@ pub struct Settings {
     pub metrics: Vec<MetricsExporter>,
     /// Spans are exported over OTLP.
     pub traces: bool,
+    /// The transport of the OTLP metric exporter (`OTEL_EXPORTER_OTLP_METRICS_PROTOCOL`, else
+    /// the general variable, else `grpc`).
+    pub metrics_protocol: Protocol,
+    /// The transport of the OTLP span exporter (`OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, else the
+    /// general variable, else `grpc`).
+    pub traces_protocol: Protocol,
     pub sampling: Sampling,
     pub prometheus: SocketAddr,
     /// `OTEL_SERVICE_NAME`, when set.
@@ -193,12 +201,45 @@ impl Settings {
             }
             _ => DEFAULT_PROMETHEUS_PORT,
         };
-        for var in PROTOCOL_VARS {
-            check_protocol(var, lookup(var).as_deref())?;
+        // Every set protocol variable is validated, even when its signal is not exported.
+        let general = parse_protocol(
+            "OTEL_EXPORTER_OTLP_PROTOCOL",
+            lookup("OTEL_EXPORTER_OTLP_PROTOCOL").as_deref(),
+        )?;
+        let metrics_protocol = signal_protocol(
+            "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+            lookup("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL"),
+            general,
+        )?;
+        let traces_protocol = signal_protocol(
+            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+            lookup("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"),
+            general,
+        )?;
+        let metrics = parse_metrics_exporters(lookup("OTEL_METRICS_EXPORTER").as_deref())?;
+        let traces = parse_traces_exporter(lookup("OTEL_TRACES_EXPORTER").as_deref())?;
+        // Over HTTP the endpoint of an exported signal must be a URL with a scheme; over gRPC
+        // any value is left to the library (design D3).
+        let general_endpoint = lookup("OTEL_EXPORTER_OTLP_ENDPOINT");
+        if metrics.contains(&MetricsExporter::Otlp) && metrics_protocol == Protocol::HttpProtobuf {
+            check_endpoint(
+                "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+                lookup("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT").as_deref(),
+                general_endpoint.as_deref(),
+            )?;
+        }
+        if traces && traces_protocol == Protocol::HttpProtobuf {
+            check_endpoint(
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+                lookup("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").as_deref(),
+                general_endpoint.as_deref(),
+            )?;
         }
         Ok(Self {
-            metrics: parse_metrics_exporters(lookup("OTEL_METRICS_EXPORTER").as_deref())?,
-            traces: parse_traces_exporter(lookup("OTEL_TRACES_EXPORTER").as_deref())?,
+            metrics,
+            traces,
+            metrics_protocol,
+            traces_protocol,
             sampling: parse_sampling(
                 lookup("OTEL_TRACES_SAMPLER").as_deref(),
                 lookup("OTEL_TRACES_SAMPLER_ARG").as_deref(),
@@ -255,19 +296,13 @@ impl Telemetry {
                 telemetry.server = Some(serve_metrics(settings.prometheus, registry).await?);
             }
             if settings.metrics.contains(&MetricsExporter::Otlp) {
-                let exporter = MetricExporter::builder()
-                    .with_tonic()
-                    .build()
-                    .map_err(|e| TelemetryError::exporter("OTLP metric exporter", e))?;
+                let exporter = metric_exporter(settings.metrics_protocol)?;
                 meters = meters.with_reader(PeriodicReader::builder(exporter).build());
             }
             telemetry.meters = Some(meters.build());
         }
         if settings.traces {
-            let exporter = SpanExporter::builder()
-                .with_tonic()
-                .build()
-                .map_err(|e| TelemetryError::exporter("OTLP span exporter", e))?;
+            let exporter = span_exporter(settings.traces_protocol)?;
             telemetry.tracer = Some(tracer_provider(exporter, resource, settings.sampling));
         }
         Ok(telemetry)
@@ -432,15 +467,88 @@ fn parse_sampling(name: Option<&str>, arg: Option<&str>) -> Result<Sampling> {
     Ok(Sampling { parent_based, kind })
 }
 
-/// Only gRPC is built in: any other protocol would be silently ignored, so it is refused.
-fn check_protocol(var: &'static str, raw: Option<&str>) -> Result<()> {
+/// Parses a protocol variable; unset or empty means `grpc`.
+fn parse_protocol(var: &'static str, raw: Option<&str>) -> Result<Protocol> {
     match raw.map(str::trim).filter(|v| !v.is_empty()) {
-        None | Some("grpc") => Ok(()),
+        None | Some("grpc") => Ok(Protocol::Grpc),
+        Some("http/protobuf") => Ok(Protocol::HttpProtobuf),
         Some(other) => Err(TelemetryError::invalid(
             var,
             other,
-            Some("only `grpc` is supported"),
+            Some("`grpc` or `http/protobuf`"),
         )),
+    }
+}
+
+/// The protocol of one signal: its own variable, else the general one. An empty value counts as
+/// unset; a set value is validated and names its own variable on error.
+fn signal_protocol(var: &'static str, raw: Option<String>, general: Protocol) -> Result<Protocol> {
+    match raw.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        Some(value) => parse_protocol(var, Some(value)),
+        None => Ok(general),
+    }
+}
+
+/// The endpoint of a signal exported over HTTP must start with `http://` or `https://`; the
+/// error names the variable the value came from (the signal variable, else the general one).
+/// An unset endpoint keeps the library's default.
+fn check_endpoint(
+    signal_var: &'static str,
+    signal: Option<&str>,
+    general: Option<&str>,
+) -> Result<()> {
+    let signal = signal.map(str::trim).filter(|v| !v.is_empty());
+    let general = general.map(str::trim).filter(|v| !v.is_empty());
+    let (var, value) = match signal {
+        Some(value) => (signal_var, value),
+        None => match general {
+            Some(value) => ("OTEL_EXPORTER_OTLP_ENDPOINT", value),
+            None => return Ok(()),
+        },
+    };
+    if value.starts_with("http://") || value.starts_with("https://") {
+        Ok(())
+    } else {
+        Err(TelemetryError::invalid(
+            var,
+            value,
+            Some("an `http://` or `https://` URL"),
+        ))
+    }
+}
+
+/// The OTLP metric exporter over `protocol`. The protocol is chosen explicitly, so the
+/// library's own default, which depends on its build features, never applies; over HTTP the
+/// payload format is pinned too, because `.with_http()` alone would read the protocol variable
+/// of the environment again (`resolve_protocol` in `opentelemetry-otlp`).
+fn metric_exporter(protocol: Protocol) -> Result<MetricExporter> {
+    match protocol {
+        Protocol::Grpc => MetricExporter::builder()
+            .with_tonic()
+            .with_protocol(OtlpProtocol::Grpc)
+            .build()
+            .map_err(|e| TelemetryError::exporter("OTLP metric exporter", e)),
+        Protocol::HttpProtobuf => MetricExporter::builder()
+            .with_http()
+            .with_protocol(OtlpProtocol::HttpBinary)
+            .build()
+            .map_err(|e| TelemetryError::exporter("OTLP metric exporter", e)),
+    }
+}
+
+/// The OTLP span exporter over `protocol`, see [`metric_exporter`].
+fn span_exporter(protocol: Protocol) -> Result<SpanExporter> {
+    match protocol {
+        Protocol::Grpc => SpanExporter::builder()
+            .with_tonic()
+            .with_protocol(OtlpProtocol::Grpc)
+            .build()
+            .map_err(|e| TelemetryError::exporter("OTLP span exporter", e)),
+        Protocol::HttpProtobuf => SpanExporter::builder()
+            .with_http()
+            .with_protocol(OtlpProtocol::HttpBinary)
+            .build()
+            .map_err(|e| TelemetryError::exporter("OTLP span exporter", e)),
     }
 }
 
