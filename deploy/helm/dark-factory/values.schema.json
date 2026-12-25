@@ -91,7 +91,7 @@
     },
     "telemetry": {
       "type": "object",
-      "required": ["metrics", "traces", "otlp"],
+      "required": ["metrics", "traces", "logs", "otlp"],
       "properties": {
         "metrics": {
           "type": "object",
@@ -130,6 +130,13 @@
               ]
             },
             "samplerArg": { "type": "string" }
+          }
+        },
+        "logs": {
+          "type": "object",
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean" }
           }
         },
         "otlp": {
@@ -597,6 +604,10 @@
   "allOf": [
     {
       "if": { "properties": { "telemetry": { "properties": { "traces": { "properties": { "enabled": { "const": true } } } } } } },
+      "then": { "properties": { "telemetry": { "properties": { "otlp": { "required": ["endpoint"], "properties": { "endpoint": { "minLength": 1 } } } } } } }
+    },
+    {
+      "if": { "properties": { "telemetry": { "properties": { "logs": { "properties": { "enabled": { "const": true } } } } } } },
       "then": { "properties": { "telemetry": { "properties": { "otlp": { "required": ["endpoint"], "properties": { "endpoint": { "minLength": 1 } } } } } } }
     },
     {

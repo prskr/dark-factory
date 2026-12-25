@@ -14,8 +14,8 @@
 
 ## 3. Helm chart
 
-- [ ] 3.1 Write failing tests in `deploy/helm/dark-factory/tests/observability_test.yaml`, then add `telemetry.logs.enabled` to `values.yaml`, `values.schema.json` and `templates/_helpers.tpl` (design D5). Verify "Logs enabled", "Logs without endpoint" and "Defaults" for the control plane and the gateway with the chart's Helm unit tests.
-- [ ] 3.2 Update `deploy/helm/dark-factory/README.md` (values table and collector example). Verify with the lefthook pre-commit checks of the chart.
+- [x] 3.1 Write failing tests in `deploy/helm/dark-factory/tests/observability_test.yaml`, then add `telemetry.logs.enabled` to `values.yaml`, `values.schema.json` and `templates/_helpers.tpl` (design D5). Verify "Logs enabled", "Logs without endpoint" and "Defaults" for the control plane and the gateway with the chart's Helm unit tests.
+- [x] 3.2 Update `deploy/helm/dark-factory/README.md` (values table and collector example). Verify with the lefthook pre-commit checks of the chart.
 
 ## 4. Integration check
 

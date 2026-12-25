@@ -69,7 +69,8 @@ Every key in `values.yaml` is documented below:
 | `telemetry.traces.enabled` | `bool` | `false` | Export spans of the control plane and gateway over OTLP (`OTEL_TRACES_EXPORTER=otlp`); otherwise `none`. Needs `telemetry.otlp.endpoint`. |
 | `telemetry.traces.sampler` | `string` | `parentbased_always_on` | `OTEL_TRACES_SAMPLER`, only rendered with enabled traces. |
 | `telemetry.traces.samplerArg` | `string` | `''` | `OTEL_TRACES_SAMPLER_ARG`, e.g. `0.1` with `traceidratio`. Empty: not set. |
-| `telemetry.otlp.endpoint` | `string` | `''` | `OTEL_EXPORTER_OTLP_ENDPOINT`. Required with the `otlp` metrics exporter or enabled traces (schema validation fails otherwise). Over `grpc` a value without scheme uses `https`; over `http/protobuf` it must start with `http://` or `https://` (schema validation fails otherwise). |
+| `telemetry.logs.enabled` | `bool` | `false` | Also export the log events of the control plane and gateway over OTLP (`OTEL_LOGS_EXPORTER=otlp`), with the trace ID of the surrounding span; otherwise `none`. stdout does not change. Needs `telemetry.otlp.endpoint`. See [Send logs to the collector](../../../docs/content/observability/telemetry.md#send-logs-to-the-collector). |
+| `telemetry.otlp.endpoint` | `string` | `''` | `OTEL_EXPORTER_OTLP_ENDPOINT`. Required with the `otlp` metrics exporter, enabled traces or enabled logs (schema validation fails otherwise). Over `grpc` a value without scheme uses `https`; over `http/protobuf` it must start with `http://` or `https://` (schema validation fails otherwise). |
 | `telemetry.otlp.protocol` | `grpc`/`http/protobuf` | `grpc` | `OTEL_EXPORTER_OTLP_PROTOCOL`: gRPC (port 4317) or HTTP/protobuf (port 4318). Other values fail schema validation. |
 | `telemetry.otlp.insecure` | `bool` | `false` | `OTEL_EXPORTER_OTLP_INSECURE`: connect without TLS, only over `grpc`; over `http/protobuf` the schema rejects it (the scheme of the endpoint decides). |
 | `telemetry.otlp.headersSecret` | `string` | `''` | Name of an existing Secret in the release namespace whose key `headers` becomes `OTEL_EXPORTER_OTLP_HEADERS` (gRPC metadata or HTTP request headers, e.g. `authorization=Bearer ...`). |
@@ -250,7 +251,7 @@ Every key in `values.yaml` is documented below:
 
 ## Telemetry
 
-The control plane and gateway export OpenTelemetry metrics (and optionally traces); the sandbox runtime does not. Instruments and attributes are listed in [`docs/content/observability/telemetry.md`](../../../docs/content/observability/telemetry.md).
+The control plane and gateway export OpenTelemetry metrics (and optionally traces and logs); the sandbox runtime does not. Instruments and attributes are listed in [`docs/content/observability/telemetry.md`](../../../docs/content/observability/telemetry.md).
 
 ### Scrape with kube-prometheus-stack
 
@@ -271,7 +272,7 @@ networkPolicy:
 
 ### Push to an OTel Collector
 
-Push metrics and spans to an OTel Collector over gRPC (default, port 4317) or HTTP/protobuf
+Push metrics, spans and logs to an OTel Collector over gRPC (default, port 4317) or HTTP/protobuf
 (port 4318); keep or drop the scrape endpoint with `exporters`:
 
 ```yaml
@@ -282,6 +283,8 @@ telemetry:
     enabled: true
     sampler: parentbased_traceidratio
     samplerArg: '0.1'
+  logs:
+    enabled: true            # log events over OTLP too; stdout does not change
   otlp:
     endpoint: https://otel-collector.observability.svc:4317
     headersSecret: otel-auth # Secret with key `headers`
@@ -289,6 +292,8 @@ telemetry:
 
 Over HTTP instead: `protocol: http/protobuf` with `endpoint: http://otel-collector.observability.svc:4318`.
 The scheme is required over HTTP and `insecure` is rejected there (schema validation).
+With `logs.enabled`, every log line arrives twice when the node's log agent also reads stdout — turn off
+one of the two ways for these pods (see [Send logs to the collector](../../../docs/content/observability/telemetry.md#send-logs-to-the-collector)).
 
 ## Plugins
 
