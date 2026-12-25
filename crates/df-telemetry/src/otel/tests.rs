@@ -1,22 +1,29 @@
 //! Tests of the OpenTelemetry setup of `otel.rs`.
 
 use anyhow::{Context as _, Result};
+use opentelemetry::logs::AnyValue;
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry::trace::Tracer as _;
 use opentelemetry_sdk::error::OTelSdkResult;
+use opentelemetry_sdk::logs::InMemoryLogExporter;
 use opentelemetry_sdk::metrics::InMemoryMetricExporter;
-use opentelemetry_sdk::trace::SpanData;
+use opentelemetry_sdk::trace::{InMemorySpanExporter, SpanData};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tracing::Level;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 use super::*;
+use crate::logging::{ExtraLayers, LogFormat};
+use crate::testing::buffer;
 
 /// The variables that select the OTLP transport: the general one first, then the
 /// per-signal ones.
-const PROTOCOL_VARS: [&str; 3] = [
+const PROTOCOL_VARS: [&str; 4] = [
     "OTEL_EXPORTER_OTLP_PROTOCOL",
     "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
     "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+    "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
 ];
 
 fn settings(env: &[(&str, &str)]) -> std::result::Result<Settings, TelemetryError> {
@@ -32,6 +39,7 @@ fn defaults_scrape_on_9464_without_traces() -> Result<()> {
     let s = settings(&[])?;
     assert_eq!(s.metrics, [MetricsExporter::Prometheus]);
     assert!(!s.traces);
+    assert!(!s.logs);
     assert_eq!(s.sampling, Sampling::default());
     assert_eq!(s.prometheus, "0.0.0.0:9464".parse()?);
     assert_eq!(s.service_name, None);
@@ -127,6 +135,7 @@ fn the_protocol_defaults_to_grpc_per_signal() -> Result<()> {
     let s = settings(&[])?;
     assert_eq!(s.metrics_protocol, Protocol::Grpc);
     assert_eq!(s.traces_protocol, Protocol::Grpc);
+    assert_eq!(s.logs_protocol, Protocol::Grpc);
     Ok(())
 }
 
@@ -138,20 +147,23 @@ fn an_empty_protocol_value_counts_as_unset() -> Result<()> {
     ])?;
     assert_eq!(s.metrics_protocol, Protocol::Grpc);
     assert_eq!(s.traces_protocol, Protocol::Grpc);
+    assert_eq!(s.logs_protocol, Protocol::Grpc);
     // An empty signal variable falls back to the general one.
     let s = settings(&[
         ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
         ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", " "),
     ])?;
     assert_eq!(s.traces_protocol, Protocol::HttpProtobuf);
+    assert_eq!(s.logs_protocol, Protocol::HttpProtobuf);
     Ok(())
 }
 
 #[test]
-fn http_protobuf_on_the_general_variable_applies_to_both_signals() -> Result<()> {
+fn http_protobuf_on_the_general_variable_applies_to_all_signals() -> Result<()> {
     let s = settings(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")])?;
     assert_eq!(s.metrics_protocol, Protocol::HttpProtobuf);
     assert_eq!(s.traces_protocol, Protocol::HttpProtobuf);
+    assert_eq!(s.logs_protocol, Protocol::HttpProtobuf);
     Ok(())
 }
 
@@ -177,6 +189,12 @@ fn a_signal_protocol_wins_over_the_general_one() -> Result<()> {
         ("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "grpc"),
     ])?;
     assert_eq!(s.metrics_protocol, Protocol::Grpc);
+    assert_eq!(s.traces_protocol, Protocol::HttpProtobuf);
+    let s = settings(&[
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "grpc"),
+    ])?;
+    assert_eq!(s.logs_protocol, Protocol::Grpc);
     assert_eq!(s.traces_protocol, Protocol::HttpProtobuf);
     Ok(())
 }
@@ -260,6 +278,53 @@ fn an_endpoint_without_scheme_over_grpc_is_accepted() -> Result<()> {
 }
 
 #[test]
+fn a_logs_endpoint_without_scheme_over_http_names_its_variable() {
+    // The general variable is named when no signal variable is set.
+    let err = format!(
+        "{:#}",
+        settings(&[
+            ("OTEL_LOGS_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/protobuf"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "collector:4318"),
+        ])
+        .unwrap_err()
+    );
+    assert!(
+        err.contains("OTEL_EXPORTER_OTLP_ENDPOINT") && err.contains("collector:4318"),
+        "{err}"
+    );
+    // The signal variable wins over the general one and is the one named.
+    let err = format!(
+        "{:#}",
+        settings(&[
+            ("OTEL_LOGS_EXPORTER", "otlp"),
+            ("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/protobuf"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
+            ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "collector:4318"),
+        ])
+        .unwrap_err()
+    );
+    assert!(
+        err.contains("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") && err.contains("collector:4318"),
+        "{err}"
+    );
+    // Over gRPC any endpoint is left to the library.
+    settings(&[
+        ("OTEL_LOGS_EXPORTER", "otlp"),
+        ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "collector:4317"),
+    ])
+    .expect("grpc accepts any endpoint");
+    // A valid signal endpoint overrides an invalid general one.
+    settings(&[
+        ("OTEL_LOGS_EXPORTER", "otlp"),
+        ("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "collector:4318"),
+        ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://collector:4318"),
+    ])
+    .expect("the signal endpoint wins");
+}
+
+#[test]
 fn an_unset_endpoint_keeps_the_library_default() -> Result<()> {
     settings(&[
         ("OTEL_TRACES_EXPORTER", "otlp"),
@@ -275,6 +340,7 @@ fn an_endpoint_is_not_checked_when_its_signal_is_not_exported() -> Result<()> {
         ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", "collector:4318"),
         ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "collector:4318"),
+        ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "collector:4318"),
     ])?;
     // Metrics go to Prometheus only: the OTLP metric endpoint is not checked.
     settings(&[
@@ -459,6 +525,7 @@ async fn shutdown_delivers_a_final_metrics_export() -> Result<()> {
     let telemetry = Telemetry {
         meters: Some(meters),
         tracer: None,
+        logger: None,
         server: None,
     };
     telemetry.shutdown(Duration::from_secs(5)).await;
@@ -486,6 +553,7 @@ async fn shutdown_flushes_pending_spans() {
     let telemetry = Telemetry {
         meters: None,
         tracer: Some(provider),
+        logger: None,
         server: None,
     };
     telemetry.shutdown(Duration::from_secs(5)).await;
@@ -537,6 +605,7 @@ async fn a_hanging_exporter_does_not_exceed_the_grace_period() {
     let telemetry = Telemetry {
         meters: None,
         tracer: Some(provider),
+        logger: None,
         server: None,
     };
     let started = std::time::Instant::now();
@@ -600,6 +669,60 @@ fn metrics_unknown_value_names_the_variable() {
     );
 }
 
+/// A log event inside an entered span carries the trace ID and span ID of that span; an event
+/// outside of any span has neither. The IDs come from the SDK alone: the span layer makes the
+/// entered span the current OpenTelemetry context, and the logger reads it (design, task 2.2).
+#[test]
+fn log_events_carry_the_trace_context_of_their_span() -> Result<()> {
+    let span_exporter = InMemorySpanExporter::default();
+    let tracer = tracer_provider(
+        span_exporter.clone(),
+        Resource::builder_empty().build(),
+        Sampling::default(),
+    );
+    let log_exporter = InMemoryLogExporter::default();
+    let logger = logger_provider(log_exporter.clone(), Resource::builder_empty().build());
+    let layers: Vec<BoxedLayer> = vec![trace_layer(&tracer), logs_layer(&logger)];
+    let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layers));
+    tracing::dispatcher::with_default(&dispatch, || {
+        tracing::info_span!("request").in_scope(|| tracing::info!("inside"));
+        tracing::info!("outside");
+    });
+    tracer.force_flush()?;
+    logger.force_flush()?;
+
+    let spans = span_exporter.get_finished_spans()?;
+    let span = spans
+        .iter()
+        .find(|s| s.name == "request")
+        .context("the request span was not exported")?;
+    let span_context = &span.span_context;
+
+    let logs = log_exporter.get_emitted_logs()?;
+    let record = |message: &str| {
+        logs.iter()
+            .find(|l| match l.record.body() {
+                Some(AnyValue::String(body)) => body.as_ref() == message,
+                _ => false,
+            })
+            .map(|l| &l.record)
+            .with_context(|| format!("no log record with the body {message:?}"))
+    };
+    let inside = record("inside")?;
+    let context = inside
+        .trace_context()
+        .context("no trace context on the event inside the span")?;
+    assert_eq!(context.trace_id, span_context.trace_id());
+    assert_eq!(context.span_id, span_context.span_id());
+    let outside = record("outside")?;
+    assert!(
+        outside.trace_context().is_none(),
+        "an event outside of a span has a trace context: {:?}",
+        outside.trace_context()
+    );
+    Ok(())
+}
+
 #[test]
 fn traces_are_off_unless_otlp() -> Result<()> {
     assert!(!parse_traces_exporter(None)?);
@@ -609,5 +732,138 @@ fn traces_are_off_unless_otlp() -> Result<()> {
         .unwrap_err()
         .to_string();
     assert!(err.contains("OTEL_TRACES_EXPORTER"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn logs_are_off_unless_otlp() -> Result<()> {
+    assert!(!parse_logs_exporter(None)?);
+    assert!(!parse_logs_exporter(Some("none"))?);
+    assert!(!parse_logs_exporter(Some(" "))?);
+    assert!(parse_logs_exporter(Some("otlp"))?);
+    let err = parse_logs_exporter(Some("jaeger")).unwrap_err().to_string();
+    assert!(
+        err.contains("OTEL_LOGS_EXPORTER") && err.contains("jaeger"),
+        "{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn logs_exporter_otlp_enables_the_logs_settings() -> Result<()> {
+    let s = settings(&[("OTEL_LOGS_EXPORTER", "otlp")])?;
+    assert!(s.logs);
+    assert!(!s.traces);
+    Ok(())
+}
+
+/// The bodies of the exported log records.
+fn exported_bodies(exporter: &InMemoryLogExporter) -> Result<Vec<String>> {
+    Ok(exporter
+        .get_emitted_logs()?
+        .iter()
+        .filter_map(|l| match l.record.body() {
+            Some(AnyValue::String(body)) => Some(body.to_string()),
+            _ => None,
+        })
+        .collect())
+}
+
+/// The JSON lines of a captured log, without their timestamps.
+fn json_lines_without_time(text: &str) -> Result<Vec<serde_json::Value>> {
+    text.lines()
+        .map(|line| {
+            let mut value: serde_json::Value = serde_json::from_str(line)?;
+            if let Some(object) = value.as_object_mut() {
+                object.remove("timestamp");
+            }
+            Ok(value)
+        })
+        .collect()
+}
+
+/// "Same events on stdout": the logs export does not change the log on stdout, only adds the
+/// export. Runs the same events once without and once with the logs layer.
+#[test]
+fn logs_export_does_not_change_the_log_on_stdout() -> Result<()> {
+    let run = |with_export: bool| -> Result<(String, Vec<String>)> {
+        let log_exporter = InMemoryLogExporter::default();
+        let logger = logger_provider(log_exporter.clone(), Resource::builder_empty().build());
+        let (out, writer) = buffer();
+        let mut extra = ExtraLayers::default();
+        if with_export {
+            extra.rust_log.push(logs_layer(&logger));
+        }
+        let dispatch = crate::testing::dispatch(LogFormat::Json, Some("info"), writer, extra);
+        tracing::dispatcher::with_default(&dispatch, || {
+            tracing::info!(answer = 42, "hello");
+            tracing::debug!("hidden");
+        });
+        logger.force_flush()?;
+        Ok((out.text(), exported_bodies(&log_exporter)?))
+    };
+    let (plain, not_exported) = run(false)?;
+    let (exported_stdout, exported) = run(true)?;
+    assert_eq!(
+        json_lines_without_time(&plain)?,
+        json_lines_without_time(&exported_stdout)?,
+        "stdout differs with the logs export on"
+    );
+    assert!(not_exported.is_empty(), "exported without the layer");
+    assert_eq!(exported, ["hello"]);
+    Ok(())
+}
+
+/// "Level": with `RUST_LOG=info` a DEBUG event is neither on stdout nor exported, an INFO event
+/// is both.
+#[test]
+fn the_logs_export_carries_only_what_rust_log_lets_through() -> Result<()> {
+    let log_exporter = InMemoryLogExporter::default();
+    let logger = logger_provider(log_exporter.clone(), Resource::builder_empty().build());
+    let (out, writer) = buffer();
+    let mut extra = ExtraLayers::default();
+    extra.rust_log.push(logs_layer(&logger));
+    let dispatch = crate::testing::dispatch(LogFormat::Json, Some("info"), writer, extra);
+    tracing::dispatcher::with_default(&dispatch, || {
+        tracing::debug!("debug event");
+        tracing::info!("info event");
+    });
+    logger.force_flush()?;
+    assert_eq!(exported_bodies(&log_exporter)?, ["info event"]);
+    let text = out.text();
+    assert!(text.contains("info event"), "{text}");
+    assert!(!text.contains("debug event"), "{text}");
+    Ok(())
+}
+
+/// Design D3: the events of the libraries that do the export stay on stdout but are not
+/// exported again, while a slow `sqlx` query is a log event and is exported.
+#[test]
+fn the_logs_export_leaves_out_the_exporters_own_targets() -> Result<()> {
+    let log_exporter = InMemoryLogExporter::default();
+    let logger = logger_provider(log_exporter.clone(), Resource::builder_empty().build());
+    let (out, writer) = buffer();
+    let mut extra = ExtraLayers::default();
+    extra.rust_log.push(logs_layer(&logger));
+    // RUST_LOG lets everything through, so every event reaches stdout and the layer.
+    let dispatch = crate::testing::dispatch(LogFormat::Json, Some("debug"), writer, extra);
+    tracing::dispatcher::with_default(&dispatch, || {
+        tracing::event!(target: "opentelemetry_sdk", Level::INFO, "export internals");
+        tracing::event!(target: "hyper_util", Level::INFO, "export internals");
+        tracing::event!(target: "rustls", Level::INFO, "export internals");
+        tracing::event!(target: "tonic", Level::INFO, "export internals");
+        tracing::event!(target: "reqwest", Level::INFO, "export internals");
+        tracing::event!(target: "sqlx::query", Level::INFO, "slow query");
+        tracing::info!("app event");
+    });
+    logger.force_flush()?;
+    let mut bodies = exported_bodies(&log_exporter)?;
+    bodies.sort();
+    assert_eq!(bodies, ["app event", "slow query"], "exported: {bodies:?}");
+    // Every event is on stdout, including the ones the export leaves out.
+    let text = out.text();
+    assert_eq!(text.matches("export internals").count(), 5, "{text}");
+    assert!(text.contains("slow query"), "{text}");
+    assert!(text.contains("app event"), "{text}");
     Ok(())
 }
