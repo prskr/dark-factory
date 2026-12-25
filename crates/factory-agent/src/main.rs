@@ -131,7 +131,7 @@ struct Startup {
 
 /// The `run` command: connects to the control plane, waits for `Assign` and drives the run.
 async fn run_agent(log_format: LogFormat) -> ExitCode {
-    df_telemetry::logging::init_tracing(log_format, None);
+    df_telemetry::logging::init_tracing(log_format, df_telemetry::logging::ExtraLayers::default());
     let config = match config::RuntimeConfig::from_env() {
         Ok(c) => c,
         Err(e) => {

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
 
-use crate::logging::{LogFormat, subscriber};
+use crate::logging::{ExtraLayers, LogFormat, subscriber};
 
 mod probe;
 
@@ -37,7 +37,12 @@ pub fn capture(filter: &str) -> (Captured, tracing::subscriber::DefaultGuard) {
     static SILENT_GLOBAL: std::sync::Once = std::sync::Once::new();
 
     let (captured, writer) = buffer();
-    let sub = subscriber(LogFormat::Json, EnvFilter::new(filter), writer, None);
+    let sub = subscriber(
+        LogFormat::Json,
+        EnvFilter::new(filter),
+        writer,
+        ExtraLayers::default(),
+    );
     // With a single registered dispatcher, tracing computes a callsite's interest from the
     // registering thread's default only. A parallel test without a subscriber would then
     // disable the callsite for every capture. A second (silent, global) dispatcher makes
