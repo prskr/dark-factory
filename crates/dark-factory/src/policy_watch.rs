@@ -64,7 +64,7 @@ impl PolicyWatchContext {
 pub(crate) async fn serve_policy_watch(
     gateway: String,
     ctx: PolicyWatchContext,
-    incoming: df_tls::MtlsIncoming,
+    incoming: df_tls::TlsIncoming,
     mut stop: watch::Receiver<bool>,
 ) {
     let token = tokio_util::sync::CancellationToken::new();

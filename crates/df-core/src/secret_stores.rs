@@ -80,6 +80,20 @@ impl GeneratedSecrets {
             .expect("a checked prefix and a persona id form a valid reference")
     }
 
+    /// Where the generated signing key of the webhook receiver's tokens lives:
+    /// `k8s://df-webhook-receiver-key/key`, or `<prefix>/df-webhook-receiver-key`.
+    pub fn webhook_receiver_key(&self) -> SecretRef {
+        let reference = match self {
+            Self::Kubernetes => "k8s://df-webhook-receiver-key/key".to_owned(),
+            Self::Prefix(GeneratedPrefix(prefix)) => format!(
+                "{}://{}/df-webhook-receiver-key",
+                prefix.scheme(),
+                prefix.path()
+            ),
+        };
+        SecretRef::parse(&reference).expect("a checked prefix and a fixed name form a reference")
+    }
+
     /// Where data key `id` lives: `k8s://df-db-key-<id>/key`, or `<prefix>/df-db-key-<id>`.
     pub fn data_key(&self, id: KeyId) -> SecretRef {
         let reference = match self {
@@ -109,6 +123,12 @@ impl DefaultSecretStore {
     /// The store (uncached view) and the reference of data key `id`.
     pub fn data_key(&self, id: KeyId) -> (&dyn SecretStore, SecretRef) {
         (&*self.store, self.generated.data_key(id))
+    }
+
+    /// The store (uncached view) and the reference of the generated signing key of the webhook
+    /// receiver's tokens.
+    pub fn webhook_receiver_key(&self) -> (&dyn SecretStore, SecretRef) {
+        (&*self.store, self.generated.webhook_receiver_key())
     }
 
     /// A default secret store over any store, for tests of the code that uses it.

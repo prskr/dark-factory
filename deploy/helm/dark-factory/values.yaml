@@ -11,6 +11,27 @@ instanceName: 'dark-factory'
 # and mounts only /assets/*, /lifecycle-events/public-key and the webhook endpoints (no web UI).
 publicUrl: ''
 
+# Link to a webhook receiver (chart `webhook-receiver`, deployed separately): the public endpoint for
+# forge webhooks, which the control plane dials. Empty `address`: no link and no `webhookReceiver`
+# section. Plugins opt in with `plugins.<name>.webhookReceiver`.
+webhookReceiver:
+  # The receiver's gRPC endpoint, e.g. https://receiver.example.org:9443.
+  address: ''
+  # The receiver ID, as `auth.id` of the receiver. Required with `address`.
+  id: ''
+  # Public base URL of the receiver's webhook port, shown on the project webhook page.
+  publicUrl: ''
+  # Lifetime of a delivery record; keep it at least the receiver's `retention.maxAge`.
+  # Empty: 168h.
+  retention: ''
+  signingKey:
+    # Secret reference of an existing ES384 private key. Empty: the control plane generates one.
+    ref: ''
+  tls:
+    # Path, in the control plane container, of the CA of the receiver's certificate. Empty: the
+    # system's CAs. `/etc/dark-factory/tls/ca.crt` is the CA of the chart's issuer (`tls.ca`).
+    ca: ''
+
 image:
   pullPolicy: IfNotPresent
   pullSecrets: []
@@ -296,6 +317,8 @@ plugins:
     memoryMib: 64
     # Handed to the plugin unchanged (Forgejo: wip-prefixes, see plugins/forgejo/README.md).
     settings: {}
+    # Route this forge's webhooks through the webhook receiver; needs `webhookReceiver.address`.
+    webhookReceiver: false
     # Secret the forge signs webhooks with. Empty `existingSecret`: the control plane creates
     # `<fullname>-webhook-forgejo` with a random value when it does not exist. Set: a Secret of
     # the release namespace that you manage. `key` defaults to `secret`.
@@ -322,14 +345,17 @@ plugins:
         apiUrl: https://api.github.com
     # Hosts the plugin may also reach, without the forge credential: GitHub answers a job log
     # request with a redirect to short-lived storage URLs on these (`read_ci_log`). `*.x` matches
-    # every subdomain of x. GitHub Enterprise Server hosts need their own storage host here.
+    # every subdomain of x, `a*.x` one label starting with a in front of x. GitHub Enterprise Server
+    # hosts need their own storage host here.
     # Measured 2026-11-19: github.com redirected to productionresultssa7.blob.core.windows.net.
     extraHosts:
       - "*.actions.githubusercontent.com"
-      - "*.blob.core.windows.net"
+      - "productionresultssa*.blob.core.windows.net"
     # draft-mode: native (default) | title-prefix | auto; api-version; wip-prefixes
     # (see plugins/github/README.md).
     settings: {}
+    # As `plugins.forgejo.webhookReceiver`.
+    webhookReceiver: false
     # Secret the forge signs webhooks with; same fields as `plugins.forgejo.webhookSecret`.
     webhookSecret:
       existingSecret: ''
@@ -562,7 +588,10 @@ tls:
     # their certificate requests are created there). Setting this to the release namespace only
     # works if cert-manager runs with `--cluster-resource-namespace=<release namespace>`.
     clusterResourceNamespace: cert-manager
-    # Used when `create` is false. Sandboxes need a ClusterIssuer.
+    # Used when `create` is false. Sandboxes need a ClusterIssuer. It must be a CA-type issuer
+    # (cert-manager `ca`, `vault` or similar) that fills `ca.crt` in the certificate Secrets: the
+    # control plane reads `ca.crt` as `agent.tls.clientCaFile` and crash-loops without it. ACME
+    # issuers leave `ca.crt` empty.
     existingIssuer:
       name: ''
       kind: ClusterIssuer

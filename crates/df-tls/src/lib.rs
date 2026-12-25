@@ -1,5 +1,5 @@
-//! TLS infrastructure shared by the control plane and the gateway: a mutual-TLS acceptor that
-//! reloads rotated certificates, and the identity of a sandbox pod from its client certificate.
+//! TLS infrastructure shared by the control plane, the gateway and the webhook receiver: a TLS and
+//! mutual-TLS acceptor that reloads rotated certificates, and the identity of a sandbox pod from its client certificate.
 //!
 //! TLS is terminated here, not by tonic, so the certificate, key and client CA can be reloaded
 //! when cert-manager rotates the mounted secret, without restarting the pod or dropping streams.
@@ -10,7 +10,10 @@ mod reload;
 pub mod testing;
 
 pub use identity::{IdentityError, pod_uri_san};
-pub use reload::{MtlsIncoming, TlsError, TlsPaths, TlsReloader, mtls_incoming};
+pub use reload::{
+    AcceptStopper, TlsError, TlsIncoming, TlsPaths, TlsReloader, TlsSource, mtls_incoming,
+    tls_incoming,
+};
 
 /// The `ring` crypto provider every TLS endpoint of the workspace uses.
 ///

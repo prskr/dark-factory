@@ -21,6 +21,12 @@ Every key in `values.yaml` is documented below:
 | `fullnameOverride` | `string` | `""` | Override the full resource name prefix (`<release>-dark-factory`). |
 | `instanceName` | `string` | `"dark-factory"` | Logical Dark Factory instance identifier written to `/etc/dark-factory/config.yaml`. |
 | `publicUrl` | `string` | `""` | Externally visible base URL of the control plane. Required for the web UI. The OIDC redirect URI is `<publicUrl>/auth/callback`, and the web UI builds the webhook URL from it. Empty renders no `auth` section: `dark-factory serve` then logs a warning and mounts only `/assets/*`, `/lifecycle-events/public-key` and the webhooks; the web UI is unavailable. Replaces `oidc.publicUrl`, which the values schema rejects. See `docs/content/authentication/_index.md`. |
+| `webhookReceiver.address` | `string` | `""` | gRPC endpoint of the webhook receiver (`https://host:port`), which the leader dials. Empty: no `webhookReceiver` section, and an opted-in plugin fails the render. See [Webhook receiver](#webhook-receiver). |
+| `webhookReceiver.id` | `string` | `""` | The receiver ID (`auth.id` of the receiver). Required with `address`. |
+| `webhookReceiver.publicUrl` | `string` | `""` | Public base URL of the receiver's webhook port, shown on the project webhook page. |
+| `webhookReceiver.retention` | `string` | `""` (`168h`) | Lifetime of a delivery record; keep it at least the receiver's `retention.maxAge`. |
+| `webhookReceiver.signingKey.ref` | `string` | `""` | Secret reference of an existing ES384 private key. Empty: the control plane generates `df-webhook-receiver-key`. |
+| `webhookReceiver.tls.ca` | `string` | `""` | Path in the control plane container of the CA of the receiver's certificate. Empty: the system's CAs. |
 | `image.pullPolicy` | `string` | `"IfNotPresent"` | Image pull policy (`Always`, `IfNotPresent`, `Never`) for control plane, gateway, and migrate pods. |
 | `image.pullSecrets` | `list` | `[]` | List of image pull secret references (`[{ name: "..." }]`). |
 | `image.controlPlane.repository` | `string` | `"ghcr.io/prskr/dark-factory/control-plane"` | OCI repository for the control plane (`dark-factory`) image. |
@@ -150,12 +156,14 @@ Every key in `values.yaml` is documented below:
 | `plugins.github.memoryMib` | `int` | `64` | Linear memory limit of a plugin instance. |
 | `plugins.github.authScheme` | `string` | `"bearer"` | GitHub expects `Authorization: Bearer …`. |
 | `plugins.github.hosts` | `list` | `[{host: github.com, apiUrl: https://api.github.com}]` | Routes of the GitHub plugin; add GitHub Enterprise Server hosts here. |
-| `plugins.github.extraHosts` | `list` | `["*.actions.githubusercontent.com", "*.blob.core.windows.net"]` | Hosts the plugin may also reach, without the forge credential: the storage hosts GitHub redirects job log requests to (`read_ci_log`). A host name or `*.suffix`. A GitHub Enterprise Server instance needs its own storage host here. See [CI reads](https://github.com/prskr/dark-factory/blob/main/docs/content/integrations/forges/ci-reads.md). |
+| `plugins.github.extraHosts` | `list` | `["*.actions.githubusercontent.com", "productionresultssa*.blob.core.windows.net"]` | Hosts the plugin may also reach, without the forge credential: the storage hosts GitHub redirects job log requests to (`read_ci_log`). A host name, `*.suffix` or `prefix*.suffix` (one label starting with `prefix`). A GitHub Enterprise Server instance needs its own storage host here. See [CI reads](https://github.com/prskr/dark-factory/blob/main/docs/content/integrations/forges/ci-reads.md). |
 | `plugins.github.settings` | `map` | `{}` | String map handed to the plugin unchanged: `draft-mode` (`native` default, `title-prefix`, `auto`), `api-version`, `wip-prefixes` (see `plugins/github/README.md`). |
 | `plugins.github.webhookSecret.existingSecret` | `string` | `""` | As `plugins.forgejo.webhookSecret.existingSecret`, for `POST /webhooks/github`. |
 | `plugins.github.webhookSecret.key` | `string` | `""` | As `plugins.forgejo.webhookSecret.key`. |
 | `plugins.forgejo.webhookSecret.ref` | `string` | `""` | A secret reference in any configured store, for example `bao://secret/forge/webhooks#forgejo`. Wins over `existingSecret`; rendered with `generate: false`. Without `ref` and `existingSecret`, the generated reference is `k8s://<fullname>-webhook-<name>/secret`, or `<secretStore.generatedPrefix>/<fullname>-webhook-<name>` with a prefix. |
 | `plugins.github.webhookSecret.ref` | `string` | `""` | As `plugins.forgejo.webhookSecret.ref`. |
+| `plugins.forgejo.webhookReceiver` | `bool` | `false` | Route this forge's webhooks through the [webhook receiver](#webhook-receiver). Needs `webhookReceiver.address`. |
+| `plugins.github.webhookReceiver` | `bool` | `false` | As `plugins.forgejo.webhookReceiver`. |
 | `dataKey` | `map` | `{}` | Data key settings; every key below is optional and rendered only when set, so the control plane defaults apply to the rest. |
 | `dataKey.id` | `int` | `1` (optional) | Key ID (1 to 999999999) that seals new OAuth grants and registered client secrets. The key is generated in the default secret store as `df-db-key-<id>`, not by the chart. Set a new ID to rotate. |
 | `dataKey.algorithm` | `string` | unset (`xchacha20poly1305`) | `xchacha20poly1305` or `aes-256-gcm`. A new algorithm needs a new `dataKey.id`. Rendered only when set. |
@@ -173,7 +181,7 @@ Every key in `values.yaml` is documented below:
 | `secretStore.plugins.<name>.callTimeoutSeconds` | `int` | unset (`30`) | Upper bound of one plugin call (1 to 300). Rendered only when set. |
 | `secretStore.plugins.<name>.memoryMib` | `int` | unset (`64`) | Linear memory limit of a plugin instance. Rendered only when set. |
 | `plugins.<name>.hosts` | `list` | unset | Forge hosts the plugin serves: a host (`ghe.example.org`) or `{host, apiUrl}` with an API URL (`https://`; `http://` only with `network.allowPlainHttp`, else the control plane refuses to start). Written to the instance config only when set; an entry without `hosts` is the default plugin and serves every other project. See [Plugins](#plugins) for rollback. |
-| `plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may reach over HTTPS besides its forge, without the credential: `host` or `*.suffix`. Written to the instance config only when set. |
+| `plugins.<name>.extraHosts` | `list` | unset | Hosts the plugin may reach over HTTPS besides its forge, without the credential: `host`, `*.suffix` or `prefix*.suffix`. Written to the instance config only when set. |
 | `plugins.<name>.authScheme` | `string` | unset (`token`) | `token` or `bearer`: how the control plane sends the forge credential (`Authorization: token …` / `Bearer …`). Written to the instance config only when set. |
 | `runs.keepAliveSeconds` | `int` | `600` | Seconds a run stays up after a normal turn end before the control plane releases it (`runs.keepAliveSeconds` of the instance config). `0` releases right after the turn. |
 | `runs.chatKeepAliveSeconds` | `int` | `1800` | The same for runs of chats, which wait for a human (`runs.chatKeepAliveSeconds` of the instance config). `runs.keepAliveSeconds` stays for every other task. `0` releases right after the turn. |
@@ -233,7 +241,7 @@ Every key in `values.yaml` is documented below:
 | `gateway.resources.limits.memory` | `string` | `"512Mi"` | Gateway memory limit. No CPU limit is set by default. |
 | `tls.ca.create` | `bool` | `true` | Create a private CA and a `ClusterIssuer` for it. Control plane, gateway and sandbox certificates are all issued by it, so they share one CA. See [TLS issuer](#tls-issuer). |
 | `tls.ca.clusterResourceNamespace` | `string` | `"cert-manager"` | cert-manager's cluster resource namespace. The CA `Certificate` and its self-signed bootstrap `Issuer` are created here, because a CA `ClusterIssuer` reads its key pair from this namespace. |
-| `tls.ca.existingIssuer.name` | `string` | `""` | Existing cert-manager issuer used when `tls.ca.create` is `false`. |
+| `tls.ca.existingIssuer.name` | `string` | `""` | Existing cert-manager issuer used when `tls.ca.create` is `false`. It must be a CA-type issuer (`ca`, `vault` or similar) that fills `ca.crt` in the certificate Secrets: the control plane reads `ca.crt` as `agent.tls.clientCaFile` and crash-loops without it. ACME issuers leave `ca.crt` empty. |
 | `tls.ca.existingIssuer.kind` | `string` | `"ClusterIssuer"` | Kind of the existing issuer. Sandboxes need a `ClusterIssuer`; with `"Issuer"` you must also set `sandboxNamespace.issuerName` and `sandboxNamespace.issuerKind: ClusterIssuer` to a `ClusterIssuer` that trusts the same CA, otherwise the chart refuses to render. |
 | `tls.duration` | `string` | `"2160h"` | Certificate lifetime for control plane and gateway mTLS certificates. |
 | `tls.renewBefore` | `string` | `"360h"` | Renewal window before expiry for control plane and gateway mTLS certificates. |
@@ -385,6 +393,24 @@ plugins:
 ```
 
 The control plane reads the secret once at startup; after rotating it, restart the control plane (`kubectl rollout restart`). Register the webhook on the forge with the payload URL `https://<host>/webhooks/<name>` and the same secret; events to select, rotation, upgrade from the former `{name, key}` value and troubleshooting: [Forge webhooks](../../../docs/content/integrations/forges/webhooks.md).
+
+### Webhook receiver
+
+The webhook receiver is the optional public endpoint for forge webhooks; this chart does not deploy it (chart [`webhook-receiver`](../webhook-receiver/README.md)). Set the link and opt the plugins in:
+
+```yaml
+webhookReceiver:
+  address: https://df-webhook-receiver-grpc.df-edge.svc:9443
+  id: df-prod
+  publicUrl: https://hooks.example.org
+  tls:
+    ca: /etc/dark-factory/tls/ca.crt   # receiver certificate from this chart's issuer
+plugins:
+  github:
+    webhookReceiver: true
+```
+
+`tls.ca` is a path in the control plane container. Leave it empty for a certificate of a public CA. `/etc/dark-factory/tls/ca.crt` is the CA of this chart's issuer; the chart mounts no other CA file. Setup order and what the control plane does: [Forge webhooks](../../../docs/content/integrations/forges/webhooks.md#webhook-receiver).
 
 ### Troubleshooting
 

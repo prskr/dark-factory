@@ -106,15 +106,44 @@ fn endpoint(state: &WebState, project: &ProjectRecord) -> Endpoint {
     }
 }
 
+/// The user and password of a `basic` credential.
+fn basic_credential(state: &WebState, plugin: &str) -> Option<(String, String)> {
+    let basic = state
+        .webhooks
+        .signature_scheme(plugin)
+        .is_some_and(|scheme| scheme.is_basic());
+    let secret = state.webhooks.secret(plugin).filter(|_| basic)?;
+    let (user, password) = secret.expose_secret().split_once(':')?;
+    Some((user.to_string(), password.to_string()))
+}
+
 fn ready(state: &WebState, project: &ProjectRecord, plugin: &str) -> Markup {
     let path = format!("/webhooks/{plugin}");
-    let url = state.public_url.as_ref().map_or_else(
+    // The integrations tab is for admins only, so the user may be on the page.
+    let user = basic_credential(state, plugin).map(|(user, _)| user);
+    let (noun, label, credential) = if user.is_some() {
+        ("password", "Password", "credential")
+    } else {
+        ("secret", "Secret", "secret")
+    };
+    let receiver = state
+        .receiver
+        .as_ref()
+        .filter(|receiver| receiver.routes.contains_key(plugin));
+    let base = match receiver {
+        Some(receiver) => receiver.public_url.as_ref(),
+        None => state.public_url.as_ref(),
+    };
+    let url = base.map_or_else(
         || path.clone(),
         |base| format!("{}{path}", base.as_str().trim_end_matches('/')),
     );
     let secret_url = format!("/projects/{}/webhook-secret", project.key);
+    let user_argument = user
+        .as_deref()
+        .map_or_default(|user| format!(", {}", serde_json::Value::from(user)));
     let component = format!(
-        "secretField({}, {}, {})",
+        "secretField({}, {}, {}{user_argument})",
         serde_json::Value::from(secret_url),
         serde_json::Value::from(url.clone()),
         serde_json::Value::from(MASK)
@@ -123,8 +152,8 @@ fn ready(state: &WebState, project: &ProjectRecord, plugin: &str) -> Markup {
     html! {
         div class="space-y-4" x-data=(component) {
             p class="text-sm text-muted" {
-                "Register this URL and secret as a webhook in the " code class="font-mono text-meta" { (plugin) }
-                " forge so that reviews, comments and merges reach Dark Factory. The secret is shared by every project this integration serves. "
+                "Register this URL and " (credential) " as a webhook in the " code class="font-mono text-meta" { (plugin) }
+                " forge so that reviews, comments and merges reach Dark Factory. The " (credential) " is shared by every project this integration serves. "
                 a href=(docs) class="text-accent-strong underline" { "Forge webhooks" }
             }
             div class="space-y-1" {
@@ -134,25 +163,39 @@ fn ready(state: &WebState, project: &ProjectRecord, plugin: &str) -> Markup {
                         "x-on:keydown.enter.prevent"="";
                     (copy_button("Copy webhook URL", "url"))
                 }
-                @if state.public_url.is_none() {
+                @if base.is_none() {
                     p class="text-xs text-muted" {
-                        "Set " code class="font-mono" { "publicUrl" } " in the instance configuration to show the full URL."
+                        @if receiver.is_some() {
+                            "Only the path is known: set webhookReceiver.publicUrl in the instance config to show the full URL."
+                        } @else {
+                            "Set " code class="font-mono" { "publicUrl" } " in the instance configuration to show the full URL."
+                        }
+                    }
+                }
+            }
+            @if let Some(user) = &user {
+                div class="space-y-1" {
+                    (field_label("webhook-user", "User"))
+                    div class="flex items-center gap-1" {
+                        input id="webhook-user" type="text" readonly value=(user) class=(READONLY_INPUT_CLASS)
+                            "x-on:keydown.enter.prevent"="";
+                        (copy_button("Copy user", "user"))
                     }
                 }
             }
             div class="space-y-1" {
-                (field_label("webhook-secret", "Secret"))
+                (field_label("webhook-secret", label))
                 div class="flex items-center gap-1" {
                     input id="webhook-secret" type="text" readonly autocomplete="off" value=(MASK)
                         ":value"="shown ? secret : mask" class=(READONLY_INPUT_CLASS)
                         "x-on:keydown.enter.prevent"="";
-                    button type="button" aria-label="Show secret" aria-pressed="false"
-                        ":aria-label"="shown ? 'Hide secret' : 'Show secret'" ":aria-pressed"="shown"
+                    button type="button" aria-label=(format!("Show {noun}")) aria-pressed="false"
+                        ":aria-label"=(format!("shown ? 'Hide {noun}' : 'Show {noun}'")) ":aria-pressed"="shown"
                         "x-on:click"="toggle()" class=(ICON_BUTTON_CLASS) {
                         span x-show="!shown" { (icon(Icon::Eye)) }
                         span x-show="shown" x-cloak { (icon(Icon::EyeOff)) }
                     }
-                    (copy_button("Copy secret", "secret"))
+                    (copy_button(&format!("Copy {noun}"), "secret"))
                 }
             }
             p role="status" aria-live="polite" class="flex items-center gap-1.5 text-sm text-accent-strong" {
@@ -161,7 +204,7 @@ fn ready(state: &WebState, project: &ProjectRecord, plugin: &str) -> Markup {
             }
             p x-show="error" x-cloak role="alert" class="text-sm text-failed" x-text="error" {}
             p x-show="!canCopy" x-cloak class="text-xs text-muted" {
-                "Copying needs HTTPS. Use Show secret and copy the value by hand."
+                "Copying needs HTTPS. Use Show " (noun) " and copy the value by hand."
             }
         }
     }
@@ -210,12 +253,17 @@ async fn secret(
     if let Err(e) = async { df_db::write_audit_entry(&state.pool, &entry?).await }.await {
         return internal_error(&e);
     }
+    // Of a `basic` credential the page shows the user; only the password is revealed here.
+    let revealed = basic_credential(&state, &plugin).map_or_else(
+        || secret.expose_secret().to_string(),
+        |(_, password)| password,
+    );
     (
         [
             (CONTENT_TYPE, "text/plain; charset=utf-8"),
             (CACHE_CONTROL, "no-store"),
         ],
-        secret.expose_secret().to_string(),
+        revealed,
     )
         .into_response()
 }

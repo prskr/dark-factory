@@ -15,6 +15,70 @@ use crate::seams::ReviewVerdict;
 /// (`resource_type` `webhook_secret`; the details name actor, project and plugin, never the secret).
 pub const WEBHOOK_SECRET_READ_ACTION: &str = "webhook_secret.read";
 
+/// The webhook receiver's ULID of an event, the dedup key of its delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeliveryId(ulid::Ulid);
+
+impl FromStr for DeliveryId {
+    type Err = ParseEnumError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse()
+            .map(Self)
+            .map_err(|_not_a_ulid| ParseEnumError {
+                kind: "delivery ID",
+                value: text.to_owned(),
+            })
+    }
+}
+
+impl fmt::Display for DeliveryId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// How a plugin's deliveries are authenticated (`webhooks.signature-scheme`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureScheme {
+    /// The plugin checks the hex HMAC-SHA256 after `prefix` in `header` through the host.
+    HmacSha256 { header: String, prefix: String },
+    /// `header` carries the webhook secret itself; the host checks it.
+    StaticCredential {
+        header: String,
+        format: CredentialFormat,
+    },
+}
+
+impl SignatureScheme {
+    /// The header the delivery is authenticated by.
+    pub fn header(&self) -> &str {
+        match self {
+            Self::HmacSha256 { header, .. } | Self::StaticCredential { header, .. } => header,
+        }
+    }
+
+    /// Whether the credential is a `user:password` sent as HTTP Basic.
+    pub fn is_basic(&self) -> bool {
+        matches!(
+            self,
+            Self::StaticCredential {
+                format: CredentialFormat::Basic,
+                ..
+            }
+        )
+    }
+}
+
+/// How a static credential is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialFormat {
+    /// `Basic <base64 of user:password>`.
+    Basic,
+    /// The credential itself.
+    Raw,
+}
+
 /// One event a plugin parsed from a webhook delivery, with the repository it names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedEvent {
@@ -246,6 +310,21 @@ fn repository_identity(raw: &str) -> Option<(String, Option<u16>, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_static_basic_credential_is_basic() {
+        let credential = |format| SignatureScheme::StaticCredential {
+            header: "Authorization".into(),
+            format,
+        };
+        assert!(credential(CredentialFormat::Basic).is_basic());
+        assert!(!credential(CredentialFormat::Raw).is_basic());
+        let signed = SignatureScheme::HmacSha256 {
+            header: "X-Signature".into(),
+            prefix: String::new(),
+        };
+        assert!(!signed.is_basic());
+    }
 
     fn review(head: &str, actor: &str) -> WebhookEvent {
         WebhookEvent::ReviewSubmitted {

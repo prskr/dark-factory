@@ -58,6 +58,8 @@ pub mod tool_calls;
 pub mod transcript;
 pub mod users;
 pub mod volumes;
+pub mod webhook_deliveries;
+pub mod webhook_receiver_status;
 pub mod webhooks;
 
 #[cfg(test)]

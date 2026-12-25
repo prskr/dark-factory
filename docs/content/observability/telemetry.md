@@ -30,7 +30,7 @@ Standard `OTEL_*` variables; Helm renders them from `telemetry.*` (see `deploy/h
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | no | `parentbased_always_on` | `always_on`, `always_off`, `traceidratio` (argument: ratio from 0 to 1, default 1), each also with the prefix `parentbased_`. Other values stop the process at startup. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `_HEADERS`, `_INSECURE`, `_TIMEOUT` | with `otlp` | none | OTLP over gRPC. `OTEL_EXPORTER_OTLP_PROTOCOL` (also `_METRICS_PROTOCOL`, `_TRACES_PROTOCOL`) accepts only `grpc`; any other value stops the process at startup. An endpoint without scheme uses `https`; the native root store and a mounted private CA are honoured. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | no | `60000` (ms) | Push interval of the `otlp` metrics exporter. |
-| `OTEL_SERVICE_NAME` | no | `dark-factory-control-plane` / `dark-factory-gateway` | `service.name`. |
+| `OTEL_SERVICE_NAME` | no | `dark-factory-control-plane` / `dark-factory-gateway` / `dark-factory-webhook-receiver` | `service.name`. |
 | `OTEL_RESOURCE_ATTRIBUTES` | no | none | Extra resource attributes. |
 
 Every metric and span carries the resource attributes `service.name`, `service.version` and
@@ -44,6 +44,12 @@ pending exports are flushed within the shutdown grace period (30 s) counted from
 listeners did not use is left for the flush.
 
 ## Instruments
+
+The [webhook receiver](../operations/webhook-receiver.md) exports its own metrics, configured by the
+same `OTEL_*` variables: accepted, rejected and dropped events, the events, size and oldest age of
+its spool, and whether a control plane is connected (`df.webhook_receiver.*`). Names, types and
+attributes: [receiver reference](../reference/webhook-receiver/configuration.md#metrics). The
+receiver's Helm chart takes the variables in `env`, not in `telemetry.*`.
 
 Recording is best-effort: the control plane records after the transaction that persists a message committed,
 never for replayed messages, so a crash between commit and recording loses the sample. Run instruments carry
@@ -74,7 +80,7 @@ never for replayed messages, so a crash between commit and recording loses the s
 | `df.transcript.dropped_events` | counter | | `project`, `persona`, `reason` (`run_ended`) | runtime transcript events of an ended run that were acknowledged and not stored |
 | `df.outbox.jobs` | counter | | `kind` (`pr.mark_draft`, `pr.sync`, `lifecycle_event.deliver`), `result` (`done`, `retry`, `gave_up`) | every outbox job attempt, on the leader |
 | `df.lifecycle_event.deliveries` | counter | | `result` (`delivered`, `failed`, `refused`) | every lifecycle event delivery attempt; given-up deliveries are counted by `df.outbox.jobs{kind="lifecycle_event.deliver",result="gave_up"}` |
-| `df.webhook.requests` | counter | | `plugin`, `outcome` (`accepted`, `unauthorized`, `not_found`, `too_large`, `invalid`, `error`) | every request to `POST /webhooks/{plugin}`; Prometheus: `df_webhook_requests_total` |
+| `df.webhook.requests` | counter | | `plugin`, `outcome` (`accepted`, `unauthorized`, `not_found`, `too_large`, `invalid`, `error`, `duplicate`), `origin` (`direct`, `receiver`) | every request to `POST /webhooks/{plugin}` and every event of the webhook receiver; Prometheus: `df_webhook_requests_total` |
 | `df.storage.size` | gauge | By | `kind` (`transcript_blob`, `artifact`, `session_snapshot`), `project` | stored content bytes per kind and project, on the leader only (see below) |
 | `df.storage.table_size` | gauge | By | `table` | on-disk size (heap, TOAST and indexes) of each content table, on the leader only (see below) |
 

@@ -1,6 +1,6 @@
 //! Loads every configured forge plugin and routes [`ForgeClient`] calls through [`ForgeRouter`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,16 +9,22 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use df_core::config::WebhookSecretConfig;
 use df_core::routing::{ForgeRoutes, RoutingTable};
+use df_core::webhooks::{CredentialFormat, SignatureScheme};
 use df_core::{
     CredentialTokens, IntegrationError, PluginConfig, ProjectId, SecretStore, random_hex_secret,
 };
 use df_db::PgPool;
-use df_orchestrator::webhooks::WebhookApplier;
+use df_db::webhook_deliveries::{self, DeliveryOutcome};
+use df_orchestrator::OrchestratorError;
+use df_orchestrator::webhooks::{Committed, ReceiverDelivery, WebhookApplier};
 use df_plugins::{
     ForgeRouter, ForgeTarget, PluginEngine, PluginForgeClient, PluginHost, ProjectDirectory,
     WebhookError,
 };
-use df_web::webhooks::{WebhookReceiver, WebhookRejection, WebhookSetup, Webhooks};
+use df_proto::webhook::v1::{self as wire, Route};
+use df_web::webhooks::{
+    IngestError, Origin, Outcome, WebhookIngest, WebhookRejection, WebhookSetup, Webhooks,
+};
 use secrecy::{ExposeSecret as _, SecretString};
 
 const MIB: u64 = 1024 * 1024;
@@ -136,12 +142,16 @@ impl ForgePlugins {
 
     /// Reads (`generate: false`) or creates if absent (`generate: true`) the webhook secret of
     /// every loaded plugin that exports `webhooks` and sets `webhookSecret`. Fails naming
-    /// `plugins.<name>.webhookSecret` and the secret reference. Run it once the store is
-    /// available, before [`forge_client`].
+    /// `plugins.<name>.webhookSecret` and the secret reference, or
+    /// `plugins.<name>.webhookReceiver` for an opted-in plugin without the export. Run it once
+    /// the store is available, before [`forge_client`].
     pub(crate) async fn resolve_webhook_secrets(
         &mut self,
         store: &dyn SecretStore,
     ) -> anyhow::Result<()> {
+        for (name, (host, config)) in &self.loaded {
+            check_opt_in(name, config.webhook_receiver, host.capabilities().webhooks)?;
+        }
         let entries: Vec<_> = self
             .loaded
             .iter()
@@ -153,6 +163,9 @@ impl ForgePlugins {
                     plugin: name.as_str(),
                     config: config.webhook_secret.as_ref()?,
                     exports_webhooks: host.capabilities().webhooks,
+                    basic_credential: host
+                        .signature_scheme()
+                        .is_some_and(SignatureScheme::is_basic),
                 })
             })
             .collect();
@@ -223,6 +236,7 @@ pub(crate) fn load_forge_plugin(
         &config.path,
         Duration::from_secs(config.call_timeout_seconds),
         memory,
+        &config.settings,
     )
     .with_context(|| format!("cannot load the `{name}` plugin from `{path}`"))?;
     Ok(host)
@@ -254,13 +268,89 @@ pub(crate) fn forge_client(
     ))
 }
 
-/// The webhook route's receiver over `forge`, counting on the `dark-factory` meter.
-pub(crate) fn webhooks(forge: &Arc<ForgeRouter>, pool: &PgPool) -> Webhooks {
-    let receiver = ForgeWebhooks::new(forge.clone(), pool.clone());
+/// The webhook ingest over `forge`, counting on the `dark-factory` meter.
+pub(crate) fn webhooks(
+    forge: &Arc<ForgeRouter>,
+    pool: &PgPool,
+    plugins: &BTreeMap<String, PluginConfig>,
+) -> Webhooks {
+    let opted_in = plugins
+        .iter()
+        .filter(|(_, config)| config.webhook_receiver)
+        .map(|(name, _)| name.clone())
+        .collect();
+    let ingest = ForgeWebhooks::new(forge.clone(), pool.clone(), opted_in);
     Webhooks::new(
-        Arc::new(receiver),
+        Arc::new(ingest),
         &opentelemetry::global::meter("dark-factory"),
     )
+}
+
+/// The signature scheme of every loaded, opted-in plugin: what goes through the webhook receiver.
+pub(crate) fn receiver_schemes(
+    forge: &ForgeRouter,
+    plugins: &BTreeMap<String, PluginConfig>,
+) -> BTreeMap<String, SignatureScheme> {
+    plugins
+        .iter()
+        .filter(|(_, config)| config.webhook_receiver)
+        .filter_map(|(name, _)| {
+            let scheme = forge.client(name)?.signature_scheme()?;
+            Some((name.clone(), scheme.clone()))
+        })
+        .collect()
+}
+
+/// The routes the webhook receiver gets: `schemes` with the webhook secrets.
+pub(crate) fn receiver_routes(
+    forge: &ForgeRouter,
+    schemes: &BTreeMap<String, SignatureScheme>,
+) -> Vec<Route> {
+    schemes
+        .iter()
+        .filter_map(|(name, scheme)| {
+            let secret = forge.client(name)?.webhook_secret()?;
+            Some(Route {
+                plugin: name.clone(),
+                scheme: Some(wire_scheme(scheme)),
+                secret: secret.expose_secret().to_string(),
+            })
+        })
+        .collect()
+}
+
+fn wire_scheme(scheme: &SignatureScheme) -> wire::SignatureScheme {
+    let scheme = match scheme {
+        SignatureScheme::HmacSha256 { header, prefix } => {
+            wire::signature_scheme::Scheme::HmacSha256(wire::HmacSha256 {
+                header: header.clone(),
+                prefix: prefix.clone(),
+            })
+        }
+        SignatureScheme::StaticCredential { header, format } => {
+            let format = match format {
+                CredentialFormat::Basic => wire::CredentialFormat::Basic,
+                CredentialFormat::Raw => wire::CredentialFormat::Raw,
+            };
+            wire::signature_scheme::Scheme::StaticCredential(wire::StaticCredential {
+                header: header.clone(),
+                format: format.into(),
+            })
+        }
+    };
+    wire::SignatureScheme {
+        scheme: Some(scheme),
+    }
+}
+
+/// Only a plugin with the `webhooks` export can be routed through the webhook receiver.
+fn check_opt_in(plugin: &str, opted_in: bool, exports_webhooks: bool) -> anyhow::Result<()> {
+    if opted_in && !exports_webhooks {
+        anyhow::bail!(
+            "`plugins.{plugin}.webhookReceiver`: the plugin exports no `webhooks` interface"
+        );
+    }
+    Ok(())
 }
 
 /// The `webhookSecret` of one loaded plugin.
@@ -268,7 +358,12 @@ struct WebhookSecretEntry<'a> {
     plugin: &'a str,
     config: &'a WebhookSecretConfig,
     exports_webhooks: bool,
+    /// The secret is a `user:password` credential (`static-credential` with format `basic`).
+    basic_credential: bool,
 }
+
+/// The user of a generated `basic` credential.
+const BASIC_CREDENTIAL_USER: &str = "dark-factory";
 
 async fn resolve_secrets(
     entries: &[WebhookSecretEntry<'_>],
@@ -280,6 +375,7 @@ async fn resolve_secrets(
             plugin,
             config,
             exports_webhooks,
+            basic_credential,
         } = *entry;
         if !exports_webhooks {
             tracing::info!(
@@ -291,8 +387,12 @@ async fn resolve_secrets(
         let reference = &config.reference;
         let setting = format!("plugins.{plugin}.webhookSecret");
         let read = if config.generate {
-            let generated = random_hex_secret()
+            let mut generated = random_hex_secret()
                 .with_context(|| format!("cannot generate `{setting}`: secret `{reference}`"))?;
+            if basic_credential {
+                let password = generated.expose_secret();
+                generated = SecretString::from(format!("{BASIC_CREDENTIAL_USER}:{password}"));
+            }
             store.create_if_absent(reference, &generated).await
         } else {
             store.get(reference).await
@@ -317,17 +417,122 @@ struct DbProjects {
 struct ForgeWebhooks {
     forge: Arc<ForgeRouter>,
     applier: WebhookApplier,
+    pool: PgPool,
+    /// The plugins with `webhookReceiver: true`.
+    opted_in: BTreeSet<String>,
 }
 
 impl ForgeWebhooks {
-    fn new(forge: Arc<ForgeRouter>, pool: PgPool) -> Self {
-        let applier = WebhookApplier::new(pool, forge.clone());
-        Self { forge, applier }
+    fn new(forge: Arc<ForgeRouter>, pool: PgPool, opted_in: BTreeSet<String>) -> Self {
+        let applier = WebhookApplier::new(pool.clone(), forge.clone());
+        Self {
+            forge,
+            applier,
+            pool,
+            opted_in,
+        }
+    }
+
+    async fn direct(&self, plugin: &str, headers: &[(String, String)], body: &[u8]) -> Outcome {
+        match self.forge.handle_webhook(plugin, headers, body).await {
+            Ok(events) => match self.applier.apply(&events).await {
+                Ok(()) => Outcome::Applied,
+                Err(error) => apply_failed(plugin, error),
+            },
+            Err(error) => webhook_outcome(plugin, error),
+        }
+    }
+
+    /// A delivery of the receiver stream: at most once, its outcome recorded unless it may
+    /// succeed later.
+    async fn received(
+        &self,
+        plugin: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+        delivery: &ReceiverDelivery<'_>,
+        verified_by_receiver: bool,
+    ) -> Result<Outcome, df_db::DbError> {
+        let ReceiverDelivery {
+            receiver_id,
+            event_id,
+        } = *delivery;
+        if let Some(outcome) =
+            webhook_deliveries::recorded(&self.pool, receiver_id, event_id).await?
+        {
+            return Ok(duplicate(outcome));
+        }
+        let scheme = self
+            .forge
+            .client(plugin)
+            .and_then(PluginForgeClient::signature_scheme);
+        let admitted = admit(self.opted_in.contains(plugin), scheme, verified_by_receiver);
+        let parsed = match admitted {
+            Ok(()) if verified_by_receiver => self
+                .forge
+                .handle_preverified_webhook(plugin, headers, body)
+                .await
+                .map_err(|error| webhook_outcome(plugin, error)),
+            Ok(()) => self
+                .forge
+                .handle_webhook(plugin, headers, body)
+                .await
+                .map_err(|error| webhook_outcome(plugin, error)),
+            Err(rejection) => {
+                tracing::warn!(plugin, ?rejection, "receiver delivery not admitted");
+                Err(Outcome::Rejected(rejection))
+            }
+        };
+        Ok(match parsed {
+            Ok(events) => match self.applier.apply_delivery(&events, delivery).await {
+                Ok(Committed::Applied) => Outcome::Applied,
+                Ok(Committed::Duplicate(outcome)) => duplicate(outcome),
+                Err(error) => apply_failed(plugin, error),
+            },
+            Err(Outcome::Rejected(rejection)) => {
+                let rejected = DeliveryOutcome::Rejected;
+                if webhook_deliveries::record(&self.pool, receiver_id, event_id, rejected).await? {
+                    Outcome::Rejected(rejection)
+                } else {
+                    let first =
+                        webhook_deliveries::recorded(&self.pool, receiver_id, event_id).await?;
+                    duplicate(first.unwrap_or(rejected))
+                }
+            }
+            Err(outcome) => outcome,
+        })
     }
 }
 
+/// Whether a receiver delivery may reach a plugin: the plugin is opted in, and the receiver's
+/// mark says it checked the credential exactly when the plugin's scheme is a static one.
+fn admit(
+    opted_in: bool,
+    scheme: Option<&SignatureScheme>,
+    verified_by_receiver: bool,
+) -> Result<(), WebhookRejection> {
+    let Some(scheme) = scheme.filter(|_| opted_in) else {
+        return Err(WebhookRejection::NotFound);
+    };
+    if matches!(scheme, SignatureScheme::StaticCredential { .. }) != verified_by_receiver {
+        return Err(WebhookRejection::Unauthorized);
+    }
+    Ok(())
+}
+
+fn duplicate(outcome: DeliveryOutcome) -> Outcome {
+    Outcome::Duplicate {
+        applied: outcome == DeliveryOutcome::Applied,
+    }
+}
+
+fn apply_failed(plugin: &str, error: OrchestratorError) -> Outcome {
+    tracing::warn!(plugin, error = %error, "applying webhook events failed");
+    Outcome::Transient(IngestError::Apply(Box::new(error)))
+}
+
 #[async_trait]
-impl WebhookReceiver for ForgeWebhooks {
+impl WebhookIngest for ForgeWebhooks {
     fn is_loaded(&self, plugin: &str) -> bool {
         self.forge.has_plugin(plugin)
     }
@@ -344,21 +549,36 @@ impl WebhookReceiver for ForgeWebhooks {
         self.forge.client(plugin)?.webhook_secret().cloned()
     }
 
-    async fn receive(
+    fn signature_scheme(&self, plugin: &str) -> Option<SignatureScheme> {
+        self.forge.client(plugin)?.signature_scheme().cloned()
+    }
+
+    async fn ingest(
         &self,
         plugin: &str,
         headers: &[(String, String)],
         body: &[u8],
-    ) -> Result<(), WebhookRejection> {
-        let events = self
-            .forge
-            .handle_webhook(plugin, headers, body)
+        origin: &Origin,
+    ) -> Outcome {
+        let Origin::Receiver {
+            receiver_id,
+            delivery,
+            verified_by_receiver,
+        } = origin
+        else {
+            return self.direct(plugin, headers, body).await;
+        };
+        let event_id = delivery.to_string();
+        let delivery = ReceiverDelivery {
+            receiver_id,
+            event_id: &event_id,
+        };
+        self.received(plugin, headers, body, &delivery, *verified_by_receiver)
             .await
-            .map_err(|error| webhook_rejection(plugin, error))?;
-        self.applier.apply(&events).await.map_err(|error| {
-            tracing::warn!(plugin, error = %error, "applying webhook events failed");
-            WebhookRejection::Failed
-        })
+            .unwrap_or_else(|error| {
+                tracing::warn!(plugin, error = %error, "reading or recording a delivery failed");
+                Outcome::Transient(IngestError::Database(error))
+            })
     }
 }
 
@@ -371,9 +591,9 @@ fn webhook_setup(exports_webhooks: bool, has_secret: bool) -> WebhookSetup {
     }
 }
 
-/// The response to a delivery the plugin did not turn into events.
-fn webhook_rejection(plugin: &str, error: WebhookError) -> WebhookRejection {
-    match error {
+/// The outcome of a delivery the plugin did not turn into events.
+fn webhook_outcome(plugin: &str, error: WebhookError) -> Outcome {
+    let rejection = match error {
         WebhookError::NotFound => WebhookRejection::NotFound,
         WebhookError::Unverified => {
             tracing::debug!(plugin, "webhook signature not verified");
@@ -385,9 +605,10 @@ fn webhook_rejection(plugin: &str, error: WebhookError) -> WebhookRejection {
         }
         WebhookError::Failed(error) => {
             tracing::warn!(plugin, error = %error, "webhook handling failed");
-            WebhookRejection::Failed
+            return Outcome::Transient(IngestError::Plugin(error));
         }
-    }
+    };
+    Outcome::Rejected(rejection)
 }
 
 #[async_trait]
@@ -441,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn webhook_errors_map_to_their_rejection() {
+    fn webhook_errors_map_to_their_outcome() {
         let cases = [
             (WebhookError::NotFound, WebhookRejection::NotFound),
             (WebhookError::Unverified, WebhookRejection::Unauthorized),
@@ -449,14 +670,13 @@ mod tests {
                 WebhookError::InvalidInput("no action".into()),
                 WebhookRejection::Invalid,
             ),
-            (
-                WebhookError::Failed(IntegrationError::Internal("trap".into())),
-                WebhookRejection::Failed,
-            ),
         ];
         for (error, expected) in cases {
-            assert_eq!(webhook_rejection("forgejo", error), expected);
+            assert_rejected(&webhook_outcome("forgejo", error), expected);
         }
+        let failed = WebhookError::Failed(IntegrationError::Internal("trap".into()));
+        let outcome = webhook_outcome("forgejo", failed);
+        assert!(matches!(outcome, Outcome::Transient(_)), "{outcome:?}");
     }
 
     #[test]
@@ -648,8 +868,28 @@ mod tests {
             plugin: "forgejo",
             config,
             exports_webhooks,
+            basic_credential: false,
         };
         resolve_secrets(&[entry], store).await
+    }
+
+    #[tokio::test]
+    async fn generate_creates_a_basic_credential_as_user_and_password() {
+        let store = FakeSecretStore::new();
+        let config = webhook_config(true);
+        let entry = WebhookSecretEntry {
+            plugin: "probe",
+            config: &config,
+            exports_webhooks: true,
+            basic_credential: true,
+        };
+        let secrets = resolve_secrets(&[entry], &store).await.unwrap();
+        let value = secrets["probe"].expose_secret();
+        let password = value.strip_prefix("dark-factory:").expect("the user");
+        assert_eq!(password.len(), 64, "{value}");
+        assert!(password.chars().all(|c| c.is_ascii_hexdigit()), "{value}");
+        let [(_, stored)] = store.created().try_into().unwrap();
+        assert_eq!(stored.expose_secret(), value);
     }
 
     #[tokio::test]
@@ -790,6 +1030,20 @@ mod tests {
     }
 
     #[test]
+    fn opting_in_a_plugin_without_the_webhooks_export_fails_naming_the_setting() {
+        // No fixture component lacks the export, so the rule is checked on its inputs.
+        let error = check_opt_in("example", true, false).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("plugins.example.webhookReceiver"),
+            "{error}"
+        );
+        assert!(check_opt_in("example", false, false).is_ok());
+        assert!(check_opt_in("example", true, true).is_ok());
+    }
+
+    #[test]
     fn host_claimed_twice_fails_before_loading() {
         let plugins = BTreeMap::from([
             (
@@ -845,22 +1099,281 @@ mod tests {
         env.secrets.insert(&webhook_ref(), "s3cret");
         plugins.resolve_webhook_secrets(&env.secrets).await.unwrap();
         let forge = forge_client(plugins, pool.clone(), fixed_tokens(env.secrets.clone()));
-        let receiver = ForgeWebhooks::new(forge, pool.clone());
+        let receiver = ForgeWebhooks::new(forge, pool.clone(), BTreeSet::new());
 
         let (headers, body) = closed_pr_delivery("other");
-        let rejected = receiver.receive("forgejo", &headers, &body).await;
-        assert_eq!(rejected, Err(WebhookRejection::Unauthorized));
+        let rejected = receiver
+            .ingest("forgejo", &headers, &body, &Origin::Direct)
+            .await;
+        assert_rejected(&rejected, WebhookRejection::Unauthorized);
         let (headers, body) = closed_pr_delivery("s3cret");
-        receiver.receive("forgejo", &headers, &body).await.unwrap();
+        let accepted = receiver
+            .ingest("forgejo", &headers, &body, &Origin::Direct)
+            .await;
+        assert!(matches!(accepted, Outcome::Applied), "{accepted:?}");
 
-        let messages = df_db::tasks::list_undelivered_messages(&pool, env.task.id)
+        assert_eq!(webhook_messages(&pool, env.task.id).await, 1);
+    }
+
+    async fn webhook_messages(pool: &PgPool, task: df_core::TaskId) -> usize {
+        df_db::tasks::list_undelivered_messages(pool, task)
             .await
-            .unwrap();
-        let from_webhook = messages
+            .unwrap()
             .iter()
             .filter(|m| m.author == df_core::Principal::system(df_core::system_reason::WEBHOOK))
-            .count();
-        assert_eq!(from_webhook, 1);
+            .count()
+    }
+
+    fn assert_rejected(outcome: &Outcome, expected: WebhookRejection) {
+        assert!(
+            matches!(outcome, Outcome::Rejected(rejection) if *rejection == expected),
+            "{outcome:?}"
+        );
+    }
+
+    const EVENT_ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+    fn from_receiver(verified_by_receiver: bool) -> Origin {
+        Origin::Receiver {
+            receiver_id: "df-edge".into(),
+            delivery: EVENT_ID.parse().unwrap(),
+            verified_by_receiver,
+        }
+    }
+
+    async fn recorded(pool: &PgPool) -> Option<DeliveryOutcome> {
+        webhook_deliveries::recorded(pool, "df-edge", EVENT_ID)
+            .await
+            .unwrap()
+    }
+
+    /// The ingest over the plugin `name`, opted in to the receiver if `opted_in`.
+    async fn ingest_of(
+        pool: &PgPool,
+        store: &FakeSecretStore,
+        name: &str,
+        mut config: PluginConfig,
+        opted_in: bool,
+    ) -> ForgeWebhooks {
+        config.webhook_secret = Some(webhook_config(false));
+        let plugins = BTreeMap::from([(name.to_string(), config)]);
+        let mut plugins = load_forge_plugins(&engine(), &plugins, true).unwrap();
+        store.insert(&webhook_ref(), "s3cret");
+        plugins.resolve_webhook_secrets(store).await.unwrap();
+        let forge = forge_client(plugins, pool.clone(), fixed_tokens(store.clone()));
+        let opted_in = opted_in.then(|| name.to_string()).into_iter().collect();
+        ForgeWebhooks::new(forge, pool.clone(), opted_in)
+    }
+
+    /// An environment with task `DF-1` on the repository of [`closed_pr_delivery`], and the
+    /// ingest over Forgejo.
+    async fn closed_pr_env(opted_in: bool) -> (df_orchestrator::testing::Env, ForgeWebhooks) {
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let env = df_orchestrator::testing::Env::new(pool.clone()).await;
+        sqlx::query("UPDATE projects SET repo_url = 'http://localhost:13000/peter/demo'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let config = PluginConfig::new(crate::tests::forgejo_component());
+        let ingest = ingest_of(&pool, &env.secrets, "forgejo", config, opted_in).await;
+        (env, ingest)
+    }
+
+    /// A signed review requesting changes on the pull request of task `DF-1` in the repository
+    /// on `forge`.
+    fn review_delivery(secret: &str, forge: &str) -> (Vec<(String, String)>, Vec<u8>) {
+        let body = include_str!(
+            "../../../plugins/forgejo/tests/fixtures/webhooks/review_request_changes.json"
+        )
+        .replace("localhost:13000", forge)
+        .into_bytes();
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+        let signature = hex::encode(ring::hmac::sign(&key, &body));
+        let headers = vec![
+            (
+                "X-Forgejo-Event".to_string(),
+                "pull_request_rejected".to_string(),
+            ),
+            (
+                "X-Forgejo-Event-Type".to_string(),
+                "pull_request_review_rejected".to_string(),
+            ),
+            ("X-Forgejo-Signature".to_string(), signature),
+        ];
+        (headers, body)
+    }
+
+    /// The two calls a review makes to the forge: who the factory is and whether the reviewer
+    /// is a member. Returns its authority.
+    async fn review_forge() -> String {
+        use axum::routing::get;
+        let router = axum::Router::new()
+            .route(
+                "/api/v1/user",
+                get(|| async { r#"{"login":"factory-bot"}"# }),
+            )
+            .route(
+                "/api/v1/repos/peter/demo/collaborators/{login}/permission",
+                get(|| async { r#"{"permission":"write"}"# }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let authority = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        authority
+    }
+
+    /// [`closed_pr_env`] with the project's repository on `forge`.
+    async fn review_env(forge: &str) -> (df_orchestrator::testing::Env, ForgeWebhooks) {
+        let (env, ingest) = closed_pr_env(true).await;
+        sqlx::query("UPDATE projects SET repo_url = $1")
+            .bind(format!("http://{forge}/peter/demo"))
+            .execute(&env.ctx.pool)
+            .await
+            .unwrap();
+        (env, ingest)
+    }
+
+    #[tokio::test]
+    async fn a_receiver_delivery_has_the_same_effect_as_a_direct_one_and_applies_once() {
+        let forge = review_forge().await;
+        let (env, ingest) = review_env(&forge).await;
+        let (headers, body) = review_delivery("s3cret", &forge);
+        let origin = from_receiver(false);
+
+        let first = ingest.ingest("forgejo", &headers, &body, &origin).await;
+        assert!(matches!(first, Outcome::Applied), "{first:?}");
+        let again = ingest.ingest("forgejo", &headers, &body, &origin).await;
+        assert!(
+            matches!(again, Outcome::Duplicate { applied: true }),
+            "{again:?}"
+        );
+
+        assert_eq!(webhook_messages(&env.ctx.pool, env.task.id).await, 1);
+        assert_eq!(
+            recorded(&env.ctx.pool).await,
+            Some(DeliveryOutcome::Applied)
+        );
+        let (direct_env, direct) = review_env(&forge).await;
+        let outcome = direct
+            .ingest("forgejo", &headers, &body, &Origin::Direct)
+            .await;
+        assert!(matches!(outcome, Outcome::Applied), "{outcome:?}");
+        assert_eq!(queued(&env).await, queued(&direct_env).await);
+    }
+
+    /// What is queued for the task, without the ids and times of its environment.
+    async fn queued(env: &df_orchestrator::testing::Env) -> Vec<String> {
+        df_db::tasks::list_undelivered_messages(&env.ctx.pool, env.task.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| format!("{:?} {:?} {:?}", m.author, m.content, m.forge_event))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_forged_delivery_passed_on_by_the_receiver_is_rejected_and_recorded() {
+        let (env, ingest) = closed_pr_env(true).await;
+        let (headers, body) = closed_pr_delivery("forged");
+        let origin = from_receiver(false);
+
+        let first = ingest.ingest("forgejo", &headers, &body, &origin).await;
+        assert_rejected(&first, WebhookRejection::Unauthorized);
+        let again = ingest.ingest("forgejo", &headers, &body, &origin).await;
+        assert!(
+            matches!(again, Outcome::Duplicate { applied: false }),
+            "{again:?}"
+        );
+
+        assert_eq!(webhook_messages(&env.ctx.pool, env.task.id).await, 0);
+        assert_eq!(
+            recorded(&env.ctx.pool).await,
+            Some(DeliveryOutcome::Rejected)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_receiver_delivery_for_a_plugin_that_is_not_opted_in_is_rejected() {
+        let (env, ingest) = closed_pr_env(false).await;
+        let (headers, body) = closed_pr_delivery("s3cret");
+
+        let outcome = ingest
+            .ingest("forgejo", &headers, &body, &from_receiver(false))
+            .await;
+
+        assert_rejected(&outcome, WebhookRejection::NotFound);
+        assert_eq!(webhook_messages(&env.ctx.pool, env.task.id).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_static_credential_checked_by_the_receiver_is_trusted() {
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let mut config = PluginConfig::new(crate::tests::probe_component());
+        config
+            .settings
+            .insert("probe-signature-scheme".into(), "static-raw".into());
+        let ingest = ingest_of(&pool, &FakeSecretStore::new(), "probe", config, true).await;
+        // The receiver removed the credential header.
+        let headers = [("x-probe-mode".to_string(), "skip".to_string())];
+
+        let outcome = ingest
+            .ingest("probe", &headers, b"{}", &from_receiver(true))
+            .await;
+
+        assert!(matches!(outcome, Outcome::Applied), "{outcome:?}");
+        assert_eq!(recorded(&pool).await, Some(DeliveryOutcome::Applied));
+    }
+
+    #[tokio::test]
+    async fn the_receiver_gets_the_routes_of_the_opted_in_plugins_only() {
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let store = FakeSecretStore::new();
+        store.insert(&webhook_ref(), "s3cret");
+        let mut forgejo = PluginConfig::new(crate::tests::forgejo_component());
+        forgejo.webhook_secret = Some(webhook_config(false));
+        let mut probe = PluginConfig::new(crate::tests::probe_component());
+        probe.webhook_secret = Some(webhook_config(false));
+        probe.hosts = vec![df_core::config::HostRoute::Host("forge.test".into())];
+        probe.webhook_receiver = true;
+        let configs = BTreeMap::from([
+            ("forgejo".to_string(), forgejo),
+            ("probe".to_string(), probe),
+        ]);
+        let mut plugins = load_forge_plugins(&engine(), &configs, true).unwrap();
+        plugins.resolve_webhook_secrets(&store).await.unwrap();
+        let forge = forge_client(plugins, pool, fixed_tokens(store));
+
+        let routes = receiver_routes(&forge, &receiver_schemes(&forge, &configs));
+
+        let [route] = routes.as_slice() else {
+            panic!("one route expected: {}", routes.len());
+        };
+        assert_eq!(route.plugin, "probe");
+        assert_eq!(route.secret, "s3cret");
+        assert!(route.scheme.is_some());
+    }
+
+    #[test]
+    fn the_receivers_mark_counts_only_for_a_static_credential_plugin() {
+        let hmac = SignatureScheme::HmacSha256 {
+            header: "X-Signature".into(),
+            prefix: String::new(),
+        };
+        let fixed = SignatureScheme::StaticCredential {
+            header: "Authorization".into(),
+            format: CredentialFormat::Raw,
+        };
+        let unauthorized = Err(WebhookRejection::Unauthorized);
+
+        assert_eq!(admit(true, Some(&hmac), false), Ok(()));
+        assert_eq!(admit(true, Some(&hmac), true), unauthorized);
+        assert_eq!(admit(true, Some(&fixed), true), Ok(()));
+        assert_eq!(admit(true, Some(&fixed), false), unauthorized);
+        assert_eq!(
+            admit(false, Some(&fixed), true),
+            Err(WebhookRejection::NotFound)
+        );
+        assert_eq!(admit(true, None, false), Err(WebhookRejection::NotFound));
     }
 
     /// The forge router `serve` builds after resolving `webhookSecret` from `store`.
@@ -944,6 +1457,7 @@ mod tests {
         let receiver = ForgeWebhooks::new(
             forge_client(plugins, pool.clone(), fixed_tokens(store)),
             pool,
+            BTreeSet::new(),
         );
 
         assert_eq!(receiver.setup("forgejo"), WebhookSetup::NoSecret);
@@ -956,7 +1470,8 @@ mod tests {
         let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
         let store = FakeSecretStore::new();
         store.insert(&webhook_ref(), "s3cret");
-        let receiver = ForgeWebhooks::new(forge_with_resolved_secret(&store, false).await, pool);
+        let forge = forge_with_resolved_secret(&store, false).await;
+        let receiver = ForgeWebhooks::new(forge, pool, BTreeSet::new());
 
         assert_eq!(receiver.setup("absent"), WebhookSetup::NotLoaded);
         assert!(receiver.secret("absent").is_none());
@@ -969,7 +1484,7 @@ mod tests {
         let store = FakeSecretStore::new();
         store.insert(&webhook_ref(), "s3cret");
         let forge = forge_with_resolved_secret(&store, false).await;
-        let receiver = ForgeWebhooks::new(forge, pool);
+        let receiver = ForgeWebhooks::new(forge, pool, BTreeSet::new());
 
         assert_eq!(receiver.setup("forgejo"), WebhookSetup::Ready);
         assert!(receiver.has_endpoint("forgejo"));

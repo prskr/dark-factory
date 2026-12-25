@@ -116,6 +116,19 @@ fn data_keys_have_their_own_name_in_the_default_store() {
 }
 
 #[test]
+fn the_webhook_receiver_key_has_its_own_name_in_the_default_store() {
+    assert_eq!(
+        GeneratedSecrets::Kubernetes.webhook_receiver_key(),
+        r("k8s://df-webhook-receiver-key/key")
+    );
+    let prefix = GeneratedSecrets::with_prefix(&r("bao://secret/dark-factory")).unwrap();
+    assert_eq!(
+        prefix.webhook_receiver_key(),
+        r("bao://secret/dark-factory/df-webhook-receiver-key")
+    );
+}
+
+#[test]
 fn a_512_byte_prefix_and_key_id_999999999_give_a_valid_reference() {
     let longest = format!("bao://{}", "a".repeat(MAX_PREFIX_BYTES - "bao://".len()));
     let prefix = GeneratedSecrets::with_prefix(&r(&longest)).unwrap();

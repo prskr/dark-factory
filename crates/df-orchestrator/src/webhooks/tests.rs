@@ -5,6 +5,7 @@ use df_core::seams::ReviewVerdict;
 use df_core::testing::{FakeForgeClient, ForgeCall};
 use df_core::{IntegrationError, Principal, RunOutcome};
 use df_db::tasks::list_undelivered_messages;
+use df_db::webhook_deliveries::DeliveryOutcome;
 use serde_json::Value;
 
 use super::*;
@@ -329,6 +330,96 @@ fn mention_on_issue(number: u64, actor: &str) -> ParsedEvent {
         actor: actor.into(),
         mentions: vec![FakeForgeClient::DEFAULT_BOT_LOGIN.into()],
     })
+}
+
+/// Two tasks linked to issue 7, both woken by a mention on it.
+async fn two_tasks_on_issue_7(env: &Env) -> [TaskId; 2] {
+    env.forge.set_author_role("alice", AuthorRole::Member);
+    set_wake(env, "members").await;
+    [
+        agent_created_child(env, 7).await,
+        agent_created_child(env, 7).await,
+    ]
+}
+
+/// Makes every message for `task_id` fail.
+async fn refuse_messages(env: &Env, task_id: TaskId) {
+    for statement in [
+        "CREATE FUNCTION refuse_message() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$"
+            .to_string(),
+        format!(
+            "CREATE TRIGGER refuse_message BEFORE INSERT ON task_messages FOR EACH ROW
+             WHEN (NEW.task_id = '{}') EXECUTE FUNCTION refuse_message()",
+            task_id.as_uuid()
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&env.ctx.pool)
+            .await
+            .unwrap();
+    }
+}
+
+const DELIVERY: ReceiverDelivery<'static> = ReceiverDelivery {
+    receiver_id: "df-edge",
+    event_id: "01JAAAAAAAAAAAAAAAAAAAAAAA",
+};
+
+async fn recorded(env: &Env) -> Option<DeliveryOutcome> {
+    webhook_deliveries::recorded(&env.ctx.pool, DELIVERY.receiver_id, DELIVERY.event_id)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_delivery_that_wakes_two_tasks_is_applied_completely_or_not_at_all() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+    let [first, second] = two_tasks_on_issue_7(&env).await;
+    // The later write of the transaction fails.
+    refuse_messages(&env, first.max(second)).await;
+    let events = [mention_on_issue(7, "alice")];
+
+    applier(&env).apply(&events).await.unwrap_err();
+    applier(&env)
+        .apply_delivery(&events, &DELIVERY)
+        .await
+        .unwrap_err();
+
+    assert_eq!(queued(&env, first).await, 0);
+    assert_eq!(queued(&env, second).await, 0);
+    assert_eq!(recorded(&env).await, None);
+}
+
+#[tokio::test]
+async fn a_receiver_delivery_is_applied_once_and_then_reports_the_recorded_outcome() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+    let [first, second] = two_tasks_on_issue_7(&env).await;
+    let events = [mention_on_issue(7, "alice")];
+
+    let done = applier(&env).apply_delivery(&events, &DELIVERY).await;
+    assert_eq!(done.unwrap(), Committed::Applied);
+    let again = applier(&env).apply_delivery(&events, &DELIVERY).await;
+    assert_eq!(
+        again.unwrap(),
+        Committed::Duplicate(DeliveryOutcome::Applied)
+    );
+
+    assert_eq!(queued(&env, first).await, 1);
+    assert_eq!(queued(&env, second).await, 1);
+}
+
+#[tokio::test]
+async fn a_receiver_delivery_without_anything_to_write_is_recorded() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+
+    let done = applier(&env).apply_delivery(&[], &DELIVERY).await;
+
+    assert_eq!(done.unwrap(), Committed::Applied);
+    assert_eq!(recorded(&env).await, Some(DeliveryOutcome::Applied));
 }
 
 #[tokio::test]

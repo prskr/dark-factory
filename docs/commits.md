@@ -25,6 +25,7 @@ A scope is a component that a non-developer recognizes, not a crate name. A sub-
 | `control-plane` | `crates/dark-factory`, `df-core`, `df-db`, `df-orchestrator`, `df-proto`, `df-telemetry`, `df-tls`, `df-artifact-types` |
 | `runtime` | `crates/factory-agent`, `df-harness`, `df-agent-channel`, `df-sandbox-contract` |
 | `gateway` | `crates/df-gateway`, `df-gateway-control` |
+| `webhook-receiver` | `crates/df-webhook-receiver`, `deploy/helm/webhook-receiver`, `deploy/compose/webhook-receiver` |
 | `minion` | `crates/df-minion` |
 | `kubernetes` | `crates/df-k8s` |
 | `plugins` | `crates/df-plugins`, `plugins/forge-common`, `plugins/test-probe`, `plugins/test-secret-store` |

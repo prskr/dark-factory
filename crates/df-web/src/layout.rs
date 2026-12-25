@@ -114,6 +114,8 @@ pub enum Nav {
     Routines,
     /// Egress rules (desktop only).
     Allowlist,
+    /// The webhook receiver; only with `webhookReceiver` configured.
+    WebhookReceiver,
     /// Network traffic (desktop only).
     EgressLog,
     /// Pages outside the navigation (login errors, 403).
@@ -165,6 +167,8 @@ pub struct Shell {
     pub alerts: Vec<CredentialAlert>,
     /// A toast the page shows once on load, in the toast region.
     pub toast: Option<String>,
+    /// `webhookReceiver` is configured: the settings sidebar has its page.
+    pub webhook_receiver: bool,
 }
 
 impl Shell {
@@ -180,6 +184,7 @@ impl Shell {
             code_theme_url: Some(state.code_theme.url().to_owned()),
             alerts,
             toast: None,
+            webhook_receiver: state.receiver.is_some(),
         }
     }
 }
@@ -333,7 +338,7 @@ fn document(
                 div class="flex min-h-dvh" {
                     // The rail creates tasks everywhere; the compose link of the chat and routine pages is for the floating button.
                     @if nav != Nav::None { (rail(nav, if matches!(nav, Nav::Chats | Nav::Routines) { "/tasks/compose" } else { compose_href }, shell)) }
-                    @if is_settings(nav) { (settings_sidebar(nav)) }
+                    @if is_settings(nav) { (settings_sidebar(nav, shell.webhook_receiver)) }
                     main class={"min-w-0 flex-1 " (if workspace.is_some() { "" } else { "w-full px-4 py-4 pb-38 md:px-10 md:py-8 md:pb-8" })} {
                         (board_alert(&shell.alerts, workspace.is_some()))
                         (body)

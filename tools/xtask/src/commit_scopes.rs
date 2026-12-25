@@ -42,6 +42,14 @@ pub(crate) const SCOPES: &[Scope] = &[
         covers: &["crates/df-gateway", "crates/df-gateway-control"],
     },
     Scope {
+        name: "webhook-receiver",
+        covers: &[
+            "crates/df-webhook-receiver",
+            "deploy/helm/webhook-receiver",
+            "deploy/compose/webhook-receiver",
+        ],
+    },
+    Scope {
         name: "minion",
         covers: &["crates/df-minion"],
     },

@@ -238,6 +238,19 @@ pub(crate) fn plugin_client(
     )
 }
 
+/// The test probe declaring the signature scheme `scheme` (setting `probe-signature-scheme`).
+pub(crate) fn probe_client(scheme: &str) -> anyhow::Result<PluginForgeClient> {
+    named_plugin_client(
+        &PluginEngine::new()?,
+        "probe",
+        &probe(),
+        TOKEN,
+        Duration::from_secs(30),
+        64 << 20,
+        BTreeMap::from([("probe-signature-scheme".to_string(), scheme.to_string())]),
+    )
+}
+
 /// The plugin `github` reading `token` as forge credential, and its entry under `plugins`, which
 /// routes `host` to the API at `api_url` with bearer authentication.
 pub(crate) fn github_client(
@@ -516,7 +529,14 @@ fn named_plugin_client(
     secrets.insert(&forge_token_ref(), token);
     let tokens = HostCredentialTokens::new(Arc::new(secrets), RoutingTable::default())?;
     Ok(PluginForgeClient::new(
-        PluginHost::from_bytes(engine, name, component, timeout, memory_limit)?,
+        PluginHost::from_bytes_with_settings(
+            engine,
+            name,
+            component,
+            timeout,
+            memory_limit,
+            &settings,
+        )?,
         Arc::new(tokens),
         settings,
     ))

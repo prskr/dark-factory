@@ -1,17 +1,27 @@
 //! `handle-webhook`: maps Forgejo webhook deliveries to the normalized events. The host checks the
 //! signature; this module extracts it and parses the payload, without network access.
 
+use forge_common::webhook::{self, Branch, Repository, User, header, without_code};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::darkfactory::integrations::types::{Error, IssueRef, PullRequestRef, RepoRef};
 use crate::exports::darkfactory::integrations::pull_requests::ReviewVerdict;
 use crate::exports::darkfactory::integrations::webhooks::{
-    CiFailed, CommentCreated, ParsedEvent, PullRequestClosed, ReviewSubmitted, WebhookEvent,
+    CiFailed, CommentCreated, HmacScheme, ParsedEvent, PullRequestClosed, ReviewSubmitted, Scheme,
+    WebhookEvent,
 };
 
 const EVENT_HEADER: &str = "x-forgejo-event";
-const SIGNATURE_HEADER: &str = "x-forgejo-signature";
+const SIGNATURE_HEADER: &str = "X-Forgejo-Signature";
+
+/// What [`signature`] reads, declared to the host.
+pub(crate) fn scheme() -> Scheme {
+    Scheme::HmacSha256(HmacScheme {
+        header: SIGNATURE_HEADER.to_string(),
+        prefix: String::new(),
+    })
+}
 
 /// The hex-decoded `X-Forgejo-Signature`, `None` if the header is missing or not hex.
 pub(crate) fn signature(headers: &[(String, String)]) -> Option<Vec<u8>> {
@@ -37,50 +47,51 @@ pub(crate) fn parse(headers: &[(String, String)], body: &[u8]) -> Result<Vec<Par
     Ok(parsed.into_iter().collect())
 }
 
-fn review(body: &[u8], verdict: ReviewVerdict) -> Result<Option<ParsedEvent>, Error> {
+/// The event of a pull request delivery with `action`, built by `event` from the pull request,
+/// its head branch, the sender and the merged flag.
+fn pull_request_event(
+    body: &[u8],
+    action: &str,
+    event: impl FnOnce(PullRequestRef, String, String, bool) -> WebhookEvent,
+) -> Result<Option<ParsedEvent>, Error> {
     let p: PullRequestPayload = payload(body)?;
-    if p.action != "reviewed" {
+    if p.action != action {
         return Ok(None);
     }
     let Some(head) = p.pull_request.head.of_repository(p.repository.id) else {
         return Ok(None);
     };
     let (repo_url, repo) = p.repository.into_parts();
+    let pr = PullRequestRef {
+        repo,
+        number: p.pull_request.number,
+    };
     Ok(Some(ParsedEvent {
         repo_url,
-        event: WebhookEvent::ReviewSubmitted(ReviewSubmitted {
-            pr: PullRequestRef {
-                repo,
-                number: p.pull_request.number,
-            },
-            head,
-            actor: p.sender.login,
-            verdict,
-        }),
+        event: event(pr, head, p.sender.login, p.pull_request.merged),
     }))
 }
 
-fn closed(body: &[u8]) -> Result<Option<ParsedEvent>, Error> {
-    let p: PullRequestPayload = payload(body)?;
-    if p.action != "closed" {
-        return Ok(None);
-    }
-    let Some(head) = p.pull_request.head.of_repository(p.repository.id) else {
-        return Ok(None);
-    };
-    let (repo_url, repo) = p.repository.into_parts();
-    Ok(Some(ParsedEvent {
-        repo_url,
-        event: WebhookEvent::PullRequestClosed(PullRequestClosed {
-            pr: PullRequestRef {
-                repo,
-                number: p.pull_request.number,
-            },
+fn review(body: &[u8], verdict: ReviewVerdict) -> Result<Option<ParsedEvent>, Error> {
+    pull_request_event(body, "reviewed", |pr, head, actor, _| {
+        WebhookEvent::ReviewSubmitted(ReviewSubmitted {
+            pr,
             head,
-            actor: p.sender.login,
-            merged: p.pull_request.merged,
-        }),
-    }))
+            actor,
+            verdict,
+        })
+    })
+}
+
+fn closed(body: &[u8]) -> Result<Option<ParsedEvent>, Error> {
+    pull_request_event(body, "closed", |pr, head, actor, merged| {
+        WebhookEvent::PullRequestClosed(PullRequestClosed {
+            pr,
+            head,
+            actor,
+            merged,
+        })
+    })
 }
 
 fn comment(body: &[u8]) -> Result<Option<ParsedEvent>, Error> {
@@ -154,85 +165,13 @@ fn mentions(text: &str) -> Vec<String> {
     found
 }
 
-/// `text` with every code span and fenced block replaced by a space.
-fn without_code(text: &str) -> String {
-    let mut prose = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find('`') {
-        let (before, from) = rest.split_at(start);
-        prose.push_str(before);
-        let ticks = from.len() - from.trim_start_matches('`').len();
-        let (fence, after) = from.split_at(ticks);
-        if let Some(end) = after.find(fence) {
-            prose.push(' ');
-            rest = after.split_at(end + ticks).1;
-        } else {
-            // An unclosed run of backticks is literal text.
-            prose.push_str(fence);
-            rest = after;
-        }
-    }
-    prose.push_str(rest);
-    prose
-}
-
-fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    headers
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value.as_str())
-}
-
 fn payload<P: DeserializeOwned>(body: &[u8]) -> Result<P, Error> {
-    serde_json::from_slice(body)
-        .map_err(|e| Error::InvalidInput(format!("malformed Forgejo webhook payload: {e}")))
+    webhook::payload("Forgejo", body).map_err(Error::InvalidInput)
 }
 
-#[derive(Deserialize)]
-struct User {
-    login: String,
-}
-
-#[derive(Deserialize)]
-struct Repository {
-    id: u64,
-    html_url: String,
-    name: String,
-    owner: User,
-}
-
-impl Repository {
-    fn into_parts(self) -> (String, RepoRef) {
-        (
-            self.html_url,
-            RepoRef {
-                owner: self.owner.login,
-                name: self.name,
-            },
-        )
-    }
-}
-
-#[derive(Deserialize)]
-struct RepositoryId {
-    id: u64,
-}
-
-#[derive(Deserialize)]
-struct Branch {
-    #[serde(rename = "ref")]
-    branch: String,
-    /// `null` once a fork is deleted.
-    repo: Option<RepositoryId>,
-}
-
-impl Branch {
-    /// The branch name, `None` for a branch of another repository than `base`: a fork's branch can
-    /// carry a task branch name.
-    fn of_repository(self, base: u64) -> Option<String> {
-        self.repo
-            .is_some_and(|r| r.id == base)
-            .then_some(self.branch)
+impl From<(String, String)> for RepoRef {
+    fn from((owner, name): (String, String)) -> Self {
+        Self { owner, name }
     }
 }
 

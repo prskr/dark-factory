@@ -25,6 +25,26 @@
     "fullnameOverride": { "type": "string" },
     "instanceName": { "type": "string", "minLength": 1 },
     "publicUrl": { "type": "string" },
+    "webhookReceiver": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": { "type": "string", "pattern": "^(https://.+)?$" },
+        "id": { "type": "string" },
+        "publicUrl": { "type": "string" },
+        "retention": { "type": "string" },
+        "signingKey": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "ref": { "type": "string" } }
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "ca": { "type": "string" } }
+        }
+      }
+    },
     "image": {
       "type": "object",
       "required": ["pullPolicy", "controlPlane", "runtime", "harness"],
@@ -538,6 +558,7 @@
             "clusterResourceNamespace": { "type": "string", "minLength": 1 },
             "existingIssuer": {
               "type": "object",
+              "description": "An existing CA-type cert-manager issuer (CA, Vault or similar) that fills `ca.crt` in its certificate Secrets: the control plane reads `ca.crt` as `agent.tls.clientCaFile` and does not start without it. ACME issuers leave `ca.crt` empty.",
               "properties": {
                 "name": { "type": "string" },
                 "kind": { "type": "string", "enum": ["Issuer", "ClusterIssuer"] }
@@ -675,11 +696,12 @@
           }
         },
         "authScheme": { "enum": ["token", "bearer"] },
+        "webhookReceiver": { "type": "boolean" },
         "extraHosts": {
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(\\*\\.)?[A-Za-z0-9]([-A-Za-z0-9.]*[A-Za-z0-9])?$"
+            "pattern": "^(\\*\\.|[A-Za-z0-9][-A-Za-z0-9]*\\*\\.)?[A-Za-z0-9]([-A-Za-z0-9.]*[A-Za-z0-9])?$"
           }
         },
         "webhookSecret": {
@@ -736,10 +758,10 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(\\*\\.)?[A-Za-z0-9]([-A-Za-z0-9.]*[A-Za-z0-9])?$"
+            "pattern": "^(\\*\\.|[A-Za-z0-9][-A-Za-z0-9]*\\*\\.)?[A-Za-z0-9]([-A-Za-z0-9.]*[A-Za-z0-9])?$"
           }
         },
-        "callTimeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "callTimeoutSeconds":{ "type": "integer", "minimum": 1, "maximum": 300 },
         "memoryMib": { "type": "integer", "minimum": 1 }
       },
       "additionalProperties": false,

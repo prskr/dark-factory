@@ -104,6 +104,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Config - Project memory | Memory tab of the project settings page (full screen); empty, memory off, filter open (main column only); edit and new memory modals (modal only); delete confirmation (dialog only); phone |
 | Config - Project memory undo | Memory tab filtered by a run (main column only); undo confirmation (dialog only); undo result with skipped memories (main column only) |
 | Config - Routines | Routines: list (full screen); new routine with next-firing preview, edit with an invalid schedule (modal only); delete confirmation (dialog only); task details created by a routine and by a deleted routine (partial boards: details Properties only); phone list and form sheet |
+| Config - Webhook receiver | Integrations tab with the receiver URL (full screen); incoming webhook group with the receiver URL, without `webhookReceiver.publicUrl` and with a Basic credential (group only); admin page "Webhook receiver" connected (full screen), not connected and retention warning (main column only); phone |
 | Empty states | One board per empty state |
 | Network | Egress rules: table with task entries (full screen); deny rule listed, search (partial boards: main column only); new and edit modals (modal only) |
 | Network - Graph | Traffic view: live traffic (full screen); node hover (graph panel and popover); allow modals (modal only); deny always (events panel only) |

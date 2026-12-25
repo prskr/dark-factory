@@ -24,8 +24,9 @@
 ///     instance and injects the `Authorization` header itself. Plugins never
 ///     see credentials; an `Authorization` header set by a plugin is replaced.
 ///   * Non-secret settings come from `wasi:config/store`.
-///   * Webhook secrets stay in the host; plugins check signatures through
-///     `webhook-signature.verify`.
+///   * Webhook secrets stay in the host; plugins declare how a delivery is authenticated
+///     through `webhooks.signature-scheme`, check HMAC signatures through
+///     `webhook-signature.verify`, and leave static credentials to the host.
 ///   * Plugins may log to stderr; the host forwards it to its tracing output.
 ///
 /// Configuration keys every integration plugin reads:
@@ -535,7 +536,42 @@ interface webhooks {
         event: webhook-event,
     }
 
-    /// Parses one delivery after checking its signature with `webhook-signature.verify`.
+    /// Where an HMAC-SHA256 plugin finds its signature: the hex value of `header` after `prefix`
+    /// (empty for none). The header name matches case-insensitively, the value is trimmed.
+    record hmac-scheme {
+        header: string,
+        prefix: string,
+    }
+
+    enum credential-format {
+        /// The header value is `Basic <base64 of user:password>`.
+        basic,
+        /// The header value is the token.
+        raw,
+    }
+
+    /// A fixed credential in `header`, for a forge that signs nothing.
+    record static-credential-scheme {
+        header: string,
+        format: credential-format,
+    }
+
+    /// How a delivery is authenticated. Named `scheme` because the function `signature-scheme`
+    /// takes the longer name.
+    variant scheme {
+        /// `handle-webhook` passes the signature to `webhook-signature.verify`.
+        hmac-sha256(hmac-scheme),
+        /// The host checks the credential, removes the header and then calls `handle-webhook`,
+        /// which must not call `verify` (it returns false).
+        static-credential(static-credential-scheme),
+    }
+
+    /// The plugin's authentication scheme. The host calls it once at load time, without project,
+    /// credential or network, and refuses the plugin on an empty header.
+    signature-scheme: func() -> scheme;
+
+    /// Parses one delivery after checking its signature with `webhook-signature.verify` (not for
+    /// `static-credential`, see `scheme`).
     /// Unknown events yield an empty list; a malformed payload yields `invalid-input`.
     /// Runs without network access.
     handle-webhook: func(headers: list<tuple<string, string>>, body: list<u8>) -> result<list<parsed-event>, error>;

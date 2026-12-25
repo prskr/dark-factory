@@ -93,8 +93,9 @@ rules:
     resources: ["secrets", "services"]
     verbs: ["get"]
   # The control plane creates the generated webhook Secrets, the persona signing keys
-  # (`df-persona-key-<id>`) and the data keys (`df-db-key-<id>`), replaces a signing key when a
-  # board member rotates it, and deletes a data key it discards (`dataKey.discardUnreadable`).
+  # (`df-persona-key-<id>`), the data keys (`df-db-key-<id>`) and the webhook receiver's signing
+  # key (`df-webhook-receiver-key`), replaces a signing key when a board member rotates it, and
+  # deletes a data key it discards (`dataKey.discardUnreadable`).
   # None of the verbs can be limited by name: the ids are not known in advance.
   - apiGroups: [""]
     resources: ["secrets"]

@@ -20,7 +20,7 @@ pub(crate) struct HttpPolicy {
     /// [`HttpPolicy::for_base_url_without_credential`] sets it; the configuration decides whether
     /// an `http://` base URL is acceptable.
     plain_http_to_authority: bool,
-    /// Further HTTPS hosts, reached without the credential: `host` or `*.suffix`.
+    /// Further HTTPS hosts, reached without the credential: see [`matches_extra_host`].
     extra_hosts: Vec<String>,
     /// Set when a request that carried the credential got HTTP `401`.
     unauthorized: Option<Arc<AtomicBool>>,
@@ -106,7 +106,8 @@ impl HttpPolicy {
         })
     }
 
-    /// Also allows HTTPS requests to `hosts` (`host` or `*.suffix`), which carry no credential.
+    /// Also allows HTTPS requests to `hosts` (`host`, `*.suffix` or `prefix*.suffix`), which carry
+    /// no credential.
     pub(crate) fn with_extra_hosts(mut self, hosts: &[String]) -> Self {
         self.extra_hosts = hosts.iter().map(|h| h.to_ascii_lowercase()).collect();
         self
@@ -116,12 +117,7 @@ impl HttpPolicy {
         let host = host.to_ascii_lowercase();
         self.extra_hosts
             .iter()
-            .any(|allowed| match allowed.strip_prefix("*.") {
-                Some(suffix) => host
-                    .strip_suffix(suffix)
-                    .is_some_and(|head| head.ends_with('.')),
-                None => host == *allowed,
-            })
+            .any(|allowed| matches_extra_host(allowed, &host))
     }
 
     /// Also allows `http` (for tests against a local mock server).
@@ -166,6 +162,22 @@ impl HttpPolicy {
         value.set_sensitive(true);
         headers.insert(AUTHORIZATION, value);
         Ok(())
+    }
+}
+
+/// Whether `host` matches the `extraHosts` entry `allowed`: `*.suffix` (any depth below
+/// `suffix`), `prefix*.suffix` (one label starting with `prefix`, then `suffix`) or a host name.
+fn matches_extra_host(allowed: &str, host: &str) -> bool {
+    if let Some(suffix) = allowed.strip_prefix("*.") {
+        return host
+            .strip_suffix(suffix)
+            .is_some_and(|head| head.ends_with('.'));
+    }
+    match allowed.split_once("*.") {
+        Some((prefix, suffix)) if !prefix.contains('.') => host
+            .split_once('.')
+            .is_some_and(|(label, rest)| label.starts_with(prefix) && rest == suffix),
+        _ => host == allowed,
     }
 }
 
@@ -279,6 +291,21 @@ mod tests {
             "http://a.example.com/",
         ] {
             assert!(p.admit(&uri(url), &mut HeaderMap::new()).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn an_extra_host_with_a_label_prefix_matches_only_that_first_label() {
+        let p =
+            policy().with_extra_hosts(&["productionresultssa*.blob.core.windows.net".to_string()]);
+        let admit = |url: &str| p.admit(&uri(url), &mut HeaderMap::new());
+        admit("https://productionresultssa7.blob.core.windows.net/x").unwrap();
+        for url in [
+            "https://other.blob.core.windows.net/",
+            "https://a.productionresultssa7.blob.core.windows.net/",
+            "https://productionresultssa7.blob.core.windows.net.evil.org/",
+        ] {
+            assert!(admit(url).is_err(), "{url}");
         }
     }
 

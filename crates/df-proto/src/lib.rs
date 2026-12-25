@@ -106,6 +106,23 @@ pub mod gateway {
     }
 }
 
+/// The link between the webhook receiver and the control plane. No JSON form: nothing needs one.
+pub mod webhook {
+    pub mod v1 {
+        tonic::include_proto!("darkfactory.webhook.v1");
+
+        impl std::fmt::Debug for Route {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct("Route")
+                    .field("plugin", &self.plugin)
+                    .field("scheme", &self.scheme)
+                    .field("secret", &"<redacted>")
+                    .finish()
+            }
+        }
+    }
+}
+
 pub mod push_reasons;
 pub mod time;
 
@@ -249,6 +266,23 @@ mod tests {
             format!("{snapshot:#?}"),
         ] {
             assert!(!debug.contains("sk-ant-secret"), "{debug}");
+        }
+    }
+
+    #[test]
+    fn webhook_route_debug_omits_the_secret() {
+        use super::webhook::v1::{Route, Routes};
+        let route = Route {
+            plugin: "github".into(),
+            secret: "sekret".into(),
+            ..Default::default()
+        };
+        let routes = Routes {
+            routes: vec![route.clone()],
+        };
+        for debug in [format!("{route:?}"), format!("{routes:#?}")] {
+            assert!(!debug.contains("sekret"), "{debug}");
+            assert!(debug.contains("github"), "{debug}");
         }
     }
 

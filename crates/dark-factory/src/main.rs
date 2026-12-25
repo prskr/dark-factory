@@ -53,6 +53,7 @@ mod sandbox;
 mod secret_store;
 #[cfg(any(test, feature = "dev-tools"))]
 mod unconfigured;
+mod webhook_link;
 
 /// Time the control plane's listeners get to finish their work after a shutdown signal.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
@@ -394,10 +395,7 @@ where
     let provider = wiring.provider.clone();
     let secrets = secret_store::build(&cfg, &plugin_engine, wiring.kubernetes_secrets.clone())?;
     let oauth = oauth_grants(&cfg, &pool, &secrets).await?;
-    // Webhook secrets are generated and read at startup: never from the cache.
-    forge_plugins
-        .resolve_webhook_secrets(secrets.direct.as_ref())
-        .await?;
+    let receiver_key = webhook_link::startup_secrets(&cfg, &mut forge_plugins, &secrets).await?;
     let forge_routes = forge_plugins.forge_routes();
     // One token source for the plugin host and the policy snapshot: both use the same token for a
     // credential.
@@ -410,6 +408,7 @@ where
     // One registry for the UI (deciding) and the agent channel (raising).
     let approval_types = df_db::requests::ApprovalTypes::builtin();
     let minion = minion::service(&cfg, tls_config, &pool);
+    let hooks = webhook_link::wire(&cfg, receiver_key.as_ref(), &forge, &pool)?;
     let (web, export_tasks) = web_router(
         &cfg,
         &pool,
@@ -418,7 +417,8 @@ where
             forges: forge_routes,
             forge: forge.clone(),
             provider: provider.clone(),
-            webhooks: forge::webhooks(&forge, &pool),
+            webhooks: hooks.webhooks,
+            receiver: hooks.receiver,
             secrets: secrets.clone(),
             oauth: oauth_connect::Connector::shared(oauth.grants, &forge, &cfg, &oauth.outbound),
             data_keys: oauth.data_keys,
@@ -460,7 +460,7 @@ where
         &orch,
         &wiring,
         &stop_rx,
-        (delivery, oauth.refresh_sweep, minion),
+        (delivery, oauth.refresh_sweep, minion, hooks.link),
     )?;
     spawn_build_manager(&mut listeners, &cfg, &orch, wiring.builds, stop_rx.clone());
     spawn_scheduler(&mut listeners, orch, stop_rx.clone());
@@ -652,23 +652,34 @@ async fn oauth_grants(
 }
 
 /// Background work only the leader replica does: the volume, task and build retention, the
-/// storage metrics, the outbox dispatcher and the OAuth refresh sweep. Each task waits for
-/// `is_leader` itself; a backend without leader election (`None`) has none of them. Build
-/// retention runs only while image builds are enabled: the build provider exists only then.
+/// storage metrics, the outbox dispatcher, the OAuth refresh sweep and the webhook receiver's
+/// stream. Each task waits for `is_leader` itself; a backend without leader election (`None`)
+/// has none of them. Build retention runs only while image builds are enabled: the build
+/// provider exists only then.
 fn spawn_leader_tasks(
     listeners: &mut JoinSet<()>,
     ctx: &OrchestratorContext,
     wiring: &SandboxWiring,
     stop: &watch::Receiver<bool>,
-    (delivery, refresh_sweep, minion): (
+    (delivery, refresh_sweep, minion, receiver): (
         lifecycle_events::Delivery,
         df_orchestrator::oauth::RefreshSweep,
         Arc<df_minion::Minion>,
+        Option<webhook_link::Link>,
     ),
 ) -> anyhow::Result<()> {
     let Some(is_leader) = wiring.is_leader.clone() else {
+        if receiver.is_some() {
+            tracing::warn!(
+                "`webhookReceiver` is set, but this sandbox backend has no leader election: \
+                 the control plane does not dial the webhook receiver"
+            );
+        }
         return Ok(());
     };
+    if let Some(receiver) = receiver {
+        listeners.spawn(receiver.run(is_leader.clone(), stop.clone()));
+    }
     let meter = opentelemetry::global::meter("dark-factory");
     let dispatchers = outbox::dispatchers(
         &ctx.pool,
@@ -986,7 +997,7 @@ fn web_router(
         .signing_key
         .as_ref()
         .map(|key| Arc::from(key.public_key()));
-    let webhook_receiver = backends.webhooks.receiver();
+    let webhook_endpoints = backends.webhooks.endpoints();
     let webhooks = df_web::webhooks::routes(backends.webhooks);
     let Some(auth) = &cfg.auth else {
         tracing::warn!("`auth` is not configured; the web UI is disabled");
@@ -1031,7 +1042,8 @@ fn web_router(
             lifecycle_public_key,
             project_targets: delivery.project_targets,
             public_url: Some(public_url),
-            webhooks: webhook_receiver,
+            webhooks: webhook_endpoints,
+            receiver: backends.receiver,
             secrets: backends.secrets,
             oauth: backends.oauth,
             data_keys: backends.data_keys,
@@ -1058,6 +1070,8 @@ struct WebBackends {
     forge: Arc<dyn df_core::ForgeClient>,
     provider: Arc<dyn df_core::SandboxProvider>,
     webhooks: df_web::webhooks::Webhooks,
+    /// What the UI shows of the webhook receiver.
+    receiver: Option<Arc<df_web::webhook_receiver::ReceiverSettings>>,
     secrets: df_core::SecretStores,
     /// Connects `oauth` credential references.
     oauth: Arc<dyn df_web::oauth_connect::OAuthConnector>,

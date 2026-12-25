@@ -44,8 +44,11 @@ pub async fn serve(
     let owner = service.clone();
     // Graceful shutdown waits for open streams, which the sessions keep open: end them first.
     // Whatever they had not finished is derived from the database again after a reconnect.
+    // No new connection either, so a reconnecting runtime goes to another replica.
+    let acceptor = incoming.stopper();
     let shutdown = async move {
         shutdown.await;
+        acceptor.stop();
         owner.stop_sessions().await;
     };
     Server::builder()
@@ -66,7 +69,7 @@ pub async fn serve(
 pub struct AgentService {
     ctx: ChannelContext,
     /// Running sessions. Dropping the service (the server stopped) aborts them.
-    sessions: Arc<Mutex<JoinSet<()>>>,
+    sessions: Arc<Mutex<Sessions>>,
     /// Set when the server shuts down: sessions finish their in-flight work and end.
     stop: Arc<watch::Sender<bool>>,
 }
@@ -84,12 +87,7 @@ impl AgentService {
     /// takes longer than [`SESSION_DRAIN`] is aborted.
     async fn stop_sessions(&self) {
         self.stop.send_replace(true);
-        let mut sessions = std::mem::take(
-            &mut *self
-                .sessions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let mut sessions = self.sessions().close();
         let finished = async { while sessions.join_next().await.is_some() {} };
         if tokio::time::timeout(SESSION_DRAIN, finished).await.is_err() {
             tracing::warn!("aborting sessions still busy at shutdown");
@@ -97,13 +95,15 @@ impl AgentService {
         // Dropping the set aborts what is left.
     }
 
-    fn spawn_session(&self, session: impl Future<Output = ()> + Send + 'static) {
-        let mut sessions = self
-            .sessions
+    fn sessions(&self) -> std::sync::MutexGuard<'_, Sessions> {
+        self.sessions
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while sessions.try_join_next().is_some() {}
-        sessions.spawn(session);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `false` once the server shuts down.
+    fn spawn_session(&self, session: impl Future<Output = ()> + Send + 'static) -> bool {
+        self.sessions().spawn(session)
     }
 }
 
@@ -117,6 +117,10 @@ impl AgentChannel for AgentService {
         &self,
         request: Request<Streaming<AgentMessage>>,
     ) -> Result<Response<Self::ConnectStream>, Status> {
+        let shutting_down = || Status::unavailable("shutting down");
+        if self.sessions().closed {
+            return Err(shutting_down());
+        }
         let client_cert = request
             .peer_certs()
             .and_then(|certs| certs.first().cloned());
@@ -131,12 +135,15 @@ impl AgentChannel for AgentService {
         let ctx = self.ctx.clone();
         let inbound = request.into_inner();
         let stop = self.stop.subscribe();
-        self.spawn_session(async move {
+        let started = self.spawn_session(async move {
             if let Err(status) = session::run(ctx, run, inbound, tx.clone(), stop).await {
                 // Best effort: the peer may already be gone.
                 tx.send(Err(status)).await.ok(); // receiver may be gone
             }
         });
+        if !started {
+            return Err(shutting_down());
+        }
         Ok(Response::new(ReceiverStream::new(rx)))
     }
 }
@@ -166,10 +173,46 @@ pub async fn authenticate(
     Ok(run)
 }
 
+/// The running sessions; once closed no new one starts.
+#[derive(Default)]
+struct Sessions {
+    tasks: JoinSet<()>,
+    closed: bool,
+}
+
+impl Sessions {
+    /// `false` after [`Self::close`]; the session is dropped then.
+    fn spawn(&mut self, session: impl Future<Output = ()> + Send + 'static) -> bool {
+        while self.tasks.try_join_next().is_some() {}
+        if !self.closed {
+            self.tasks.spawn(session);
+        }
+        !self.closed
+    }
+
+    /// Takes the running sessions.
+    fn close(&mut self) -> JoinSet<()> {
+        self.closed = true;
+        std::mem::take(&mut self.tasks)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::Env;
+
+    #[tokio::test]
+    async fn once_closed_no_session_starts() {
+        let mut sessions = Sessions::default();
+        assert!(sessions.spawn(async {}));
+
+        let mut running = sessions.close();
+
+        assert!(!sessions.spawn(async {}), "spawned after shutdown started");
+        assert!(sessions.tasks.is_empty());
+        assert!(running.join_next().await.is_some());
+    }
 
     /// Signals through a channel when dropped.
     struct DropSignal(Option<tokio::sync::oneshot::Sender<()>>);

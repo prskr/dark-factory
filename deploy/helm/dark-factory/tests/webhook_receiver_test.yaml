@@ -1,0 +1,104 @@
+suite: Dark Factory Helm Chart - webhook receiver link
+templates:
+  - configmap.yaml
+  - rbac.yaml
+tests:
+  - it: renders no webhookReceiver section by default
+    template: configmap.yaml
+    documentIndex: 0
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: webhookReceiver
+
+  - it: renders address and ID and no signingKey
+    template: configmap.yaml
+    documentIndex: 0
+    set:
+      webhookReceiver.address: https://receiver.example.org:9443
+      webhookReceiver.id: df-prod
+      webhookReceiver.tls.ca: /etc/dark-factory/tls/ca.crt
+      plugins.github.webhookReceiver: true
+    release:
+      name: df
+      namespace: factory
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: |-
+            webhookReceiver:
+              address: "https://receiver.example.org:9443"
+              id: "df-prod"
+              tls:
+                ca: "/etc/dark-factory/tls/ca.crt"
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: signingKey:|publicUrl:|retention:\s*"
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '"github":\n(    .*\n)*?    webhookReceiver: true'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '"forgejo":\n(    .*\n)*?    webhookReceiver:'
+
+  - it: may create the Secret df-webhook-receiver-key in the release namespace
+    template: rbac.yaml
+    documentIndex: 4
+    set:
+      webhookReceiver.address: https://receiver.example.org:9443
+      webhookReceiver.id: df-prod
+    asserts:
+      - isKind:
+          of: Role
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["secrets"]
+            verbs: ["create", "update", "delete"]
+
+  - it: renders the public URL, the retention and an operator-managed signing key
+    template: configmap.yaml
+    documentIndex: 0
+    set:
+      webhookReceiver.address: https://receiver.example.org:9443
+      webhookReceiver.id: df-prod
+      webhookReceiver.publicUrl: https://hooks.example.org
+      webhookReceiver.retention: 72h
+      webhookReceiver.signingKey.ref: k8s://receiver-key/key
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: |-
+            webhookReceiver:
+              address: "https://receiver.example.org:9443"
+              id: "df-prod"
+              publicUrl: "https://hooks.example.org"
+              retention: "72h"
+              signingKey:
+                ref: "k8s://receiver-key/key"
+
+  - it: fails an opt-in without an address
+    template: configmap.yaml
+    set:
+      plugins.github.webhookReceiver: true
+    asserts:
+      - failedTemplate:
+          errorPattern: plugins\.github\.webhookReceiver needs webhookReceiver\.address
+
+  - it: fails an address without an ID
+    template: configmap.yaml
+    set:
+      webhookReceiver.address: https://receiver.example.org:9443
+    asserts:
+      - failedTemplate:
+          errorPattern: webhookReceiver\.id is required
+
+  - it: refuses an address without https
+    template: configmap.yaml
+    set:
+      webhookReceiver.address: http://receiver.example.org:9443
+      webhookReceiver.id: df-prod
+    asserts:
+      - failedTemplate:
+          errorPattern: webhookReceiver.*address

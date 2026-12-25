@@ -1,0 +1,25 @@
+# A receiver next to the control plane: its gRPC certificate from the Dark Factory chart's issuer,
+# its webhook port behind a Gateway. The public key is a throwaway.
+auth:
+  id: df-prod
+  publicKeys:
+    - |
+      -----BEGIN PUBLIC KEY-----
+      MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE4mZdazz+s7Z91us5hlUPZjNajT0+VsRL
+      bsma6fp+w+SLvzK4/lhMygt1rQsZ9eHj45bVmrJPOCiOlRLpcvuy6QnpVdpEdV7G
+      OCSbOqv9D0ZmgGrJirOP12C7AQhuIgow
+      -----END PUBLIC KEY-----
+grpc:
+  tls:
+    certManager:
+      issuerRef:
+        name: df-dark-factory-ca-issuer
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: public
+      namespace: gateway-system
+  hostnames:
+    - hooks.example.org
+trustedProxies:
+  - 10.0.0.0/8

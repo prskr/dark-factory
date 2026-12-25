@@ -1,4 +1,5 @@
-//! Mutual TLS (rustls/ring) with PEM files that are reloaded when cert-manager rotates them.
+//! TLS and mutual TLS (rustls/ring) with PEM files that are reloaded when cert-manager rotates
+//! them.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -10,7 +11,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use thiserror::Error;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
@@ -52,18 +53,40 @@ pub struct TlsPaths {
 /// reload reads the files at a time; connections that arrive meanwhile use the installed
 /// material. Material that does not parse is ignored (and logged) until it is fixed.
 pub struct TlsReloader {
-    paths: TlsPaths,
+    paths: Material,
     check_every: Duration,
     current: Mutex<Loaded>,
 }
 
 impl TlsReloader {
-    /// Loads the material; fails if it is missing or invalid, so a bad deployment stops at startup.
+    /// Loads the material of a mutual-TLS HTTP/2 endpoint; fails if it is missing or invalid, so
+    /// a bad deployment stops at startup.
     pub async fn load(paths: &TlsPaths) -> Result<Self, TlsError> {
-        let files = TlsFiles::read(paths).await?;
-        let acceptor = files.acceptor()?;
+        Self::load_material(Material {
+            cert_file: paths.cert_file.clone(),
+            key_file: paths.key_file.clone(),
+            client_ca_file: Some(paths.client_ca_file.clone()),
+            alpn: vec![b"h2".to_vec()],
+        })
+        .await
+    }
+
+    /// Like [`Self::load`] for an endpoint that asks for no client certificate and offers `alpn`.
+    pub async fn load_server(cert: &Path, key: &Path, alpn: &[&[u8]]) -> Result<Self, TlsError> {
+        Self::load_material(Material {
+            cert_file: cert.to_owned(),
+            key_file: key.to_owned(),
+            client_ca_file: None,
+            alpn: alpn.iter().map(|protocol| protocol.to_vec()).collect(),
+        })
+        .await
+    }
+
+    async fn load_material(paths: Material) -> Result<Self, TlsError> {
+        let files = TlsFiles::read(&paths).await?;
+        let acceptor = files.acceptor(&paths.alpn)?;
         Ok(Self {
-            paths: paths.clone(),
+            paths,
             check_every: TLS_CHECK_INTERVAL,
             current: Mutex::new(Loaded {
                 files,
@@ -102,56 +125,113 @@ impl TlsReloader {
         let latest = TlsFiles::read(&self.paths).await;
         let mut current = self.loaded();
         match latest {
-            Ok(files) if files != current.files => match files.acceptor() {
+            Ok(files) if files != current.files => match files.acceptor(&self.paths.alpn) {
                 Ok(acceptor) => {
-                    tracing::info!("mTLS material reloaded");
+                    tracing::info!("TLS material reloaded");
                     current.files = files;
                     current.acceptor = acceptor;
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "keeping the previous mTLS material");
+                    tracing::warn!(error = %e, "keeping the previous TLS material");
                 }
             },
             Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, "keeping the previous mTLS material"),
+            Err(e) => tracing::warn!(error = %e, "keeping the previous TLS material"),
         }
         current.acceptor.clone()
     }
 }
 
-/// Connections of `listener` with completed mutual TLS handshakes, as input of a tonic server.
-/// Accepting stops when the stream is dropped.
-pub fn mtls_incoming(listener: TcpListener, tls: TlsReloader) -> MtlsIncoming {
-    incoming_with_limits(listener, tls, ACCEPTED_BACKLOG, MAX_HANDSHAKES)
+/// Where the TLS configuration of a listener comes from.
+pub enum TlsSource {
+    /// PEM files, reloaded when they change.
+    Files(Box<TlsReloader>),
+    /// A configuration that picks its certificates itself (a custom certificate resolver).
+    Config(Arc<rustls::ServerConfig>),
 }
 
-/// [`mtls_incoming`] with the queue length and the number of connections in flight (handshaking
-/// or waiting to be queued) as parameters, so tests can reach the limits.
-fn incoming_with_limits(
-    listener: TcpListener,
-    tls: TlsReloader,
-    backlog: usize,
-    max_handshakes: usize,
-) -> MtlsIncoming {
-    let (accepted, incoming) = mpsc::channel(backlog);
-    MtlsIncoming {
-        incoming: ReceiverStream::new(incoming),
-        acceptor: tokio::spawn(accept_loop(
-            listener,
-            Arc::new(tls),
-            accepted,
-            max_handshakes,
-        )),
+impl From<TlsReloader> for TlsSource {
+    fn from(reloader: TlsReloader) -> Self {
+        Self::Files(Box::new(reloader))
     }
 }
 
-/// See [`mtls_incoming`].
-pub struct MtlsIncoming {
+impl TlsSource {
+    async fn acceptor(&self) -> TlsAcceptor {
+        match self {
+            Self::Files(reloader) => reloader.acceptor().await,
+            Self::Config(config) => TlsAcceptor::from(config.clone()),
+        }
+    }
+}
+
+/// Connections of `listener` with completed TLS handshakes, as input of a server. Accepting
+/// stops when the stream is dropped, or through [`TlsIncoming::stopper`].
+pub fn tls_incoming(listener: TcpListener, tls: impl Into<TlsSource>) -> TlsIncoming {
+    incoming_with_limits(listener, tls.into(), ACCEPTED_BACKLOG, MAX_HANDSHAKES)
+}
+
+/// Connections of `listener` with completed mutual TLS handshakes, as input of a tonic server.
+pub fn mtls_incoming(listener: TcpListener, tls: TlsReloader) -> TlsIncoming {
+    tls_incoming(listener, tls)
+}
+
+/// [`tls_incoming`] with the queue length and the number of connections in flight (handshaking
+/// or waiting to be queued) as parameters, so tests can reach the limits.
+fn incoming_with_limits(
+    listener: TcpListener,
+    tls: TlsSource,
+    backlog: usize,
+    max_handshakes: usize,
+) -> TlsIncoming {
+    let (accepted, incoming) = mpsc::channel(backlog);
+    let (stop, mut stopped) = watch::channel(false);
+    let acceptor = tokio::spawn(async move {
+        let stop = async {
+            // Ignored on purpose: the sender lives as long as the stream that owns this task.
+            stopped.wait_for(|stop| *stop).await.ok();
+        };
+        tokio::select! {
+            () = accept_loop(listener, Arc::new(tls), accepted.clone(), max_handshakes) => {}
+            () = stop => {
+                // The listener and the handshakes are gone; the stream stays open, because a
+                // server takes its end as the signal to shut down.
+                std::future::pending::<()>().await;
+            }
+        }
+    });
+    TlsIncoming {
+        incoming: ReceiverStream::new(incoming),
+        stop: Arc::new(stop),
+        acceptor,
+    }
+}
+
+/// See [`tls_incoming`].
+pub struct TlsIncoming {
     incoming: ReceiverStream<Result<TlsStream<TcpStream>, std::io::Error>>,
+    stop: Arc<watch::Sender<bool>>,
     acceptor: tokio::task::JoinHandle<()>,
 }
 
-impl futures::Stream for MtlsIncoming {
+/// Stops a [`TlsIncoming`] that a server owns by now.
+#[derive(Clone)]
+pub struct AcceptStopper(Arc<watch::Sender<bool>>);
+
+impl AcceptStopper {
+    /// Closes the listener and aborts the handshakes in progress.
+    pub fn stop(&self) {
+        self.0.send_replace(true);
+    }
+}
+
+impl TlsIncoming {
+    pub fn stopper(&self) -> AcceptStopper {
+        AcceptStopper(self.stop.clone())
+    }
+}
+
+impl futures::Stream for TlsIncoming {
     type Item = Result<TlsStream<TcpStream>, std::io::Error>;
 
     fn poll_next(
@@ -162,22 +242,31 @@ impl futures::Stream for MtlsIncoming {
     }
 }
 
-impl Drop for MtlsIncoming {
+impl Drop for TlsIncoming {
     fn drop(&mut self) {
         self.acceptor.abort();
     }
 }
 
-/// Raw contents of the three PEM files.
+/// The files of an endpoint and the protocols it offers.
+struct Material {
+    cert_file: PathBuf,
+    key_file: PathBuf,
+    /// Client certificates are required when set.
+    client_ca_file: Option<PathBuf>,
+    alpn: Vec<Vec<u8>>,
+}
+
+/// Raw contents of the PEM files.
 #[derive(PartialEq, Eq)]
 struct TlsFiles {
     cert: Vec<u8>,
     key: Vec<u8>,
-    client_ca: Vec<u8>,
+    client_ca: Option<Vec<u8>>,
 }
 
 impl TlsFiles {
-    async fn read(paths: &TlsPaths) -> Result<Self, TlsError> {
+    async fn read(paths: &Material) -> Result<Self, TlsError> {
         async fn read(path: &Path) -> Result<Vec<u8>, TlsError> {
             tokio::fs::read(path)
                 .await
@@ -189,12 +278,16 @@ impl TlsFiles {
         Ok(Self {
             cert: read(&paths.cert_file).await?,
             key: read(&paths.key_file).await?,
-            client_ca: read(&paths.client_ca_file).await?,
+            client_ca: match &paths.client_ca_file {
+                Some(path) => Some(read(path).await?),
+                None => None,
+            },
         })
     }
 
-    /// A TLS acceptor that requires client certificates chaining to the CA bundle.
-    fn acceptor(&self) -> Result<TlsAcceptor, TlsError> {
+    /// A TLS acceptor offering `alpn`; with a CA bundle it requires client certificates that
+    /// chain to it.
+    fn acceptor(&self, alpn: &[Vec<u8>]) -> Result<TlsAcceptor, TlsError> {
         let invalid =
             |what: &str, e: &dyn std::fmt::Display| TlsError::Invalid(format!("{what}: {e}"));
         let certs = CertificateDer::pem_slice_iter(&self.cert)
@@ -202,23 +295,29 @@ impl TlsFiles {
             .map_err(|e| invalid("server certificate", &e))?;
         let key =
             PrivateKeyDer::from_pem_slice(&self.key).map_err(|e| invalid("server key", &e))?;
-        let mut roots = RootCertStore::empty();
-        for ca in CertificateDer::pem_slice_iter(&self.client_ca) {
-            let ca = ca.map_err(|e| invalid("client CA", &e))?;
-            roots.add(ca).map_err(|e| invalid("client CA", &e))?;
-        }
         let provider = Arc::new(crate::ring_provider());
-        let verifier =
-            WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
-                .build()
-                .map_err(|e| invalid("client CA", &e))?;
-        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
-            .map_err(|e| invalid("protocol versions", &e))?
-            .with_client_cert_verifier(verifier)
+            .map_err(|e| invalid("protocol versions", &e))?;
+        let builder = match &self.client_ca {
+            Some(client_ca) => {
+                let mut roots = RootCertStore::empty();
+                for ca in CertificateDer::pem_slice_iter(client_ca) {
+                    let ca = ca.map_err(|e| invalid("client CA", &e))?;
+                    roots.add(ca).map_err(|e| invalid("client CA", &e))?;
+                }
+                let verifier =
+                    WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+                        .build()
+                        .map_err(|e| invalid("client CA", &e))?;
+                builder.with_client_cert_verifier(verifier)
+            }
+            None => builder.with_no_client_auth(),
+        };
+        let mut config = builder
             .with_single_cert(certs, key)
             .map_err(|e| invalid("server certificate and key", &e))?;
-        config.alpn_protocols = vec![b"h2".to_vec()];
+        config.alpn_protocols = alpn.to_vec();
         Ok(TlsAcceptor::from(Arc::new(config)))
     }
 }
@@ -245,7 +344,7 @@ impl Drop for ReloadClaim<'_> {
 /// [`TLS_HANDSHAKE_TIMEOUT`]. Failed handshakes only concern the client and are not forwarded.
 async fn accept_loop(
     listener: TcpListener,
-    tls: Arc<TlsReloader>,
+    tls: Arc<TlsSource>,
     accepted: mpsc::Sender<Result<TlsStream<TcpStream>, std::io::Error>>,
     max_handshakes: usize,
 ) {
@@ -259,7 +358,7 @@ async fn accept_loop(
         let (tcp, remote) = match listener.accept().await {
             Ok(pair) => pair,
             Err(e) => {
-                tracing::warn!(error = %e, "accept failed on an mTLS port; backing off");
+                tracing::warn!(error = %e, "accept failed on a TLS port; backing off");
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
@@ -285,6 +384,8 @@ async fn accept_loop(
 
 #[cfg(test)]
 mod tests {
+    use futures::StreamExt as _;
+
     use super::*;
     use crate::testing::TestPki;
 
@@ -377,8 +478,12 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         // The consumer never polls: one connection fits the queue, one waits for it while holding
         // a handshake slot, the next one takes the second slot and waits as well.
-        let _incoming =
-            incoming_with_limits(listener, TlsReloader::load(&paths).await.unwrap(), 1, 2);
+        let _incoming = incoming_with_limits(
+            listener,
+            TlsReloader::load(&paths).await.unwrap().into(),
+            1,
+            2,
+        );
 
         let (done, mut completed) = mpsc::unbounded_channel();
         for _ in 0..6 {
@@ -419,6 +524,68 @@ mod tests {
         renewed.write_server_tls(dir.path()).unwrap();
         reloader.acceptor().await;
         assert_ne!(reloader.loaded().files.cert, before);
+    }
+
+    /// A client that trusts `pki` and presents no certificate.
+    async fn connect(
+        pki: &TestPki,
+        addr: std::net::SocketAddr,
+    ) -> std::io::Result<tokio_rustls::client::TlsStream<TcpStream>> {
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(pki.ca_pem.as_bytes()).unwrap())
+            .unwrap();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(crate::ring_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let tcp = TcpStream::connect(addr).await?;
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        tokio_rustls::TlsConnector::from(Arc::new(config))
+            .connect(name, tcp)
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_server_only_endpoint_needs_no_client_certificate_and_reloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let pki = TestPki::new().unwrap();
+        let paths = pki.write_server_tls(dir.path()).unwrap();
+        let reloader = TlsReloader::load_server(&paths.cert_file, &paths.key_file, &[b"h2"])
+            .await
+            .unwrap()
+            .check_every(Duration::ZERO);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut incoming = tls_incoming(listener, reloader);
+
+        let (client, server) = tokio::join!(connect(&pki, addr), incoming.next());
+        assert!(client.is_ok() && server.unwrap().is_ok());
+
+        let renewed = TestPki::new().unwrap();
+        renewed.write_server_tls(dir.path()).unwrap();
+        let (client, server) = tokio::join!(connect(&renewed, addr), incoming.next());
+        assert!(client.is_ok() && server.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_stopped_acceptor_refuses_connections_and_leaves_the_stream_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = TestPki::new()
+            .unwrap()
+            .write_server_tls(dir.path())
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut incoming = tls_incoming(listener, TlsReloader::load(&paths).await.unwrap());
+
+        incoming.stopper().stop();
+
+        // The server that reads the stream keeps serving its connections: no end of stream.
+        let next = tokio::time::timeout(Duration::from_millis(100), incoming.next()).await;
+        assert!(next.is_err(), "the stream ended");
+        assert!(TcpStream::connect(addr).await.is_err(), "still listening");
     }
 
     #[tokio::test]

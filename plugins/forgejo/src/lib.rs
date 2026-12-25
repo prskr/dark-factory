@@ -33,7 +33,7 @@ use exports::darkfactory::integrations::pull_requests::{
     AuthorRole, Feedback, Guest as PullRequestsGuest, ListedPullRequest, NewPullRequest,
     OpenFilter, PostedComment, PullRequest, PullRequestUpdate,
 };
-use exports::darkfactory::integrations::webhooks::{Guest as WebhooksGuest, ParsedEvent};
+use exports::darkfactory::integrations::webhooks::{Guest as WebhooksGuest, ParsedEvent, Scheme};
 use forge_common::draft;
 
 pub use api::{Forgejo, Method, Request, Response, Transport};
@@ -123,6 +123,10 @@ impl ContentsGuest for ForgejoPlugin {
 }
 
 impl WebhooksGuest for ForgejoPlugin {
+    fn signature_scheme() -> Scheme {
+        webhook::scheme()
+    }
+
     fn handle_webhook(
         headers: Vec<(String, String)>,
         body: Vec<u8>,

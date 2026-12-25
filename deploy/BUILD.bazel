@@ -50,6 +50,11 @@ optimized(
 )
 
 optimized(
+    name = "webhook_receiver",
+    src = "//crates/df-webhook-receiver",
+)
+
+optimized(
     name = "fake_acp_agent",
     src = "//crates/fake-acp-agent",
 )
@@ -106,6 +111,43 @@ filegroup(
 filegroup(
     name = "control_plane_oci_layout",
     srcs = [":control_plane_image"],
+    output_group = "oci_layout",
+)
+
+image_layer(
+    name = "webhook_receiver_layer",
+    srcs = {
+        "/df-webhook-receiver": ":webhook_receiver",
+    },
+    file_metadata = {
+        "/df-webhook-receiver": file_metadata(mode = "0755"),
+    },
+    include_runfiles = False,
+)
+
+image_manifest(
+    name = "webhook_receiver_manifest",
+    base = "@distroless_static_debian13_nonroot",
+    entrypoint = ["/df-webhook-receiver"],
+    layers = [":webhook_receiver_layer"],
+)
+
+image_index(
+    name = "webhook_receiver_image",
+    manifests = [":webhook_receiver_manifest"],
+    platforms = LINUX_MUSL_PLATFORMS,
+    tags = ["oci_image"],
+)
+
+filegroup(
+    name = "webhook_receiver_digest",
+    srcs = [":webhook_receiver_image"],
+    output_group = "digest",
+)
+
+filegroup(
+    name = "webhook_receiver_oci_layout",
+    srcs = [":webhook_receiver_image"],
     output_group = "oci_layout",
 )
 
@@ -280,6 +322,16 @@ image_push(
 )
 
 image_push(
+    name = "push_webhook_receiver",
+    build_settings = {"TAG": "//build:version"},
+    image = ":webhook_receiver_image",
+    registry = "ghcr.io",
+    repository = "prskr/dark-factory/webhook-receiver",
+    tag = "{{.TAG}}",
+    tool_cfg = "target",
+)
+
+image_push(
     name = "push_runtime",
     build_settings = {"TAG": "//build:version"},
     image = ":runtime_image",
@@ -305,6 +357,7 @@ multi_deploy(
         ":push_control_plane",
         ":push_runtime",
         ":push_test_project",
+        ":push_webhook_receiver",
     ] + [":push_plugin_" + name for name, _, _, _ in PLUGINS],
     tool_cfg = "target",
 )
@@ -340,6 +393,11 @@ multi_deploy(
 filegroup(
     name = "helm_chart_files",
     srcs = glob(["helm/dark-factory/**"]),
+)
+
+filegroup(
+    name = "receiver_chart_files",
+    srcs = glob(["helm/webhook-receiver/**"]),
 )
 
 sh_binary(
@@ -390,6 +448,7 @@ sh_test(
         "$(location :control_plane_oci_layout)",
         "$(location :runtime_oci_layout)",
         "$(location :test_project_oci_layout)",
+        "$(location :webhook_receiver_oci_layout)",
     ] + [
         "%s=$(location :plugin_%s_oci_layout)=%s" % (name, name, export)
         for name, _, export, _ in PLUGINS
@@ -398,6 +457,7 @@ sh_test(
         ":control_plane_oci_layout",
         ":runtime_oci_layout",
         ":test_project_oci_layout",
+        ":webhook_receiver_oci_layout",
         "@multitool//tools/jq",
         "@multitool//tools/wasm-tools",
     ] + [":plugin_%s_oci_layout" % name for name, _, _, _ in PLUGINS],
@@ -417,11 +477,16 @@ sh_test(
         "$(rootpath @crds_catalog//:cert-manager.io/certificate_v1.json)",
         "$(rootpath helm/dark-factory/Chart.yaml)",
         "$(rootpath values-dev.yaml)",
+        "$(rootpath helm/webhook-receiver/Chart.yaml)",
+        "$(rootpath helm/webhook-receiver/tests/values/example.yaml)",
     ],
     data = [
         "helm/dark-factory/Chart.yaml",
+        "helm/webhook-receiver/Chart.yaml",
+        "helm/webhook-receiver/tests/values/example.yaml",
         "values-dev.yaml",
         ":helm_chart_files",
+        ":receiver_chart_files",
         "//:.kube-linter.yaml",
         "@crds_catalog//:cert-manager.io/certificate_v1.json",
         "@crds_catalog//:schemas",
@@ -444,6 +509,20 @@ sh_test(
     data = [
         "helm/dark-factory/Chart.yaml",
         ":helm_chart_files",
+        "@multitool//tools/helm-unittest",
+    ],
+)
+
+sh_test(
+    name = "helm_receiver_chart_unittest",
+    srcs = ["test_chart_unit.sh"],
+    args = [
+        "$(rootpath @multitool//tools/helm-unittest)",
+        "$(rootpath helm/webhook-receiver/Chart.yaml)",
+    ],
+    data = [
+        "helm/webhook-receiver/Chart.yaml",
+        ":receiver_chart_files",
         "@multitool//tools/helm-unittest",
     ],
 )

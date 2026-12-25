@@ -81,7 +81,9 @@ pre-commit:
 
     helm-lint:
       glob: 'deploy/helm/**'
-      run: build/with_tools.sh helm lint deploy/helm/dark-factory
+      run: |
+        build/with_tools.sh helm lint deploy/helm/dark-factory
+        build/with_tools.sh helm lint deploy/helm/webhook-receiver -f deploy/helm/webhook-receiver/tests/values/example.yaml
 
     helm-kube-version:
       glob: 'deploy/helm/**'
@@ -89,7 +91,7 @@ pre-commit:
 
     helm-unittest:
       glob: 'deploy/helm/**'
-      run: build/with_tools.sh helm-unittest deploy/helm/dark-factory
+      run: build/with_tools.sh helm-unittest deploy/helm/dark-factory deploy/helm/webhook-receiver
 
     # Same command and version as the "Type-check web scripts" step of .github/workflows/ci.yaml; Renovate updates both in one PR.
     # The editor entry (`crates/df-web/editor`) imports the CodeMirror packages: without

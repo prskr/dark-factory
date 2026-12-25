@@ -1,6 +1,6 @@
 # ADR-0074: Edge webhook receiver
 
-- **Status:** Proposed (change `webhook-receiver`)
+- **Status:** Accepted (change `webhook-receiver`)
 - **Date:** 2026-12-13
 - **Related:** [ADR-0003](0003-control-plane-stack.md), [ADR-0012](0012-postgresql-and-blob-store.md), [ADR-0015](0015-webhook-filtering-and-routing.md), [ADR-0049](0049-lifecycle-events-outbox-and-ed25519-signatures.md)
 

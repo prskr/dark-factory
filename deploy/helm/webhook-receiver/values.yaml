@@ -1,0 +1,116 @@
+# Default values for webhook-receiver.
+nameOverride: ''
+fullnameOverride: ''
+
+image:
+  repository: ghcr.io/prskr/dark-factory/webhook-receiver
+  # Empty: the chart's appVersion. A set digest wins over the tag.
+  tag: ''
+  digest: ''
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# Who may connect to the gRPC port. Both values are in the config bundle of the control plane
+# (admin UI, "Settings → Webhook receiver").
+auth:
+  # The receiver ID, as `webhookReceiver.id` of the control plane. Required.
+  id: ''
+  # PEM ECDSA P-384 public keys of the control plane; a list so that the key can rotate. Required.
+  publicKeys: []
+
+retention:
+  # Events older than this are dropped; at most the control plane's `webhookReceiver.retention`.
+  maxAge: 168h
+  # Size of the spool in bytes (1 GiB). Keep it below `persistence.size`.
+  maxBytes: 1073741824
+
+# Addresses or networks (CIDR) of reverse proxies, e.g. the Gateway's pods. Only from these is
+# `X-Forwarded-For` read; without them all clients behind a proxy share one rate limit.
+trustedProxies: []
+
+delivery:
+  # Events sent to the control plane and not yet acked, at most.
+  inFlight: 8
+
+rateLimit:
+  # Requests per minute and client address on the webhook port.
+  perMinute: 600
+
+# The webhook port: the only port that must be reachable by the forge.
+webhook:
+  # Empty: plain HTTP, TLS ends at a proxy in front.
+  tls:
+    # `kubernetes.io/tls` Secret of the release namespace.
+    existingSecret: ''
+    # The receiver orders the certificate itself (TLS-ALPN-01, so the CA must reach this port on
+    # public port 443). Needs `acme.domains`.
+    acme: false
+  service:
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+
+# The gRPC port the control plane dials. It speaks TLS only: set exactly one of `existingSecret`,
+# `certManager.issuerRef.name` and `acme`.
+grpc:
+  tls:
+    # `kubernetes.io/tls` Secret of the release namespace.
+    existingSecret: ''
+    certManager:
+      # The chart creates a `Certificate` from this issuer.
+      issuerRef:
+        name: ''
+        kind: ClusterIssuer
+        group: cert-manager.io
+      # Names besides the Service's (`<fullname>-grpc` and `<fullname>-grpc.<namespace>.svc`), e.g.
+      # the host of `webhookReceiver.address` when the control plane runs in another cluster.
+      dnsNames: []
+      duration: 2160h
+      renewBefore: 360h
+    # Also needs `webhook.tls.acme`.
+    acme: false
+  service:
+    type: ClusterIP
+    port: 9443
+    annotations: {}
+
+acme:
+  domains: []
+  # URL of the ACME directory; empty: Let's Encrypt production.
+  directory: ''
+  # E-mail address of the ACME account.
+  contact: ''
+
+# Spool, routes and ACME files.
+persistence:
+  size: 2Gi
+  # Empty: the cluster's default StorageClass.
+  storageClass: ''
+
+# Gateway API HTTPRoute to the webhook port; never to the gRPC port.
+httpRoute:
+  enabled: false
+  # Gateways to attach to, e.g. [{name: public, namespace: gateway-system}]. Required when enabled.
+  parentRefs: []
+  # Hostnames the route matches; empty: all hostnames of the listener.
+  hostnames: []
+
+# Ingress NetworkPolicy of the receiver pod.
+networkPolicy:
+  enabled: false
+  # NetworkPolicy peers that may reach the webhook and the gRPC port; empty: every source.
+  webhookFrom: []
+  grpcFrom: []
+  # Peers that may reach the metrics port (9464); empty: nobody.
+  metricsFrom: []
+
+# Further environment variables, e.g. `RUST_LOG`, `DF_LOG_FORMAT`, `OTEL_*` or a
+# `DF_WEBHOOK_RECEIVER__<SECTION>__<KEY>` override.
+env: []
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
