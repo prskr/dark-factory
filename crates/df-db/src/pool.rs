@@ -155,6 +155,10 @@ pub async fn connect_pool(cfg: &DatabaseConfig) -> Result<PgPool, DbError> {
 
     let pool = PgPoolOptions::new()
         .max_connections(cfg.max_connections)
+        // Report every wait for a connection at DEBUG, so that the telemetry layer can turn
+        // it into a span (design D3 of `sql-query-spans`). At `RUST_LOG=debug` the log gains
+        // one line per connection taken from the pool.
+        .acquire_time_level(log::LevelFilter::Debug)
         .after_connect(move |conn, _meta| {
             let schema = schema.clone();
             Box::pin(async move {

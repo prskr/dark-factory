@@ -203,6 +203,11 @@ async fn main() -> ExitCode {
                     .as_ref()
                     .and_then(telemetry::Telemetry::trace_layer),
             );
+            extra.own_filter.extend(
+                telemetry
+                    .as_ref()
+                    .and_then(telemetry::Telemetry::queries_layer),
+            );
             logging::init_tracing(cli.log_format, extra);
             if let Some(addr) = telemetry
                 .as_ref()

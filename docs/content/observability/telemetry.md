@@ -124,6 +124,8 @@ Only with `OTEL_TRACES_EXPORTER=otlp`. Attributes never contain credentials, pro
 | `agent.session` | `run_id` |
 | `agent.persist_batch` | `messages` (count) |
 | `gateway.connect` | `method`, `decision`, `host` (allowed requests only) |
+| `<query summary>` | `db.system.name` (`postgresql`), `db.query.text` (the statement with placeholders, never bound values), `db.response.returned_rows` (one per SQL query that runs inside another span; the name is the summary `sqlx` reports, the span covers the query and is a child of the surrounding span) |
+| `db.acquire` | `db.system.name` (`postgresql`) (one per wait of 1 ms or longer for a connection of the database pool inside another span; the span covers the wait and is a child of the surrounding span) |
 
 Spans of the runtime and trace context propagation over the agent channel are not part of this.
 
@@ -149,3 +151,18 @@ Spans of the runtime and trace context propagation over the agent channel are no
 3. Look for `service.name` `dark-factory-control-plane` and `dark-factory-gateway`.
 
 Spans pass the same `RUST_LOG` filter as log events: `RUST_LOG=info` exports the INFO spans listed above.
+The query and `db.acquire` spans are the exception: they are exported whatever `RUST_LOG` says about the
+`sqlx` targets, as long as the span they belong to is exported, and enabling tracing does not change which
+events the log contains. Each SQL query adds one span and each wait for a connection of 1 ms or longer adds
+one, so a request that runs many queries exports many spans; the sampler decides per request (parent-based):
+a request that is not sampled exports no query spans either.
+
+## Find out why a view is slow
+
+1. Enable tracing (above) and open the trace of the slow request in Jaeger, Tempo or similar.
+2. Open its `http.request` span and look at the children:
+   - one `<query summary>` span that covers most of the request: that query is the problem; `db.query.text`
+     is the statement (with placeholders, never bound values) and `db.response.returned_rows` its row count;
+   - many query spans: the view runs too many queries;
+   - a high `db.response.returned_rows`: the query returns more rows than the view needs;
+   - a `db.acquire` span: the request waited for a connection of the pool, which is busy.

@@ -31,6 +31,20 @@ pub fn buffer() -> (
     (captured, move || Sink(Arc::clone(&buf)))
 }
 
+/// Builds the dispatcher of `logging::build` for tests outside this crate: the log in `format`
+/// writing to `writer`, the layers of `extra` with their filters. `raw` is the `RUST_LOG` value.
+pub fn dispatch<W>(
+    format: LogFormat,
+    raw: Option<&str>,
+    writer: W,
+    extra: ExtraLayers,
+) -> tracing::Dispatch
+where
+    W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
+{
+    crate::logging::build(format, raw, writer, extra)
+}
+
 /// Installs a thread-local subscriber (`filter` in `RUST_LOG` syntax) writing JSON lines to the
 /// returned buffer until the guard is dropped.
 pub fn capture(filter: &str) -> (Captured, tracing::subscriber::DefaultGuard) {

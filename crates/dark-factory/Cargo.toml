@@ -60,6 +60,7 @@ df-tls = { workspace = true, features = ["test-util"] }
 getrandom.workspace = true
 hex.workspace = true
 jiff-sqlx.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rsa.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
