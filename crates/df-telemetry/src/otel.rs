@@ -31,6 +31,10 @@ use tracing_subscriber::filter::filter_fn;
 
 use crate::logging::BoxedLayer;
 
+mod queries;
+
+pub use queries::queries_layer;
+
 const DEFAULT_PROMETHEUS_HOST: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 const DEFAULT_PROMETHEUS_PORT: u16 = 9464;
 /// Name of the tracer (instrumentation scope) of all spans.
@@ -318,6 +322,11 @@ impl Telemetry {
         self.tracer.as_ref().map(trace_layer)
     }
 
+    /// The layer that turns `sqlx` query events into spans; `None` unless traces are enabled.
+    pub fn queries_layer(&self) -> Option<BoxedLayer> {
+        self.tracer.as_ref().map(queries_layer)
+    }
+
     /// Flushes pending exports and stops the exporters, waiting at most `grace` (a collector
     /// that does not answer must not delay the shutdown).
     pub async fn shutdown(mut self, grace: Duration) {
@@ -351,13 +360,16 @@ impl Telemetry {
     }
 }
 
-/// The span layer for `provider`. Events of the exporters' own stack are left out.
+/// The span layer for `provider`. Events of the exporters' own stack are left out, and so are
+/// the `sqlx` targets: the query layer turns them into spans, and a slow query would otherwise
+/// be in the trace twice, as a span and as an event on its parent (design D2).
 pub fn trace_layer(provider: &SdkTracerProvider) -> BoxedLayer {
     tracing_opentelemetry::layer()
         .with_tracer(provider.tracer(TRACER_NAME))
         .with_filter(filter_fn(|meta| {
             let target = meta.target();
             !EXPORT_TARGETS.iter().any(|t| target.starts_with(t))
+                && !matches!(target, queries::QUERY_TARGET | queries::ACQUIRE_TARGET)
         }))
         .boxed()
 }

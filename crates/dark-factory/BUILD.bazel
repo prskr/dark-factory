@@ -125,3 +125,22 @@ rust_test(
     lint_config = ":lints",
     deps = all_crate_deps(normal_dev = True),
 )
+
+# Container-backed (PostgreSQL from //crates/df-test-postgres): runs where a container socket
+# exists, in CI.
+rust_test(
+    name = "query_spans_test",
+    srcs = ["tests/query_spans.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    tags = ["no-remote-exec"],
+    deps = all_crate_deps(
+        normal = True,
+        normal_dev = True,
+    ) + [
+        "//crates/df-core:df_core",
+        "//crates/df-db:df_db_test_util",
+        "//crates/df-telemetry:df_telemetry_test_util",
+        "//crates/df-test-postgres:df_test_postgres",
+    ],
+)

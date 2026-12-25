@@ -2,7 +2,7 @@
 
 ## Context
 
-Read in the code of this repository and in the source of `sqlx` 0.9.0, `tracing-opentelemetry` 0.34.0 and `tracing-subscriber` 0.3.24. Nothing was run yet.
+Read in the code of this repository and in the source of `sqlx` 0.9.0, `tracing-opentelemetry` 0.34.0 and `tracing-subscriber` 0.3.24, and proven by running the tests of the implementation: a layer with its own filter gets the DEBUG events of `sqlx::query` while the log stays at `info`, and the current OpenTelemetry context inside `on_event` is the entered span.
 
 - `sqlx` has no spans. At the end of each query it emits one event with the target `sqlx::query`: `summary` (the first four words, with ` …` when the text is longer), `db.statement` (the full text, empty when `summary` is already the full text), `rows_returned` and `elapsed_secs`. The level is DEBUG, or WARN from 1 s. The time starts before the statement is prepared and ends when the rows are read.
 - The pool emits an event with the target `sqlx::pool::acquire` and `acquired_after_secs`, but only when `PoolOptions::acquire_time_level` is set (default off), or as WARN above 2 s. The time contains the ping of an idle connection and the opening of a new one.
@@ -47,7 +47,7 @@ The subscriber gets three layers, each with its own filter:
 |---|---|
 | Log (`fmt`) | `RUST_LOG` |
 | Spans (`tracing_opentelemetry`) | `RUST_LOG`, without the exporters' own targets and without `sqlx::query` and `sqlx::pool::acquire` |
-| Queries (D1) | fixed: the two `sqlx` targets from DEBUG (`Targets`) |
+| Queries (D1) | fixed: the two `sqlx` targets from DEBUG (`filter_fn` with a max level hint of DEBUG, so that TRACE callsites stay disabled process-wide) |
 
 The extra layers reach the registry as one `Option<Vec<BoxedLayer>>` in a single `.with()` (`logging.rs`): an empty `Vec` reports `Interest::never()` for every callsite and would disable all events, so the `Vec` stays `None` when there are no extra layers.
 
@@ -57,7 +57,7 @@ A span that `RUST_LOG` disables (for example `RUST_LOG=warn`) is not exported to
 
 ### D3: The pool reports the wait for a connection
 
-`connect_pool` (`crates/df-db/src/pool.rs`) sets `acquire_time_level` to DEBUG. At `RUST_LOG=debug` the log then has one more line per connection taken from the pool. That is acceptable at this level.
+`connect_pool` (`crates/df-db/src/pool.rs`) sets `acquire_time_level` to DEBUG. At `RUST_LOG=debug` the log then has one more line per connection taken from the pool. That is acceptable at this level. The level is a `log::LevelFilter`, which `sqlx` does not re-export, so `df-db` depends on the `log` crate directly (the one new workspace dependency, see the proposal).
 
 ### D4: One test with the real `sqlx`
 
