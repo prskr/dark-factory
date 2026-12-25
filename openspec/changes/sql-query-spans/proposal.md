@@ -31,7 +31,7 @@ None.
 ## Impact
 
 - **Code:** `df-telemetry` (a layer that turns `sqlx` events into spans; the `RUST_LOG` filter moves from the whole subscriber to the log and the existing span layer), `crates/df-db/src/pool.rs` (reports the wait for a connection), `crates/dark-factory/src/main.rs` (installs the layers).
-- **Dependencies:** none new in the workspace.
+- **Dependencies:** one new in the workspace: `log` for `df-db`. `sqlx`'s `acquire_time_level` takes a `log::LevelFilter`, which `sqlx` does not re-export and `tracing` cannot convert.
 - **Volume:** a trace gets one more span per query. `agent.session` and `agent.persist_batch` get query spans as well. Operators with much traffic lower it with the sampler.
 - **Security:** SQL text reaches the tracing backend. The control plane binds every value, and `migrate`, which builds SQL with a password, exports nothing.
 - **Docs:** `docs/content/observability/telemetry.md`.
