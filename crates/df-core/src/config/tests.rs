@@ -1278,6 +1278,31 @@ fn an_invalid_shared_directory_limit_or_sidecar_default_is_rejected_naming_the_k
 }
 
 #[test]
+fn an_ephemeral_storage_limit_in_the_sidecar_defaults_is_rejected_naming_the_key() {
+    let yaml = MINIMAL_CONFIG_YAML.replace(
+        "sidecarDefaultResources: {}",
+        "sidecarDefaultResources: {limits: {ephemeral-storage: 1Gi}}",
+    );
+    let err = InstanceConfig::from_yaml_str(&yaml)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("`sandbox.sidecarDefaultResources.limits`"),
+        "{err}"
+    );
+    assert!(err.contains("ephemeral-storage"), "{err}");
+}
+
+#[test]
+fn an_ephemeral_storage_request_in_the_sidecar_defaults_is_accepted() {
+    let yaml = MINIMAL_CONFIG_YAML.replace(
+        "sidecarDefaultResources: {}",
+        "sidecarDefaultResources: {requests: {ephemeral-storage: 256Mi}}",
+    );
+    assert!(InstanceConfig::from_yaml_str(&yaml).is_ok());
+}
+
+#[test]
 fn the_shared_directory_limit_and_the_sidecar_defaults_are_read_from_yaml() {
     let yaml = MINIMAL_CONFIG_YAML.replace(
         "sidecarDefaultResources: {}",
