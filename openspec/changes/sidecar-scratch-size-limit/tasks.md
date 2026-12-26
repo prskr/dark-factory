@@ -11,13 +11,13 @@ Each test is written first and fails before the code changes.
 ## 2. Stored sidecars (df-db)
 
 - [x] 2.1 Write a migration test in `df-db` (pattern: `crates/df-db/src/tasks/tests/retention_migration.rs`) with the three rows of the table in design D5: each stored definition reads back as the expected `SidecarSpec`; then add the migration under `crates/df-db/migrations/`. Verify: `cargo nextest run -p df-db` (needs a container socket)
-- [ ] 2.2 Add the two breaking changes and the migration to `docs/content/operations/upgrades.md`, "Sidecar settings". Verify: `just docs-build`
+- [x] 2.2 Add the two breaking changes and the migration to `docs/content/operations/upgrades.md`, "Sidecar settings". Verify: `just docs-build`
 
 ## 3. Pod (df-k8s)
 
 - [x] 3.1 In `crates/df-k8s/src/render/tests/sidecars.rs`, write one test per scenario: "Data directory with a size limit" (replaces `a_scratch_path_is_an_empty_dir_with_the_ephemeral_storage_limit`), "Data directory without a size limit", "Scratch size limit stays off the container", "Request without a limit" and "Limit of the operator on the agent container"; then use `scratch_size_limit` in `crates/df-k8s/src/render/sidecars.rs`. Verify: `cargo nextest run -p df-k8s`
-- [ ] 3.2 Update `docs/content/operations/sandbox-nodes-and-resources.md`: in "Sidecars", what counts for the pod's disk use, the scratch size limit, and that a sidecar has no ephemeral storage limit and why; in "Your own LimitRange", the effect of a default ephemeral storage limit; in "Ephemeral storage for read-only workspaces", that a limit in `sandbox.resources` applies to the whole pod and how to size it with sidecars (design D3). Verify: `just docs-build`
-- [ ] 3.3 Update the row `sandbox is gone: Evicted` in `docs/content/operations/troubleshooting.md`: `Usage of EmptyDir volume "scratch-<sidecar>" exceeds the limit` means the sidecar's scratch size limit; `Pod ephemeral local storage usage exceeds the total limit of containers` means `sandbox.resources.limits.ephemeral-storage` or a `LimitRange`. Remove advice to clear a limit on a sidecar, if the row has it by then. Verify: `just docs-build`
+- [x] 3.2 Update `docs/content/operations/sandbox-nodes-and-resources.md`: in "Sidecars", what counts for the pod's disk use, the scratch size limit, and that a sidecar has no ephemeral storage limit and why; in "Your own LimitRange", the effect of a default ephemeral storage limit; in "Ephemeral storage for read-only workspaces", that a limit in `sandbox.resources` applies to the whole pod and how to size it with sidecars (design D3). Verify: `just docs-build`
+- [x] 3.3 Update the row `sandbox is gone: Evicted` in `docs/content/operations/troubleshooting.md`: `Usage of EmptyDir volume "scratch-<sidecar>" exceeds the limit` means the sidecar's scratch size limit; `Pod ephemeral local storage usage exceeds the total limit of containers` means `sandbox.resources.limits.ephemeral-storage` or a `LimitRange`. Remove advice to clear a limit on a sidecar, if the row has it by then. Verify: `just docs-build`
 
 ## 4. Form (df-web)
 
