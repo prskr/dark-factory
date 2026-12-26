@@ -150,15 +150,18 @@ async fn event_loop_emits_gone_for_image_pull_failure_without_a_prior_started() 
     );
 }
 
-/// A failed pod of `run_id` whose agent container terminated with `reason` and `exit_code`.
+/// A failed pod of `run_id` with a pod `reason`, a pod `message` and an agent container that
+/// terminated with `terminated`.
 fn failed_pod_with_terminated_agent(
     pod_reason: Option<&str>,
+    pod_message: Option<&str>,
     terminated: Option<(&str, i32)>,
 ) -> (RunId, Pod) {
     let run_id = RunId::from_uuid(Uuid::from_u128(7));
     let mut pod = pod_for(run_id, "Failed", None);
     let status = pod.status.as_mut().unwrap();
     status.reason = pod_reason.map(str::to_string);
+    status.message = pod_message.map(str::to_string);
     status.container_statuses = terminated.map(|(reason, exit_code)| {
         vec![ContainerStatus {
             name: "agent".to_string(),
@@ -178,7 +181,7 @@ fn failed_pod_with_terminated_agent(
 
 #[test]
 fn failed_pod_with_an_oom_killed_container_names_the_reason_and_exit_code() {
-    let (run_id, pod) = failed_pod_with_terminated_agent(None, Some(("OOMKilled", 137)));
+    let (run_id, pod) = failed_pod_with_terminated_agent(None, None, Some(("OOMKilled", 137)));
     assert_eq!(
         map_pod_event(&pod),
         Some(SandboxEvent::Gone {
@@ -190,7 +193,8 @@ fn failed_pod_with_an_oom_killed_container_names_the_reason_and_exit_code() {
 
 #[test]
 fn evicted_pod_reason_wins_over_the_container_state() {
-    let (run_id, pod) = failed_pod_with_terminated_agent(Some("Evicted"), Some(("Error", 137)));
+    let (run_id, pod) =
+        failed_pod_with_terminated_agent(Some("Evicted"), None, Some(("Error", 137)));
     assert_eq!(
         map_pod_event(&pod),
         Some(SandboxEvent::Gone {
@@ -201,8 +205,51 @@ fn evicted_pod_reason_wins_over_the_container_state() {
 }
 
 #[test]
+fn evicted_pod_reason_and_message_are_combined() {
+    let (run_id, pod) = failed_pod_with_terminated_agent(
+        Some("Evicted"),
+        Some("Pod ephemeral local storage usage exceeds the total limit of containers 512Mi."),
+        None,
+    );
+    assert_eq!(
+        map_pod_event(&pod),
+        Some(SandboxEvent::Gone {
+            run_id,
+            reason: "Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 512Mi.".to_string()
+        })
+    );
+}
+
+#[test]
+fn failed_pod_with_only_a_message_reports_the_trimmed_message() {
+    let (run_id, pod) =
+        failed_pod_with_terminated_agent(None, Some("  Back-off pulling image bad:tag\n"), None);
+    assert_eq!(
+        map_pod_event(&pod),
+        Some(SandboxEvent::Gone {
+            run_id,
+            reason: "Back-off pulling image bad:tag".to_string()
+        })
+    );
+}
+
+#[test]
+fn an_over_long_message_is_cut_on_a_character_boundary() {
+    // 255 ASCII bytes, then a two-byte char that straddles the 256-byte cap, then more text.
+    let message = format!("{}é{}", "a".repeat(255), "b".repeat(50));
+    let (run_id, pod) = failed_pod_with_terminated_agent(Some("Evicted"), Some(&message), None);
+    assert_eq!(
+        map_pod_event(&pod),
+        Some(SandboxEvent::Gone {
+            run_id,
+            reason: format!("Evicted: {}", "a".repeat(255))
+        })
+    );
+}
+
+#[test]
 fn failed_pod_without_container_state_is_still_reported_as_pod_failed() {
-    let (run_id, pod) = failed_pod_with_terminated_agent(None, None);
+    let (run_id, pod) = failed_pod_with_terminated_agent(None, None, None);
     assert_eq!(
         map_pod_event(&pod),
         Some(SandboxEvent::Gone {

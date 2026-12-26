@@ -492,6 +492,43 @@ fn agent_termination(status: &k8s_openapi::api::core::v1::PodStatus) -> Option<S
     Some(format!("{reason} (exit code {})", terminated.exit_code))
 }
 
+/// The most a pod `status.message` contributes to a run detail; a longer message is cut on a
+/// character boundary. The detail is stored as `TEXT` and the web UI only truncates it with CSS,
+/// so this is the one place that limits its length.
+const MESSAGE_CAP: usize = 256;
+
+/// `text` cut to at most [`MESSAGE_CAP`] bytes, on a character boundary.
+fn cap_message(text: &str) -> &str {
+    if text.len() <= MESSAGE_CAP {
+        return text;
+    }
+    let mut end = MESSAGE_CAP;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// The detail of a failed pod: the pod `reason` with its `message` as `<reason>: <message>`,
+/// else the terminated `agent` container, else the message alone, else `pod failed`.
+fn failed_pod_reason(status: &k8s_openapi::api::core::v1::PodStatus) -> String {
+    let message = status
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(cap_message);
+    match status.reason.as_deref().filter(|r| !r.is_empty()) {
+        Some(reason) => match message {
+            Some(message) => format!("{reason}: {message}"),
+            None => reason.to_string(),
+        },
+        None => agent_termination(status)
+            .or_else(|| message.map(str::to_string))
+            .unwrap_or_else(|| "pod failed".to_string()),
+    }
+}
+
 /// Derives a `SandboxEvent` transition from a Pod's current state.
 pub fn map_pod_event(pod: &Pod) -> Option<SandboxEvent> {
     let run_id = run_id_from_metadata(&pod.metadata)?;
@@ -508,13 +545,10 @@ pub fn map_pod_event(pod: &Pod) -> Option<SandboxEvent> {
 
     // 2. Failed phase
     if status.phase.as_deref() == Some("Failed") {
-        let reason = status
-            .reason
-            .clone()
-            .or_else(|| agent_termination(status))
-            .or_else(|| status.message.clone())
-            .unwrap_or_else(|| "pod failed".to_string());
-        return Some(SandboxEvent::Gone { run_id, reason });
+        return Some(SandboxEvent::Gone {
+            run_id,
+            reason: failed_pod_reason(status),
+        });
     }
 
     // 3. Completed without a run report
