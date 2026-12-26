@@ -8,7 +8,7 @@ use super::super::{
     Item, ItemKind, ToolContent, ToolItem, render_transcript, render_transcript_page,
 };
 use crate::components::transcript::{Markers, ToolStatus};
-use crate::span_testkit::{span_attr, span_dispatch};
+use crate::span_testkit::{span_attr, span_dispatch, span_test_lock};
 
 fn agent_item(dom_id: &str, text: &str) -> Item {
     Item {
@@ -32,8 +32,15 @@ fn find<'a>(spans: &'a [SpanData], name: &str) -> &'a SpanData {
         .unwrap_or_else(|| panic!("no {name} span: {spans:?}"))
 }
 
+/// The fresh callsite of the interest cache regression test below; only this test ever reaches
+/// it, so the first reach decides its cached interest.
+fn probe() -> tracing::Span {
+    tracing::info_span!("df_web.test.callsite_probe")
+}
+
 #[test]
 fn the_page_render_is_a_child_span_of_the_request_with_item_count_and_html_size() {
+    let _serial = span_test_lock();
     let (dispatch, exporter, _provider) = span_dispatch("info");
     let _guard = tracing::dispatcher::set_default(&dispatch);
     let items = vec![agent_item("item-1", "hello"), agent_item("item-2", "world")];
@@ -59,6 +66,7 @@ fn the_page_render_is_a_child_span_of_the_request_with_item_count_and_html_size(
 
 #[test]
 fn a_render_outside_a_page_gets_no_span() {
+    let _serial = span_test_lock();
     let (dispatch, exporter, _provider) = span_dispatch("info");
     let _guard = tracing::dispatcher::set_default(&dispatch);
     let items = vec![agent_item("item-1", "hello")];
@@ -85,6 +93,7 @@ fn tool_item(dom_id: &str, tool: ToolItem) -> Item {
 
 #[test]
 fn the_totals_cover_markdown_highlighting_and_diffing_exclusively() {
+    let _serial = span_test_lock();
     let (dispatch, exporter, _provider) = span_dispatch("info");
     let _guard = tracing::dispatcher::set_default(&dispatch);
 
@@ -174,4 +183,106 @@ fn the_totals_cover_markdown_highlighting_and_diffing_exclusively() {
             );
         }
     }
+}
+
+#[test]
+fn every_highlighter_call_is_a_debug_span_with_syntax_name_and_input_size() {
+    let _serial = span_test_lock();
+    let (dispatch, exporter, _provider) = span_dispatch("debug");
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+
+    let items = vec![
+        agent_item("item-1", "Code:\n\n```rust\nfn main() {}\n```\n"),
+        tool_item(
+            "item-2",
+            ToolItem {
+                title: "Execute".to_string(),
+                kind: "TOOL_KIND_EXECUTE".to_string(),
+                status: ToolStatus::Completed,
+                content: Vec::new(),
+                locations: Vec::new(),
+                raw_input: r#"{"command":"ls"}"#.to_string(),
+                raw_output: String::new(),
+                truncated: false,
+            },
+        ),
+    ];
+
+    let request = tracing::info_span!("http.request");
+    {
+        let _entered = request.enter();
+        render_transcript_page(&items, &[]);
+    }
+    drop(request);
+
+    let spans = exporter.get_finished_spans().unwrap();
+    let render = find(&spans, "transcript.render");
+    let highlights: Vec<_> = spans
+        .iter()
+        .filter(|s| s.name == "syntax.highlight")
+        .collect();
+    // The fence, the command of the JSON input and the JSON itself.
+    assert_eq!(highlights.len(), 3, "{spans:?}");
+    let mut names: Vec<String> = highlights
+        .iter()
+        .map(|s| span_attr(s, "syntax.name").expect("syntax.name"))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["Bourne Again Shell (bash)", "JSON", "Rust"],
+        "{spans:?}"
+    );
+    for highlight in &highlights {
+        assert_eq!(highlight.parent_span_id, render.span_context.span_id());
+        assert!(
+            span_attr(highlight, "input.bytes").is_some_and(|v| v.parse::<u64>().unwrap() > 0),
+            "{spans:?}"
+        );
+    }
+}
+
+#[test]
+fn the_highlight_spans_are_hidden_at_the_default_level() {
+    let _serial = span_test_lock();
+    let (dispatch, exporter, _provider) = span_dispatch("info");
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+    let items = vec![agent_item(
+        "item-1",
+        "Code:\n\n```rust\nfn main() {}\n```\n",
+    )];
+
+    render_transcript_page(&items, &[]);
+
+    let spans = exporter.get_finished_spans().unwrap();
+    assert!(
+        spans.iter().any(|s| s.name == "transcript.render"),
+        "{spans:?}"
+    );
+    assert!(
+        spans.iter().all(|s| s.name != "syntax.highlight"),
+        "a DEBUG span reached the exporter at the default level: {spans:?}"
+    );
+}
+
+/// Regresses the callsite interest cache of tracing-core: a callsite first reached on a thread
+/// without a subscriber must not stay cached as disabled for the whole process. With only one
+/// live dispatcher, a new callsite asks only the default dispatcher of the reaching thread
+/// (`Rebuilder::JustOne`), so the thread without a subscriber caches it as `never` and the span
+/// test below would find no span.
+#[test]
+fn a_callsite_first_reached_without_a_subscriber_is_not_cached_as_disabled() {
+    let _serial = span_test_lock();
+    let (dispatch, exporter, _provider) = span_dispatch("info");
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+
+    // A thread without a subscriber reaches the fresh callsite first.
+    std::thread::spawn(|| drop(probe())).join().unwrap();
+    drop(probe());
+
+    let spans = exporter.get_finished_spans().unwrap();
+    assert!(
+        spans.iter().any(|s| s.name == "df_web.test.callsite_probe"),
+        "the probe span was not recorded, the callsite stayed cached as disabled: {spans:?}"
+    );
 }

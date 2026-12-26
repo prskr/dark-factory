@@ -292,6 +292,15 @@ impl Highlighter {
         } else {
             self.syntaxes.find_syntax_by_token(lang)?
         };
+        // One DEBUG span per call, with the name of the syntect syntax (not the extension or
+        // fence language, which come from the agent) and the input size, so that
+        // `RUST_LOG=info,df_web=debug` shows which language is slow.
+        let span = tracing::debug_span!(
+            "syntax.highlight",
+            syntax.name = %syntax.name,
+            input.bytes = code.len() as u64,
+        );
+        let _entered = span.enter();
         let _phase = timing::track(timing::Phase::Highlight);
         let mut generator = ClassedHTMLGenerator::new_with_class_style(
             syntax,
@@ -343,6 +352,12 @@ impl Highlighter {
             prefix: CLASS_PREFIX,
         };
         let syntax = self.syntaxes.find_syntax_by_extension(extension)?;
+        let span = tracing::debug_span!(
+            "syntax.highlight",
+            syntax.name = %syntax.name,
+            input.bytes = text.len() as u64,
+        );
+        let _entered = span.enter();
         let _phase = timing::track(timing::Phase::Highlight);
         let mut parser = ParseState::new(syntax);
         // One open span per scope on the stack.
