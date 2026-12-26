@@ -208,4 +208,6 @@ impl Change {
 }
 
 #[cfg(test)]
+mod migration_tests;
+#[cfg(test)]
 mod tests;
