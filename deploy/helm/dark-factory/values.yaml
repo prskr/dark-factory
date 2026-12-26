@@ -147,7 +147,9 @@ sandbox:
   # A Kubernetes quantity above zero.
   sharedDirSizeLimit: '1Gi'
   # Requests and limits a sidecar gets for what its definition doesn't set, merged per resource.
-  # Remove an entry with `null`.
+  # Remove an entry with `null`. `limits` must not hold `ephemeral-storage`: the control plane
+  # refuses to start with it (a limit on a sidecar limits the whole pod); use a sidecar's
+  # scratch size limit instead.
   sidecarDefaultResources:
     requests:
       cpu: 100m
