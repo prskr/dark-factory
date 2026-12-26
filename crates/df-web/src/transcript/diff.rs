@@ -12,6 +12,7 @@ use maud::{Markup, html};
 use crate::components::transcript::{DiffBlock, DiffLine, DiffNote, DiffRow, LineKind};
 use crate::emphasis::{ByteRanges, Emphasis};
 use crate::markdown;
+use crate::render_timing as timing;
 
 /// Unchanged lines shown around a change.
 const CONTEXT_LINES: usize = 3;
@@ -141,11 +142,18 @@ fn part_rows(part: &Part<'_>) -> (Vec<DiffRow>, usize, usize) {
     let (old_lines, new_lines): (Vec<&str>, Vec<&str>) =
         (lines(old_text).collect(), lines(part.new).collect());
 
-    let input = InternedInput::new(old_text, part.new);
-    let mut diff = Diff::compute(Algorithm::Histogram, &input);
-    diff.postprocess_lines(&input);
+    let diff = {
+        let _phase = timing::track(timing::Phase::DiffLine);
+        let input = InternedInput::new(old_text, part.new);
+        let mut diff = Diff::compute(Algorithm::Histogram, &input);
+        diff.postprocess_lines(&input);
+        diff
+    };
 
-    let (removed_words, added_words) = paired_words(&diff, &old_lines, &new_lines);
+    let (removed_words, added_words) = {
+        let _phase = timing::track(timing::Phase::DiffWord);
+        paired_words(&diff, &old_lines, &new_lines)
+    };
     let old = Side::new(extension, old_text, old_lines, removed_words);
     let new = Side::new(extension, part.new, new_lines, added_words);
 

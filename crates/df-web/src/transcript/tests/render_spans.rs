@@ -4,8 +4,10 @@
 use jiff::Timestamp;
 use opentelemetry_sdk::trace::SpanData;
 
-use super::super::{Item, ItemKind, render_transcript, render_transcript_page};
-use crate::components::transcript::Markers;
+use super::super::{
+    Item, ItemKind, ToolContent, ToolItem, render_transcript, render_transcript_page,
+};
+use crate::components::transcript::{Markers, ToolStatus};
 use crate::span_testkit::{span_attr, span_dispatch};
 
 fn agent_item(dom_id: &str, text: &str) -> Item {
@@ -68,4 +70,108 @@ fn a_render_outside_a_page_gets_no_span() {
         "a live update render got a span: {:?}",
         exporter.get_finished_spans().unwrap()
     );
+}
+
+fn tool_item(dom_id: &str, tool: ToolItem) -> Item {
+    Item {
+        dom_id: dom_id.to_string(),
+        kind: ItemKind::Tool(tool),
+        author: String::new(),
+        persona: None,
+        at: Timestamp::now(),
+        group: None,
+    }
+}
+
+#[test]
+fn the_totals_cover_markdown_highlighting_and_diffing_exclusively() {
+    let (dispatch, exporter, _provider) = span_dispatch("info");
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+
+    // A Markdown fence, a JSON tool call with a command and a diff, all with content that must
+    // not reach any attribute.
+    let items = vec![
+        agent_item("item-1", "Code:\n\n```rust\nfn super_secret_fn() {}\n```\n"),
+        tool_item(
+            "item-2",
+            ToolItem {
+                title: "Execute".to_string(),
+                kind: "TOOL_KIND_EXECUTE".to_string(),
+                status: ToolStatus::Completed,
+                content: Vec::new(),
+                locations: Vec::new(),
+                raw_input: r#"{"command":"secret-command"}"#.to_string(),
+                raw_output: String::new(),
+                truncated: false,
+            },
+        ),
+        tool_item(
+            "item-3",
+            ToolItem {
+                title: "Edit".to_string(),
+                kind: "TOOL_KIND_EDIT".to_string(),
+                status: ToolStatus::Completed,
+                content: vec![ToolContent::Diff {
+                    path: "src/secret.rs".to_string(),
+                    old: Some("fn secret_old() {}\n".to_string()),
+                    new: "fn secret_new() {}\n".to_string(),
+                    truncated: false,
+                }],
+                locations: Vec::new(),
+                raw_input: String::new(),
+                raw_output: String::new(),
+                truncated: false,
+            },
+        ),
+    ];
+
+    let request = tracing::info_span!("http.request");
+    {
+        let _entered = request.enter();
+        render_transcript_page(&items, &[]);
+    }
+    drop(request);
+
+    let spans = exporter.get_finished_spans().unwrap();
+    let render = find(&spans, "transcript.render");
+    let int = |key: &str| span_attr(render, key).unwrap().parse::<u64>().unwrap();
+    let secs = |key: &str| span_attr(render, key).unwrap().parse::<f64>().unwrap();
+
+    // One Markdown render; the fence, the command, the JSON and both diff sides highlighted.
+    assert_eq!(int("markdown.calls"), 1, "{spans:?}");
+    assert_eq!(int("highlight.calls"), 5, "{spans:?}");
+    assert_eq!(int("diff_line.calls"), 1, "{spans:?}");
+    assert_eq!(int("diff_word.calls"), 1, "{spans:?}");
+
+    // Exclusive: the phase times add up to at most the duration of the span, so no work is
+    // counted twice (the highlighting inside the fence and the diff counts as highlighting
+    // only).
+    let duration = render
+        .end_time
+        .duration_since(render.start_time)
+        .unwrap()
+        .as_secs_f64();
+    let phases = secs("markdown.secs")
+        + secs("highlight.secs")
+        + secs("diff_line.secs")
+        + secs("diff_word.secs");
+    assert!(
+        phases <= duration,
+        "phase times {phases} exceed the span duration {duration}: {spans:?}"
+    );
+    assert!(secs("markdown.secs") > 0.0, "{spans:?}");
+    assert!(secs("highlight.secs") > 0.0, "{spans:?}");
+
+    // No prompt content, tool input/output or path in any attribute of any span.
+    for span in &spans {
+        for kv in &span.attributes {
+            let value = kv.value.to_string();
+            assert!(
+                !value.contains("secret"),
+                "attribute {} of span {} leaks content: {value}",
+                kv.key,
+                span.name
+            );
+        }
+    }
 }
