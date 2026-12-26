@@ -164,6 +164,14 @@ to that limit, and a default limit below its own request is raised to that reque
 - Sidecars count against the same quota: with the chart defaults (`limits.memory` 64Gi, agent 4Gi)
   16 sandboxes fit, with one sidecar limited to 2Gi each only 10.
 - With Kata the VM grows by the limits of all containers, the defaults included.
+- A sidecar has no ephemeral storage limit: the control plane refuses one in its definition and in
+  `sandbox.sidecarDefaultResources.limits`, because Kubernetes applies the sum of the container
+  limits to the whole pod, so a sidecar's limit would limit the agent too. An ephemeral storage
+  **request** stays valid, its own or the default.
+- A sidecar with a scratch path mounts an `emptyDir` there, with its scratch size limit as
+  `sizeLimit` when set. A scratch directory that grows above the limit evicts the pod
+  (`Usage of EmptyDir volume "scratch-<sidecar>" exceeds the limit`); without a limit the directory
+  is unbounded.
 - Writable layers, logs, a sidecar's scratch directory and the shared directory count towards the
   pod's ephemeral storage. The shared directory is one `emptyDir` at `/var/factory/shared` in the
   agent container and in each sidecar that uses it, limited by `sandbox.sharedDirSizeLimit`
@@ -177,6 +185,11 @@ With an existing namespace (`sandboxNamespace.create: false`) you can leave the 
 the LimitRange applies its defaults at admission, and the [quota check](#quota) reads them. Its
 `min`, `max` and ratio rules also apply to pods that carry resources, and a violation ends the run
 `provisioning_failed`.
+
+A default ephemeral storage limit of your `LimitRange` is added to every container at admission,
+sidecars included, and the sum of these limits then applies to the whole pod (see
+[Ephemeral storage for read-only workspaces](#ephemeral-storage-for-read-only-workspaces)): size it
+for the agent and all sidecars together, or set no default limit.
 
 ### What the default reserves
 
@@ -236,9 +249,12 @@ anything else). What counts and what to set:
 - `sandbox.resources.requests.ephemeral-storage` lets the scheduler place sandboxes only on nodes
   with enough free disk. It applies to **every** sandbox pod, also to tasks with a PVC, so size it
   for the typical use of a read-only run (the clone plus the session files), not for the size limit.
-- A `sandbox.resources.limits.ephemeral-storage` must be at least `sandbox.readOnlyDataSizeLimit`
-  plus room for `/tmp` and the writable layer. Otherwise the limit of the container evicts the pod
-  before the limit of the `emptyDir` applies. Without a strong reason, set no limit.
+- A `sandbox.resources.limits.ephemeral-storage` applies to the **whole pod**, not only to the
+  agent container: sidecars carry no ephemeral storage limit of their own, so the sum Kubernetes
+  checks is exactly this value. Size it for `sandbox.readOnlyDataSizeLimit` plus the writable layers
+  and logs of the agent and every sidecar, their scratch directories and the shared directory.
+  Otherwise the pod limit evicts the pod before the limit of the `emptyDir` applies. Without a
+  strong reason, set no limit.
 
 ```yaml
 sandbox:

@@ -44,6 +44,15 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ### Sidecar settings
 
+- **Breaking:** a sidecar definition refuses `ephemeral-storage` in `resources.limits`, and so does
+  `sandbox.sidecarDefaultResources.limits`: the control plane stops at startup with an error that
+  names the key. Use the sidecar's new `scratch_size_limit` instead; it sets the `sizeLimit` of the
+  scratch `emptyDir`, needs a `scratch_path` and limits only that directory, never the agent. An
+  ephemeral storage **request** stays valid, in a definition and in the defaults.
+- **Breaking:** the migration rewrites every stored sidecar definition that has
+  `resources.limits.ephemeral-storage`: with a `scratch_path` the value becomes `scratch_size_limit`,
+  without one the limit is dropped. `runs.sidecars` is not migrated: a run keeps the definition it
+  was created with. Rolling back means restoring the database backup, as [above](#rolling-back).
 - **Breaking:** the instance configuration needs `sandbox.sharedDirSizeLimit` and
   `sandbox.sidecarDefaultResources`. The chart renders both (`1Gi`; requests `100m`/`128Mi`, limits
   `1`/`1Gi`). A hand-written instance configuration that leaves one out stops the control plane at
