@@ -760,18 +760,37 @@ pub fn render_transcript(items: &[Item], cards: &[(Timestamp, Markup)]) -> Marku
 }
 
 /// Renders the transcript of a task or chat page: [`render_transcript`] inside a
-/// `transcript.render` span with the number of items and the size of the HTML in bytes, so a
-/// trace shows how long the render of a page took. Live updates and previews call
-/// [`render_transcript`] directly and get no span.
+/// `transcript.render` span with the number of items, the size of the HTML in bytes and the
+/// totals of the render phases ([`crate::render_timing`]), so a trace shows where the time of
+/// the render went. Live updates and previews call [`render_transcript`] directly and get no
+/// span and no totals.
 pub fn render_transcript_page(items: &[Item], cards: &[(Timestamp, Markup)]) -> Markup {
     let span = tracing::info_span!(
         "transcript.render",
-        transcript.items = items.len(),
+        transcript.items = item_count(items),
         transcript.html_bytes = tracing::field::Empty,
+        markdown.calls = tracing::field::Empty,
+        markdown.secs = tracing::field::Empty,
+        highlight.calls = tracing::field::Empty,
+        highlight.secs = tracing::field::Empty,
+        diff_line.calls = tracing::field::Empty,
+        diff_line.secs = tracing::field::Empty,
+        diff_word.calls = tracing::field::Empty,
+        diff_word.secs = tracing::field::Empty,
     );
     let _entered = span.enter();
+    let scope = crate::render_timing::enter();
     let markup = render_transcript(items, cards);
+    let totals = scope.finish();
     span.record("transcript.html_bytes", markup.0.len() as u64);
+    span.record("markdown.calls", totals.markdown_calls);
+    span.record("markdown.secs", totals.markdown_time.as_secs_f64());
+    span.record("highlight.calls", totals.highlight_calls);
+    span.record("highlight.secs", totals.highlight_time.as_secs_f64());
+    span.record("diff_line.calls", totals.diff_line_calls);
+    span.record("diff_line.secs", totals.diff_line_time.as_secs_f64());
+    span.record("diff_word.calls", totals.diff_word_calls);
+    span.record("diff_word.secs", totals.diff_word_time.as_secs_f64());
     markup
 }
 

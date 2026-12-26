@@ -36,6 +36,7 @@ mod minion_pages;
 pub mod oauth_connect;
 mod project_subscriptions;
 mod project_webhook;
+mod render_timing;
 mod requests;
 mod responses;
 #[cfg(test)]

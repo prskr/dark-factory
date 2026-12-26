@@ -27,6 +27,7 @@ use syntect::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
 use crate::emphasis::Emphasis;
+use crate::render_timing as timing;
 
 /// Fenced blocks above this size are shown as plain text; highlighting costs CPU per page view.
 const MAX_HIGHLIGHT_BYTES: usize = 64 * 1024;
@@ -91,6 +92,7 @@ fn render_with(
     images: Option<&ImageArtifacts<'_>>,
     options: &comrak::Options<'_>,
 ) -> Markup {
+    let _phase = timing::track(timing::Phase::Markdown);
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, source, options);
     for node in root.descendants() {
@@ -290,6 +292,7 @@ impl Highlighter {
         } else {
             self.syntaxes.find_syntax_by_token(lang)?
         };
+        let _phase = timing::track(timing::Phase::Highlight);
         let mut generator = ClassedHTMLGenerator::new_with_class_style(
             syntax,
             &self.syntaxes,
@@ -339,7 +342,9 @@ impl Highlighter {
         let style = ClassStyle::SpacedPrefixed {
             prefix: CLASS_PREFIX,
         };
-        let mut parser = ParseState::new(self.syntaxes.find_syntax_by_extension(extension)?);
+        let syntax = self.syntaxes.find_syntax_by_extension(extension)?;
+        let _phase = timing::track(timing::Phase::Highlight);
+        let mut parser = ParseState::new(syntax);
         // One open span per scope on the stack.
         let mut stack = ScopeStack::new();
         let mut lines = Vec::new();
