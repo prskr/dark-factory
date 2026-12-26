@@ -1,7 +1,9 @@
 //! Read-only subtasks (`read-only-subtasks`, `just e2e-local`): a coordinator creates an
 //! implementation and a read-only subtask based on it. The subtask comments on the implementation's
 //! pull request, tries to push and completes, which makes it Done; a second completion of the
-//! implementation and a message start a second run of the subtask on the new head. The children are
+//! implementation and a message start a second run of the subtask on the new head. Another test
+//! has an agent create a read-only review with its own key as `base_task`: the review waits for
+//! the agent's turn and sees the commit of it, and its second round sees the fix. The children are
 //! found through the coordinator the test created, by the marker of the prompt they were created
 //! with, never by a predicted key. Needs the environment of `E2eEnv`, so the tests are ignored by
 //! default.
@@ -206,6 +208,59 @@ async fn read_only_subtask_sees_new_head_after_message() -> Result<()> {
             );
             world.session.open_task(&world.env, &flow.subtask).await?;
             world.session.expect_text(head, UI_TIMEOUT).await
+        },
+    )
+    .await
+}
+
+/// `run-orchestration` "Review of the agent's own work" and "Second round without an open run":
+/// the agent of a task creates a read-only review with `base_task` set to its own key, commits
+/// after that in the same turn and ends the turn. The review waits for the turn, so the `git log`
+/// of its first round shows that commit; woken by the review's end, the agent commits a fix and
+/// asks for the next round in the same turn, and the `git log` of the second round shows the fix.
+/// Each round logs only its head commit, so every text appears in exactly one round's output.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn an_agent_gets_its_own_work_reviewed_after_its_turn() -> Result<()> {
+    fixture::run(
+        "an_agent_gets_its_own_work_reviewed_after_its_turn",
+        |world| async move {
+            let owner = world
+                .session
+                .create_task(
+                    &world.env,
+                    data::READ_ONLY_PROJECT_KEY,
+                    &format!(
+                        "{} Do some work and hand it over for a review.",
+                        data::READ_ONLY_OWNER
+                    ),
+                    None,
+                )
+                .await?;
+            let review = world.child_of(&owner, data::READ_ONLY_OWN_REVIEW).await?;
+
+            // The review is based on the owner's own branch, so it waits for the owner's turn.
+            assert_eq!(
+                db::base_task_of(&world.pool, &review).await?.as_deref(),
+                Some(owner.as_str())
+            );
+
+            // Both rounds of the review: the first `git log` shows the commit made after creating
+            // the review, the second shows the fix.
+            wait_for_done_runs(&world, &review, 2).await?;
+            assert_eq!(
+                db::transcript_items_containing(&world.pool, &review, data::READ_ONLY_OWN_COMMIT)
+                    .await?,
+                1,
+                "only the first round's git log shows the commit"
+            );
+            assert_eq!(
+                db::transcript_items_containing(&world.pool, &review, data::READ_ONLY_OWN_FIX)
+                    .await?,
+                1,
+                "only the second round's git log shows the fix"
+            );
+            Ok(())
         },
     )
     .await

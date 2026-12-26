@@ -12,6 +12,7 @@ use serde_json::json;
 
 use crate::domain::{CAPACITY_DETAIL, Principal, RunOutcome, TaskKind, TaskStatus, system_reason};
 use crate::ids::RunId;
+use crate::seams::PullRequestState;
 
 /// Resume time of a task whose run reported a rate limit without a retry time.
 const UNKNOWN_RETRY_AFTER: SignedDuration = SignedDuration::from_hours(1);
@@ -126,6 +127,61 @@ pub enum PrState {
     Merged,
 }
 
+/// The pull request facts of a subtask at a closing (design D3): what the task's rows and
+/// the forge show about its pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClosingPr {
+    /// No pull request and no job about to open one.
+    NoPr,
+    /// A pending job opens the pull request: it counts as open.
+    Opening,
+    /// The merge of the pull request is already recorded: it counts as no pull request.
+    RecordedMerge,
+    /// The pull request exists and its merge is not recorded; the forge's answer, or `None`
+    /// when the forge gave no answer or was not asked.
+    Forge(Option<PullRequestState>),
+}
+
+/// What a closing does to one subtask of a task that became Done (design D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closing {
+    /// The subtask is final already: nothing changes.
+    Unchanged,
+    /// The subtask stays open: its pull request is open, about to open, or unanswered. The
+    /// walk of the closing stops below it.
+    StaysOpen,
+    /// The subtask becomes Done; `merged` records the merge time.
+    Done { merged: bool },
+    /// The subtask is cancelled.
+    Cancelled,
+}
+
+/// What a closing does to one subtask, from its status and its pull request facts
+/// (design D3). Final subtasks are unchanged. A subtask without a pull request (or with a
+/// recorded merge) becomes Done when it is `in_review` and is cancelled otherwise; a subtask
+/// with a pull request follows the forge's answer, and stays open while the pull request is
+/// open, about to open or unanswered.
+pub fn closing(status: TaskStatus, pr: ClosingPr) -> Closing {
+    if status.is_done() {
+        return Closing::Unchanged;
+    }
+    match pr {
+        ClosingPr::Opening => Closing::StaysOpen,
+        ClosingPr::Forge(answer) => match answer {
+            Some(PullRequestState::Merged) => Closing::Done { merged: true },
+            Some(PullRequestState::Closed) => Closing::Cancelled,
+            Some(PullRequestState::Open) | None => Closing::StaysOpen,
+        },
+        ClosingPr::NoPr | ClosingPr::RecordedMerge => {
+            if status == TaskStatus::InReview {
+                Closing::Done { merged: false }
+            } else {
+                Closing::Cancelled
+            }
+        }
+    }
+}
+
 /// Who marks a task done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DoneBy {
@@ -134,6 +190,10 @@ pub enum DoneBy {
     /// The merge of the task's pull request by `login`; applies in every status but the final
     /// two.
     Merge { login: String },
+    /// The parent task became Done and this task was closed with it (design D5). Has the
+    /// effects of `Merge`, also for a running task; the audit entry names `via`, the key of
+    /// the task that became Done, instead of a login.
+    Parent { via: String },
 }
 
 /// The facts of a run end the status rules read. `now` and the limits are fields so the
@@ -717,6 +777,24 @@ fn marked_done(task: &TaskSnapshot, by: DoneBy) -> Result<Transition, Rejected> 
                 .with(Effect::NotifyDependents)
                 .with(Effect::NotifyParent(ChildEnd::Done)))
         }
+        DoneBy::Parent { via } => {
+            if matches!(task.status, TaskStatus::Completed | TaskStatus::Cancelled) {
+                return Ok(Transition::unchanged(task));
+            }
+            Ok(next
+                .with(Effect::StopRun(StopScope::ActiveOnly))
+                .with(Effect::CloseRequests {
+                    reason: "task-completed",
+                })
+                .with(Effect::Audit {
+                    action: "task.done",
+                    details: json!({ "old_status": task.status, "via": via }),
+                })
+                .with(Effect::Publish(Notice::TaskChanged))
+                .with(Effect::RecordFirst(First::Done))
+                .with(Effect::NotifyDependents)
+                .with(Effect::NotifyParent(ChildEnd::Done)))
+        }
     }
 }
 
@@ -810,6 +888,8 @@ pub fn child_ended_text(child: &ChildEnded) -> String {
 
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod closing_tests;
 #[cfg(test)]
 mod no_pull_request_tests;
 #[cfg(test)]

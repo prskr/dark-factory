@@ -195,6 +195,115 @@ async fn a_rejected_base_task_creates_nothing() {
     assert_eq!(count, 1);
 }
 
+// Design D7, the same lock order for a base task that is no dependency: before it was unified,
+// a creation that locked the parent first and the base task afterwards deadlocked with a
+// cancelling of the tree above both that locked the base task first.
+#[tokio::test]
+async fn a_creation_with_an_older_base_task_does_not_deadlock_with_a_subtree_cancelling() {
+    let env = env().await;
+    let root = env.task(None, None, None).await.unwrap();
+    // "Older" is the lower id: a cancelling locks the task rows by id. UUIDv7 orders by time,
+    // ties go to random bits, so create until the base task is the older one.
+    let (base, parent) = loop {
+        let base = env.task(Some(root.id), None, None).await.unwrap();
+        let parent = env.task(Some(root.id), None, None).await.unwrap();
+        if base.id < parent.id {
+            break (base, parent);
+        }
+    };
+
+    // The cancelling of the tree above both holds the older tasks' row locks, as
+    // `cancel_subtree` does while it locks the tree by id.
+    let mut cancelling = env.pool.begin().await.unwrap();
+    for task in [&root, &base] {
+        sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+            .bind(task.id.as_uuid())
+            .execute(&mut *cancelling)
+            .await
+            .unwrap();
+    }
+    // The creation runs and waits for the base task's lock.
+    let pool = env.pool.clone();
+    let (project, persona) = (env.project, env.persona);
+    let (parent_id, base_key) = (parent.id, base.key.clone());
+    let creation = tokio::spawn(async move {
+        let mut input = new_task(project, persona, Some("Subtask"));
+        input.parent_id = Some(parent_id);
+        input.created_by = Principal::agent(persona, "Linus", None, parent_id);
+        let placement = TaskPlacement {
+            base_task: Some(base_key),
+            ..TaskPlacement::default()
+        };
+        create_task_on(&pool, input, placement).await
+    });
+    df_test_postgres::wait_for_lock_wait(&env.pool).await;
+
+    // The cancelling continues by id: it locks the parent and cancels the tree above both.
+    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(parent.id.as_uuid())
+        .execute(&mut *cancelling)
+        .await
+        .unwrap();
+    for task in [&root, &base, &parent] {
+        sqlx::query("UPDATE tasks SET status = 'cancelled' WHERE id = $1")
+            .bind(task.id.as_uuid())
+            .execute(&mut *cancelling)
+            .await
+            .unwrap();
+    }
+    cancelling.commit().await.unwrap();
+
+    // No deadlock: the creation reaches its domain answer — the cancelled base task is
+    // refused, not a deadlock abort of one side.
+    let err = creation.await.unwrap().unwrap_err();
+    assert!(
+        matches!(&err, DbError::InvalidBaseTask(key) if *key == base.key.to_string()),
+        "{err:?}"
+    );
+}
+
+// Design D7, step 1: the numbers a closing asks the forge about — every descendant at any
+// depth that is not final and has a pull request without a recorded merge.
+#[tokio::test]
+async fn the_numbers_to_ask_leave_out_final_subtasks_and_recorded_merges() {
+    let env = env().await;
+    let root = env.task(None, None, None).await.unwrap();
+    let open = env.task(Some(root.id), None, None).await.unwrap();
+    let finished = env.task(Some(root.id), None, None).await.unwrap();
+    let merged = env.task(Some(root.id), None, None).await.unwrap();
+    env.task(Some(root.id), None, None).await.unwrap(); // no pull request
+    let grandchild = env.task(Some(open.id), None, None).await.unwrap();
+    env.set_status(&finished, TaskStatus::Completed).await;
+    for (task, number) in [
+        (&root, 4_i64),
+        (&open, 5),
+        (&finished, 6),
+        (&merged, 7),
+        (&grandchild, 8),
+    ] {
+        sqlx::query(
+            "UPDATE tasks SET pr_number = $2, pr_url = 'https://forge/pr/' || $2 WHERE id = $1",
+        )
+        .bind(task.id.as_uuid())
+        .bind(number)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    }
+    // A recorded merge counts as no pull request to ask about.
+    sqlx::query("UPDATE tasks SET pr_merged_at = now() WHERE id = $1")
+        .bind(merged.id.as_uuid())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+
+    let numbers = pr_numbers_to_ask(&env.pool, root.id).await.unwrap();
+
+    // The root itself, the final subtask, the recorded merge and the subtask without a pull
+    // request are left out; the grandchild counts at any depth.
+    assert_eq!(numbers, [5, 8], "{numbers:?}");
+}
+
 async fn open_keys(env: &Env, parent: &TaskRow) -> Vec<String> {
     open_subtasks(&env.pool, parent.id)
         .await
@@ -578,26 +687,6 @@ async fn a_subtask_not_based_on_the_parent_ignores_a_pending_open_job() {
     env.set_status(&child, TaskStatus::InReview).await;
     env.open_job(&child, false).await;
     assert!(open_keys(&env, &parent).await.is_empty());
-}
-
-// Scenario "Board member marks done".
-#[tokio::test]
-async fn a_board_member_can_mark_a_task_with_open_subtasks_done() {
-    let env = env().await;
-    let parent = env.task(None, None, None).await.unwrap();
-    env.task(Some(parent.id), None, None).await.unwrap();
-    env.set_status(&parent, TaskStatus::Waiting).await;
-
-    mark_task_done(&env.pool, parent.id, human()).await.unwrap();
-
-    assert_eq!(
-        get_task(&env.pool, parent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        TaskStatus::Completed
-    );
 }
 
 // The gateway's route and the workspace must name the same base branch.

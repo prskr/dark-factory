@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT 1 AS \"locked!\" FROM tasks t\n           WHERE t.id = $1 OR (t.project_id = $2 AND t.key = ANY($3))\n           ORDER BY t.id FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "locked!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "500562a948618fda9d6642d68f6fecc60ff8453830f9cedc5fc7eafc0c338bfa"
+}

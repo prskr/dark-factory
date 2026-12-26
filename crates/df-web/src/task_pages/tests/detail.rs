@@ -929,6 +929,27 @@ async fn a_running_run_without_usage_also_says_nothing_was_recorded() {
 }
 
 #[tokio::test]
+async fn the_mark_done_item_disables_itself_while_the_request_runs() {
+    // Design D8: while the "Mark done" request runs (the forge read, up to 3 s), the menu item
+    // is disabled by htmx (`hx-disable`) and shows the disabled item style.
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    new_task(&app.pool, &seed, "t").await;
+    set_status(&app, "waiting").await;
+
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+    let dl = &html[html.find("<dl ").unwrap()..];
+    let dl = &dl[..dl.find("</dl>").unwrap()];
+
+    let before = &dl[..dl.find(">Mark done<").unwrap()];
+    let button = before.rsplit("<button").next().unwrap();
+    assert!(button.contains("hx-disable=\"this\""), "{button}");
+    assert!(button.contains("disabled:cursor-not-allowed"), "{button}");
+    assert!(button.contains("disabled:text-faint"), "{button}");
+}
+
+#[tokio::test]
 async fn mark_done_is_offered_in_the_status_select_only_for_allowed_statuses() {
     let app = TestApp::new().await;
     let cookie = app.login().await;

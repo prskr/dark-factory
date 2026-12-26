@@ -1,9 +1,12 @@
 //! Tests of applying parsed webhook events: project match, routing, filters and the merge.
 
+use std::time::Duration;
+
 use df_core::run_transition::RunEnd;
 use df_core::seams::ReviewVerdict;
 use df_core::testing::{FakeForgeClient, ForgeCall};
 use df_core::{IntegrationError, Principal, RunOutcome};
+use df_db::TaskRow;
 use df_db::tasks::list_undelivered_messages;
 use serde_json::Value;
 
@@ -134,11 +137,16 @@ async fn merged_pr_of_a_cancelled_task_keeps_it_cancelled() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool).await;
     set_status(&env, "cancelled").await;
+    // A subtask with a pull request: without the pre-check the forge would be asked about it,
+    // although a cancelled task closes nothing (design D4).
+    let subtask = subtask_with_pr(&env, 5).await;
 
     applier(&env).apply(&[merged("carol")]).await.unwrap();
 
     assert_eq!(status(&env, env.task.id).await, "cancelled");
     assert!(done_audits(&env).await.is_empty());
+    assert!(env.forge.calls().is_empty(), "{:?}", env.forge.calls());
+    assert_eq!(status(&env, subtask.id).await, "in_review");
 }
 
 #[tokio::test]
@@ -146,11 +154,21 @@ async fn merged_pr_redelivery_writes_one_audit_entry() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool).await;
     let applier = applier(&env);
+    // A subtask with a pull request: the first delivery asks the forge about it; the
+    // redelivery (the merge is recorded already) asks no more.
+    let _subtask = subtask_with_pr(&env, 5).await;
 
     applier.apply(&[merged("carol")]).await.unwrap();
     applier.apply(&[merged("carol")]).await.unwrap();
 
     assert_eq!(done_audits(&env).await.len(), 1);
+    let asked = env
+        .forge
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, ForgeCall::GetPullRequest { number: 5, .. }))
+        .count();
+    assert_eq!(asked, 1, "{:?}", env.forge.calls());
 }
 
 #[tokio::test]
@@ -449,4 +467,142 @@ async fn webhook_merge_of_an_attached_pr_completes_its_task() {
     applier(&env).apply(&[event]).await.unwrap();
 
     assert_eq!(status(&env, attached.id).await, "completed");
+}
+
+/// A second project on the same repository as the seeded one, with a task on the branch
+/// `factory/task/DF-1` in review and a subtask of it in review with pull request `pr`.
+async fn second_project_task(env: &Env, pr: i64) -> (TaskId, TaskId) {
+    let ops = df_core::ProjectId::new();
+    sqlx::query(
+        "INSERT INTO projects (id, key, name, repo_url, image, base_branch)
+         VALUES ($1, 'OPS', 'OPS', (SELECT repo_url FROM projects WHERE key = 'DF'), 'img', 'main')",
+    )
+    .bind(ops.as_uuid())
+    .execute(&env.ctx.pool)
+    .await
+    .unwrap();
+    let (task, _) = df_db::create_task(
+        &env.ctx.pool,
+        df_db::NewTask {
+            project_id: ops,
+            persona_id: env.persona_id,
+            title: Some("OPS task".into()),
+            description: String::new(),
+            issue_number: None,
+            created_by: Principal::system("test"),
+            parent_id: None,
+            depends_on: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE tasks SET branch = 'factory/task/DF-1', status = 'in_review', pr_number = 12, pr_url = 'u' WHERE id = $1",
+    )
+    .bind(task.id.as_uuid())
+    .execute(&env.ctx.pool)
+    .await
+    .unwrap();
+    let (subtask, _) = df_db::create_task(
+        &env.ctx.pool,
+        df_db::NewTask {
+            project_id: ops,
+            persona_id: env.persona_id,
+            title: Some("OPS subtask".into()),
+            description: String::new(),
+            issue_number: None,
+            created_by: Principal::system("test"),
+            parent_id: Some(task.id),
+            depends_on: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE tasks SET status = 'in_review', pr_number = $2, pr_url = 'u' WHERE id = $1",
+    )
+    .bind(subtask.id.as_uuid())
+    .bind(pr)
+    .execute(&env.ctx.pool)
+    .await
+    .unwrap();
+    (task.id, subtask.id)
+}
+
+/// A subtask of the seeded task in review with pull request `pr`.
+async fn subtask_with_pr(env: &Env, pr: i64) -> TaskRow {
+    let subtask = env.subtask_of(&env.task).await;
+    sqlx::query(
+        "UPDATE tasks SET status = 'in_review', pr_number = $2, pr_url = 'u' WHERE id = $1",
+    )
+    .bind(subtask.id.as_uuid())
+    .bind(pr)
+    .execute(&env.ctx.pool)
+    .await
+    .unwrap();
+    subtask
+}
+
+// Scenario "Forge gives no answer" (`task-tree` "Reading pull request states"): the merge
+// webhook completes the task, but a subtask whose pull request the forge does not answer stays
+// open. The forge call takes the delivery's deadline in real time (a paused clock cannot be
+// combined with the container-backed pool: every acquire arms a timeout timer that
+// auto-advances under a paused clock), so the test uses a short wait.
+#[tokio::test]
+async fn a_merge_webhook_completes_the_task_but_a_subtask_with_an_unanswered_pull_request_stays_open()
+ {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+    set_status(&env, "in_review").await;
+    let subtask = subtask_with_pr(&env, 5).await;
+    env.forge.hang_get_pull_request(5);
+
+    applier(&env)
+        .with_forge_wait(Duration::from_millis(200))
+        .apply(&[merged("carol")])
+        .await
+        .unwrap();
+
+    assert_eq!(status(&env, env.task.id).await, "completed");
+    assert_eq!(status(&env, subtask.id).await, "in_review");
+    assert!(env.forge.calls().contains(&ForgeCall::GetPullRequest {
+        project_id: env.project_id,
+        number: 5,
+    }));
+}
+
+// Scenario "Two closings in one webhook delivery" (`task-tree` "Reading pull request states"):
+// one merge delivery completes the tasks of two projects on the same repository; the forge does
+// not answer about their subtasks' pull requests, and the whole delivery waits at most the
+// deadline taken at the start of `apply` (a short wait in the test).
+#[tokio::test]
+async fn one_delivery_completes_two_projects_whose_subtask_pull_requests_go_unanswered() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+    set_status(&env, "in_review").await;
+    let subtask = subtask_with_pr(&env, 5).await;
+    let (ops_task, ops_subtask) = second_project_task(&env, 6).await;
+    env.forge.hang_get_pull_request(5);
+    env.forge.hang_get_pull_request(6);
+    let wait = Duration::from_secs(1);
+
+    let start = tokio::time::Instant::now();
+    applier(&env)
+        .with_forge_wait(wait)
+        .apply(&[merged("carol")])
+        .await
+        .unwrap();
+
+    assert_eq!(status(&env, env.task.id).await, "completed");
+    assert_eq!(status(&env, subtask.id).await, "in_review");
+    assert_eq!(status(&env, ops_task).await, "completed");
+    assert_eq!(status(&env, ops_subtask).await, "in_review");
+    // One shared budget for the delivery: the first closing waits for the deadline, the second
+    // gets no answer at once. Two separate budgets would take at least twice the wait, because
+    // `apply` handles the projects one after the other.
+    let elapsed = start.elapsed();
+    assert!(
+        (wait..2 * wait).contains(&elapsed),
+        "{elapsed:?} with a wait of {wait:?}"
+    );
 }

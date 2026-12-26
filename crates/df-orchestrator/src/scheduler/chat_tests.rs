@@ -1,5 +1,7 @@
 //! Chats in the scheduler (`specs/chats/spec.md`): their own limit and archived chats.
 
+use std::collections::HashMap;
+
 use super::*;
 use crate::testing::Env;
 use df_core::testing::SandboxCall;
@@ -117,7 +119,7 @@ async fn archived_chat_starts_no_run_for_a_child_ended_message_until_it_is_unarc
     .await
     .unwrap();
     set_status(&pool, subtask.id, "waiting").await;
-    df_db::mark_task_done(&pool, subtask.id, env.human())
+    df_db::mark_task_done(&pool, subtask.id, &HashMap::new(), true, env.human())
         .await
         .unwrap();
     let scheduler = Scheduler::new(env.ctx.clone());

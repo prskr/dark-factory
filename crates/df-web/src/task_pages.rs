@@ -20,6 +20,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, patch, post};
 use axum::{Extension, Router};
+use df_core::forge::{PullRequestStates, pull_request_states};
 use df_core::{
     ExistingBranch, PersonaId, ProjectId, PromptId, TITLE_MAX_CHARS, TaskId, TaskKey, TaskKind,
     sanitize_title, title_too_long,
@@ -36,9 +37,9 @@ use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::PersonaLabel;
 use crate::components::{ButtonKind, EmptyPanel, EmptySize, FormErrors, Icon, action_class, icon};
-use crate::htmx::Region;
+use crate::htmx::{Region, partial};
 use crate::layout::{Shell, View, item_path, workspace_layout};
-use crate::responses::{action_error, htmx_redirect, internal_error, invalid, not_found};
+use crate::responses::{action_error, gone, htmx_redirect, internal_error, invalid, not_found};
 use crate::sse;
 use crate::transcript::{Folder, render_transcript};
 pub(crate) use composer::{Choices, TaskForm};
@@ -325,6 +326,10 @@ fn selected_columns(s: &Selected) -> Markup {
                 retention: Some(&s.retention),
             },
         ))
+        // The container of the "Mark done" confirmation dialog, outside the live regions: an
+        // update swaps `#task-details` and its siblings and must not remove an open dialog
+        // (design D8).
+        div id=(Region::TaskDoneDialog.id()) x-data="{}" {}
     }
 }
 
@@ -722,7 +727,7 @@ pub(crate) async fn content_task_by_key(
 ) -> Result<TaskDetail, Box<Response>> {
     let task = task_by_key(state, section, key).await?;
     if task.deleted {
-        return Err(Box::new(crate::responses::gone(section.what())));
+        return Err(Box::new(gone(section.what())));
     }
     Ok(task)
 }
@@ -795,26 +800,87 @@ async fn task_rename(
     response
 }
 
+/// The posted form of "Mark done": `confirmed` is set only by the confirmation dialog, which
+/// posts the same URL and nothing else; the server then closes by the current state and never
+/// asks a second time (design D8).
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct DoneForm {
+    #[serde(default)]
+    confirmed: bool,
+}
+
 /// `POST /tasks/{key}/done`: a board member marks the task done; the PR, if any, is marked ready
-/// for review by an outbox job. The answer is the details region as the task is now, also when the task
-/// could not be marked done (409).
+/// for review by an outbox job. Before the transaction the route asks the forge for the state of
+/// the pull requests of the subtasks (design D7, steps 1 and 2). When the closing would cancel
+/// subtasks or the forge gave no answer about one, nothing is written and the answer is the
+/// confirmation dialog in its own container (409, design D8). The answer is otherwise the details
+/// region as the task is now, also when the task could not be marked done (409).
 async fn task_done(
     State(state): State<WebState>,
     Extension(user): Extension<CurrentUser>,
     section: Section,
     Path(key): Path<String>,
+    Form(form): Form<DoneForm>,
 ) -> Response {
     let task = match task_by_key(&state, section, &key).await {
         Ok(task) => task,
         Err(response) => return *response,
     };
     let id = TaskId::from_uuid(task.id);
-    let status = match df_db::mark_task_done(&state.pool, id, user.principal()).await {
-        Ok(()) => StatusCode::OK,
-        Err(df_db::DbError::Conflict(_)) => StatusCode::CONFLICT,
+    // A task that can't be marked done is refused before the forge is asked (design D8): no
+    // forge call and no confirmation. The status is checked again under the locks.
+    if task.deleted {
+        return gone(section.what());
+    }
+    if !task.status.can_mark_done() {
+        return details_answer(&state, id, StatusCode::CONFLICT, None).await;
+    }
+    // The forge's answers about the pull requests of the subtasks, read before the transaction
+    // (design D7, steps 1 and 2); a closing without one makes no call.
+    let numbers = match df_db::tasks::pr_numbers_to_ask(&state.pool, id).await {
+        Ok(numbers) => numbers,
         Err(e) => return action_error(&e, section.what()),
     };
-    details_answer(&state, id, status, None).await
+    let states = if numbers.is_empty() {
+        PullRequestStates::new()
+    } else {
+        let project = match df_db::get_task(&state.pool, id).await {
+            Ok(Some(row)) => row.project_id,
+            Ok(None) => return not_found(section.what()),
+            Err(e) => return action_error(&e, section.what()),
+        };
+        let deadline = tokio::time::Instant::now() + df_core::forge::FORGE_READ_WAIT;
+        pull_request_states(&*state.forge, &project, &numbers, deadline).await
+    };
+    match df_db::mark_task_done(&state.pool, id, &states, form.confirmed, user.principal()).await {
+        Ok(()) => details_answer(&state, id, StatusCode::OK, None).await,
+        Err(df_db::DbError::Conflict(_)) => {
+            details_answer(&state, id, StatusCode::CONFLICT, None).await
+        }
+        Err(df_db::DbError::ConfirmClosing { cancelled, unknown }) => {
+            done_confirm_answer(&task, &cancelled, &unknown)
+        }
+        Err(e) => action_error(&e, section.what()),
+    }
+}
+
+/// The 409 answer of a "Mark done" that needs the confirmation (design D8): the dialog, already
+/// open, in its own container; `HX-Reswap: none` keeps the request's own target untouched.
+fn done_confirm_answer(
+    task: &TaskDetail,
+    cancelled: &[df_db::ClosingCancel],
+    unknown: &[TaskKey],
+) -> Response {
+    let dialog = view::done_confirm_dialog(&task.key, cancelled, unknown);
+    let mut response = (
+        StatusCode::CONFLICT,
+        partial(Region::TaskDoneDialog.selector(), "outerMorph", dialog),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert("HX-Reswap", HeaderValue::from_static("none"));
+    response
 }
 
 /// `POST /tasks/{key}/stop`: a board member stops the active run. The page follows through the

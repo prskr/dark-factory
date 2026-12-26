@@ -1,5 +1,7 @@
 //! Creator, parent and the Dependencies section of the details column.
 
+use std::collections::HashMap;
+
 use df_core::{DependencyKind, PersonaId, Principal, ProjectId, TaskId, TaskStatus};
 use df_db::NewDependency;
 
@@ -308,7 +310,7 @@ async fn after_release_the_section_is_collapsed_and_lists_the_dependencies_as_sa
             .unwrap(),
     );
     set_task_status(&app.pool, first, TaskStatus::Waiting).await;
-    df_db::mark_task_done(&app.pool, first, system())
+    df_db::mark_task_done(&app.pool, first, &HashMap::new(), true, system())
         .await
         .unwrap();
 

@@ -1,5 +1,7 @@
 //! Tests of the order of messages and the stop time.
 
+use std::collections::HashMap;
+
 use super::pr_sync::{pr_sync_jobs, task_with_pr};
 use super::*;
 
@@ -86,7 +88,9 @@ async fn a_message_after_mark_done_is_queued_after_the_ready_time() {
         .execute(&mut *message_tx)
         .await
         .unwrap();
-    mark_task_done(&pool, task.id, human()).await.unwrap();
+    mark_task_done(&pool, task.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
     queue_message_tx(&mut message_tx, task.id, human(), text("later"), None)
         .await
         .unwrap();

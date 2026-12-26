@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -1314,9 +1315,15 @@ async fn waiting_task(f: &Fixture) -> df_db::TaskRow {
 /// Marks the fixture's task done, which releases `DF-2`.
 async fn finish_fixture_task(f: &Fixture) {
     crate::testkit::set_task_status(&f.app.pool, f.task, TaskStatus::Waiting).await;
-    df_db::mark_task_done(&f.app.pool, f.task, df_core::Principal::system("test"))
-        .await
-        .unwrap();
+    df_db::mark_task_done(
+        &f.app.pool,
+        f.task,
+        &HashMap::new(),
+        true,
+        df_core::Principal::system("test"),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
