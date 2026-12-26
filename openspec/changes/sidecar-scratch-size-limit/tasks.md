@@ -23,7 +23,7 @@ Each test is written first and fails before the code changes.
 
 - [x] 4.1 Update the sidecar page boards of "Config - Project sidecars" in PenPot (skill `penpot`): no ephemeral storage limit, "Scratch size limit" next to "Scratch path"; adjust their rows in `docs/design-workflow.md` if the seed changes. Verify: the boards are approved before 4.2
 - [x] 4.2 In `crates/df-web/src/config_pages/tests/sidecars.rs`, write router tests for "Scratch directory with a size limit", for the errors of "Size limit without a scratch path" and "Invalid size limit" at the field with nothing stored, and one that the page has the ephemeral storage request but no limit field; then change `crates/df-web/src/config_pages/sidecars/form.rs` (design D1). Verify: `cargo nextest run -p df-web` (needs a container socket)
-- [ ] 4.3 Update the field table of `docs/content/using/sidecars.md` (rows "Resources" and "Start") and say in "How sidecars run" that a run ends when a scratch directory grows above its limit. Verify: `just docs-build`
+- [x] 4.3 Update the field table of `docs/content/using/sidecars.md` (rows "Resources" and "Start") and say in "How sidecars run" that a run ends when a scratch directory grows above its limit. Verify: `just docs-build`
 
 ## 5. Checks
 
