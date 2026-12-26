@@ -1,5 +1,7 @@
 //! Tests of the pull request sync jobs a task event enqueues.
 
+use std::collections::HashMap;
+
 use super::*;
 
 /// A finished task in `status` whose pull request is open, or merged with `merged`.
@@ -108,7 +110,9 @@ async fn mark_done_enqueues_a_ready_only_pr_sync_job_when_the_task_has_a_pr() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let task = task_with_pr(&pool, TaskStatus::InReview, Some(12), false).await;
 
-    mark_task_done(&pool, task.id, human()).await.unwrap();
+    mark_task_done(&pool, task.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     let jobs = pr_sync_jobs(&pool).await;
     assert_eq!(jobs.len(), 1);
@@ -122,7 +126,9 @@ async fn mark_done_enqueues_no_pr_sync_job_without_a_pr() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let task = task_with_pr(&pool, TaskStatus::InReview, None, false).await;
 
-    mark_task_done(&pool, task.id, human()).await.unwrap();
+    mark_task_done(&pool, task.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     assert!(pr_sync_jobs(&pool).await.is_empty());
 }

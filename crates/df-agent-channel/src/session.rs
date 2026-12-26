@@ -235,6 +235,11 @@ impl Session {
                 return Ok(());
             }
         }
+        // Subscribed before the first prompt is sent: a change of the run of the parent between
+        // the handshake and the loop must not be missed, or the messages of its agent that wait
+        // for its turn stay held back (`run-orchestration`, "Messages of the parent's agent wait
+        // in an open run").
+        let mut notifications = self.ctx.notifier.subscribe();
         if !self.send_new_prompts().await? {
             return Ok(());
         }
@@ -250,7 +255,6 @@ impl Session {
             return Ok(());
         }
 
-        let mut notifications = self.ctx.notifier.subscribe();
         // The budget timer fires once; `None` once it did, or without a deadline.
         let mut budget = self.budget_timer();
 
@@ -356,11 +360,24 @@ impl Session {
         }
         let relevant = match note {
             Ok(Notification::TaskMessageQueued { task_id }) => task_id == self.rc.task.id,
+            // A change of the run of the parent releases the messages of its agent that wait
+            // for its turn, when the parent is the base task of this one.
+            Ok(Notification::RunChanged { task_id, .. }) => self
+                .parent_turn_task()
+                .is_some_and(|parent| parent == task_id),
             Ok(Notification::Reconnected) | Err(RecvError::Lagged(_)) => true,
             Ok(_) => false,
             Err(RecvError::Closed) => return Ok(false),
         };
         Ok(!relevant || self.send_new_prompts().await?)
+    }
+
+    /// The parent task when it is also the base task of this one: the changes of its run release
+    /// the messages of its agent that wait for its turn (`run-orchestration`, "Messages of the
+    /// parent's agent wait in an open run").
+    fn parent_turn_task(&self) -> Option<df_core::TaskId> {
+        let parent = self.rc.task.parent_id?;
+        (self.rc.task.base_task_id == Some(parent)).then_some(parent)
     }
 
     /// When the budget `Cancel` is due; `None` if the configured budget has no deadline.
@@ -1369,6 +1386,8 @@ mod drain_tests;
 mod interrupt_tests;
 #[cfg(test)]
 mod keep_alive_tests;
+#[cfg(test)]
+mod parent_turn_tests;
 #[cfg(test)]
 mod release_idle_tests;
 #[cfg(test)]

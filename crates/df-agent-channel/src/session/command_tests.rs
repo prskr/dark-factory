@@ -1,5 +1,7 @@
 //! Tests of the commands a session sends for a `finalizing` run after a stop.
 
+use std::collections::HashMap;
+
 use super::tests::{hello, run_of_running_task, run_session_with_output, session_for};
 use super::*;
 use crate::testing::Env;
@@ -59,7 +61,7 @@ async fn marking_the_task_of_a_released_run_done_sends_one_cancel_after_the_rele
             .execute(pool)
             .await
             .unwrap();
-        df_db::mark_task_done(pool, env.task.id, env.human())
+        df_db::mark_task_done(pool, env.task.id, &HashMap::new(), true, env.human())
             .await
             .unwrap();
     })

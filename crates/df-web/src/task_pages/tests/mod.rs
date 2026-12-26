@@ -11,6 +11,7 @@ mod existing_branch;
 mod image_wait;
 mod layout;
 mod list;
+mod mark_done;
 mod markers;
 mod memory;
 mod messages;

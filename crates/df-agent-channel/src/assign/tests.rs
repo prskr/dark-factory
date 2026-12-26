@@ -86,6 +86,89 @@ fn complete_task_is_described_for_runs_with_nothing_left_to_do() {
     );
 }
 
+// Scenario "Refused targets" (`factory-tools`, "create_task describes its dependencies").
+#[test]
+fn create_task_description_names_the_refused_dependency_targets() {
+    let tools = tool_descriptors();
+    let create = tools.iter().find(|t| t.name == "create_task").unwrap();
+    let schema: serde_json::Value = serde_json::from_str(&create.input_schema_json).unwrap();
+    let depends_on = schema["properties"]["depends_on"]["description"]
+        .as_str()
+        .unwrap();
+    for term in [
+        "your own task",
+        "a task above yours",
+        "waits, directly or through other tasks, for one of them",
+        "a chat",
+    ] {
+        assert!(depends_on.contains(term), "{term}: {depends_on}");
+    }
+}
+
+// Scenario "Meaning of kind done".
+#[test]
+fn create_task_description_names_closing_with_the_parent_task_as_done() {
+    let tools = tool_descriptors();
+    let create = tools.iter().find(|t| t.name == "create_task").unwrap();
+    assert!(
+        create
+            .description
+            .contains("or closed with its parent task"),
+        "{}",
+        create.description
+    );
+}
+
+// Scenario "Steps in the description" (`factory-tools`, "Descriptions teach the review of the own
+// work").
+#[test]
+fn create_task_description_teaches_the_review_of_the_own_work() {
+    let tools = tool_descriptors();
+    let create = tools.iter().find(|t| t.name == "create_task").unwrap();
+    let description = &create.description;
+    // The steps in this order, and that such a subtask starts after the turn.
+    let steps = [
+        "unless base_task is your own key: then it starts after your turn",
+        "create the review as the last step, when all work is finished and committed",
+        "base_task: your own key and read_only: true",
+        "Then end your turn; the review starts after it",
+        "If it has findings, fix them, commit, ask for the next round with send_message and end your turn",
+        "Call complete_task when no findings are left",
+    ];
+    let mut at = 0;
+    for step in steps {
+        let found = description[at..]
+            .find(step)
+            .unwrap_or_else(|| panic!("missing or out of order: {step}: {description}"));
+        at += found + step.len();
+    }
+    // The `base_task` argument names both uses of the own key.
+    let schema: serde_json::Value = serde_json::from_str(&create.input_schema_json).unwrap();
+    let base_task = schema["properties"]["base_task"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        base_task.contains("iterations of a feature")
+            && base_task.contains("a review of your own work"),
+        "{base_task}"
+    );
+}
+
+// Scenario "Timing in the send_message description" (`factory-tools`, "Descriptions teach the
+// review of the own work").
+#[test]
+fn send_message_description_says_a_message_on_the_own_branch_waits_for_the_turn() {
+    let tools = tool_descriptors();
+    let send = tools.iter().find(|t| t.name == "send_message").unwrap();
+    assert!(
+        send.description.contains(
+            "A message to a subtask on your own branch is delivered after your turn has ended, so commit first."
+        ),
+        "{}",
+        send.description
+    );
+}
+
 #[test]
 fn feedback_description_marks_outside_authors_as_untrusted() {
     let tools = tool_descriptors();

@@ -1,6 +1,7 @@
 //! The delegation tools: `create_task`, `list_personas` and `send_message` (spec
 //! `factory-tools`, design D5).
 
+use df_core::task_waits::DependencyProblem;
 use df_core::{
     DependencyKind, ExistingBranch, IntegrationError, TaskKey, matches_agent_branch, sanitize_title,
 };
@@ -88,14 +89,37 @@ pub(super) async fn create_task(
             outcome.structured = Some(json!({ "key": task.key, "status": task.status }));
             Ok(outcome)
         }
-        Err(DbError::InvalidDependency(key)) => Ok(Outcome::error(format!(
-            "invalid dependency `{key}`: it is not a task of this project, or it is listed twice"
-        ))),
+        Err(DbError::InvalidDependency { key, problem }) => {
+            Ok(Outcome::error(invalid_dependency_text(&key, problem)))
+        }
         Err(DbError::InvalidBaseTask(key)) => Ok(Outcome::error(invalid_base_task(&key))),
         Err(limit @ DbError::DelegationLimit(_)) => Ok(Outcome::error(limit.to_string())),
         Err(held @ DbError::BranchHeld { .. }) => Ok(Outcome::error(held.to_string())),
         Err(e) => Err(e.into()),
     }
+}
+
+/// The text of a refused dependency (design D2): why the target can never be satisfied and what
+/// the agent can do instead.
+fn invalid_dependency_text(key: &str, problem: DependencyProblem) -> String {
+    let reason = match problem {
+        DependencyProblem::Unknown | DependencyProblem::Twice => {
+            "it is not a task of this project, or it is listed twice"
+        }
+        DependencyProblem::OwnTask => {
+            "it is your own task. You can't complete while the new task is open, so it would never start. Leave this dependency out. If the new task needs your commits, set `base_task` to your own key: it then starts after your turn."
+        }
+        DependencyProblem::Above => {
+            "it is a task above yours and can't complete before your subtasks have finished, so the new task would never start. Create it without this dependency, or leave the work to your parent and say so in your completion summary."
+        }
+        DependencyProblem::WaitsForCaller => {
+            "it waits, directly or through other tasks, for your task or a task above it, so both would wait forever. Create the new task without this dependency, or leave the work to your parent and say so in your completion summary."
+        }
+        DependencyProblem::Chat => {
+            "a chat never completes. Create the task without this dependency."
+        }
+    };
+    format!("invalid dependency `{key}`: {reason}")
 }
 
 /// The number to link the new task to: the `issue` argument, once the project's repository has

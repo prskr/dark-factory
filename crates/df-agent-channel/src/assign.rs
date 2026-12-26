@@ -203,7 +203,8 @@ The changes of `{base_key}` are `git diff origin/{diff_base}...HEAD`; the histor
 A later message in the same run does not refresh the checkout: run `git fetch origin` and `git checkout --detach origin/{checked_out}` first. \
 Report your results as comments on the pull request of `{base_key}` (`comment_on_pull_request`), as artifacts (`write_artifact`) and in the summary of `complete_task`. \
 Report the changes the base task needs, don't make them: your parent decides who makes them. \
-Few or no commits ahead of `{diff_base}` are no reason to stop. \
+If your prompt asks you to check changes and there are none, say so in the summary and complete. \
+For any other work, few or no commits ahead of `{diff_base}` are no reason to stop. \
 Report a change of `{base_key}` that your prompt needs and the checkout lacks."
     )
 }

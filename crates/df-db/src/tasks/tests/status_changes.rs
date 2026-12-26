@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::notify::Notifier;
+use std::collections::HashMap;
 use std::time::Duration;
 
 #[tokio::test]
@@ -46,7 +47,7 @@ async fn mark_done_takes_the_run_lock_before_the_task_lock() {
     let done = {
         let pool = pool.clone();
         let id = task.id;
-        tokio::spawn(async move { mark_task_done(&pool, id, human()).await })
+        tokio::spawn(async move { mark_task_done(&pool, id, &HashMap::new(), true, human()).await })
     };
     df_test_postgres::wait_for_lock_wait(&pool).await;
 
@@ -102,7 +103,9 @@ async fn mark_done_allows_the_statuses_that_wait_for_a_human() {
     ] {
         let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
         let task = task_with_run(&pool, status, "succeeded").await;
-        mark_task_done(&pool, task.id, human()).await.unwrap();
+        mark_task_done(&pool, task.id, &HashMap::new(), true, human())
+            .await
+            .unwrap();
         assert_eq!(status_of(&pool, task.id).await, TaskStatus::Completed);
         assert_eq!(audit_count(&pool, "task.done").await, 1);
     }
@@ -117,7 +120,7 @@ async fn mark_done_is_rejected_for_queued_running_and_completed_tasks() {
     ] {
         let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
         let task = task_with_run(&pool, status, "running").await;
-        let err = mark_task_done(&pool, task.id, human()).await;
+        let err = mark_task_done(&pool, task.id, &HashMap::new(), true, human()).await;
         assert!(matches!(err, Err(DbError::Conflict(_))), "{status}");
         assert_eq!(status_of(&pool, task.id).await, status);
         assert_eq!(audit_count(&pool, "task.done").await, 0);
@@ -131,7 +134,9 @@ async fn mark_done_finalizes_an_idle_run_and_a_later_message_queues_the_task() {
     let notifier = Notifier::start(&pool).await.unwrap();
     let mut events = notifier.subscribe();
 
-    mark_task_done(&pool, task.id, human()).await.unwrap();
+    mark_task_done(&pool, task.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     let state: String = sqlx::query_scalar("SELECT state FROM runs WHERE task_id = $1")
         .bind(task.id.as_uuid())

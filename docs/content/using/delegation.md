@@ -42,6 +42,12 @@ number from `list_issues`, or from the message that follows an approved
 `depends_on` is a list of `{task, kind}`. It is set when the task is created and never changes.
 All targets must be tasks of the same project.
 
+A dependency is refused when its target can never be satisfied: your own task or a task above it
+(you can't complete while your new subtask is open, so it would never start), a task that waits,
+directly or through other tasks, for your task or a task above it (both would wait forever), or a
+chat, which never completes. A dependency that is already satisfied stays allowed. The error names
+the target and says what to do instead; nothing is created.
+
 | Kind | Satisfied when the target |
 | --- | --- |
 | `completion` | has completed at least once (the agent called `complete_task` and the run ended; not if it was cancelled meanwhile), or is done |
@@ -77,6 +83,14 @@ changes. A key that is unknown, in another project, over, of a chat (a chat has 
   run moves it (locally and, if it exists there, on the remote) to the tip of the base branch. A
   task with commits of its own, and a task on an existing branch, is left as it is.
 - **Artifacts**: an agent may read the artifacts of its base task ([Artifacts](artifacts.md)).
+- **Your own key as base task**: a subtask whose base task is the task that created it starts after
+  that task's turn has ended. While the parent is at work — a turn open or about to start, or its
+  last push running — the subtask stays `queued`; a board member's message starts it at once. If
+  the push after the parent's turn fails, it starts on the commits that are on the forge.
+- **Messages of the parent's agent wait too**: a `send_message` of the parent's agent to such a
+  subtask — also one with an open run — is held back while the parent is at work and delivered
+  after the parent's turn has ended. A board member's message and an answer to a question go
+  through at once.
 
 ## Read-only subtasks
 
@@ -94,6 +108,14 @@ create_task(persona: "reviewer", title: "Review the greeting", prompt: "…",
 
 Add the base task to `depends_on` with kind `completion` when the subtask needs the base task's
 result: otherwise it may start before the base task has pushed.
+
+To have your own work reviewed, create the review as the **last step**, when all work is finished
+and committed: `create_task` with a reviewer persona, `base_task`: your own key and `read_only:
+true` (leave the base task out of `depends_on`: a dependency on your own task is refused). Then end
+your turn; the review starts after it. If it has findings, fix them, commit, ask for the next round
+with `send_message` and end your turn. Call `complete_task` when no findings are left. When the
+push after your turn fails, the review starts on the commits that are on the forge, and its
+instructions say to report and complete when there is no change to check.
 
 What the agent has and can do:
 
@@ -177,7 +199,37 @@ create in the UI are not limited.
 
 `complete_task` fails while the task has open subtasks. The error lists their keys and, where they
 have one, their pull request; the run does not end, and the agent can end its turn to be woken
-when they end or merge the pull requests. **Mark done** in the status menu is not gated.
+when they end or merge the pull requests. **Mark done** in the status menu is not gated: it marks
+the task done and closes its open subtasks with it (see [Interrupt, stop, mark done,
+cancel](tasks.md#interrupt-stop-mark-done-cancel)).
+
+When the task becomes **Done** — marked done by a board member, or its pull request merged by a
+webhook or with `merge_subtask_pr` — its subtasks are closed with it, at every depth, in the same
+transaction. A completion (`complete_task`) and archiving a chat never close subtasks. The rule
+per subtask:
+
+| Subtask | Result |
+| --- | --- |
+| already `completed`, `failed` or `cancelled` | unchanged |
+| no pull request (or its merge already recorded), `in_review` | `completed` |
+| no pull request, any other status | `cancelled`: its run stops and queued messages are discarded |
+| pull request merged on the forge | `completed`, the merge time recorded |
+| pull request closed without a merge | `cancelled` |
+| pull request open, its opening job still pending, or the forge did not answer | stays open |
+
+The same rule applies below a subtask that becomes Done or cancelled and below one that was final
+before; below a subtask that stays open nothing changes. Every closed subtask gets its own audit
+entry naming the actor and the key of the task that became Done; a subtask that becomes Done
+satisfies `done` dependencies outside the tree, and no task inside the closed tree is woken — only
+the parent of the task that became Done.
+
+When the task becomes Done — by a **merge** or by a board member **marking it done** — the control
+plane asks the forge for the state of each subtask's pull request before it locks anything: at most
+3 seconds per closing for `merge_subtask_pr` and for **Mark done**, and 2 seconds over all closings
+of one webhook delivery. A pull request without an answer stays open. When **Mark done** would
+cancel subtasks or the forge gave no answer about one, a confirmation dialog lists them first and
+nothing changes until it is accepted; the dialog's **Mark done** then closes by the state at that
+moment, without another question.
 
 ## Merge subtask pull requests
 

@@ -45,6 +45,45 @@ pub(crate) enum Followup {
     },
 }
 
+/// Applies `events` to their tasks, in order, and returns what changed for each. `actor` is the
+/// principal of the audit entries and of the requests the transitions close.
+///
+/// All events are applied first and only then the follow-ups on other tasks (design D6): a
+/// subtask that becomes Done releases its dependents only after every cancellation is written,
+/// so a cancelled sibling never is `queued`, not even inside the transaction, and its audit
+/// entry shows the true old status.
+///
+/// Each event locks its task's rows like [`apply_task_event`] does; the caller of a subtree
+/// closing or cancelling holds the subtree locks already.
+pub async fn apply_task_events(
+    tx: &mut Transaction<'_, Postgres>,
+    events: &[(TaskId, TaskEvent)],
+    actor: &Principal,
+) -> Result<Vec<Transition>, DbError> {
+    let mut firsts = Vec::with_capacity(events.len());
+    let mut queue = VecDeque::new();
+    for (task_id, event) in events {
+        let (first, followups) = apply_one(tx, *task_id, event.clone(), actor, true).await?;
+        firsts.push(first);
+        queue.extend(followups);
+    }
+    let cascade = Principal::system("task.cascade");
+    while let Some(followup) = queue.pop_front() {
+        let (target, event) = match followup {
+            Followup::Event(target, event) => (target, event),
+            Followup::ChildEnded { child, parent, how } => (
+                parent,
+                TaskEvent::ChildEnded(load_child_ended(tx, child, how).await?),
+            ),
+        };
+        // A follow-up never fails on a deleted target: a deleted task is always closed, so
+        // `DependencySatisfied` and `ChildEnded` change nothing on it.
+        let (_, more) = apply_one(tx, target, event, &cascade, false).await?;
+        queue.extend(more);
+    }
+    Ok(firsts)
+}
+
 /// Applies `event` to the task and returns what changed. `actor` is the principal of the audit
 /// entry and of the requests the transition closes.
 ///
@@ -60,23 +99,8 @@ pub async fn apply_task_event(
     event: TaskEvent,
     actor: &Principal,
 ) -> Result<Transition, DbError> {
-    let (first, followups) = apply_one(tx, task_id, event, actor, true).await?;
-    let mut queue = VecDeque::from(followups);
-    let cascade = Principal::system("task.cascade");
-    while let Some(followup) = queue.pop_front() {
-        let (target, event) = match followup {
-            Followup::Event(target, event) => (target, event),
-            Followup::ChildEnded { child, parent, how } => (
-                parent,
-                TaskEvent::ChildEnded(load_child_ended(tx, child, how).await?),
-            ),
-        };
-        // A follow-up never fails on a deleted target: a deleted task is always closed, so
-        // `DependencySatisfied` and `ChildEnded` change nothing on it.
-        let (_, more) = apply_one(tx, target, event, &cascade, false).await?;
-        queue.extend(more);
-    }
-    Ok(first)
+    let mut firsts = apply_task_events(tx, &[(task_id, event)], actor).await?;
+    Ok(firsts.pop().expect("one event applied"))
 }
 
 async fn apply_one(

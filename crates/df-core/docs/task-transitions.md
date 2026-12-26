@@ -64,7 +64,7 @@ stateDiagram-v2
 | `RunStarted` | the scheduler | `running` |
 | `TurnStarted`, `TurnEnded` | the idle phase of the run | `waiting` ⇄ `running` |
 | `RunEnded` | the end of a run | by outcome; a cancelled or done task stays so, a waiting message requeues |
-| `MarkedDone` | a human, or the merge of the pull request | `completed` |
+| `MarkedDone` | a human, the merge of the pull request, or the closing of a subtask whose parent task became Done (below) | `completed` |
 | `Cancelled` | a human; also `Cancelled { via }` for each descendant of the cancelled task (below) | `cancelled` |
 | `DependencySatisfied` | an effect of the target's completion or done | `awaiting_dependencies` → `queued` with the last dependency |
 | `ChildEnded` | an effect of a child's completion, done, failure or cancel | none; queues a `task.child_ended` message, which is a `MessageQueued` (also on an archived chat: it makes the chat `queued`, or `running` while its idle run is still connected; no run starts while the chat is archived) |
@@ -99,6 +99,10 @@ transaction, dependents first, then the parent:
 | `MarkedDone` | `first_done_at` | yes | done |
 | `Cancelled` | | | cancelled |
 
+A `MarkedDone` of a subtask closed with its parent (`DoneBy::Parent { via }`) has the effects of a
+merge: it stops the active run, satisfies dependents and wakes the parent, and its `task.done`
+audit entry names `via`, the key of the task that became Done, instead of a login.
+
 ## Cancelling a subtree
 
 `df_db::cancel_task` cancels a task together with its descendants that are not `completed`,
@@ -108,6 +112,21 @@ for each descendant, so every task has its own `task.cancel` audit entry, with `
 descendants'. A parent is `cancelled` before its children's `NotifyParent` effects run, so
 `ChildEnded` ignores it: no `task.child_ended` message is queued in the subtree, and only the
 parent of the cancelled task is woken. Dependents outside the subtree stay as they are.
+
+## Closing a subtree
+
+When a task becomes Done — `MarkedDone` by a board member or by the merge of its pull request — its
+subtasks are closed with it in the same transaction (`df_db::tasks::closing`). The subtree is
+locked first (run rows, then task rows, ordered by id), then the rule of
+[`task_transition::closing`](../src/task_transition.rs) is applied to every descendant, parents
+before children: a subtask without a pull request becomes `completed` when it is `in_review` and
+`cancelled` otherwise; a subtask with a pull request follows the forge's answer, read before the
+transaction (merged → `completed` with the merge time recorded, closed without a merge →
+`cancelled`, open, about to open or unanswered → stays open, and nothing below it changes). Each
+descendant gets `MarkedDone` with `DoneBy::Parent { via }` or `Cancelled { via }`, and all events
+are applied at once, so a subtask that becomes Done satisfies its dependents only after every
+cancellation is written. A completion (`RunEnded` with outcome `completed`) and archiving a chat
+never close subtasks.
 
 ## Notifying the parent's page
 

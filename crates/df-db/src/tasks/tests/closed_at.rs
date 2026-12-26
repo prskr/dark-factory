@@ -3,6 +3,8 @@
 //! `failed` (a chat: when it is archived) and cleared when it leaves that state, whichever
 //! df-db module writes the change.
 
+use std::collections::HashMap;
+
 use df_core::run_transition::RunEnd;
 use df_core::{RunId, RunOutcome, StatusSet, TaskId, TaskStatus};
 use sqlx::PgPool;
@@ -69,7 +71,9 @@ async fn marking_a_task_done_sets_the_closed_time() {
     set_status_for_test(&env.pool, task.id, TaskStatus::Waiting).await;
     assert_eq!(closed_at(&env.pool, task.id).await, None);
 
-    mark_task_done(&env.pool, task.id, human()).await.unwrap();
+    mark_task_done(&env.pool, task.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     assert_eq!(status_of(&env.pool, task.id).await, TaskStatus::Completed);
     assert!(closed_at(&env.pool, task.id).await.is_some());
@@ -154,7 +158,9 @@ async fn the_closed_time_survives_closed_to_closed_changes_and_renames() {
     let env = env().await;
     let task = env.task(None, None, None).await.unwrap();
     set_status_for_test(&env.pool, task.id, TaskStatus::Waiting).await;
-    mark_task_done(&env.pool, task.id, human()).await.unwrap();
+    mark_task_done(&env.pool, task.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
     let closed = closed_at(&env.pool, task.id).await.unwrap();
 
     set_status_for_test(&env.pool, task.id, TaskStatus::Failed).await;

@@ -38,7 +38,7 @@ Agents that delegate can block themselves for good, their subtasks can stay open
 ## Out of Scope
 
 - **A separate tool for subtasks on the own branch:** rejected for now by Peter Kurfer on 2026-12-23; it can follow if agents forget `base_task`.
-- **`complete_task` when a subtask's pull request was merged or closed without a webhook:** backlog (proposed at archive). Without webhooks, a merged subtask on the parent's branch blocks the parent's `complete_task` until a board member marks it done. Peter Kurfer knows about this.
+- **`complete_task` when a subtask's pull request was merged or closed without a webhook:** backlog DF-241. Without webhooks, a merged subtask on the parent's branch blocks the parent's `complete_task` until a board member marks it done. Peter Kurfer knows about this.
 - **A tool with which a parent's agent closes its own subtasks:** DF-110. It will only cancel.
 - **Dependencies on `failed` or `cancelled` tasks:** rejected here; they leave the dependent waiting and the parent decides (ADR-0052).
 - **Storing that a pull request was closed without a merge:** rejected; the forge is asked when the answer is needed.
@@ -51,6 +51,7 @@ Tech debt (`cargo xtask tech-debt for --change openspec/changes/subtask-closing-
 - TD-142 (a teardown aborted at shutdown leaves the sandbox, `crates/df-agent-channel/src/session.rs`): out of scope. This change edits how the session reacts to notifications, not the teardown.
 - TD-147 (the base-branch rule exists twice in SQL, `crates/df-db/src/tasks/tree.rs`): out of scope. This change edits the subtree query and the locks in that file, not the base-branch rule.
 - TD-115 (a failed webhook delivery is lost, `crates/dark-factory/src/forge.rs`): out of scope. The time budget of design D7 limits how much closing can delay a delivery; the periodic reconcile that the entry proposes stays open.
+- TD-68 (keep-alive tests wait on real deadlines, `crates/df-agent-channel/src/session/tests.rs`): out of scope. This change only updates the `mark_task_done` calls there.
 
 ## Capabilities
 
@@ -77,9 +78,9 @@ None.
 
 ### Relation to other changes
 
-- **`subtask-without-pr-done`** (proposal merged in PR #651, not built yet) makes a subtask that never pushed Done when it completes. The two changes can be built in either order and share no requirement:
+- **`subtask-without-pr-done`** (built and archived on 2026-12-24) makes a subtask that never pushed Done when it completes. The two changes share no requirement:
   - That change acts at the subtask's own Completion, this one when the parent becomes Done. With both, this change finds fewer subtasks `in_review` without a pull request.
-  - **It closes a gap that this change leaves open.** Example: a parent creates A, and B with a `done` dependency on A. A completes without a pull request and stays `in_review`. B never starts, and the parent can't complete until a board member marks A done. With `subtask-without-pr-done`, A becomes Done if it never pushed. The gap stays until that change is built.
+  - **It closes the gap this change leaves open.** Example: a parent creates A, and B with a `done` dependency on A. A completes without a pull request and becomes Done with `subtask-without-pr-done` built, so B starts.
   - A subtask that pushed but never got a pull request stays `in_review` at its Completion there, and becomes Done here once a human accepted the parent. These are two moments, not a contradiction.
   - Its proposal rejected "Completing a parent's subtasks when the parent becomes Done". The board decided differently on 2026-12-22, so this change corrects that line there and points here. Subtasks with an open pull request stay open, so the reason given there no longer applies.
   - The glossary entry **Done** holds the additions of both changes.

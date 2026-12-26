@@ -148,6 +148,29 @@ async fn the_instructions_state_the_facts_without_assuming_a_purpose() {
     );
 }
 
+// Scenario "Nothing to check".
+#[tokio::test]
+async fn the_instructions_say_to_report_and_complete_when_there_are_no_changes_to_check() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+
+    let (_assign, prompt) = assign_of_subtask(&env).await;
+
+    let instructions = &prompt[prompt.find("## Read-only subtask").expect("a section")..];
+    assert!(
+        instructions.contains(
+            "If your prompt asks you to check changes and there are none, say so in the summary and complete."
+        ),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains(
+            "For any other work, few or no commits ahead of `main` are no reason to stop."
+        ),
+        "{instructions}"
+    );
+}
+
 // Scenario "Cancelled base task".
 #[tokio::test]
 async fn a_cancelled_base_task_is_named_with_what_to_report() {

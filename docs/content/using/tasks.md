@@ -202,7 +202,7 @@ text.
 | `in_review` | The agent called `complete_task`; the pull request is ready for review |
 | `rate_limited` | The model provider's usage limit was hit; the task resumes automatically at the shown time |
 | `limit_reached` | A budget of the run, or the harness's token or turn limit, was reached; a message continues it |
-| `completed` | Marked done by a human, or its pull request was merged; a [subtask without a pull request](delegation.md#subtasks-without-a-pull-request) becomes `completed` when its run ends after `complete_task` (it has no pull request to wait for), unless a message is undelivered at that moment (then `queued`), and a message queues it again |
+| `completed` | Marked done by a human, its pull request was merged, or it was closed with its parent task that became Done; a [subtask without a pull request](delegation.md#subtasks-without-a-pull-request) becomes `completed` when its run ends after `complete_task` (it has no pull request to wait for), unless a message is undelivered at that moment (then `queued`), and a message queues it again |
 | `cancelled` | Cancelled by a human |
 | `failed` | The run failed and automatic retries are exhausted |
 
@@ -316,8 +316,14 @@ From the status menu in the details:
 | Action | Effect |
 | --- | --- |
 | **Stop run** (also the button in the run row under *Runs*) | Ends the current run; the agent finalizes (pushes, snapshots) and the task waits for your next message. |
-| **Mark done** | The task becomes `completed` and its pull request is marked ready for review (a background job, retried if the forge is down). Open subtasks do not stop you, unlike the agent's `complete_task`. |
+| **Mark done** | The task becomes `completed` and its pull request is marked ready for review (a background job, retried if the forge is down). Before it locks anything, the control plane asks the forge for the state of each subtask's pull request, and its open subtasks are closed with it, at every depth ([what happens to them](delegation.md#completing-with-open-subtasks)): a subtask in review without a pull request becomes `completed`, every other unfinished subtask is `cancelled` (its run stops and queued messages are discarded), a subtask whose pull request was merged on the forge becomes `completed`, one whose pull request was closed without a merge is `cancelled`, and one with an open pull request or without an answer stays open. When the closing would cancel subtasks or the forge gave no answer about one, a confirmation dialog lists them first and nothing changes until you accept it. Subtasks already `completed`, `failed` or `cancelled` do not change, and nothing below a subtask that stays open is touched. Open subtasks do not stop you, unlike the agent's `complete_task`. |
 | **Cancel task** | Stops the run, discards queued messages and closes pending requests. The pull request stays as it is. A new message reopens the task. Its subtasks, and theirs, that are not done, failed or cancelled are cancelled the same way, each with its own audit entry; no wake-up message is queued inside the subtree, and the task's parent is woken as for any cancel. |
+
+The confirmation dialog of **Mark done** lists the subtasks the closing would cancel, with the
+reason (unfinished, or its pull request was closed without a merge), and the subtasks whose pull
+request the forge did not answer. Accepting closes them by their state at that moment, without
+another question. A subtask whose pull request has no answer stays open: try again later, or
+mark it done by hand.
 
 All of them, and Interrupt (`run.interrupt`), are audited with your name and need the same permission.
 

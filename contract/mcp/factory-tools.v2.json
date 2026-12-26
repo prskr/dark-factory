@@ -388,7 +388,7 @@
     {
       "name": "create_task",
       "title": "Create a task",
-      "description": "Hand work to another persona by creating a task in this project. You become its parent. Pick the persona by its handle with list_personas. The new task starts on its own once every task in depends_on is satisfied (kind completion: that task called complete_task at least once, or is done; kind done: that task is done, its pull request merged or marked done by a board member). Without depends_on it starts at once. Dependencies only gate the first start. After delegating, end your turn: do not poll or wait for the child. You are woken with a message whenever a child completes, becomes done, fails or is cancelled; you do not get a message for a child that waits for a human. Later rounds (for example asking the implementer to address review findings) are your job: relay them with send_message. Returns the new task's key and status (awaiting_dependencies or queued). Use branch to hand an existing branch (for example a failing Renovate pull request) to a persona. Use base_task to start the new task from another task's branch. There are limits on how deep tasks may nest and how many open subtasks one task may have; exceeding one is an error.",
+      "description": "Hand work to another persona by creating a task in this project. You become its parent. Pick the persona by its handle with list_personas. The new task starts on its own once every task in depends_on is satisfied (kind completion: that task called complete_task at least once, or is done; kind done: that task is done, its pull request merged, marked done by a board member, or closed with its parent task). Without depends_on it starts at once, unless base_task is your own key: then it starts after your turn. To have your own work reviewed, create the review as the last step, when all work is finished and committed: create_task with a reviewer persona, base_task: your own key and read_only: true. Then end your turn; the review starts after it. If it has findings, fix them, commit, ask for the next round with send_message and end your turn. Call complete_task when no findings are left. Dependencies only gate the first start. After delegating, end your turn: do not poll or wait for the child. You are woken with a message whenever a child completes, becomes done, fails or is cancelled; you do not get a message for a child that waits for a human. Later rounds (for example asking the implementer to address review findings) are your job: relay them with send_message. Returns the new task's key and status (awaiting_dependencies or queued). Use branch to hand an existing branch (for example a failing Renovate pull request) to a persona. Use base_task to start the new task from another task's branch. There are limits on how deep tasks may nest and how many open subtasks one task may have; exceeding one is an error.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -411,7 +411,7 @@
           "depends_on": {
             "type": "array",
             "maxItems": 20,
-            "description": "Tasks of this project to wait for before the first start.",
+            "description": "Tasks of this project to wait for before the first start. Refused: your own task, a task above yours, a task that waits, directly or through other tasks, for one of them, or a chat.",
             "items": {
               "type": "object",
               "properties": {
@@ -445,11 +445,11 @@
           "base_task": {
             "type": "string",
             "minLength": 1,
-            "description": "Key of a task of this project (not done, failed or cancelled) whose branch the new task starts from and whose pull request it targets, for example DF-20 for a reviewer that needs the implementation's commits. Pass your own key to build on your own branch (iterations of a feature). The base task cannot be changed later; once it is done, the new task follows that task's own base branch. Cannot be combined with branch."
+            "description": "Key of a task of this project (not done, failed or cancelled) whose branch the new task starts from and whose pull request it targets, for example DF-20 for a reviewer that needs the implementation's commits. Pass your own key to build on your own branch: iterations of a feature, or a review of your own work (with read_only: true). The base task cannot be changed later; once it is done, the new task follows that task's own base branch. Cannot be combined with branch."
           },
           "read_only": {
             "type": "boolean",
-            "description": "Make the new task a read-only subtask (default false). It needs base_task, whose branch it checks out as a read-only copy that is refreshed at the start of every run. It holds no branch and opens no pull request, and its pushes are rejected. It reports results and the changes the base task needs through comments on the base task's pull request (comment_on_pull_request), artifacts and the summary of complete_task, and does not make them. It is done when it calls complete_task; a later message starts a new run on the then current head of the base task's branch. The base task must be a task with a writable workspace. Its children are ordinary tasks. When the base task's result is needed, add the base task to depends_on with kind completion."
+            "description": "Make the new task a read-only subtask (default false). It needs base_task, whose branch it checks out as a read-only copy that is refreshed at the start of every run. It holds no branch and opens no pull request, and its pushes are rejected. It reports results and the changes the base task needs through comments on the base task's pull request (comment_on_pull_request), artifacts and the summary of complete_task, and does not make them. It is done when it calls complete_task; a later message starts a new run on the then current head of the base task's branch. The base task must be a task with a writable workspace. Its children are ordinary tasks. When the base task's result is needed, add the base task to depends_on with kind completion, unless it is your own task."
           },
           "issue": {
             "type": "integer",
@@ -489,15 +489,15 @@
     },
     {
       "name": "send_message",
-      "title": "Send a message to a child task",
-      "description": "Queue a message on one of your own child tasks (a task you created), for example to ask the implementer to address review findings or the reviewer to review again. It has the same effect as a board member's message: it is delivered between turns and reopens a child that is in review, done or cancelled. You cannot message any other task. After sending, end your turn: you are woken when the child ends again. Returns the prompt id and the child's resulting status.",
+      "title": "Send a message to a subtask",
+      "description": "Queue a message on one of your own subtasks (a task you created), for example to ask the implementer to address review findings or the reviewer to review again. It has the same effect as a board member's message: it is delivered between turns and reopens a subtask that is in review, done or cancelled. A message to a subtask on your own branch is delivered after your turn has ended, so commit first. You cannot message any other task. After sending, end your turn: you are woken when the subtask ends again. Returns the prompt id and the subtask's resulting status.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "task": {
             "type": "string",
             "minLength": 1,
-            "description": "Key of the child task, for example DF-20."
+            "description": "Key of the subtask, for example DF-20."
           },
           "text": {
             "type": "string",

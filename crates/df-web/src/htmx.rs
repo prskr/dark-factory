@@ -56,6 +56,9 @@ regions! {
     TaskRows => "task-rows",
     TaskHead => "task-head",
     TaskDetails => "task-details",
+    // The container of the "Mark done" confirmation dialog, outside the live regions: an update
+    // swaps `#task-details` and its siblings and must not remove an open dialog (design D8).
+    TaskDoneDialog => "task-done-dialog",
     ChatRows => "chat-rows",
     ChatHead => "chat-head",
     ChatOverview => "chat-overview",

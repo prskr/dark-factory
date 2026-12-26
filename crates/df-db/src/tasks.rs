@@ -1,10 +1,12 @@
 //! Task management persistence operations (`specs/task-management/spec.md`).
 
+use df_core::forge::PullRequestStates;
 use df_core::task_transition::{DoneBy, StopScope, TaskEvent, TaskSnapshot, transition};
+use df_core::task_waits::{DependencyProblem, unsatisfiable};
 use df_core::{
     DependencyKind, ExistingBranch, FALLBACK_TITLE, PersonaId, Principal, ProjectId, ProjectKey,
     PromptId, RunId, RunState, TITLE_MAX_CHARS, TaskId, TaskKey, TaskKind, TaskStatus, TitleSource,
-    is_satisfied, placeholder_title, sanitize_title, system_reason, title_too_long,
+    is_chat_key, is_satisfied, placeholder_title, sanitize_title, system_reason, title_too_long,
 };
 use df_proto::prost::Message;
 use df_proto::transcript::v1::{ContentBlock, WebhookReceived, content_block};
@@ -238,13 +240,19 @@ pub async fn create_task_on_tx(
 ) -> Result<(TaskRow, TaskMessageRow), DbError> {
     // The project row lock of the allocation serializes creations; the check names the holder.
     let (task_key, _) = allocate_task_key(tx, input.project_id, TaskKind::Task).await?;
-    // A deleted parent takes no new subtasks: the parent row is locked FOR SHARE in the insert
-    // transaction, so the delete either commits first (and the creation is refused with
-    // `TaskDeleted`) or waits for the creation and sees the new child in its subtree query
-    // (`task-retention` D9). This also covers a `create_task` call claimed before the deletion.
+    // Design D7: lock the parent, the base task and the dependency targets in one statement
+    // ordered by id, like a closing or a cancelling does. Locking them one after another in
+    // another order could deadlock with such a transaction, and PostgreSQL would abort one
+    // side. The rows are matched by key where the creation names a key (the base task and the
+    // targets) and by id for the parent; the checks below read the rows under these locks.
+    lock_creation_tasks(tx, &input, &placement).await?;
+    // A deleted parent takes no new subtasks: the parent row is locked FOR SHARE above, so the
+    // delete either commits first (and the creation is refused with `TaskDeleted`) or waits for
+    // the creation and sees the new child in its subtree query (`task-retention` D9). This also
+    // covers a `create_task` call claimed before the deletion.
     if let Some(parent) = input.parent_id {
         let row = sqlx::query!(
-            r#"SELECT key, deleted_at IS NOT NULL AS "deleted!" FROM tasks WHERE id = $1 FOR SHARE"#,
+            r#"SELECT key, deleted_at IS NOT NULL AS "deleted!" FROM tasks WHERE id = $1"#,
             parent.as_uuid()
         )
         .fetch_optional(&mut **tx)
@@ -325,6 +333,33 @@ pub async fn create_task_on_tx(
     Ok((task_row, message_row))
 }
 
+/// Locks the parent, the base task and the dependency targets of a creation in one statement,
+/// ordered by id (design D7). A concurrent closing or cancelling locks task rows by id
+/// (`FOR UPDATE`); locking the same rows one after another in another order could deadlock with
+/// it. The parent is matched by id, the base task and the targets by key in the creation's
+/// project; an unknown key simply matches no row and is rejected by the checks below.
+async fn lock_creation_tasks(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    input: &NewTask,
+    placement: &TaskPlacement,
+) -> Result<(), DbError> {
+    let mut keys: Vec<String> = input.depends_on.iter().map(|d| d.key.to_string()).collect();
+    if let Some(base) = &placement.base_task {
+        keys.push(base.to_string());
+    }
+    sqlx::query!(
+        r#"SELECT 1 AS "locked!" FROM tasks t
+           WHERE t.id = $1 OR (t.project_id = $2 AND t.key = ANY($3))
+           ORDER BY t.id FOR SHARE"#,
+        input.parent_id.map(|id| id.as_uuid()),
+        input.project_id.as_uuid(),
+        &keys,
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// A dependency target as [`resolve_dependencies`] reads it.
 struct TargetRow {
     id: Uuid,
@@ -340,22 +375,26 @@ struct ResolvedDependencies {
 }
 
 /// Resolves the dependency keys of `input` in its project and counts the unsatisfied ones. The
-/// targets are read `FOR SHARE`: a target's event locks its row `FOR UPDATE` before it releases
-/// its dependents, so either this creation commits first and the release sees the new dependent,
-/// or the event commits first and this read sees its `first_completed_at` (design D3).
+/// targets are locked FOR SHARE by the creation's combined lock (`lock_creation_tasks`, design
+/// D7): a target's event locks its row `FOR UPDATE` before it releases its dependents, so either
+/// this creation commits first and the release sees the new dependent, or the event commits
+/// first and this read sees its `first_completed_at` (design D3).
 async fn resolve_dependencies(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     input: &NewTask,
 ) -> Result<ResolvedDependencies, DbError> {
     let mut seen = std::collections::HashSet::new();
     if let Some(twice) = input.depends_on.iter().find(|d| !seen.insert(&d.key)) {
-        return Err(DbError::InvalidDependency(twice.key.to_string()));
+        return Err(DbError::InvalidDependency {
+            key: twice.key.to_string(),
+            problem: DependencyProblem::Twice,
+        });
     }
     let keys: Vec<String> = input.depends_on.iter().map(|d| d.key.to_string()).collect();
     let rows = sqlx::query_as!(
         TargetRow,
         "SELECT id, key, first_completed_at, first_done_at FROM tasks
-         WHERE project_id = $1 AND key = ANY($2) ORDER BY id FOR SHARE",
+         WHERE project_id = $1 AND key = ANY($2) ORDER BY id",
         input.project_id.as_uuid(),
         &keys,
     )
@@ -365,10 +404,14 @@ async fn resolve_dependencies(
         targets: Vec::new(),
         unsatisfied_count: 0,
     };
+    let mut unsatisfied = Vec::new();
     for dependency in &input.depends_on {
         let key = dependency.key.to_string();
         let Some(target) = rows.iter().find(|row| row.key == key) else {
-            return Err(DbError::InvalidDependency(key));
+            return Err(DbError::InvalidDependency {
+                key,
+                problem: DependencyProblem::Unknown,
+            });
         };
         resolved.targets.push((target.id, dependency.kind));
         if !is_satisfied(
@@ -377,9 +420,120 @@ async fn resolve_dependencies(
             target.first_done_at.map(Into::into),
         ) {
             resolved.unsatisfied_count += 1;
+            unsatisfied.push(target);
         }
     }
+    if !unsatisfied.is_empty() {
+        refuse_unsatisfiable(tx, input, &unsatisfied).await?;
+    }
     Ok(resolved)
+}
+
+/// One dependency of a task in `awaiting_dependencies`, with the satisfaction facts of its target.
+struct WaitDependencyRow {
+    waiter: Uuid,
+    waited_for: Uuid,
+    kind: String,
+    first_completed_at: Option<jiff_sqlx::Timestamp>,
+    first_done_at: Option<jiff_sqlx::Timestamp>,
+}
+
+/// Refuses an unsatisfied dependency whose target can never be satisfied (design D1): a chat, the
+/// new task's parent task, a task above it, or a task that waits, directly or through other tasks,
+/// for the parent or a task above it.
+async fn refuse_unsatisfiable(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    input: &NewTask,
+    unsatisfied: &[&TargetRow],
+) -> Result<(), DbError> {
+    let above = above_chain(tx, input.parent_id).await?;
+    let waits = wait_edges(tx, input.project_id).await?;
+    for target in unsatisfied {
+        if let Some(problem) = unsatisfiable(
+            TaskId::from_uuid(target.id),
+            is_chat_key(&target.key),
+            &above,
+            &waits,
+        ) {
+            return Err(DbError::InvalidDependency {
+                key: target.key.clone(),
+                problem,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The parent task of a new task and the tasks above it, parent first (design D1). Empty when the
+/// new task has no parent: then nothing waits for the new task.
+async fn above_chain(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    parent: Option<TaskId>,
+) -> Result<Vec<TaskId>, DbError> {
+    let Some(parent) = parent else {
+        return Ok(Vec::new());
+    };
+    let ids = sqlx::query_scalar!(
+        r#"WITH RECURSIVE chain AS (
+             SELECT id, parent_id FROM tasks WHERE id = $1
+             UNION ALL
+             SELECT t.id, t.parent_id FROM chain c JOIN tasks t ON t.id = c.parent_id
+           )
+           SELECT id AS "id!" FROM chain"#,
+        parent.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(ids.into_iter().map(TaskId::from_uuid).collect())
+}
+
+/// The wait edges of the project (design D1) as pairs `(waiter, waited_for)`: a task in
+/// `awaiting_dependencies` waits for the targets of its unsatisfied dependencies, and a task waits
+/// for each of its subtasks that is not `in_review`, `completed`, `failed` or `cancelled`.
+async fn wait_edges(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    project_id: ProjectId,
+) -> Result<Vec<(TaskId, TaskId)>, DbError> {
+    let dependency_rows = sqlx::query_as!(
+        WaitDependencyRow,
+        "SELECT d.task_id AS waiter, d.depends_on_task_id AS waited_for, d.kind,
+                t.first_completed_at, t.first_done_at
+         FROM task_dependencies d
+         JOIN tasks w ON w.id = d.task_id
+         JOIN tasks t ON t.id = d.depends_on_task_id
+         WHERE w.project_id = $1 AND w.status = 'awaiting_dependencies'",
+        project_id.as_uuid()
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut edges = Vec::new();
+    for row in dependency_rows {
+        let kind: DependencyKind = row.kind.parse()?;
+        if !is_satisfied(
+            kind,
+            row.first_completed_at.map(Into::into),
+            row.first_done_at.map(Into::into),
+        ) {
+            edges.push((
+                TaskId::from_uuid(row.waiter),
+                TaskId::from_uuid(row.waited_for),
+            ));
+        }
+    }
+    let subtask_rows = sqlx::query!(
+        "SELECT parent_id AS \"parent_id!\", id FROM tasks
+         WHERE project_id = $1 AND parent_id IS NOT NULL AND status <> ALL($2)",
+        project_id.as_uuid(),
+        &crate::task_views::status_list(TaskStatus::SUBTASK_FINISHED)
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    edges.extend(
+        subtask_rows
+            .into_iter()
+            .map(|row| (TaskId::from_uuid(row.parent_id), TaskId::from_uuid(row.id))),
+    );
+    Ok(edges)
 }
 
 /// Locks the project row and allocates the next gap-free task number. Returns the task key and
@@ -829,6 +983,11 @@ pub async fn list_undelivered_messages(
 /// Marks the held-back undelivered messages of `task_id` as forwarded and returns them in queue
 /// order. Contends with [`edit_queued_message`] and [`remove_queued_message`] on the row, so a
 /// message is either claimed or edited, never both.
+///
+/// A message of the parent's agent waits for the parent's turn while the parent is at work
+/// (`parent_at_work`), unless the run of the subtask is still `preparing`: a run that starts
+/// gets all its messages (`run-orchestration`, "Messages of the parent's agent wait in an open
+/// run"). Every other message passes.
 pub async fn claim_held_back_messages(
     pool: &PgPool,
     task_id: TaskId,
@@ -841,6 +1000,11 @@ pub async fn claim_held_back_messages(
           -- An archived chat takes no prompt, whatever run is alive: the message waits for the
           -- unarchive (decided in this statement, so a concurrent archive cannot be missed).
           AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = $1 AND t.archived_at IS NOT NULL)
+          AND NOT (
+              parent_at_work($1)
+              AND parent_agent_message(author, $1)
+              AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = $1 AND r.state = 'preparing')
+          )
         RETURNING id, task_id, author, content, queued_at, delivered_run_id, delivered_at,
                   forwarded_at, forge_event
         "#,
@@ -1031,21 +1195,43 @@ pub async fn rename_task(
 /// A board member marks a task done: it becomes `completed`, an idle run (`awaiting_input`)
 /// becomes `finalizing` so the replica holding its stream cancels it (no prompt reaches it from
 /// here on), the change is audited as `task.done` and `task_changed` and `run_changed` are
-/// published. Pending agent requests of the task are closed (`task-completed`). Tasks that are
-/// `queued`, `running` or already `completed` are rejected with [`DbError::Conflict`].
+/// published. Pending agent requests of the task are closed (`task-completed`). Its subtasks are
+/// closed with it (`task-tree` "Closing subtasks with their parent", the walk of
+/// [`closing::plan_closing`]). Tasks that are `queued`, `running` or already `completed` are
+/// rejected with [`DbError::Conflict`].
+///
+/// `states` holds the forge's answers by pull request number, read before the transaction
+/// (design D7, step 2). Without `confirmed` the closing first computes what it would do: when it
+/// would cancel subtasks or the forge gave no answer about one, nothing is written and
+/// [`DbError::ConfirmClosing`] lists what the confirmation dialog of "Mark done" shows
+/// (design D8). With `confirmed` the current state decides and no second question is asked.
 pub async fn mark_task_done(
     pool: &PgPool,
     task_id: TaskId,
+    states: &PullRequestStates,
+    confirmed: bool,
     actor: Principal,
 ) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
-    apply_task_event(
+    let tree = tree::lock_subtree(&mut tx, task_id).await?;
+    let plan = closing::plan_closing(
         &mut tx,
         task_id,
+        tree,
         TaskEvent::MarkedDone(DoneBy::Board),
-        &actor,
+        states,
     )
     .await?;
+    // Apply everything for real: the root's event refuses a task that can't be marked done
+    // (`Conflict`) before any confirmation is decided, and a transaction that is rolled back
+    // below writes nothing — PostgreSQL notifications are transactional too.
+    closing::apply_plan(&mut tx, &plan, &actor).await?;
+    if !confirmed && (!plan.cancelled.is_empty() || !plan.unknown.is_empty()) {
+        return Err(DbError::ConfirmClosing {
+            cancelled: plan.cancelled,
+            unknown: plan.unknown,
+        });
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -1055,15 +1241,26 @@ pub const MERGED_REASON: &str = "pr.merged";
 
 /// Completes the task of a merged pull request (`iter3-webhooks` design D4) in the caller's
 /// transaction: records the merge and, unless the task is `completed` or `cancelled`, sets
-/// `completed`, stops its active run, closes its pending requests and audits `task.done` as
-/// [`MERGED_REASON`] with the merging login. The pull request is left as it is. Returns `false`
-/// for a merge already seen (a redelivery) or an unknown task.
+/// `completed`, stops its active run, closes its pending requests, closes its subtasks with it
+/// (`task-tree` "Closing subtasks with their parent", [`closing::close_locked`]) and audits
+/// `task.done` as [`MERGED_REASON`] with the merging login. The pull request is left as it is.
+/// `states` holds the forge's answers by pull request number, read before the transaction
+/// (design D7, step 2). Returns `false` for a merge already seen (a redelivery) or an unknown
+/// task.
 pub async fn complete_on_merge_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     task_id: TaskId,
     login: &str,
+    states: &PullRequestStates,
 ) -> Result<bool, DbError> {
-    complete_on_merge_as_tx(tx, task_id, login, &Principal::system(MERGED_REASON)).await
+    complete_on_merge_as_tx(
+        tx,
+        task_id,
+        login,
+        &Principal::system(MERGED_REASON),
+        states,
+    )
+    .await
 }
 
 /// [`complete_on_merge_tx`] for a merge that Dark Factory requested itself
@@ -1073,15 +1270,17 @@ pub async fn complete_on_merge_as_tx(
     task_id: TaskId,
     login: &str,
     actor: &Principal,
+    states: &PullRequestStates,
 ) -> Result<bool, DbError> {
-    lock_runs_then_task(tx, task_id).await?;
-    let merged = sqlx::query_scalar!(
-        r#"SELECT pr_merged_at IS NOT NULL AS "merged!" FROM tasks WHERE id = $1"#,
-        task_id.as_uuid()
-    )
-    .fetch_optional(&mut **tx)
-    .await?;
-    if merged != Some(false) {
+    // The subtree lock comes first (design D7): the run rows of the root and its descendants
+    // ordered by id, then their task rows, so a run end of a descendant cannot deadlock with
+    // the closing.
+    let tree = tree::lock_subtree(tx, task_id).await?;
+    let Some(root) = tree.first() else {
+        return Ok(false);
+    };
+    if root.pr_merged_at.is_some() {
+        // A redelivery: the merge is recorded already.
         return Ok(false);
     }
     sqlx::query!(
@@ -1090,10 +1289,16 @@ pub async fn complete_on_merge_as_tx(
     )
     .execute(&mut **tx)
     .await?;
+    let status = root.status;
+    if TaskStatus::CLOSED.contains(&status) {
+        // The task does not *become* Done: only the merge time is recorded and the subtree
+        // stays as it is (design D4, "Merge on a task that is already completed or cancelled").
+        return Ok(true);
+    }
     let done = TaskEvent::MarkedDone(DoneBy::Merge {
         login: login.to_string(),
     });
-    apply_task_event(tx, task_id, done, actor).await?;
+    closing::close_locked(tx, task_id, tree, done, states, actor).await?;
     Ok(true)
 }
 
@@ -1271,10 +1476,12 @@ async fn set_title_in(
     Ok(changed)
 }
 
+mod closing;
 mod tree;
+pub use closing::{ClosingCancel, ClosingCancelReason};
 pub use tree::{
     BaseTask, DelegationLimit, OpenSubtask, SubtaskToMerge, base_branch, base_task,
-    lock_task_status, open_subtasks, subtask_to_merge,
+    lock_task_status, merge_closing_pending, open_subtasks, pr_numbers_to_ask, subtask_to_merge,
 };
 
 #[cfg(test)]

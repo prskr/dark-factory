@@ -1,6 +1,8 @@
 //! A question addressed to a task goes to humans when the task ends or is archived
 //! (`agent-requests`, "Question readdressed").
 
+use std::collections::HashMap;
+
 use super::addressee::{ask, chat_and_subtask, keep_the_old_api, parent_and_subtask};
 use super::{agent, human, raise_by};
 use crate::chats::{archive_chat, unarchive_chat};
@@ -72,7 +74,9 @@ async fn a_parent_marked_done_readdresses_with_an_audit_entry_and_a_notification
     let (parent, subtask) = parent_and_subtask(&pool).await;
     let question = asked_and_taken_in(&pool, &parent, &subtask).await;
 
-    mark_task_done(&pool, parent.id, human()).await.unwrap();
+    mark_task_done(&pool, parent.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     assert!(readdressed(&pool, &question).await);
     assert_eq!(audit_count(&pool, "request.readdress").await, 1);
@@ -129,9 +133,15 @@ async fn an_answered_question_is_not_readdressed() {
         .await
         .unwrap();
 
-    mark_task_done(&pool, parent.id, Principal::system("test"))
-        .await
-        .unwrap();
+    mark_task_done(
+        &pool,
+        parent.id,
+        &HashMap::new(),
+        true,
+        Principal::system("test"),
+    )
+    .await
+    .unwrap();
 
     let row = get_request(&pool, question.id).await.unwrap().unwrap();
     assert_eq!(row.readdressed_at, None);

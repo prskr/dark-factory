@@ -1,5 +1,7 @@
 //! Tests of webhook messages, routing and completion on merge.
 
+use std::collections::HashMap;
+
 use df_core::seams::ReviewVerdict;
 use df_core::{PersonaId, ProjectId, TaskStatus};
 use df_proto::transcript::v1::{content_block, webhook_received};
@@ -359,7 +361,7 @@ async fn set_numbers(pool: &PgPool, task_id: TaskId, pr: Option<i64>, issue: Opt
 
 async fn complete_on_merge(pool: &PgPool, task_id: TaskId) -> bool {
     let mut tx = pool.begin().await.unwrap();
-    let completed = complete_on_merge_tx(&mut tx, task_id, "carol")
+    let completed = complete_on_merge_tx(&mut tx, task_id, "carol", &HashMap::new())
         .await
         .unwrap();
     tx.commit().await.unwrap();

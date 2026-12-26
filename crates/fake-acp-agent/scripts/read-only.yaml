@@ -15,6 +15,13 @@
 # 4. That completion makes the coordinator ask the implementation for `[ro-impl-more]`, which
 #    pushes a second commit ("More implementation."); that makes the coordinator send
 #    `[ro-look-again]` to the subtask, which runs again on the new head ("Second look done.").
+#
+# 5. `[ro-owner]` creates a read-only review `[ro-own-review]` of its own work (`base_task`: its
+#    own key), commits after that in the same turn and ends the turn. The review waits for the
+#    turn, so the `git log` of its first round shows the commit ("First own review done.").
+#    Woken by the review's end, the owner commits a fix, asks for the next round
+#    (`[ro-own-review-again]`) in the same turn and ends it; the `git log` of the second round
+#    shows the fix ("Second own review done.").
 sessions:
   new:
     - &turn
@@ -127,6 +134,63 @@ sessions:
                   task: "${look}"
                   text: "[ro-look-again] Look again at the new head."
             - say: "Asked for another look."
+      - when:
+          prompt_contains: "[ro-owner]"
+          steps:
+            - mcp:
+                server: factory
+                tool: list_artifacts
+                save:
+                  me: /task
+            - mcp:
+                server: factory
+                tool: create_task
+                args:
+                  persona: e2e
+                  title: Own work review
+                  prompt: "[ro-own-review] Review my own work."
+                  base_task: "${me}"
+                  read_only: true
+                save:
+                  review: /key
+            - say: "Writing the own work file, then handing it over for a review."
+            - shell: |
+                printf 'own work\n' > ro-own-work.txt
+                git add ro-own-work.txt
+                git commit -q -m 'Add the own work file'
+      - when:
+          prompt_contains: "First own review done."
+          steps:
+            - say: "Fixing what the review found."
+            - shell: |
+                printf 'fix\n' > ro-own-fix.txt
+                git add ro-own-fix.txt
+                git commit -q -m 'Fix the own work'
+            - mcp:
+                server: factory
+                tool: send_message
+                args:
+                  task: "${review}"
+                  text: "[ro-own-review-again] Look again at my work."
+            - say: "Asked for the next round of the review."
+      - when:
+          prompt_contains: "[ro-own-review]"
+          steps:
+            - say_shell: "git log --oneline -1; ls"
+            - mcp:
+                server: factory
+                tool: complete_task
+                args:
+                  summary: "First own review done."
+      - when:
+          prompt_contains: "[ro-own-review-again]"
+          steps:
+            - say_shell: "git log --oneline -1; ls"
+            - mcp:
+                server: factory
+                tool: complete_task
+                args:
+                  summary: "Second own review done."
       - end: end_turn
     - *turn
     - *turn

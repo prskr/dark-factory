@@ -7,7 +7,7 @@ Decides when a task gets a run, drives each run through its states, and turns th
 ## Requirements
 
 ### Requirement: Runs start for queued tasks
-A task is due when its status is `queued` or `rate_limited`, it has no non-terminal run and its resume time is unset or in the past. While a run slot is free (see "Concurrent run limit"), the control plane SHALL start a run for a due task within one scheduler tick (`scheduling.tickMillis`, default 5 seconds) of it becoming due or of the slot becoming free, on any replica, without ever starting two concurrent runs for one task. Starting a run SHALL clear the task's resume time.
+A task is due when its status is `queued` or `rate_limited`, it has no non-terminal run, its resume time is unset or in the past, and it does not wait for its parent's turn. While a run slot is free, the control plane SHALL start a run for a due task within one scheduler tick (`scheduling.tickMillis`, default 5 seconds) of it becoming due or of the slot becoming free, on any replica, without ever starting two concurrent runs for one task. Starting a run SHALL clear the task's resume time.
 
 #### Scenario: New task
 - **WHEN** task `DF-1` is created
@@ -260,7 +260,7 @@ When a run ends with outcome `sandbox_lost`, `connect_timeout` or `provisioning_
 - **THEN** the task becomes `failed` and its resume time stays unset
 
 ### Requirement: Prompts during a run
-A message queued while a run is active and not `finalizing` SHALL be sent to the runtime as a prompt by the replica holding the run's stream. This includes a run that is `awaiting_input`; no new run SHALL start for it. A message queued while the run is `finalizing` (including after `Release` or `Cancel`) SHALL stay held back; the run end makes the task `queued` and the next run delivers it.
+A message queued while a run is active and not `finalizing` SHALL be sent to the runtime as a prompt by the replica holding the run's stream, unless it waits for the parent's turn. This includes a run that is `awaiting_input`; no new run SHALL start for it. A message queued while the run is `finalizing` (including after `Release` or `Cancel`) SHALL stay held back; the run end makes the task `queued` and the next run delivers it.
 
 #### Scenario: Follow-up during a turn
 - **WHEN** a message is queued on a running task
@@ -577,7 +577,7 @@ Provisioning a run SHALL resolve the project image once and use it for the whole
 - **THEN** `Assign.workspace` has base branch `factory/task/DF-20` and `diff_base_branch` `main`, the Git route's base branch is `factory/task/DF-20` too, and the instructions say that `DF-20` is done and not merged
 
 ### Requirement: Read-only subtask instructions
-The read-only subtask instructions SHALL state that the checkout is read-only and pushes are rejected, name the checked-out branch, the branch to compare against and the base task's status when it is not active, say that a later message in the same run needs a fetch, and say that results and needed changes are reported (base task's PR, artifacts, `complete_task`), not made. They SHALL NOT assume a purpose such as a review.
+The read-only subtask instructions SHALL state that the checkout is read-only and pushes are rejected, name the checked-out branch, the branch to compare against and the base task's status when it is not active, say that a later message in the same run needs a fetch, that results and needed changes are reported (base task's PR, artifacts, `complete_task`), not made, and what to do if there is no change to check. They SHALL NOT assume a purpose such as a review.
 
 #### Scenario: Instructions of DF-21
 - **WHEN** a run of read-only subtask `DF-21` (base task `DF-20` with PR #12, project base `main`) connects
@@ -586,6 +586,10 @@ The read-only subtask instructions SHALL state that the checkout is read-only an
 #### Scenario: Cancelled base task
 - **WHEN** `DF-20` is cancelled and a message starts a new run of `DF-21`
 - **THEN** the instructions say that `DF-20` is cancelled and that a base task change the prompt needs but the checkout lacks is to be reported
+
+#### Scenario: Nothing to check
+- **WHEN** a run of read-only subtask `DF-21` connects
+- **THEN** its instructions say to report and complete if the prompt asks for a check of changes and there are none, and that for other work few or no commits ahead are no reason to stop
 
 ### Requirement: Run end of a read-only subtask
 When a run of a subtask without a pull request ends `completed` and the task becomes Done, that run end SHALL count as both its Completion and its Done for dependencies, and SHALL close its open questions and approval requests as marking it done does. A task that becomes `queued` instead ("Run end with undelivered prompts or a human status") counts only the Completion.
@@ -921,3 +925,57 @@ For "Subtask without a pull request", only the push records of the task's runs S
 #### Scenario: Forge answer lost
 - **WHEN** the forge's answer to a push of `factory/task/DF-31` was lost or timed out, so the ref is recorded `upstream-failed`, and the run of subtask `DF-31` ends `completed` without a PR
 - **THEN** `DF-31` becomes `in_review`
+
+### Requirement: Subtasks on the parent's branch wait for the parent's turn
+A subtask whose base task is its parent SHALL NOT be started while the parent is at work, if it has undelivered messages and each of them is its assignment or was written by the parent's agent. The parent is at work while its run is `pending`, `provisioning`, `connecting`, `preparing`, `running` or `finalizing`, or `awaiting_input` with an undelivered message. The subtask SHALL keep its status. Subtasks with another base task or none SHALL NOT wait.
+
+#### Scenario: Review of the agent's own work
+- **WHEN** the agent of `DF-20` creates `DF-21` with `base_task: "DF-20"` and `read_only: true`, commits after that in the same turn, and ends the turn
+- **THEN** `DF-21` is `queued` until the turn has ended, and its first checkout contains the commit
+
+#### Scenario: Second round without an open run
+- **WHEN** `DF-21` is `completed` without an open run, and the agent of `DF-20` sends it "please look again" and commits a fix in the same turn
+- **THEN** a new run of `DF-21` starts after the turn, and its checkout contains the fix
+
+#### Scenario: Parent gets its next turn at once
+- **WHEN** the push after the turn of `DF-20` is rejected with a finding, and the `push.rejected` message is undelivered while the run of `DF-20` is `awaiting_input`
+- **THEN** `DF-21` stays `queued` until the next turn of `DF-20` has ended
+
+#### Scenario: Push fails without a new turn
+- **WHEN** the forge can't be reached for the push after the turn of `DF-20`, and its run becomes `awaiting_input` without an undelivered message
+- **THEN** `DF-21` starts, on the commits that are on the forge
+
+#### Scenario: Parent's run ends
+- **WHEN** the run of `DF-20` ends during a turn, for example by a stop, its budget or a lost sandbox
+- **THEN** `DF-21` stays `queued` while that run is `finalizing` and starts after it has ended
+
+#### Scenario: Board member's message
+- **WHEN** `DF-21` waits for its first start while `DF-20` is in a turn, and a board member sends a message to `DF-21`
+- **THEN** a run of `DF-21` starts at once with the assignment and the message
+
+#### Scenario: Another base task
+- **WHEN** the agent of `DF-19` creates `DF-22` with `base_task: "DF-20"` during its turn
+- **THEN** `DF-22` starts without waiting for the turn of `DF-19`
+
+### Requirement: Messages of the parent's agent wait in an open run
+Between the turns of an open run of a subtask whose base task is its parent, a message of the parent's agent SHALL be held back while the parent is at work, and SHALL be sent to that run as soon as the parent's turn or run has ended. All other messages, answers to questions included, SHALL be sent as usual. A run that starts SHALL get all undelivered messages.
+
+#### Scenario: Second round in the open run
+- **WHEN** the run of `DF-21` is `awaiting_input`, and the agent of `DF-20` sends it a message and goes on working in the same turn
+- **THEN** the run of `DF-21` gets the message right after the turn of `DF-20` has ended, and not before
+
+#### Scenario: Board member writes meanwhile
+- **WHEN** that message of the agent is held back and a board member sends a message to `DF-21`
+- **THEN** the board member's message starts a turn of `DF-21` at once, and the agent's message stays held back
+
+#### Scenario: Answer to a question
+- **WHEN** `DF-21` waits for an answer in an open run while `DF-20` is in a turn, and the question is answered
+- **THEN** `DF-21` gets the answer at once
+
+#### Scenario: Keep-alive window passes
+- **WHEN** a message of the agent of `DF-20` is held back and the keep-alive window of the run of `DF-21` passes
+- **THEN** the run stays open and gets the message after the turn of `DF-20`
+
+#### Scenario: Parent works again while the subtask starts
+- **WHEN** a run of `DF-21` was created, and a new turn of `DF-20` starts before the runtime of `DF-21` connects
+- **THEN** the run of `DF-21` gets its messages and works

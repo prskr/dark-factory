@@ -46,3 +46,4 @@ uuid.workspace = true
 df-core = { path = ".", features = ["test-util"] }
 image.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

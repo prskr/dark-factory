@@ -14,6 +14,12 @@
 # log`, which shows the first one's merge). The coordinator is woken after each completion, merges
 # the pull request with `merge_subtask_pr` (retried every 2 s while the control plane has not
 # opened it yet, which it does right after the run ended) and completes after the second merge.
+#
+# `[tt-md-coord]`: creates one subtask (`[tt-md-sub]`) and ends its turn without completing, so it
+# waits with an open subtask. `[tt-md-sub]` ends its turn without completing too, so the subtask
+# waits as well; `[tt-md-sub-done]` completes it when a message asks for it. The scenarios of the
+# "Mark done" confirmation (openspec `subtask-closing-and-deadlocks`, task 4.3) need a `waiting`
+# parent with an unfinished subtask.
 sessions:
   new:
     - &turn
@@ -121,6 +127,29 @@ sessions:
                 tool: complete_task
                 args:
                   summary: "Second iteration done."
+      - when:
+          prompt_contains: "[tt-md-coord]"
+          steps:
+            - mcp:
+                server: factory
+                tool: create_task
+                args:
+                  persona: e2e
+                  title: Mark-done subtask
+                  prompt: "[tt-md-sub] Wait for a message."
+            - say: "Delegated a subtask and waiting for it."
+      - when:
+          prompt_contains: "[tt-md-sub]"
+          steps:
+            - say: "Waiting for a message."
+      - when:
+          prompt_contains: "[tt-md-sub-done]"
+          steps:
+            - mcp:
+                server: factory
+                tool: complete_task
+                args:
+                  summary: "Completed on a board member's message."
       - when:
           prompt_contains: '"Iteration one" completed'
           steps:
