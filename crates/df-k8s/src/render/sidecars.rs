@@ -162,8 +162,7 @@ fn sidecar_container(
     let mut mounts = Vec::new();
     if let Some(path) = &sidecar.scratch_path {
         let name = format!("scratch-{}", sidecar.name);
-        let limit = resources.limits.get("ephemeral-storage");
-        volumes.push(empty_dir(&name, limit.map(String::as_str)));
+        volumes.push(empty_dir(&name, sidecar.scratch_size_limit.as_deref()));
         mounts.push(mount(&name, path));
     }
     if sidecar.shared_dir {
