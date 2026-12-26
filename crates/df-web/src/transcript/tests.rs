@@ -1086,5 +1086,6 @@ fn a_factory_create_task_call_from_vibe_shows_the_delegation_title() {
 
 mod groups;
 mod interrupted;
+mod render_spans;
 mod tool_output;
 mod webhook_rows;

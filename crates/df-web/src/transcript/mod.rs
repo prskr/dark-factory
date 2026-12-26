@@ -43,6 +43,15 @@ pub struct Item {
     pub group: Option<String>,
 }
 
+/// The number of transcript items in `items`: the run dividers of the view (`ItemKind::RunStart`)
+/// are rows between the items, not items of the transcript.
+pub fn item_count(items: &[Item]) -> usize {
+    items
+        .iter()
+        .filter(|item| !matches!(item.kind, ItemKind::RunStart { .. }))
+        .count()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemKind {
     User {
@@ -748,6 +757,22 @@ pub fn render_transcript(items: &[Item], cards: &[(Timestamp, Markup)]) -> Marku
             @for (_, card) in cards { (card) }
         }
     }
+}
+
+/// Renders the transcript of a task or chat page: [`render_transcript`] inside a
+/// `transcript.render` span with the number of items and the size of the HTML in bytes, so a
+/// trace shows how long the render of a page took. Live updates and previews call
+/// [`render_transcript`] directly and get no span.
+pub fn render_transcript_page(items: &[Item], cards: &[(Timestamp, Markup)]) -> Markup {
+    let span = tracing::info_span!(
+        "transcript.render",
+        transcript.items = items.len(),
+        transcript.html_bytes = tracing::field::Empty,
+    );
+    let _entered = span.enter();
+    let markup = render_transcript(items, cards);
+    span.record("transcript.html_bytes", markup.0.len() as u64);
+    markup
 }
 
 /// The items split into the top-level elements of the transcript: a tool call group as one

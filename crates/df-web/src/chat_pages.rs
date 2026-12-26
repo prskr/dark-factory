@@ -29,7 +29,7 @@ use crate::task_pages::{
     DetailData, Section, load_detail, load_folder, message_area, message_create, message_edit,
     message_remove, task_by_key, task_interrupt, task_stop, timeline_cards, transcript_scroll,
 };
-use crate::transcript::{Folder, render_transcript};
+use crate::transcript::{Folder, render_transcript_page};
 pub(crate) use view::{ChatForm, archived_notice, chat_rows, head_region, overview_region};
 
 pub(crate) fn routes() -> Router<WebState> {
@@ -270,7 +270,7 @@ fn chat_columns(s: &Selected, show_hidden: bool) -> Markup {
             (head_region(task))
             div class="flex min-h-0 flex-1" {
                 div class="flex min-w-0 flex-1 flex-col" {
-                    (transcript_scroll(render_transcript(s.folder.items(), &timeline_cards(&s.requests))))
+                    (transcript_scroll(render_transcript_page(s.folder.items(), &timeline_cards(&s.requests))))
                     @if task.archived_at.is_some() {
                         (archived_notice(key))
                     } @else {

@@ -22,6 +22,7 @@ mod retention;
 mod sidecars;
 mod stop_cancel;
 mod subtasks;
+mod telemetry;
 mod tree;
 
 async fn set_status(app: &TestApp, status: &str) {

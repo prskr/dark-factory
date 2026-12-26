@@ -41,7 +41,7 @@ use crate::htmx::{Region, partial};
 use crate::layout::{Shell, View, item_path, workspace_layout};
 use crate::responses::{action_error, gone, htmx_redirect, internal_error, invalid, not_found};
 use crate::sse;
-use crate::transcript::{Folder, render_transcript};
+use crate::transcript::{Folder, item_count, render_transcript_page};
 pub(crate) use composer::{Choices, TaskForm};
 use composer::{composer_dialog, composer_form};
 pub(crate) use dependencies::dependencies_region;
@@ -304,7 +304,7 @@ fn selected_columns(s: &Selected) -> Markup {
             (head_region(&s.detail, None, s.minion_on, &menu))
             div class="flex min-h-0 flex-1" {
                 div class="flex min-w-0 flex-1 flex-col" {
-                    (transcript_scroll(render_transcript(s.folder.items(), &timeline_cards(&s.requests))))
+                    (transcript_scroll(render_transcript_page(s.folder.items(), &timeline_cards(&s.requests))))
                     (message_area(key, &s.detail.persona_display_name, s.detail.status, &s.runs, &s.pending, s.show_hidden))
                 }
                 (crate::artifacts::split_pane())
@@ -392,11 +392,20 @@ pub(crate) async fn load_folder(
     id: TaskId,
     persona: PersonaLabel,
 ) -> Result<Folder, df_db::DbError> {
-    let mut folder = Folder::new(persona).with_hidden_blocks(state.show_hidden_blocks);
-    df_db::task_views::read_transcript(&state.pool, id, PAGE_BATCH, |item| {
-        folder.apply(item);
-    })
+    use tracing::Instrument as _;
+
+    let span = tracing::info_span!("transcript.load", transcript.items = tracing::field::Empty);
+    let folder = async {
+        let mut folder = Folder::new(persona).with_hidden_blocks(state.show_hidden_blocks);
+        df_db::task_views::read_transcript(&state.pool, id, PAGE_BATCH, |item| {
+            folder.apply(item);
+        })
+        .await?;
+        Ok::<Folder, df_db::DbError>(folder)
+    }
+    .instrument(span.clone())
     .await?;
+    span.record("transcript.items", item_count(folder.items()) as u64);
     Ok(folder)
 }
 
