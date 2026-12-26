@@ -190,7 +190,7 @@ When a removal leaves a task in status `queued` with no undelivered message, the
 - **THEN** the task stays `queued`
 
 ### Requirement: Mark a task done
-A board member SHALL be able to mark a task done unless it is `queued`, `running` or already `completed`. The task SHALL become `completed`; if it has a run in `awaiting_input`, the control plane SHALL cancel that run. The change SHALL be audited with the actor. Undelivered messages stay queued; a new message reopens the task as for any `completed` task.
+A board member SHALL be able to mark a task done unless it is `queued`, `running` or already `completed`. The task SHALL become `completed`; if it has a run in `awaiting_input`, the control plane SHALL cancel that run. Its subtasks SHALL be closed (`task-tree`, "Closing subtasks with their parent"). The change SHALL be audited with the actor. Undelivered messages stay queued; a new message reopens the task as for any `completed` task.
 
 #### Scenario: Close a waiting task
 - **WHEN** a board member marks `DF-1` in status `waiting` done
@@ -203,6 +203,10 @@ A board member SHALL be able to mark a task done unless it is `queued`, `running
 #### Scenario: Not twice
 - **WHEN** a board member tries to mark a `completed` task done
 - **THEN** the request is rejected as a conflict and no audit entry is written
+
+#### Scenario: Rejected with open subtasks
+- **WHEN** a board member tries to mark `DF-30` done while `DF-30` is `running` and its subtask `DF-31` is `waiting`
+- **THEN** the request is rejected and `DF-31` stays `waiting`
 
 ### Requirement: Marking done readies the PR
 If a task marked done has a PR that isn't attached, the control plane SHALL mark it ready for review after the status change, without a summary. A forge failure SHALL be logged and SHALL NOT undo the status.
@@ -287,7 +291,7 @@ A board member SHALL be able to delete the volume of a task with a writable work
 - **THEN** it is rejected as a conflict, nothing is deleted and no audit entry is written
 
 ### Requirement: Merged PR completes the task
-When the forge reports the task's PR as merged, the task SHALL become `completed` unless it is `completed` or `cancelled`, SHALL remember the merge time, and SHALL stop its active run. An audit entry `task.done` SHALL name the system principal with reason `pr.merged` and the merging login. Undelivered messages stay queued, as for a task marked done by hand.
+When the forge reports the task's PR as merged, the task SHALL become `completed` unless it is `completed` or `cancelled`, SHALL remember the merge time, and SHALL stop its active run. If it becomes `completed`, its subtasks SHALL be closed (`task-tree`). An audit entry `task.done` SHALL name the system principal with reason `pr.merged` and the merging login. Undelivered messages stay queued, as for a task marked done by hand.
 
 #### Scenario: Merged while in review
 - **WHEN** the PR of `DF-1` in status `in_review` is merged by `alice`
@@ -304,6 +308,10 @@ When the forge reports the task's PR as merged, the task SHALL become `completed
 #### Scenario: Redelivered merge event
 - **WHEN** the merge event of `DF-1` arrives twice
 - **THEN** `DF-1` is `completed` once and one audit entry exists
+
+#### Scenario: Merged with an unfinished subtask
+- **WHEN** the PR of `DF-30` is merged by `alice` while its subtask `DF-33` is `running` without a PR
+- **THEN** `DF-30` is `completed`, `DF-33` is `cancelled`, and the audit entry of `DF-33` names reason `pr.merged` and `DF-30`
 
 ### Requirement: Volume of a merged task
 The retention scan SHALL delete the volume of a task without a non-terminal run whose PR was merged, without waiting for `volumes.retainAfterClose`.
