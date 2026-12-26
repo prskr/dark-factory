@@ -184,7 +184,7 @@ The chart SHALL expose `sandbox.landlock` (`enforce` or `disabled`, default `enf
 - **THEN** rendering fails schema validation
 
 ### Requirement: Telemetry values
-The chart SHALL expose `telemetry.metrics.exporters` (list of `prometheus` and `otlp`, default `[prometheus]`; empty disables metrics), `telemetry.metrics.port` (default `9464`), `telemetry.traces.enabled` (default `false`), `.sampler`, `.samplerArg`, and `telemetry.otlp.endpoint`, `.protocol` (`grpc`, the default, or `http/protobuf`), `.insecure` and `.headersSecret`. The values schema SHALL reject any other `telemetry.otlp.protocol`.
+The chart SHALL expose `telemetry.metrics.exporters` (list of `prometheus` and `otlp`, default `[prometheus]`; empty disables metrics), `telemetry.metrics.port` (default `9464`), `telemetry.traces.enabled` (default `false`), `.sampler`, `.samplerArg`, `telemetry.logs.enabled` (default `false`), and `telemetry.otlp.endpoint`, `.protocol` (`grpc`, the default, or `http/protobuf`), `.insecure` and `.headersSecret`. The values schema SHALL reject any other `telemetry.otlp.protocol`.
 
 #### Scenario: Unsupported OTLP protocol
 - **WHEN** the chart is rendered with `telemetry.otlp.protocol: http/json`
@@ -195,10 +195,14 @@ The chart SHALL expose `telemetry.metrics.exporters` (list of `prometheus` and `
 - **THEN** control plane and gateway have `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and that endpoint
 
 ### Requirement: OTLP endpoint required
-When no `telemetry.otlp.endpoint` is set, the values schema SHALL reject selecting the `otlp` exporter and enabling traces; with an endpoint both are valid.
+When no `telemetry.otlp.endpoint` is set, the values schema SHALL reject selecting the `otlp` exporter, enabling traces and enabling logs; with an endpoint all three are valid.
 
 #### Scenario: OTLP without endpoint
 - **WHEN** the chart is rendered with `telemetry.traces.enabled: true` and no endpoint
+- **THEN** rendering fails schema validation
+
+#### Scenario: Logs without endpoint
+- **WHEN** the chart is rendered with `telemetry.logs.enabled: true` and no endpoint
 - **THEN** rendering fails schema validation
 
 ### Requirement: Telemetry wiring
@@ -206,11 +210,15 @@ The chart SHALL render the telemetry values as the standard `OTEL_*` variables o
 
 #### Scenario: Defaults
 - **WHEN** the chart is rendered with default values
-- **THEN** control plane and gateway have `OTEL_METRICS_EXPORTER=prometheus`, `OTEL_TRACES_EXPORTER=none` and a `metrics` container port 9464
+- **THEN** control plane and gateway have `OTEL_METRICS_EXPORTER=prometheus`, `OTEL_TRACES_EXPORTER=none`, `OTEL_LOGS_EXPORTER=none` and a `metrics` container port 9464
 
 #### Scenario: OTLP with auth headers
 - **WHEN** the chart is rendered with `telemetry.metrics.exporters: [otlp]`, an endpoint and `telemetry.otlp.headersSecret: otel-auth`
 - **THEN** `OTEL_EXPORTER_OTLP_HEADERS` is read from Secret `otel-auth`, key `headers`, and no `metrics` port is exposed
+
+#### Scenario: Logs enabled
+- **WHEN** the chart is rendered with `telemetry.logs.enabled: true` and an endpoint
+- **THEN** control plane and gateway have `OTEL_LOGS_EXPORTER=otlp`
 
 ### Requirement: Metrics scraping
 With `prometheus` among the exporters the control plane and gateway Services SHALL expose a `metrics` port. With `telemetry.metrics.serviceMonitor.enabled: true` the chart SHALL create one `ServiceMonitor` per component with the configured labels and interval.
