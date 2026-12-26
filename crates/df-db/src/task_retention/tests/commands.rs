@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 use crate::chats::unarchive_chat;
 use crate::tasks::tests::status_of;
@@ -99,14 +101,16 @@ async fn a_deleted_task_is_not_marked_done() {
     let env = env().await;
     let task = env.task_in(None, TaskStatus::Waiting).await;
     // Mark done first (waiting -> completed), then delete.
-    mark_task_done(&env.pool, task.id, manual()).await.unwrap();
+    mark_task_done(&env.pool, task.id, &HashMap::new(), true, manual())
+        .await
+        .unwrap();
     let mut tx = env.pool.begin().await.unwrap();
     delete_task(&mut tx, &task.key, &manual(), DeletePolicy::Manual)
         .await
         .unwrap();
     tx.commit().await.unwrap();
 
-    let error = mark_task_done(&env.pool, task.id, manual())
+    let error = mark_task_done(&env.pool, task.id, &HashMap::new(), true, manual())
         .await
         .unwrap_err();
     assert_deleted(&error, &task.key);

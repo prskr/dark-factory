@@ -37,6 +37,7 @@ pub mod skill;
 pub mod stop;
 pub mod task_retention;
 pub mod task_transition;
+pub mod task_waits;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 pub mod title;

@@ -10,6 +10,7 @@ use df_db::memories::ChangeLabel;
 use df_db::model_usage::MinionTaskUsage;
 use df_db::runs::ContextUsage;
 use df_db::task_views::{ModelUsage, ProjectFilterItem, RunView, TaskDetail};
+use df_db::{ClosingCancel, ClosingCancelReason};
 use jiff::Timestamp;
 use maud::{Markup, html};
 
@@ -892,7 +893,8 @@ fn status_select(task: &TaskDetail, cancel: &CancelNote) -> Markup {
                         li {
                             @if task.status.can_mark_done() {
                                 button type="button" hx-post=(done) hx-target=(Region::TaskDetails.selector()) hx-swap="outerMorph"
-                                    class={(item) " text-text hover:bg-sunk"} { "Mark done" }
+                                    hx-disable="this"
+                                    class={(item) " text-text hover:bg-sunk disabled:cursor-not-allowed disabled:text-faint"} { "Mark done" }
                             } @else {
                                 button type="button" disabled class={(item) " cursor-not-allowed text-faint"} { "Mark done" }
                             }
@@ -951,6 +953,92 @@ fn cancel_dialog(task: &TaskDetail, cancel: &CancelNote) -> Markup {
                 "x-on:click"="$refs.cancelDialog.close()" class=(action_class(ButtonKind::Danger)) { "Cancel task" }
         },
     })
+}
+
+/// The confirmation of "Mark done" when the closing would cancel subtasks or the forge gave no
+/// answer about one (design D8, design-boards): the confirmation dialog of "Reset workspace",
+/// with one line per list, only if it is not empty, and no hint line. It opens on load; the
+/// answer of the first "Mark done" press swaps it into its own container outside the live
+/// regions. The keys are plain text, not links.
+pub(crate) fn done_confirm_dialog(
+    task_key: &str,
+    cancelled: &[ClosingCancel],
+    unknown: &[TaskKey],
+) -> Markup {
+    let action = format!("/tasks/{task_key}/done");
+    confirm_dialog(&Confirm {
+        frame: DialogFrame {
+            x_ref: "doneDialog",
+            title_id: "done-title",
+            title: html! { "Mark " (task_key) " done?" },
+            open_on_load: true,
+        },
+        body: html! {
+            @if !cancelled.is_empty() {
+                p class=(DIALOG_TEXT_CLASS) {
+                    "Cancels " (cancelled_list(cancelled)) ". Runs stop and queued messages are discarded."
+                }
+            }
+            @if !unknown.is_empty() {
+                p class=(DIALOG_TEXT_CLASS) { (unknown_line(unknown)) }
+            }
+        },
+        keep_label: "Keep task",
+        confirm: html! {
+            button type="button" hx-post=(action) hx-vals=(r#"{"confirmed": "true"}"#)
+                hx-target=(Region::TaskDetails.selector()) hx-swap="outerMorph"
+                "x-on:click"="$refs.doneDialog.close()" class=(action_class(ButtonKind::Primary)) { "Mark done" }
+        },
+    })
+}
+
+/// "DF-33 (unfinished) and DF-34 (its pull request was closed without a merge)".
+fn cancelled_list(cancelled: &[ClosingCancel]) -> String {
+    join_and(
+        &cancelled
+            .iter()
+            .map(|cancel| {
+                let reason = match cancel.reason {
+                    ClosingCancelReason::Unfinished => "unfinished",
+                    ClosingCancelReason::PrClosedWithoutMerge => {
+                        "its pull request was closed without a merge"
+                    }
+                };
+                format!("{} ({reason})", cancel.key)
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// "DF-31 stays open, the forge did not answer. Try again later, or mark it done by hand."
+/// (several: "DF-31 and DF-35 stay open, … mark them done by hand.").
+fn unknown_line(unknown: &[TaskKey]) -> String {
+    let keys = join_and(&unknown.iter().map(ToString::to_string).collect::<Vec<_>>());
+    if unknown.len() == 1 {
+        format!(
+            "{keys} stays open, the forge did not answer. Try again later, or mark it done by hand."
+        )
+    } else {
+        format!(
+            "{keys} stay open, the forge did not answer. Try again later, or mark them done by hand."
+        )
+    }
+}
+
+/// Joins the items with ", " and " and " before the last one.
+fn join_and(items: &[String]) -> String {
+    let mut out = String::new();
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push_str(if index + 1 == items.len() {
+                " and "
+            } else {
+                ", "
+            });
+        }
+        out.push_str(item);
+    }
+    out
 }
 
 /// An icon link of the collapsed details strip; the label is its name and tooltip.

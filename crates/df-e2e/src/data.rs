@@ -135,6 +135,13 @@ pub const TASK_TREE_ITERATION_TWO: &str = "[tt-two]";
 pub const TASK_TREE_COMMIT: &str = "Add the implementation file";
 pub const TASK_TREE_FILE: &str = "tt-implementation.txt";
 
+/// What `task-tree.yaml` marks the tasks of the "Mark done" confirmation scenarios with: the
+/// coordinator that waits with an open subtask, the subtask that waits, and the message that
+/// completes the subtask.
+pub const TASK_TREE_MARK_DONE_COORDINATOR: &str = "[tt-md-coord]";
+pub const TASK_TREE_MARK_DONE_SUBTASK: &str = "[tt-md-sub]";
+pub const TASK_TREE_MARK_DONE_SUBTASK_DONE: &str = "[tt-md-sub-done]";
+
 /// Project of the read-only subtask scenarios (`read-only-subtasks`); tasks are `RO-<n>`.
 pub const READ_ONLY_PROJECT_KEY: &str = "RO";
 /// Not "Read-only": the name must not hold the text of the task page's marker.
@@ -148,6 +155,17 @@ pub const READ_ONLY_SUBTASK: &str = "[ro-look]";
 pub const READ_ONLY_FIRST_SUMMARY: &str = "First look done.";
 pub const READ_ONLY_SECOND_SUMMARY: &str = "Second look done.";
 pub const READ_ONLY_COMMENT: &str = "Two findings from the first look.";
+/// The agent that reviews its own work (`[ro-owner]` in `read-only.yaml`): it creates the read-only
+/// review with its own key as `base_task`, commits after that in the same turn and ends the turn;
+/// woken by the review's end it commits a fix and asks for the next round in the same turn.
+pub const READ_ONLY_OWNER: &str = "[ro-owner]";
+/// The review of the own work, a read-only subtask based on the owner's own branch.
+pub const READ_ONLY_OWN_REVIEW: &str = "[ro-own-review]";
+/// The commit the owner makes after creating the review, and the fix of the second round; each
+/// round's `git log --oneline -1` shows exactly one of them, so the transcript of the review
+/// names the commit of the first round and the fix of the second once each.
+pub const READ_ONLY_OWN_COMMIT: &str = "Add the own work file";
+pub const READ_ONLY_OWN_FIX: &str = "Fix the own work";
 
 /// Project whose fake agent works on existing branches (attached pull requests, rebase with
 /// lease); tasks are `EB-<n>`. The prompt markers tell the two scenarios apart.

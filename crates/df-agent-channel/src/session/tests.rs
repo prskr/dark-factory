@@ -1,5 +1,7 @@
 //! Tests of the agent session.
 
+use std::collections::HashMap;
+
 use super::*;
 use crate::testing::Env;
 use df_core::testing::SandboxCall;
@@ -604,6 +606,8 @@ async fn marking_the_task_done_cancels_its_finalizing_run_once() {
     df_db::mark_task_done(
         &pool,
         env.task.id,
+        &HashMap::new(),
+        true,
         df_core::Principal::human(df_core::UserId::new(), "Ada"),
     )
     .await

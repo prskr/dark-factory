@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE sub AS (\n             SELECT id, parent_id, status, pr_number, pr_merged_at, key AS root_key, key AS task_key, 0 AS depth\n             FROM tasks WHERE id = $1\n             UNION ALL\n             SELECT t.id, t.parent_id, t.status, t.pr_number, t.pr_merged_at, s.root_key, t.key, s.depth + 1\n             FROM tasks t JOIN sub s ON t.parent_id = s.id\n         )\n         SELECT id AS \"id!\", parent_id, depth AS \"depth!\", status AS \"status!\",\n                root_key AS \"root_key!\", task_key AS \"task_key!\", pr_number, pr_merged_at FROM sub\n         ORDER BY depth, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "parent_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "depth!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "root_key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "task_key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "pr_number",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "pr_merged_at",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "86adb7fd10577a3c7b9b869062447ad93821e105cb4a525d405521da2a563bfc"
+}

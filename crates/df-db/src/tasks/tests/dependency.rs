@@ -1,13 +1,16 @@
 //! Tests of creating tasks with a parent, a creator and dependencies, and of the messages and
 //! release rules of a task that waits for them.
 
+use std::collections::HashMap;
+
 use df_core::task_transition::{DoneBy, TaskEvent};
+use df_core::task_waits::DependencyProblem;
 use df_core::{DependencyKind, PersonaId, ProjectId, TaskId, TaskKey, TaskStatus, UserId};
 use sqlx::PgPool;
 
 use super::*;
 use super::{
-    child_ended_messages, completed_run_ended, human, insert_run, new_task,
+    child_ended_messages, completed_run_ended, failed_run_ended, human, insert_run, new_task,
     seed_project_and_persona, text,
 };
 use crate::task_events::apply_task_event;
@@ -186,14 +189,16 @@ async fn invalid_dependencies_reject_the_creation_naming_the_key() {
         .await
         .unwrap();
 
-    for (dependencies, offending) in [
+    for (dependencies, offending, problem) in [
         (
             vec![depends_on("DF-999", DependencyKind::Completion)],
             "DF-999",
+            DependencyProblem::Unknown,
         ),
         (
             vec![depends_on("OPS-1", DependencyKind::Completion)],
             "OPS-1",
+            DependencyProblem::Unknown,
         ),
         (
             vec![
@@ -201,12 +206,13 @@ async fn invalid_dependencies_reject_the_creation_naming_the_key() {
                 depends_on("DF-1", DependencyKind::Done),
             ],
             "DF-1",
+            DependencyProblem::Twice,
         ),
     ] {
         let before = env.task_count().await;
         let err = env.create(dependencies).await.unwrap_err();
         assert!(
-            matches!(&err, DbError::InvalidDependency(key) if key == offending),
+            matches!(&err, DbError::InvalidDependency { key, problem: p } if key == offending && *p == problem),
             "{err}"
         );
         assert_eq!(env.task_count().await, before);
@@ -214,6 +220,198 @@ async fn invalid_dependencies_reject_the_creation_naming_the_key() {
     // The failed attempts left no gap in the numbering.
     let next = env.create(Vec::new()).await.unwrap();
     assert_eq!(next.key.to_string(), "DF-2");
+}
+
+// Scenario "Dependency on a sibling that waits for the parent" (`task-dependencies`, "Dependencies
+// that can never be satisfied"): nothing is created and the numbering keeps no gap.
+#[tokio::test]
+async fn a_dependency_on_a_sibling_that_waits_for_the_parent_is_refused() {
+    let env = env().await;
+    let parent = env.create(Vec::new()).await.unwrap();
+    // DF-2 waits for DF-1: `awaiting_dependencies` on a `completion` dependency.
+    let sibling = env
+        .create(vec![depends_on(
+            &parent.key.to_string(),
+            DependencyKind::Completion,
+        )])
+        .await
+        .unwrap();
+    assert_eq!(sibling.status, TaskStatus::AwaitingDependencies);
+
+    let before = env.task_count().await;
+    let input = NewTask {
+        created_by: Principal::agent(env.persona, "Linus", None, parent.id),
+        parent_id: Some(parent.id),
+        depends_on: vec![depends_on(
+            &sibling.key.to_string(),
+            DependencyKind::Completion,
+        )],
+        ..new_task(env.project, env.persona, Some("Deadlock"))
+    };
+    let err = create_task(&env.pool, input).await.unwrap_err();
+    assert!(
+        matches!(&err, DbError::InvalidDependency { key, problem: DependencyProblem::WaitsForCaller } if key == &sibling.key.to_string()),
+        "{err}"
+    );
+    assert_eq!(env.task_count().await, before);
+    // The failed attempt left no gap in the numbering.
+    let next = env.create(Vec::new()).await.unwrap();
+    assert_eq!(next.key.to_string(), "DF-3");
+}
+
+// Scenario "Parent completed before": a satisfied dependency on the own parent task is allowed.
+#[tokio::test]
+async fn a_dependency_on_a_completed_parent_is_allowed() {
+    let env = env().await;
+    let parent = env.create(Vec::new()).await.unwrap();
+    // The parent completed once and a message reopened it: it runs again.
+    env.set_times(parent.id, true, false).await;
+    env.settle(&parent, TaskStatus::Running).await;
+
+    let input = NewTask {
+        created_by: Principal::agent(env.persona, "Linus", None, parent.id),
+        parent_id: Some(parent.id),
+        depends_on: vec![depends_on(
+            &parent.key.to_string(),
+            DependencyKind::Completion,
+        )],
+        ..new_task(env.project, env.persona, Some("Child"))
+    };
+    let (child, _) = create_task(&env.pool, input).await.unwrap();
+    assert_eq!(child.status, TaskStatus::Queued);
+}
+
+// Scenario "Finished subtask" (`task-dependencies`, "Waiting for another task"): a finished
+// subtask adds no wait edge, so the dependency is allowed.
+#[tokio::test]
+async fn a_dependency_on_a_task_with_a_finished_subtask_is_allowed() {
+    let env = env().await;
+    let parent = env.create(Vec::new()).await.unwrap();
+    let running = env.create(Vec::new()).await.unwrap();
+    env.settle(&running, TaskStatus::Running).await;
+    // DF-3 is a subtask of DF-2 that once awaited DF-1 and is cancelled now.
+    let finished = env
+        .child(
+            running.id,
+            vec![depends_on(
+                &parent.key.to_string(),
+                DependencyKind::Completion,
+            )],
+        )
+        .await;
+    cancel_task(&env.pool, finished.id, human()).await.unwrap();
+
+    let input = NewTask {
+        created_by: Principal::agent(env.persona, "Linus", None, parent.id),
+        parent_id: Some(parent.id),
+        depends_on: vec![depends_on(
+            &running.key.to_string(),
+            DependencyKind::Completion,
+        )],
+        ..new_task(env.project, env.persona, Some("Child"))
+    };
+    let (child, _) = create_task(&env.pool, input).await.unwrap();
+    assert_eq!(child.status, TaskStatus::AwaitingDependencies);
+}
+
+// Scenario "Dependency on a task above the parent" (`task-dependencies`, "Dependencies that can
+// never be satisfied"): through the real creation path the refusal names the problem and nothing
+// is created.
+#[tokio::test]
+async fn a_dependency_on_a_task_above_the_parent_is_refused_at_creation() {
+    let env = env().await;
+    let grandparent = env.create(Vec::new()).await.unwrap();
+    let parent = env.child(grandparent.id, Vec::new()).await;
+
+    let before = env.task_count().await;
+    let input = NewTask {
+        created_by: Principal::agent(env.persona, "Linus", None, parent.id),
+        parent_id: Some(parent.id),
+        depends_on: vec![depends_on(
+            &grandparent.key.to_string(),
+            DependencyKind::Completion,
+        )],
+        ..new_task(env.project, env.persona, Some("Child"))
+    };
+    let err = create_task(&env.pool, input).await.unwrap_err();
+
+    assert!(
+        matches!(&err, DbError::InvalidDependency { key, problem: DependencyProblem::Above } if *key == grandparent.key.to_string()),
+        "{err:?}"
+    );
+    assert_eq!(env.task_count().await, before, "no task is created");
+}
+
+// Scenario "Through an unfinished subtask" (`task-dependencies`, "Dependencies that can never be
+// satisfied"): the target waits for the parent through its unfinished subtask, so the refusal
+// names the problem and nothing is created.
+#[tokio::test]
+async fn a_dependency_through_an_unfinished_subtask_is_refused_at_creation() {
+    let env = env().await;
+    let parent = env.create(Vec::new()).await.unwrap();
+    let target = env.create(Vec::new()).await.unwrap();
+    env.settle(&target, TaskStatus::Running).await;
+    // DF-2 (the target) is running; its subtask DF-3 waits for DF-1 (the future child's parent).
+    let _subtask = env
+        .child(
+            target.id,
+            vec![depends_on(
+                &parent.key.to_string(),
+                DependencyKind::Completion,
+            )],
+        )
+        .await;
+
+    let before = env.task_count().await;
+    let input = NewTask {
+        created_by: Principal::agent(env.persona, "Linus", None, parent.id),
+        parent_id: Some(parent.id),
+        depends_on: vec![depends_on(
+            &target.key.to_string(),
+            DependencyKind::Completion,
+        )],
+        ..new_task(env.project, env.persona, Some("Child"))
+    };
+    let err = create_task(&env.pool, input).await.unwrap_err();
+
+    assert!(
+        matches!(&err, DbError::InvalidDependency { key, problem: DependencyProblem::WaitsForCaller } if *key == target.key.to_string()),
+        "{err:?}"
+    );
+    assert_eq!(env.task_count().await, before, "no task is created");
+}
+
+// Scenario "Failed target" (`task-dependencies`, "When a dependency is satisfied"): a run that
+// ends failed does not satisfy a completion dependency, and the dependent stays waiting.
+#[tokio::test]
+async fn a_failed_run_leaves_the_dependent_waiting() {
+    let env = env().await;
+    let target = env.create(Vec::new()).await.unwrap();
+    let dependent = env
+        .create(vec![depends_on(
+            &target.key.to_string(),
+            DependencyKind::Completion,
+        )])
+        .await
+        .unwrap();
+    assert_eq!(dependent.status, TaskStatus::AwaitingDependencies);
+
+    let run_id = insert_run(&env.pool, target.id).await;
+    let mut tx = env.pool.begin().await.unwrap();
+    apply_task_event(
+        &mut tx,
+        target.id,
+        failed_run_ended(run_id),
+        &Principal::system("test"),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        env.status(dependent.id).await,
+        TaskStatus::AwaitingDependencies
+    );
 }
 
 #[tokio::test]
@@ -357,7 +555,7 @@ async fn marking_a_waiting_task_done_completes_it_without_a_run_and_releases_its
         .unwrap();
     assert_eq!(dependent.status, TaskStatus::AwaitingDependencies);
 
-    mark_task_done(&env.pool, waiting.id, human())
+    mark_task_done(&env.pool, waiting.id, &HashMap::new(), true, human())
         .await
         .unwrap();
 
@@ -385,7 +583,9 @@ async fn a_dependent_waits_for_all_its_dependencies() {
         .await
         .unwrap();
 
-    mark_task_done(&env.pool, first.id, human()).await.unwrap();
+    mark_task_done(&env.pool, first.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
     assert_eq!(
         env.status(dependent.id).await,
         TaskStatus::AwaitingDependencies
@@ -410,7 +610,9 @@ async fn cancelling_a_waiting_task_discards_its_assignment_and_it_stays_cancelle
             .is_empty()
     );
 
-    mark_task_done(&env.pool, target.id, human()).await.unwrap();
+    mark_task_done(&env.pool, target.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
     assert_eq!(env.status(waiting.id).await, TaskStatus::Cancelled);
 }
 
@@ -454,7 +656,9 @@ async fn marking_a_child_done_wakes_the_parent() {
     let child = env.child(parent.id, Vec::new()).await;
     env.settle(&child, TaskStatus::InReview).await;
 
-    mark_task_done(&env.pool, child.id, human()).await.unwrap();
+    mark_task_done(&env.pool, child.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     let messages = child_ended_messages(&env.pool, parent.id).await;
     assert_eq!(messages.len(), 1);
@@ -468,7 +672,15 @@ async fn a_parent_that_is_done_gets_no_message() {
     env.settle(&parent, TaskStatus::Waiting).await;
     let child = env.child(parent.id, Vec::new()).await;
     env.settle(&child, TaskStatus::InReview).await;
-    mark_task_done(&env.pool, parent.id, human()).await.unwrap();
+    // A pull request keeps the child open when the parent is marked done (design D3).
+    sqlx::query("UPDATE tasks SET pr_number = 5, pr_url = 'https://forge/pr/5' WHERE id = $1")
+        .bind(child.id.as_uuid())
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    mark_task_done(&env.pool, parent.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     cancel_task(&env.pool, child.id, human()).await.unwrap();
 
@@ -491,7 +703,9 @@ async fn the_dependent_is_released_when_its_creation_commits_first() {
     let (dependent, _) = create_task_tx(&mut creation, input).await.unwrap();
     assert_eq!(dependent.status, TaskStatus::AwaitingDependencies);
     let pool = env.pool.clone();
-    let event = tokio::spawn(async move { mark_task_done(&pool, target.id, human()).await });
+    let event = tokio::spawn(async move {
+        mark_task_done(&pool, target.id, &HashMap::new(), true, human()).await
+    });
     df_test_postgres::wait_for_lock_wait(&env.pool).await;
     creation.commit().await.unwrap();
     event.await.unwrap().unwrap();
@@ -529,6 +743,74 @@ async fn the_dependent_is_queued_at_creation_when_the_target_event_commits_first
     let (dependent, _) = creation.await.unwrap().unwrap();
 
     assert_eq!(dependent.status, TaskStatus::Queued);
+}
+
+// Design D7: a creation locks the parent, the base task and the dependency targets in one
+// statement ordered by id, like a closing or a cancelling does. Before the lock order was
+// unified, a creation that locked the parent first and the target afterwards deadlocked with a
+// cancelling of the tree above both that locked the target first; PostgreSQL aborted one side.
+#[tokio::test]
+async fn a_creation_depending_on_an_older_task_does_not_deadlock_with_a_subtree_cancelling() {
+    let env = env().await;
+    let root = env.create(Vec::new()).await.unwrap();
+    // "Older" is the lower id: a cancelling locks the task rows by id. UUIDv7 orders by time,
+    // ties go to random bits, so create until the target is the older one.
+    let (target, parent) = loop {
+        let target = env.child(root.id, Vec::new()).await;
+        let parent = env.child(root.id, Vec::new()).await;
+        if target.id < parent.id {
+            break (target, parent);
+        }
+    };
+
+    // The cancelling of the tree above both holds the older tasks' row locks, as
+    // `cancel_subtree` does while it locks the tree by id.
+    let mut cancelling = env.pool.begin().await.unwrap();
+    for task in [&root, &target] {
+        sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+            .bind(task.id.as_uuid())
+            .execute(&mut *cancelling)
+            .await
+            .unwrap();
+    }
+    // The creation runs and waits for the target's lock.
+    let pool = env.pool.clone();
+    let (project, persona) = (env.project, env.persona);
+    let (parent_id, target_key) = (parent.id, target.key.clone());
+    let creation = tokio::spawn(async move {
+        let input = NewTask {
+            created_by: Principal::agent(persona, "Linus", None, parent_id),
+            parent_id: Some(parent_id),
+            depends_on: vec![NewDependency {
+                key: target_key,
+                kind: DependencyKind::Done,
+            }],
+            ..new_task(project, persona, Some("Subtask"))
+        };
+        create_task(&pool, input).await
+    });
+    df_test_postgres::wait_for_lock_wait(&env.pool).await;
+
+    // The cancelling continues by id: it locks the parent and cancels the tree above both.
+    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(parent.id.as_uuid())
+        .execute(&mut *cancelling)
+        .await
+        .unwrap();
+    for task in [&root, &target, &parent] {
+        sqlx::query("UPDATE tasks SET status = 'cancelled' WHERE id = $1")
+            .bind(task.id.as_uuid())
+            .execute(&mut *cancelling)
+            .await
+            .unwrap();
+    }
+    cancelling.commit().await.unwrap();
+
+    // No deadlock: the creation finishes. The cancelled target satisfies no `done`
+    // dependency, so the subtask waits for it.
+    let (subtask, _) = creation.await.unwrap().unwrap();
+    assert_eq!(subtask.status, TaskStatus::AwaitingDependencies);
+    assert_eq!(subtask.parent_id, Some(parent.id));
 }
 
 #[tokio::test]

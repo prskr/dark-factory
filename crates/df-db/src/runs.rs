@@ -299,8 +299,8 @@ fn skip_unreadable(record: RunRecord) -> Option<RunRow> {
 
 /// Creates a `pending` run for up to `limit` due tasks without an active run and sets those
 /// tasks to `running`, as long as fewer than `max_concurrent` runs are non-terminal. A task is due
-/// when it is `queued` or `rate_limited` and its resume time is unset or past; the oldest due
-/// time starts first and starting clears the resume time.
+/// when it is `queued` or `rate_limited`, its resume time is unset or past and it does not wait
+/// for its parent's turn; the oldest due time starts first and starting clears the resume time.
 ///
 /// Counting the active runs, selecting the tasks and inserting the runs happen under an
 /// instance-wide advisory lock; a caller that doesn't get it starts nothing this time, so two
@@ -467,6 +467,13 @@ struct DueTask {
 /// message queued on an archived chat starts nothing until it is unarchived. A task is due when
 /// its status waits for resume and its resume time is unset or past.
 ///
+/// A subtask whose base task is its parent is not due while the parent is at work
+/// (`parent_at_work`), as long as every undelivered message of it is its assignment or a message
+/// of the parent's agent: the first start and a later round wait for the parent's turn
+/// (`run-orchestration`, "Subtasks on the parent's branch wait for the parent's turn"). A message
+/// of any other author starts the task at once, and a task without an undelivered message
+/// (a resume) does not wait.
+///
 /// ponytail: `updated_at` approximates the time a task became queued; add a status change
 /// column if other writes to a queued task make the order drift.
 async fn due_tasks(
@@ -488,6 +495,17 @@ async fn due_tasks(
           AND NOT EXISTS (
               SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state <> ALL($2))
           AND project_image_usable(p.image_source, p.id, $5, $6)
+          AND NOT (
+              parent_at_work(t.id)
+              AND EXISTS (SELECT 1 FROM task_messages m
+                          WHERE m.task_id = t.id AND m.undelivered)
+              AND NOT EXISTS (
+                  SELECT 1 FROM task_messages m
+                  WHERE m.task_id = t.id AND m.undelivered
+                    AND NOT ((m.author->>'kind' = 'system'
+                              AND m.author->>'reason' = 'task.assigned')
+                             OR parent_agent_message(m.author, t.id)))
+          )
         ORDER BY COALESCE(t.resume_at, t.updated_at), t.created_at
         LIMIT $1
         FOR UPDATE OF t SKIP LOCKED

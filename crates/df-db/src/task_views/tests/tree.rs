@@ -1,5 +1,8 @@
 //! The task tree in the list: scopes, "needs you" and ancestors (`task-list-tree`).
 
+use std::collections::HashMap;
+
+use df_core::seams::PullRequestState;
 use df_core::{PersonaId, ProjectId};
 
 use super::*;
@@ -398,6 +401,49 @@ async fn active_keeps_a_finished_top_level_task_while_a_task_below_needs_you() {
     tree.set_status(subtask, TaskStatus::Running).await;
     assert!(tree.keys(&by(StatusSet::Active)).await.is_empty());
     assert_eq!(tree.keys(&by(StatusSet::Done)).await, [key]);
+}
+
+// Scenario "Done parent with a waiting subtask" (`task-ui`): a subtask with an open pull
+// request stays open through a real `mark_task_done`; when it becomes `waiting`, Active lists
+// the parent until the subtask no longer needs you.
+#[tokio::test]
+async fn a_done_parent_with_a_waiting_subtask_stays_in_active() {
+    let tree = Tree::new().await;
+    tree.set_status(tree.top_level, TaskStatus::Waiting).await;
+    let subtask = tree.add(Some(tree.top_level), TaskStatus::Running).await;
+    tree.set_pr(subtask).await;
+    let key = tree.key(tree.top_level).await;
+    let by = |group| TaskFilter {
+        group: Some(group),
+        scope: Some(ListScope::TopLevel),
+        ..TaskFilter::default()
+    };
+
+    // The board member marks the parent done; the forge says the pull request is open, so the
+    // subtask stays open and nothing needs a confirmation (design D8).
+    let states = HashMap::from([(5, PullRequestState::Open)]);
+    crate::mark_task_done(
+        &tree.pool,
+        tree.top_level,
+        &states,
+        false,
+        Principal::system("test"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(tree.item(tree.top_level).await.status, "completed");
+    assert_eq!(tree.item(subtask).await.status, "running");
+    assert!(tree.keys(&by(StatusSet::Active)).await.is_empty());
+
+    // The subtask becomes `waiting`: it needs you, and Active lists the parent.
+    tree.set_status(subtask, TaskStatus::Waiting).await;
+    assert_eq!(tree.keys(&by(StatusSet::Active)).await, [key.as_str()]);
+    assert_eq!(tree.item(tree.top_level).await.needs_you_below, 1);
+
+    // Until the subtask no longer needs you.
+    tree.set_status(subtask, TaskStatus::Running).await;
+    assert!(tree.keys(&by(StatusSet::Active)).await.is_empty());
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        UPDATE task_messages SET forwarded_at = now()\n        WHERE task_id = $1 AND held_back\n          -- An archived chat takes no prompt, whatever run is alive: the message waits for the\n          -- unarchive (decided in this statement, so a concurrent archive cannot be missed).\n          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = $1 AND t.archived_at IS NOT NULL)\n        RETURNING id, task_id, author, content, queued_at, delivered_run_id, delivered_at,\n                  forwarded_at, forge_event\n        ",
+  "query": "\n        UPDATE task_messages SET forwarded_at = now()\n        WHERE task_id = $1 AND held_back\n          -- An archived chat takes no prompt, whatever run is alive: the message waits for the\n          -- unarchive (decided in this statement, so a concurrent archive cannot be missed).\n          AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = $1 AND t.archived_at IS NOT NULL)\n          AND NOT (\n              parent_at_work($1)\n              AND parent_agent_message(author, $1)\n              AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = $1 AND r.state = 'preparing')\n          )\n        RETURNING id, task_id, author, content, queued_at, delivered_run_id, delivered_at,\n                  forwarded_at, forge_event\n        ",
   "describe": {
     "columns": [
       {
@@ -120,5 +120,5 @@
       true
     ]
   },
-  "hash": "f9b324a3d99510c51c14259d3bcd0dae79d8d367535f40a7804656d0eebd6191"
+  "hash": "61d081e95701fab44087360db1839663fb3638d45e0720ffb90ec4f18a1e3461"
 }

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE chain AS (\n             SELECT id, parent_id FROM tasks WHERE id = $1\n             UNION ALL\n             SELECT t.id, t.parent_id FROM chain c JOIN tasks t ON t.id = c.parent_id\n           )\n           SELECT id AS \"id!\" FROM chain",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "931ab1b5020ef7d002752c025cf9c0cd37e06a79d7b928c203f5ed350d067d1e"
+}

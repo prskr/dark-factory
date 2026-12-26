@@ -45,9 +45,10 @@ sequenceDiagram
 ## What the coordinator does
 
 - **Creates the iterations on its own branch.** `create_task` with `base_task` set to its own key.
-  The iteration starts from the feature branch and its pull request targets it. The coordinator's
-  branch has no commits of its own at first, so the control plane creates it through the forge when
-  the first iteration starts; the branch is `factory/task/<feature key>`.
+  The iteration starts from the feature branch and its pull request targets it. It starts after the
+  coordinator's turn has ended: while the coordinator is at work, the iteration stays `queued`. The
+  coordinator's branch has no commits of its own at first, so the control plane creates it through
+  the forge when the first iteration starts; the branch is `factory/task/<feature key>`.
 - **Orders them with dependencies.** The second iteration gets `depends_on` with the first and kind
   `done`: it is released when the first iteration is done, that is when its pull request is merged.
   A `completion` dependency would start it as soon as the first agent completed, before the merge,
@@ -78,7 +79,17 @@ The pull request of an iteration opens shortly after its run ended. If the coord
   (`send_message`) with the finding, and calls `merge_subtask_pr` again after its next completion.
 - **The coordinator cannot complete** while an iteration is open: not finished, or based on the
   coordinator's branch with a pull request that is not merged. The error names the iterations and
-  their pull requests. You can still **Mark done** the coordinator by hand.
+  their pull requests. You can still **Mark done** the coordinator by hand — that closes the open
+  iterations with it ([Completing with open subtasks](delegation.md#completing-with-open-subtasks)):
+  an iteration in review without a pull request becomes `completed`, every other unfinished one is
+  `cancelled` with its run stopped, and an iteration with a pull request follows the forge's
+  answer — merged becomes `completed`, closed without a merge is `cancelled`, open or unanswered
+  stays open. When the closing would cancel iterations or the forge gave no answer about one, a
+  confirmation dialog asks first.
+- **The feature's pull request is merged early**, while iterations are still open: the feature task
+  becomes `completed` and its open iterations are closed the same way. The control plane asks the
+  forge for the state of each iteration's pull request first, so an iteration whose pull request is
+  merged on the forge becomes `completed` too.
 - **Cancel the feature task** to stop everything: its open iterations, and theirs, are cancelled in
   one step, and runs are stopped. Pull requests stay as they are.
 - **Delegation is bounded** by the [limits](delegation.md#limits) `tasks.maxDepth` and

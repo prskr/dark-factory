@@ -47,7 +47,7 @@ If "Mark done" would cancel subtasks, or if the forge gives no answer about the 
 
 #### Scenario: Confirmation lists the subtasks
 - **WHEN** `DF-30` is `waiting`, its subtask `DF-33` is `running` without a PR, the PR of `DF-34` was closed without a merge, and a board member presses "Mark done"
-- **THEN** a dialog says that `DF-33` (unfinished) and `DF-34` (PR closed without a merge) are cancelled, and no status has changed
+- **THEN** a dialog with the title "Mark DF-30 done?" says "Cancels DF-33 (unfinished) and DF-34 (its pull request was closed without a merge). Runs stop and queued messages are discarded.", offers "Keep task" and "Mark done", and no status has changed
 
 #### Scenario: Confirmed
 - **WHEN** the board member accepts that confirmation
@@ -55,7 +55,7 @@ If "Mark done" would cancel subtasks, or if the forge gives no answer about the 
 
 #### Scenario: Unknown state
 - **WHEN** the forge can't be reached, the only subtask `DF-31` of `DF-30` is `in_review` with a PR, and a board member presses "Mark done"
-- **THEN** a dialog says that the state of the PR of `DF-31` is unknown and that `DF-31` stays open
+- **THEN** a dialog with the title "Mark DF-30 done?" says only "DF-31 stays open, the forge did not answer. Try again later, or mark it done by hand."; with several such subtasks it says "DF-31 and DF-35 stay open, the forge did not answer. Try again later, or mark them done by hand."
 
 #### Scenario: Nothing to cancel
 - **WHEN** the subtasks of `DF-30` are `DF-32`, `in_review` without a PR, and `DF-31` with a PR that was merged on the forge, and a board member presses "Mark done"

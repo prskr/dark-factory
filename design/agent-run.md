@@ -194,6 +194,7 @@ Deviations from the design in this section:
 
 ### 6.1 Triggers and Assign
 - A run starts when a task with pending work has no active run: task assignment (human or superior agent), queued messages (chat), a routine firing, completion of a task this one depends on, or a routed webhook notification (ADR-0015).
+- A subtask whose base task is its parent waits for the parent's turn (`run-orchestration`, "Subtasks on the parent's branch wait for the parent's turn"): `due_tasks` holds it back while the parent is at work (`parent_at_work`: the parent's run is `pending`, `provisioning`, `connecting`, `preparing`, `running` or `finalizing`, or `awaiting_input` with an undelivered message), as long as every undelivered message of the subtask is its assignment or a message of the parent's agent. Between the turns of an open run, `claim_held_back_messages` holds back the messages of the parent's agent the same way, unless the run is still `preparing`; the session of the run releases them on the `RunChanged` of the parent's run.
 - Control plane → `Assign { run_id, task, workspace, harness, tools, budgets, continuation }`, followed by harness credentials and the queued prompts. Budgets cover wall-clock time, tokens and turns; both runtime and control plane enforce them.
 
 ### 6.2 Prepare workspace

@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::PR_SYNC_KIND;
 use crate::pool::DbError;
-use crate::task_events::apply_task_event;
+use crate::task_events::apply_task_events;
 use crate::task_views::status_list;
 
 /// Which delegation limit a creation hit.
@@ -137,17 +137,102 @@ pub async fn open_subtasks(
 }
 
 /// Cancels `root` and each of its descendants that is not `completed`, `failed` or `cancelled`
-/// in the caller's transaction (`task-tree` "Cancelling a subtree"), top-down: the run rows of the
-/// whole subtree are locked first, then its task rows (the global order "runs, then task" of
-/// every other transaction), and `Cancelled` is applied parent before child, so a child's
-/// `NotifyParent` finds its parent cancelled and wakes nobody. Only the root's parent is woken.
+/// in the caller's transaction (`task-tree` "Cancelling a subtree"): the subtree is locked first
+/// (`lock_subtree`, the global order "runs, then task" of every other transaction), then
+/// `Cancelled` is applied to all of them at once, parents before children (design D6), so a
+/// child's `NotifyParent` finds its parent cancelled and wakes nobody. Only the root's parent is
+/// woken.
 pub(super) async fn cancel_subtree(
     tx: &mut Transaction<'_, Postgres>,
     root: TaskId,
     actor: &Principal,
 ) -> Result<(), DbError> {
-    let candidates = subtree(tx, root).await?;
-    let ids: Vec<Uuid> = candidates.iter().map(|task| task.id).collect();
+    let tree = lock_subtree(tx, root).await?;
+    let events: Vec<(TaskId, TaskEvent)> = tree
+        .iter()
+        .filter(|task| task.depth == 0 || !task.is_final())
+        .map(|task| {
+            (
+                TaskId::from_uuid(task.id),
+                TaskEvent::Cancelled {
+                    via: (task.depth > 0).then(|| task.root_key.clone()),
+                },
+            )
+        })
+        .collect();
+    apply_task_events(tx, &events, actor).await?;
+    Ok(())
+}
+
+/// One task of the subtree of a closing or a cancelling (design D5).
+pub(super) struct SubtreeTask {
+    pub(super) id: Uuid,
+    pub(super) parent_id: Option<Uuid>,
+    pub(super) depth: i32,
+    pub(super) status: TaskStatus,
+    /// The key of the subtree's root, named `via` in the audit entries of a closing.
+    pub(super) root_key: String,
+    /// The key of the task itself, named in the confirmation of "Mark done" (design D8).
+    pub(super) task_key: String,
+    pub(super) pr_number: Option<i64>,
+    pub(super) pr_merged_at: Option<jiff_sqlx::Timestamp>,
+}
+
+impl SubtreeTask {
+    /// Whether the task is final (`completed`, `failed` or `cancelled`).
+    pub(super) fn is_final(&self) -> bool {
+        self.status.is_done()
+    }
+}
+
+/// One task of the subtree as read from the row: the status is parsed when the row is read
+/// ([`SubtreeTask`]), an unknown value is invalid data.
+struct SubtreeTaskRow {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    depth: i32,
+    status: String,
+    root_key: String,
+    task_key: String,
+    pr_number: Option<i64>,
+    pr_merged_at: Option<jiff_sqlx::Timestamp>,
+}
+
+impl TryFrom<SubtreeTaskRow> for SubtreeTask {
+    type Error = DbError;
+
+    fn try_from(row: SubtreeTaskRow) -> Result<Self, Self::Error> {
+        let status = row.status.parse()?;
+        Ok(SubtreeTask {
+            id: row.id,
+            parent_id: row.parent_id,
+            depth: row.depth,
+            status,
+            root_key: row.root_key,
+            task_key: row.task_key,
+            pr_number: row.pr_number,
+            pr_merged_at: row.pr_merged_at,
+        })
+    }
+}
+
+/// Locks the subtree of `root` (design D7): the run rows of the root and its descendants that
+/// are not final, ordered by id, then their task rows, ordered by id (ADR-0055) — the first half
+/// of a cancelling, and the first thing every path that closes takes. Returns the whole subtree
+/// read again under the locks: every descendant with its parent, status, pull request number and
+/// merge time, parents before children, including the final ones the walk of a closing needs to
+/// know what lies below a subtask that stays open (design D5).
+pub(super) async fn lock_subtree(
+    tx: &mut Transaction<'_, Postgres>,
+    root: TaskId,
+) -> Result<Vec<SubtreeTask>, DbError> {
+    let tree = subtree(tx, root).await?;
+    // The lock list: the root and its descendants that are not final.
+    let ids: Vec<Uuid> = tree
+        .iter()
+        .filter(|task| task.depth == 0 || !task.is_final())
+        .map(|task| task.id)
+        .collect();
     sqlx::query!(
         r#"SELECT 1 AS "locked!" FROM runs WHERE task_id = ANY($1) ORDER BY id FOR UPDATE"#,
         &ids
@@ -160,45 +245,90 @@ pub(super) async fn cancel_subtree(
     )
     .fetch_all(&mut **tx)
     .await?;
-    // The statuses are read again under the locks: a descendant may have finished meanwhile.
-    for task in subtree(tx, root).await? {
-        let via = (task.depth > 0).then(|| task.root_key.clone());
-        apply_task_event(
-            tx,
-            TaskId::from_uuid(task.id),
-            TaskEvent::Cancelled { via },
-            actor,
-        )
-        .await?;
-    }
-    Ok(())
+    // The tree is read again under the locks: a descendant may have finished meanwhile.
+    subtree(tx, root).await
 }
 
-struct SubtreeTask {
-    id: Uuid,
-    depth: i32,
-    root_key: String,
-}
-
-/// `root` and its descendants (at any depth) that are not `completed`, `failed` or `cancelled`,
-/// parents before children. The root is always listed: a final root is rejected by its event.
+/// `root` and its descendants (at any depth), parents before children, with their parent,
+/// status, key, pull request number and merge time (design D5). Final tasks are listed too: the
+/// walk of a closing needs them; `cancel_subtree` and `lock_subtree` filter them themselves. The
+/// root is always listed: a final root is rejected by its event.
 async fn subtree(conn: &mut sqlx::PgConnection, root: TaskId) -> Result<Vec<SubtreeTask>, DbError> {
-    Ok(sqlx::query_as!(
-        SubtreeTask,
+    let rows = sqlx::query_as!(
+        SubtreeTaskRow,
         r#"WITH RECURSIVE sub AS (
-             SELECT id, status, key AS root_key, 0 AS depth FROM tasks WHERE id = $1
+             SELECT id, parent_id, status, pr_number, pr_merged_at, key AS root_key, key AS task_key, 0 AS depth
+             FROM tasks WHERE id = $1
              UNION ALL
-             SELECT t.id, t.status, s.root_key, s.depth + 1
+             SELECT t.id, t.parent_id, t.status, t.pr_number, t.pr_merged_at, s.root_key, t.key, s.depth + 1
              FROM tasks t JOIN sub s ON t.parent_id = s.id
          )
-         SELECT id AS "id!", depth AS "depth!", root_key AS "root_key!" FROM sub
-         WHERE depth = 0 OR status <> ALL($2)
+         SELECT id AS "id!", parent_id, depth AS "depth!", status AS "status!",
+                root_key AS "root_key!", task_key AS "task_key!", pr_number, pr_merged_at FROM sub
          ORDER BY depth, id"#,
+        root.as_uuid()
+    )
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter().map(TryInto::try_into).collect()
+}
+
+/// The pull request numbers a closing of `root`'s subtree must ask the forge about (design D7,
+/// step 1): every descendant at any depth that is not final and has a pull request without a
+/// recorded merge. Runs before any transaction is opened; the states are read again under the
+/// locks of the closing, and a number the forge did not answer stays out of the map.
+pub async fn pr_numbers_to_ask(
+    executor: impl PgExecutor<'_>,
+    root: TaskId,
+) -> Result<Vec<u64>, DbError> {
+    let rows = sqlx::query!(
+        r#"WITH RECURSIVE sub AS (
+             SELECT id, status, pr_number, pr_merged_at, 0 AS depth FROM tasks WHERE id = $1
+             UNION ALL
+             SELECT t.id, t.status, t.pr_number, t.pr_merged_at, s.depth + 1
+             FROM tasks t JOIN sub s ON t.parent_id = s.id
+         )
+         SELECT pr_number AS "pr_number!" FROM sub
+         WHERE depth > 0
+           AND status <> ALL($2)
+           AND pr_number IS NOT NULL
+           AND pr_merged_at IS NULL
+         ORDER BY id"#,
         root.as_uuid(),
         &status_list(TaskStatus::DONE)
     )
-    .fetch_all(conn)
-    .await?)
+    .fetch_all(executor)
+    .await?;
+    rows.into_iter()
+        .map(|row| pr_number_u64(row.pr_number))
+        .collect()
+}
+
+/// The pull request number of a row as a `u64` (design D7): a negative number in the row is
+/// invalid data.
+pub(super) fn pr_number_u64(number: i64) -> Result<u64, DbError> {
+    u64::try_from(number)
+        .map_err(|_negative| DbError::InvalidData(format!("pull request number {number}")))
+}
+
+/// Whether a merge of the task's pull request could still close anything
+/// (`complete_on_merge_as_tx`, design D4): the merge is not recorded already and the task is
+/// neither `completed` nor `cancelled` (those keep their status; only the merge time is
+/// recorded). Runs before the transaction opens, so a caller can skip asking the forge when
+/// nothing would be closed; the result under the lock still decides.
+pub async fn merge_closing_pending(
+    executor: impl PgExecutor<'_>,
+    task_id: TaskId,
+) -> Result<bool, DbError> {
+    let row = sqlx::query!(
+        r#"SELECT pr_merged_at IS NULL AS "unrecorded!", status <> ALL($2) AS "open!"
+           FROM tasks WHERE id = $1"#,
+        task_id.as_uuid(),
+        &status_list(TaskStatus::CLOSED)
+    )
+    .fetch_optional(executor)
+    .await?;
+    Ok(row.is_some_and(|row| row.unrecorded && row.open))
 }
 
 /// What `merge_subtask_pr` checks about a subtask and its project.
@@ -231,13 +361,7 @@ pub async fn subtask_to_merge(
     .fetch_optional(executor)
     .await?;
     row.map(|row| {
-        let pr_number = row
-            .pr_number
-            .map(|n| {
-                u64::try_from(n)
-                    .map_err(|_negative| DbError::InvalidData(format!("pull request number {n}")))
-            })
-            .transpose()?;
+        let pr_number = row.pr_number.map(pr_number_u64).transpose()?;
         Ok(SubtaskToMerge {
             id: TaskId::from_uuid(row.id),
             parent_id: row.parent_id.map(TaskId::from_uuid),
@@ -251,25 +375,25 @@ pub async fn subtask_to_merge(
     .transpose()
 }
 
-/// Locks the run rows and then the task row of `task` (the global order, design D6) and returns
-/// its status; `None` for an unknown task.
+/// Locks the subtree of `task` (design D7: the run rows of the root and its descendants ordered
+/// by id, then their task rows — the order every closing takes, so a run end of a descendant
+/// cannot deadlock with a closing that started here) and returns the status of `task`; `None`
+/// for an unknown task.
 pub async fn lock_task_status(
     tx: &mut Transaction<'_, Postgres>,
     task: TaskId,
 ) -> Result<Option<TaskStatus>, DbError> {
-    super::lock_runs_then_task(tx, task).await?;
-    let status = sqlx::query_scalar!("SELECT status FROM tasks WHERE id = $1", task.as_uuid())
-        .fetch_optional(&mut **tx)
-        .await?;
-    Ok(status.map(|s| s.parse()).transpose()?)
+    let tree = lock_subtree(tx, task).await?;
+    Ok(tree.first().map(|task| task.status))
 }
 
 /// The id of the base task `key` of a new task in `project`: a task of the project that is not
 /// Done, failed or cancelled, with a writable workspace. A chat or a read-only subtask has no
-/// branch to build on, so it is no base task. The `FOR SHARE` lock serializes with the run end
-/// of the base task, which locks its row `FOR UPDATE`: the creation either commits before that
-/// check (the base then sees the child and stays `in_review`) or reads the status the run end
-/// left (Done, and the creation is refused).
+/// branch to build on, so it is no base task. The row is locked FOR SHARE by the creation's
+/// combined lock (`lock_creation_tasks` in `tasks.rs`, design D7), which serializes with the run
+/// end of the base task, which locks its row `FOR UPDATE`: the creation either commits before
+/// that check (the base then sees the child and stays `in_review`) or reads the status the run
+/// end left (Done, and the creation is refused).
 pub(super) async fn resolve_base_task(
     tx: &mut Transaction<'_, Postgres>,
     project: df_core::ProjectId,
@@ -280,8 +404,7 @@ pub(super) async fn resolve_base_task(
     }
     let id = sqlx::query_scalar!(
         "SELECT id FROM tasks
-         WHERE project_id = $1 AND key = $2 AND status <> ALL($3) AND NOT read_only_workspace
-         FOR SHARE",
+         WHERE project_id = $1 AND key = $2 AND status <> ALL($3) AND NOT read_only_workspace",
         project.as_uuid(),
         key.to_string(),
         &status_list(TaskStatus::DONE)

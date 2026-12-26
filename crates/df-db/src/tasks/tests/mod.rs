@@ -9,6 +9,7 @@ use super::*;
 
 mod branch;
 mod cancel_tree;
+mod close_tree;
 mod closed_at;
 mod creation;
 mod delivery;
@@ -48,6 +49,21 @@ pub(crate) fn completed_run_ended(run_id: RunId) -> TaskEvent {
         run_id,
         outcome: df_core::RunOutcome::Completed,
         detail: String::new(),
+        retry_after: None,
+        task_branch_pushed: false,
+        stop_requested_at: None,
+        max_auto_resumes: 3,
+        resume_backoff: SignedDuration::from_mins(2),
+        now: Timestamp::now(),
+    })
+}
+
+/// A `RunEnded` event that reports `run_id` as failed.
+pub(crate) fn failed_run_ended(run_id: RunId) -> TaskEvent {
+    TaskEvent::RunEnded(df_core::task_transition::RunEnded {
+        run_id,
+        outcome: df_core::RunOutcome::Failed,
+        detail: "boom".to_string(),
         retry_after: None,
         task_branch_pushed: false,
         stop_requested_at: None,

@@ -64,9 +64,14 @@ pub enum DbError {
     /// `df_core::PersonaIdentity`.
     #[error("invalid persona identity: {0}")]
     InvalidPersonaIdentity(df_core::IdentityError),
-    /// A dependency of a new task names a task that is not in the project, or names one twice.
-    #[error("invalid dependency `{0}`")]
-    InvalidDependency(String),
+    /// A dependency of a new task can never be satisfied: the target is not a task of the project
+    /// or is named twice, or it is a chat, the new task's parent task, a task above it, or a task
+    /// that waits for one of them (design D2).
+    #[error("invalid dependency `{key}`: {problem}")]
+    InvalidDependency {
+        key: String,
+        problem: df_core::task_waits::DependencyProblem,
+    },
     /// The `base_task` of a new task is no task of the project, or one that is Done, failed or
     /// cancelled.
     #[error("invalid base task `{0}`")]
@@ -81,6 +86,16 @@ pub enum DbError {
     /// A board member interrupts a task whose run has no turn running.
     #[error("no turn is running")]
     NoTurnRunning,
+    /// Marking the task done would cancel subtasks, or the forge gave no answer about a
+    /// subtask's pull request: nothing is written; the lists are what the confirmation dialog
+    /// of "Mark done" shows (design D8).
+    #[error("marking the task done closes subtasks; confirmation required")]
+    ConfirmClosing {
+        /// The subtasks that would be cancelled, with the reason the dialog shows.
+        cancelled: Vec<crate::tasks::ClosingCancel>,
+        /// The subtasks whose pull request the forge did not answer.
+        unknown: Vec<df_core::TaskKey>,
+    },
     /// A command or a content write for a task that was deleted: deleted tasks are final
     /// (`task-retention` D9). Carries the task key.
     #[error("task `{0}` was deleted")]

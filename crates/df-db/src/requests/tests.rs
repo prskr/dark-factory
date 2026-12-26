@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 use crate::tasks::{NewTask, create_task};
 use df_core::{PersonaId, ProjectId, UserId};
@@ -795,7 +797,7 @@ async fn marking_the_task_done_closes_pending_requests_for_good() {
     )
     .await
     .unwrap();
-    crate::mark_task_done(&pool, task.id, human())
+    crate::mark_task_done(&pool, task.id, &HashMap::new(), true, human())
         .await
         .unwrap();
     let row = get_request(&pool, q.id).await.unwrap().unwrap();

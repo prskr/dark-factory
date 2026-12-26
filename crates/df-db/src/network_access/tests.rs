@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use df_core::{PersonaId, Principal, ProjectId, RunId, TaskId, UserId};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -502,7 +504,9 @@ async fn a_denial_reported_after_the_run_ended_or_the_task_was_done_raises_nothi
         .execute(&pool)
         .await
         .unwrap();
-    mark_task_done(&pool, df8.id, human()).await.unwrap();
+    mark_task_done(&pool, df8.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     let after_cancel = raise_from_denial(&pool, cancelled, "pypi.org", 443)
         .await

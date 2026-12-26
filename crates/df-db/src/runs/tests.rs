@@ -14,6 +14,7 @@ mod context_usage;
 mod continuation_summary;
 mod image_gate;
 mod no_pull_request;
+mod parent_turn;
 mod read_only_subtask;
 mod sidecars;
 
