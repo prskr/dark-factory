@@ -49,4 +49,4 @@ Write each test first and watch it fail (TDD). Scenario names refer to this chan
 
 ## Workflow follow-up
 
-- At archive: propose the backlog task "`complete_task` asks the forge for the state of a subtask's pull request" (skill `backlog`), and check whether DF-110 needs a new description.
+- At archive: propose the backlog task "`complete_task` asks the forge for the state of a subtask's pull request" (skill `backlog`), and check whether DF-110 needs a new description. Done: DF-241 created; DF-110 got a comment that its tool only cancels.
