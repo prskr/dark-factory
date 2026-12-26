@@ -140,6 +140,27 @@ sandboxNamespace:
 enforcement:
   mode: kubernetes
 
+telemetry:
+  metrics:
+    exporters: [prometheus]
+    serviceMonitor:
+      enabled: true
+      labels:
+        victoria-metrics: default
+  traces:
+    # Export spans over OTLP; needs `otlp.endpoint`.
+    enabled: true
+    # OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG (empty: unset).
+    sampler: parentbased_always_on
+  logs:
+    # Also export the log events over OTLP, next to stdout (stdout does not change); needs
+    # `otlp.endpoint`.
+    enabled: false
+  otlp:
+    endpoint: 'http://vtsingle-traces.observability-system.svc:10428/insert/opentelemetry'
+    protocol: http/protobuf
+    insecure: false
+
 clusterTargets:
   anyNamespace: false
   namespaces:
@@ -152,3 +173,8 @@ networkPolicy:
     # Cilium Gateway API: Envoy reaches the UI with the reserved identity `ingress`, which no
     # selector can match.
     allowAll: true
+  metricsScraper:
+    namespaceSelector:
+      victoria-metrics: default
+    podSelector:
+      app.kubernetes.io/name: vmagent
