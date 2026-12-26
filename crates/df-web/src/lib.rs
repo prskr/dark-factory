@@ -38,6 +38,8 @@ mod project_subscriptions;
 mod project_webhook;
 mod requests;
 mod responses;
+#[cfg(test)]
+mod span_testkit;
 mod sse;
 mod task_export;
 mod task_pages;

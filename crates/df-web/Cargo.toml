@@ -50,12 +50,13 @@ zip.workspace = true
 df-core = { workspace = true, features = ["test-util"] }
 df-db = { workspace = true, features = ["test-util"] }
 df-minion = { workspace = true, features = ["test-util"] }
-df-telemetry = { workspace = true, features = ["test-util"] }
+df-telemetry = { workspace = true, features = ["http", "otel", "test-util"] }
 df-test-postgres.workspace = true
 flate2.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
 insta.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rsa.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -2141,6 +2141,7 @@ dependencies = [
  "maud",
  "openidconnect",
  "opentelemetry",
+ "opentelemetry_sdk",
  "rsa 0.10.0",
  "rust-embed",
  "secrecy",
