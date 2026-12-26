@@ -526,3 +526,124 @@ async fn the_name_new_is_refused_at_the_name_field_and_stores_nothing() {
     );
     assert!(stored(&app, &seeded).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_scratch_directory_with_a_size_limit_is_stored_and_shown_again() {
+    let app = TestApp::new().await;
+    let seeded = seed(&app.pool).await;
+    let cookie = app.login_admin().await;
+    let body = form(&[
+        ("name", "postgres"),
+        ("image", "postgres@sha256:def"),
+        ("scratch_path", "/var/lib/scratch"),
+        ("scratch_size_limit", "2Gi"),
+    ]);
+
+    let response = app.post("/projects/DF/sidecars", &body, &cookie).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let spec = stored(&app, &seeded).await.remove(0);
+    assert_eq!(spec.scratch_path.as_deref(), Some("/var/lib/scratch"));
+    assert_eq!(spec.scratch_size_limit.as_deref(), Some("2Gi"));
+    // The edit page carries the stored limit again.
+    let page = text(app.get("/projects/DF/sidecars/postgres", &cookie).await).await;
+    let limit = tag_around(&page, "id=\"scratch_size_limit\"");
+    assert!(limit.contains("value=\"2Gi\""), "{limit}");
+}
+
+#[tokio::test]
+async fn an_empty_scratch_size_limit_is_stored_as_no_limit() {
+    let app = TestApp::new().await;
+    let seeded = seed(&app.pool).await;
+    let body = form(&[
+        ("name", "postgres"),
+        ("image", "postgres@sha256:def"),
+        ("scratch_path", "/var/lib/scratch"),
+        ("scratch_size_limit", ""),
+    ]);
+
+    let response = app
+        .post("/projects/DF/sidecars", &body, &app.login_admin().await)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let spec = stored(&app, &seeded).await.remove(0);
+    assert_eq!(spec.scratch_path.as_deref(), Some("/var/lib/scratch"));
+    assert_eq!(spec.scratch_size_limit, None);
+}
+
+#[tokio::test]
+async fn a_size_limit_without_a_scratch_path_is_refused_at_its_field() {
+    let app = TestApp::new().await;
+    let seeded = seed(&app.pool).await;
+    let body = form(&[
+        ("name", "postgres"),
+        ("image", "postgres@sha256:def"),
+        ("scratch_size_limit", "2Gi"),
+    ]);
+
+    let response = app
+        .post("/projects/DF/sidecars", &body, &app.login_admin().await)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let html = text(response).await;
+    assert!(
+        html.contains("Set a scratch path, or leave this empty."),
+        "{html}"
+    );
+    let limit = tag_around(&html, "id=\"scratch_size_limit\"");
+    assert!(limit.contains("aria-invalid=\"true\""), "{limit}");
+    // The error shows at the size limit, not at the scratch path.
+    let path = tag_around(&html, "id=\"scratch_path\"");
+    assert!(!path.contains("aria-invalid=\"true\""), "{path}");
+    assert!(stored(&app, &seeded).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_invalid_scratch_size_limit_is_refused_at_its_field() {
+    for typed in ["0", "lots"] {
+        let app = TestApp::new().await;
+        let seeded = seed(&app.pool).await;
+        let body = form(&[
+            ("name", "postgres"),
+            ("image", "postgres@sha256:def"),
+            ("scratch_path", "/var/lib/scratch"),
+            ("scratch_size_limit", typed),
+        ]);
+
+        let response = app
+            .post("/projects/DF/sidecars", &body, &app.login_admin().await)
+            .await;
+
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let html = text(response).await;
+        assert!(
+            html.contains("Use a Kubernetes quantity above zero such as 1Gi."),
+            "{typed}: {html}"
+        );
+        let limit = tag_around(&html, "id=\"scratch_size_limit\"");
+        assert!(limit.contains("aria-invalid=\"true\""), "{typed}: {limit}");
+        assert!(stored(&app, &seeded).await.is_empty(), "{typed}");
+    }
+}
+
+#[tokio::test]
+async fn the_form_offers_an_ephemeral_storage_request_but_no_limit() {
+    let app = TestApp::new().await;
+    seed(&app.pool).await;
+
+    let page = text(
+        app.get("/projects/DF/sidecars/new", &app.login_admin().await)
+            .await,
+    )
+    .await;
+
+    assert!(page.contains("Ephemeral storage request"), "{page}");
+    assert!(page.contains("name=\"request_ephemeral\""), "{page}");
+    assert!(!page.contains("Ephemeral storage limit"), "{page}");
+    assert!(!page.contains("name=\"limit_ephemeral\""), "{page}");
+    // The scratch size limit sits next to the scratch path.
+    assert!(page.contains("Scratch size limit"), "{page}");
+    assert!(page.contains("name=\"scratch_size_limit\""), "{page}");
+}

@@ -45,6 +45,7 @@ pub(super) struct Values {
     probe_path: String,
     start_timeout: String,
     scratch_path: String,
+    scratch_size_limit: String,
     purpose: String,
     mcp: bool,
     mcp_port: String,
@@ -97,6 +98,7 @@ impl Values {
             probe_path,
             start_timeout: spec.start_timeout_seconds.to_string(),
             scratch_path: spec.scratch_path.clone().unwrap_or_default(),
+            scratch_size_limit: spec.scratch_size_limit.clone().unwrap_or_default(),
             purpose: spec.purpose.clone(),
             mcp: mcp.is_some(),
             mcp_port: mcp.map_or_default(|mcp| mcp.port.to_string()),
@@ -132,6 +134,7 @@ impl Values {
                 "probe_path" => values.probe_path = value.trim().to_owned(),
                 "start_timeout" => values.start_timeout = value.trim().to_owned(),
                 "scratch_path" => values.scratch_path = value.trim().to_owned(),
+                "scratch_size_limit" => values.scratch_size_limit = value.trim().to_owned(),
                 "purpose" => values.purpose = value,
                 "mcp" => values.mcp = true,
                 "mcp_port" => values.mcp_port = value.trim().to_owned(),
@@ -218,6 +221,8 @@ impl Values {
                 typed => typed.parse().unwrap_or(0),
             },
             scratch_path: Some(self.scratch_path.clone()).filter(|path| !path.is_empty()),
+            scratch_size_limit: Some(self.scratch_size_limit.clone())
+                .filter(|limit| !limit.is_empty()),
             purpose: self.purpose.trim().to_owned(),
             mcp: self.mcp.then(|| SidecarMcpEndpoint {
                 port: port(&self.mcp_port),
@@ -450,22 +455,26 @@ fn resources(form: &Form<'_>) -> Markup {
                 @let default = |values: &std::collections::BTreeMap<String, String>| {
                     values.get(*resource).cloned().unwrap_or_else(|| "Not set".to_owned())
                 };
-                (pair(
-                    input(&Input {
-                        label: &format!("{label} request"),
-                        name: &format!("request_{suffix}"),
-                        value: request,
-                        placeholder: Some(&default(&form.defaults.requests)),
-                        hint: None,
-                    }, errors),
-                    input(&Input {
+                @let request_field = input(&Input {
+                    label: &format!("{label} request"),
+                    name: &format!("request_{suffix}"),
+                    value: request,
+                    placeholder: Some(&default(&form.defaults.requests)),
+                    hint: None,
+                }, errors);
+                @if *resource == "ephemeral-storage" {
+                    // No ephemeral storage limit: the kubelet applies the sum of these limits
+                    // to the whole pod. A sidecar limits its scratch directory instead.
+                    (pair(request_field, html! {}))
+                } @else {
+                    (pair(request_field, input(&Input {
                         label: &format!("{label} limit"),
                         name: &format!("limit_{suffix}"),
                         value: limit,
                         placeholder: Some(&default(&form.defaults.limits)),
                         hint: None,
-                    }, errors),
-                ))
+                    }, errors)))
+                }
             }
         }
     }
@@ -503,13 +512,22 @@ fn start(form: &Form<'_>) -> Markup {
                 placeholder: None,
                 hint: Some("10 to 300. The agent starts after the probe passed."),
             }, errors))
-            (input(&Input {
-                label: "Scratch path",
-                name: "scratch_path",
-                value: &values.scratch_path,
-                placeholder: None,
-                hint: Some("Optional. An empty directory, writable by user 1000, mounted here at every run start."),
-            }, errors))
+            (pair(
+                input(&Input {
+                    label: "Scratch path",
+                    name: "scratch_path",
+                    value: &values.scratch_path,
+                    placeholder: None,
+                    hint: Some("Optional. An empty directory, writable by user 1000, mounted here at every run start."),
+                }, errors),
+                input(&Input {
+                    label: "Scratch size limit",
+                    name: "scratch_size_limit",
+                    value: &values.scratch_size_limit,
+                    placeholder: Some("Not set"),
+                    hint: Some("Optional. A run ends when the scratch directory grows above it."),
+                }, errors),
+            ))
         }
     }
 }
