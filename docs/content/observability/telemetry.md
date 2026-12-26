@@ -123,12 +123,16 @@ Only with `OTEL_TRACES_EXPORTER=otlp`. Attributes never contain credentials, pro
 
 | Span | Attributes |
 |------|------------|
-| `http.request` | `http.request.method`, `http.route`, `http.response.status_code` (UI and health listeners of the control plane and the gateway; the `/metrics` scrape endpoint gets no span) |
+| `http.request` | `http.request.method`, `http.route`, `http.response.status_code` (UI and health listeners of the control plane and the gateway; the `/metrics` scrape endpoint gets no span; the span ends when the handler returns the response, so its duration is the server time up to the response headers — the streaming of the body is `http.response.body` below) |
+| `http.response.body` | `http.response.body.size` (bytes sent) (from the response headers to the last byte of a non-SSE response, a child of `http.request`; the compression of the response runs on its polls and shows as its `busy_ns`, the wait for the client as `idle_ns`) |
 | `agent.session` | `run_id` |
 | `agent.persist_batch` | `messages` (count) |
 | `gateway.connect` | `method`, `decision`, `host` (allowed requests only) |
 | `<query summary>` | `db.system.name` (`postgresql`), `db.query.text` (the statement with placeholders, never bound values), `db.response.returned_rows` (one per SQL query that runs inside another span; the name is the summary `sqlx` reports, the span covers the query and is a child of the surrounding span) |
 | `db.acquire` | `db.system.name` (`postgresql`) (one per wait of 1 ms or longer for a connection of the database pool inside another span; the span covers the wait and is a child of the surrounding span) |
+| `transcript.load` | `transcript.items` (count of the transcript items; the run dividers of the view are not counted) (reading and folding the transcript of a task or chat page; the query spans of the read are its children) |
+| `transcript.render` | `transcript.items` (count, as in `transcript.load`), `transcript.html_bytes`, `markdown.calls`, `markdown.secs`, `highlight.calls`, `highlight.secs`, `diff_line.calls`, `diff_line.secs`, `diff_word.calls`, `diff_word.secs` (rendering the transcript of a task or chat page; the phase times are exclusive — the highlighting inside a Markdown fence or a diff counts as highlighting only — so they add up to at most the duration of the span, and the rest is HTML building) |
+| `syntax.highlight` | `syntax.name` (the syntect syntax, not the file extension or fence language), `input.bytes` (DEBUG level: one per highlighter call, exported only with `RUST_LOG=info,df_web=debug` or looser; a transcript can have thousands of items, so these spans exist per call, not per item) |
 
 Spans of the runtime and trace context propagation over the agent channel are not part of this.
 
@@ -193,3 +197,26 @@ export and exclude these pods from the node agent).
    - many query spans: the view runs too many queries;
    - a high `db.response.returned_rows`: the query returns more rows than the view needs;
    - a `db.acquire` span: the request waited for a connection of the pool, which is busy.
+3. For a task or chat page, compare the children with the duration of `http.request`:
+   - `transcript.load` covers reading and folding the transcript, `transcript.items` its item count; the
+     query spans below it show the database time;
+   - `transcript.render` covers rendering it, `transcript.html_bytes` the size of the HTML. Its phase
+     attributes say where the render time went: `markdown.secs` (Markdown), `highlight.secs` (syntax
+     highlighting), `diff_line.secs` and `diff_word.secs` (line and word diff), each with its `*.calls`
+     count. The times are exclusive — highlighting inside a fence or a diff counts only as highlighting —
+     so whatever of the span's duration they do not cover is HTML building;
+   - `http.response.body` covers the streaming of the response body, `http.response.body.size` the
+     bytes sent; the compression runs on its polls and shows as its `busy_ns`, the wait for the
+     client as `idle_ns`. `http.request` ends when the handler returns the response, so the server
+     time without the sending is `http.request` itself, and a slow client lengthens
+     `http.response.body`, not `http.request`;
+   - the time of `http.request` that neither child covers is the rest of the page.
+4. Every span carries `busy_ns` and `idle_ns`: the wall-clock time the span was entered — on an
+   overloaded node this includes waiting for a CPU core — and the time it was open but not entered.
+   A span entered on each poll of a stream shows working and waiting time separately; for the
+   synchronous render spans `busy_ns` is the interesting one.
+5. If `highlight.secs` is large, restart the control plane with `RUST_LOG=info,df_web=debug` and look at the
+   `syntax.highlight` spans below `transcript.render`: `syntax.name` is the language (the syntect syntax,
+   not the extension or fence language the agent wrote) and `input.bytes` the size of the highlighted text,
+   so the slow language and the oversized blocks show directly. At the default level these spans are
+   disabled and cost nothing.
