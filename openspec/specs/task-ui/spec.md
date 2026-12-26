@@ -400,7 +400,7 @@ The transcript SHALL open scrolled to its last item, also when another task is o
 - **THEN** the card is fully visible and no blank area follows it
 
 ### Requirement: Mark done action
-The details pane SHALL show the task status as a select above Project. Its menu SHALL list "Mark done" for every task except a `completed` or deleted one, disabled while the task is `queued` or `running`; a `completed` or deleted task shows the plain status name. Using it SHALL set the task to `completed` without a reload; the badge and the task list row update live. Tasks in `in_review` SHALL show an "In review" badge.
+The details pane SHALL show the task status as a select above Project. Its menu SHALL list "Mark done" for every task except a `completed` or deleted one, disabled while the task is `queued` or `running`; a `completed` or deleted task shows the plain status name. Using it, and accepting the confirmation if one is needed, SHALL set the task to `completed` without a reload; the badge and the task list row update live. Tasks in `in_review` SHALL show an "In review" badge.
 
 #### Scenario: Mark done from the status select
 - **WHEN** a board member presses "Mark done" on a `waiting` task
@@ -417,6 +417,10 @@ The details pane SHALL show the task status as a select above Project. Its menu 
 #### Scenario: Deleted failed task
 - **WHEN** a board member opens deleted `DF-4`, whose final status is `failed`
 - **THEN** the details pane shows "Failed" without a menu
+
+#### Scenario: Task started meanwhile
+- **WHEN** the page of `DF-30` still offers "Mark done", `DF-30` has become `running`, its subtask `DF-33` is `waiting` with a PR, and a board member presses "Mark done"
+- **THEN** the request is refused without a confirmation and without a request to the forge, and the pane shows `DF-30` as running
 
 ### Requirement: Notices as transcript rows
 A runtime or control plane notice SHALL be shown as one line in the transcript, aligned with tool rows, with the `bot-message-square` icon, the notice code and the message, without a background box. The row SHALL be expandable (touch and keyboard) to show the full message. The level SHALL only tint the code. A notice row directly after a tool row or another notice row SHALL share its divider line.
@@ -880,7 +884,7 @@ With a status chip selected (Active, Done or All), the task list SHALL list only
 - **THEN** the default list shows `DF-30` and `DF-40`, and not `DF-31`
 
 #### Scenario: Done parent with a waiting subtask
-- **WHEN** a board member marked `DF-30` done while its subtask `DF-31` is still open, and `DF-31` becomes `waiting`
+- **WHEN** a board member marked `DF-30` done while its subtask `DF-31` was `running` with an open PR and so stayed open, and `DF-31` becomes `waiting`
 - **THEN** Active lists `DF-30` with the needs-you dot, its struck-through title and the status line "1 subtask needs you" until `DF-31` no longer needs you
 
 #### Scenario: Project counter link
@@ -1329,3 +1333,30 @@ The General tab of the project settings SHALL have a group "Task retention" with
 #### Scenario: Board member without admin
 - **WHEN** a board member without the role `admin` opens the project settings of `DF`
 - **THEN** the retention period is shown read-only and the list with Keep is available
+
+### Requirement: Mark done asks before it cancels subtasks
+If "Mark done" would cancel subtasks, or if the forge gives no answer about the PR of a subtask, the page SHALL show a confirmation that lists both kinds, the cancelled ones with the reason (unfinished, or PR closed without a merge), and nothing SHALL change until it is accepted. Once accepted, the subtasks SHALL be closed by their state at that moment, without another question. Otherwise "Mark done" SHALL work without a confirmation.
+
+#### Scenario: Confirmation lists the subtasks
+- **WHEN** `DF-30` is `waiting`, its subtask `DF-33` is `running` without a PR, the PR of `DF-34` was closed without a merge, and a board member presses "Mark done"
+- **THEN** a dialog with the title "Mark DF-30 done?" says "Cancels DF-33 (unfinished) and DF-34 (its pull request was closed without a merge). Runs stop and queued messages are discarded.", offers "Keep task" and "Mark done", and no status has changed
+
+#### Scenario: Confirmed
+- **WHEN** the board member accepts that confirmation
+- **THEN** `DF-30` shows "Completed" without a reload and `DF-33` is `cancelled`
+
+#### Scenario: Unknown state
+- **WHEN** the forge can't be reached, the only subtask `DF-31` of `DF-30` is `in_review` with a PR, and a board member presses "Mark done"
+- **THEN** a dialog with the title "Mark DF-30 done?" says only "DF-31 stays open, the forge did not answer. Try again later, or mark it done by hand."; with several such subtasks it says "DF-31 and DF-35 stay open, the forge did not answer. Try again later, or mark them done by hand."
+
+#### Scenario: Nothing to cancel
+- **WHEN** the subtasks of `DF-30` are `DF-32`, `in_review` without a PR, and `DF-31` with a PR that was merged on the forge, and a board member presses "Mark done"
+- **THEN** `DF-30` and both subtasks are `completed` without a dialog
+
+#### Scenario: Live update while the dialog is open
+- **WHEN** the dialog is open and a live update of the details pane arrives
+- **THEN** the dialog stays open
+
+#### Scenario: Subtask changed while the dialog is open
+- **WHEN** the dialog listed only `DF-33` (unfinished), `DF-33` became `in_review` without a PR and the PR of `DF-31` was closed without a merge meanwhile, and the board member accepts
+- **THEN** `DF-30` and `DF-33` are `completed` and `DF-31` is `cancelled`, without another dialog

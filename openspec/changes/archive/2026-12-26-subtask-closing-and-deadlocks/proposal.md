@@ -38,7 +38,7 @@ Agents that delegate can block themselves for good, their subtasks can stay open
 ## Out of Scope
 
 - **A separate tool for subtasks on the own branch:** rejected for now by Peter Kurfer on 2026-12-23; it can follow if agents forget `base_task`.
-- **`complete_task` when a subtask's pull request was merged or closed without a webhook:** backlog (proposed at archive). Without webhooks, a merged subtask on the parent's branch blocks the parent's `complete_task` until a board member marks it done. Peter Kurfer knows about this.
+- **`complete_task` when a subtask's pull request was merged or closed without a webhook:** backlog DF-241. Without webhooks, a merged subtask on the parent's branch blocks the parent's `complete_task` until a board member marks it done. Peter Kurfer knows about this.
 - **A tool with which a parent's agent closes its own subtasks:** DF-110. It will only cancel.
 - **Dependencies on `failed` or `cancelled` tasks:** rejected here; they leave the dependent waiting and the parent decides (ADR-0052).
 - **Storing that a pull request was closed without a merge:** rejected; the forge is asked when the answer is needed.
