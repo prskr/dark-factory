@@ -1,6 +1,8 @@
 //! Who a question is addressed to (`request-inbox` spec: "Pending requests page", "Pending count
 //! in the navigation", "Requests on the task timeline").
 
+use std::collections::HashMap;
+
 use axum::http::StatusCode;
 use df_core::{Principal, QuestionAnswer, QuestionSpec, RequestId};
 use df_db::requests::{Addressee, Decision, DecisionInput, decide, raise_question};
@@ -26,6 +28,18 @@ impl Fixture {
         new_subtask(&self.app.pool, &self.seed, "Update docs", self.task).await
     }
 
+    /// The same subtask with a pull request, so it stays open when the parent is marked done
+    /// (design D3) and its question is only readdressed, not closed with it.
+    async fn subtask_with_pr(&self) -> TaskRow {
+        let subtask = self.subtask().await;
+        sqlx::query("UPDATE tasks SET pr_number = 5, pr_url = 'https://forge/pr/5' WHERE id = $1")
+            .bind(subtask.id.as_uuid())
+            .execute(&self.app.pool)
+            .await
+            .unwrap();
+        subtask
+    }
+
     async fn ask_as(&self, subtask: &TaskRow, to: Addressee) -> RequestId {
         let agent = Principal::agent(df_core::PersonaId::new(), "Linus", None, subtask.id);
         let from = df_db::requests::Raise {
@@ -48,9 +62,15 @@ impl Fixture {
             .execute(&self.app.pool)
             .await
             .unwrap();
-        mark_task_done(&self.app.pool, self.task, Principal::system("test"))
-            .await
-            .unwrap();
+        mark_task_done(
+            &self.app.pool,
+            self.task,
+            &HashMap::new(),
+            true,
+            Principal::system("test"),
+        )
+        .await
+        .unwrap();
     }
 }
 
@@ -82,7 +102,7 @@ async fn a_question_to_a_parent_is_neither_listed_in_the_inbox_nor_counted() {
 #[tokio::test]
 async fn a_readdressed_question_is_listed_with_the_parent_that_ended() {
     let f = fixture().await;
-    let subtask = f.subtask().await;
+    let subtask = f.subtask_with_pr().await;
     let id = f.ask_as(&subtask, Addressee::Parent).await;
     let mut sse = f.events("/requests/events?list=1").await;
     let before = sse.next().await;
@@ -138,7 +158,7 @@ async fn a_question_to_humans_says_asked_humans() {
 #[tokio::test]
 async fn a_readdressed_question_on_the_task_page_names_the_parent_that_ended() {
     let f = fixture().await;
-    let subtask = f.subtask().await;
+    let subtask = f.subtask_with_pr().await;
     let id = f.ask_as(&subtask, Addressee::Parent).await;
     f.end_the_parent().await;
 

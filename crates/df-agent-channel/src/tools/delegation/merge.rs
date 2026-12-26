@@ -125,6 +125,10 @@ async fn check(
 /// ahead of the base now. A forge failure of that PR is retried by the outbox, never reported
 /// here.
 ///
+/// Before the transaction opens, the forge is asked for the pull request states of the subtask's
+/// subtree (design D7, steps 1 and 2): the merge itself was just done by the forge call above,
+/// and a closing waits at most 3 seconds for the answers.
+///
 /// The run rows and the subtask row are locked (in this order) and its status read again: the
 /// checks ran before the forge call. If the subtask got `completed` or `cancelled` meanwhile its
 /// status is left as it is (a completed one is done already, a cancelled one stays cancelled) and
@@ -135,11 +139,23 @@ pub(super) async fn record_merge(
     rc: &RunContext,
     merged: &Mergeable,
 ) -> Result<Option<TaskStatus>, ChannelError> {
+    let numbers = df_db::tasks::pr_numbers_to_ask(&ctx.pool, merged.task).await?;
+    let deadline = tokio::time::Instant::now() + df_core::forge::FORGE_READ_WAIT;
+    let states =
+        df_core::forge::pull_request_states(ctx.forge.as_ref(), &rc.project.id, &numbers, deadline)
+            .await;
     let mut tx = ctx.pool.begin().await?;
     let actor = agent(rc);
     let status = lock_task_status(&mut tx, merged.task).await?;
     let not_done = status.filter(|s| TaskStatus::CLOSED.contains(s));
-    complete_on_merge_as_tx(&mut tx, merged.task, &rc.persona.display_name, &actor).await?;
+    complete_on_merge_as_tx(
+        &mut tx,
+        merged.task,
+        &rc.persona.display_name,
+        &actor,
+        &states,
+    )
+    .await?;
     let job = PrSyncJob {
         task_id: rc.task.id,
         run_id: Some(rc.run.id),

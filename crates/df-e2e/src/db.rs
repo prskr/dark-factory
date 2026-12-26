@@ -477,6 +477,19 @@ pub async fn wait_idle(pool: &PgPool, key: &str) -> Result<()> {
     .await
 }
 
+/// Queues the board member's message `text` on task `key` (`df_db::tasks::queue_message`), so the
+/// task's page and, when `key` is a subtask, its parent's page get their live updates. The author
+/// is the e2e board member of `deploy/e2e/dex.yaml`.
+pub async fn queue_message(pool: &PgPool, key: &str, text: &str) -> Result<()> {
+    let task = df_core::TaskId::from_uuid(task_id(pool, key).await?);
+    let author = df_core::Principal::human(df_core::UserId::new(), "E2E Admin");
+    let content = vec![df_db::tasks::text_block(text.to_owned(), false)];
+    df_db::tasks::queue_message(pool, task, author, content)
+        .await
+        .with_context(|| format!("queue the message on {key}"))?;
+    Ok(())
+}
+
 /// The id of task `key`.
 pub async fn task_id(pool: &PgPool, key: &str) -> Result<Uuid> {
     sqlx::query_scalar!("SELECT id FROM tasks WHERE key = $1", key)

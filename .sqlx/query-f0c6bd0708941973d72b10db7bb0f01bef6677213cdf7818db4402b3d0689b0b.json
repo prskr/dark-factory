@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH RECURSIVE sub AS (\n             SELECT id, status, pr_number, pr_merged_at, 0 AS depth FROM tasks WHERE id = $1\n             UNION ALL\n             SELECT t.id, t.status, t.pr_number, t.pr_merged_at, s.depth + 1\n             FROM tasks t JOIN sub s ON t.parent_id = s.id\n         )\n         SELECT pr_number AS \"pr_number!\" FROM sub\n         WHERE depth > 0\n           AND status <> ALL($2)\n           AND pr_number IS NOT NULL\n           AND pr_merged_at IS NULL\n         ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "pr_number!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f0c6bd0708941973d72b10db7bb0f01bef6677213cdf7818db4402b3d0689b0b"
+}

@@ -677,7 +677,7 @@
           "FILE:@@//crates/dark-factory/Cargo.toml e389ace6d68d0610584230146cda4a755c2361eba34d6d8d2908419d50033daa",
           "FILE:@@//crates/df-agent-channel/Cargo.toml 63c7babdfbb25807756e86e30f8a8e01fe80930a997d14c23735f68a80af9562",
           "FILE:@@//crates/df-artifact-types/Cargo.toml 594d43f002561c16255889b2fca8977de4a2264d18b65a8d04237fb3b42b5de6",
-          "FILE:@@//crates/df-core/Cargo.toml 16ba0757892f17e62413b060287f0dae1661b9d2cc3ffbcef9f8b24daac5dc7e",
+          "FILE:@@//crates/df-core/Cargo.toml ddb83f0fbb96cfa5067a8cf1a1164ee7b24f18cf4e3833b7ddcdf5922362cbcf",
           "FILE:@@//crates/df-db/Cargo.toml 3558182e56b99b9f96498ae2832013daebf057392ade130312157f63dfc7e3e7",
           "FILE:@@//crates/df-gateway/Cargo.toml 320ddde99c8d036b1598515c921cdef3553e1291f4021867b4d0c80bac1ce139",
           "FILE:@@//crates/df-gateway-control/Cargo.toml 8beba4f7ac5fff0809657d3ef75fe4a5edbe0f73504908433dff85ec3b647b83",

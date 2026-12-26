@@ -1,5 +1,7 @@
 //! Tests of the chat queries.
 
+use std::collections::HashMap;
+
 use df_core::{PersonaId, ProjectId, ProjectKey, QuestionSpec, TaskKind, TaskStatus, UserId};
 use sqlx::PgPool;
 
@@ -481,7 +483,9 @@ async fn chat_archive_still_takes_the_child_ended_message_of_a_subtask() {
     set_status_for_test(&pool, subtask.id, TaskStatus::Waiting).await;
     archive_chat(&pool, chat.id, human()).await.unwrap();
 
-    mark_task_done(&pool, subtask.id, human()).await.unwrap();
+    mark_task_done(&pool, subtask.id, &HashMap::new(), true, human())
+        .await
+        .unwrap();
 
     let after = get_task(&pool, chat.id).await.unwrap().unwrap();
     assert!(after.archived_at.is_some());
@@ -549,7 +553,9 @@ async fn a_chat_is_neither_marked_done_nor_cancelled_and_nothing_is_audited() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let chat = waiting_chat(&pool).await;
 
-    let done = mark_task_done(&pool, chat.id, human()).await.unwrap_err();
+    let done = mark_task_done(&pool, chat.id, &HashMap::new(), true, human())
+        .await
+        .unwrap_err();
     let cancelled = cancel_task(&pool, chat.id, human()).await.unwrap_err();
 
     assert!(matches!(done, DbError::Conflict(_)), "{done}");

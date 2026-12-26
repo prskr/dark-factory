@@ -185,7 +185,7 @@ The button stays "Mark done", because the page can't know the answer without the
 3. The dialog posts the same URL with `confirmed`, and nothing else. The server reads the forge and the tree again and closes by the current state. It never asks a second time.
 
 - The dialog goes into its own container next to the details pane (`hx-partial`), outside the live region, so a live update can't remove it.
-- Text: title "Mark DF-30 done?". One line per list, only if it is not empty: "Cancels DF-33 (unfinished) and DF-34 (its pull request was closed without a merge). Runs stop and queued messages are discarded." and "Stays open, the forge did not answer: DF-35. Try again later, or mark it done by hand.". Buttons: "Keep task" and "Mark done".
+- Text: title "Mark DF-30 done?". One line per list, only if it is not empty: "Cancels DF-33 (unfinished) and DF-34 (its pull request was closed without a merge). Runs stop and queued messages are discarded." and "DF-35 stays open, the forge did not answer. Try again later, or mark it done by hand." (several: "DF-35 and DF-36 stay open, … mark them done by hand."). Buttons: "Keep task" and "Mark done".
 - **Why it also asks for an unknown state:** after the parent is Done nothing closes that subtask later. The board member can wait until the forge answers.
 - A merge in the forge can't be confirmed. The docs say what it does.
 

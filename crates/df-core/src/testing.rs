@@ -1,7 +1,7 @@
 //! In-memory fake implementations of [`SandboxProvider`](crate::seams::SandboxProvider),
 //! [`ForgeClient`], and [`SecretStore`] for unit and integration testing across workstreams.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -157,6 +157,7 @@ struct ForgeState {
     repos: HashMap<ProjectId, repo_contents::FakeRepo>,
     hang_find_open: bool,
     hang_update_pr: bool,
+    hang_get_pr: HashSet<u64>,
     find_open_gate: Option<Arc<tokio::sync::Semaphore>>,
     comment_gate: Option<Arc<tokio::sync::Semaphore>>,
     update_pr_results: VecDeque<Result<PullRequest, IntegrationError>>,
@@ -285,6 +286,16 @@ impl FakeForgeClient {
     /// not answer.
     pub fn hang_update_pull_request(&self) {
         self.state.lock().expect("lock poisoned").hang_update_pr = true;
+    }
+
+    /// Makes `get_pull_request` for `number` record the call and then never return, like a forge
+    /// that does not answer for that pull request.
+    pub fn hang_get_pull_request(&self, number: u64) {
+        self.state
+            .lock()
+            .expect("lock poisoned")
+            .hang_get_pr
+            .insert(number);
     }
 
     /// Makes `add_issue_comment` record the call and then wait until a permit of the returned
@@ -546,11 +557,18 @@ impl ForgeClient for FakeForgeClient {
         p: &ProjectId,
         number: u64,
     ) -> Result<PullRequest, IntegrationError> {
-        let mut state = self.state.lock().expect("lock poisoned");
-        state.calls.push(ForgeCall::GetPullRequest {
-            project_id: *p,
-            number,
-        });
+        let hang = {
+            let mut state = self.state.lock().expect("lock poisoned");
+            state.calls.push(ForgeCall::GetPullRequest {
+                project_id: *p,
+                number,
+            });
+            state.hang_get_pr.contains(&number)
+        };
+        if hang {
+            return std::future::pending().await;
+        }
+        let state = self.state.lock().expect("lock poisoned");
         state
             .pull_requests
             .get(&(*p, number))

@@ -1,6 +1,7 @@
 //! Tests of the merge tool (`task-tree` "Merging subtask PRs" and "Merge outcome",
 //! `factory-tools` "`merge_subtask_pr`", `pull-request-lifecycle` "PR after a subtask merge").
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -411,7 +412,7 @@ async fn a_later_merge_webhook_changes_nothing() {
     let before = audits().await;
 
     let mut tx = env.ctx.pool.begin().await.unwrap();
-    let applied = df_db::complete_on_merge_tx(&mut tx, subtask, "bot")
+    let applied = df_db::complete_on_merge_tx(&mut tx, subtask, "bot", &HashMap::new())
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -455,4 +456,98 @@ async fn the_merge_opens_the_draft_pr_of_the_parent() {
         created,
         [("factory/task/DF-1".to_string(), "main".to_string())]
     );
+}
+
+/// A subtask of `parent` in the seeded project, in `status`.
+async fn subtask_of(env: &Env, parent: TaskId, status: &str) -> df_db::TaskRow {
+    let (task, _) = df_db::create_task(
+        &env.ctx.pool,
+        df_db::NewTask {
+            project_id: env.project_id,
+            persona_id: env.persona_id,
+            title: Some("Below the iteration".into()),
+            description: String::new(),
+            issue_number: None,
+            created_by: df_core::Principal::agent(env.persona_id, "Linus", None, parent),
+            parent_id: Some(parent),
+            depends_on: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE tasks SET status = $2 WHERE id = $1")
+        .bind(task.id.as_uuid())
+        .bind(status)
+        .execute(&env.ctx.pool)
+        .await
+        .unwrap();
+    task
+}
+
+// Scenario "Merge by the parent's agent" (`task-tree` "Closing subtasks with their parent"):
+// merging the subtask's pull request completes it and closes its own unfinished subtask too.
+#[tokio::test]
+async fn the_parent_agent_merge_closes_the_subtask_subtasks_too() {
+    let (env, rc) = setup(pool().await).await;
+    let subtask = iteration(&env, &rc).await;
+    let descendant = subtask_of(&env, subtask, "waiting").await;
+
+    let result = execute(&env.ctx, &rc, merge("DF-2")).await;
+
+    assert!(!result.is_error, "{}", message(&result));
+    assert_eq!(status(&env, "DF-2").await, "completed");
+    assert_eq!(status(&env, &descendant.key.to_string()).await, "cancelled");
+}
+
+// A run end of a descendant of the merged subtask races with the recording: the subtree lock of
+// `lock_task_status` takes the run rows of the whole subtree before any task row, so both orders
+// finish. With only the subtask's own rows locked first, the recording would hold the subtask's
+// task row while waiting for the descendant's run row, and the run end would wait for that task
+// row to wake its parent.
+#[tokio::test]
+async fn recording_a_merge_does_not_deadlock_with_a_run_end_of_a_descendant() {
+    let (env, rc) = setup(pool().await).await;
+    let subtask = iteration(&env, &rc).await;
+    let descendant = subtask_of(&env, subtask, "running").await;
+    sqlx::query("INSERT INTO runs (id, task_id, number, state, pod_ip) VALUES ($1, $2, 1, 'running', '10.0.0.1')")
+        .bind(RunId::new().as_uuid())
+        .bind(descendant.id.as_uuid())
+        .execute(&env.ctx.pool)
+        .await
+        .unwrap();
+    let mut holder = env.ctx.pool.begin().await.unwrap();
+    // The run end holds the descendant's run row and wants its task row, then the parent's.
+    sqlx::query("SELECT id FROM runs WHERE task_id = $1 FOR UPDATE")
+        .bind(descendant.id.as_uuid())
+        .fetch_all(&mut *holder)
+        .await
+        .unwrap();
+    let merged = super::merge::Mergeable {
+        task: subtask,
+        number: 5,
+        url: "u".into(),
+        head: HEAD.into(),
+    };
+
+    let recording = super::merge::record_merge(&env.ctx, &rc, &merged);
+    let holding = async {
+        df_test_postgres::wait_for_lock_wait(&env.ctx.pool).await;
+        sqlx::query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE")
+            .bind(descendant.id.as_uuid())
+            .fetch_one(&mut *holder)
+            .await?;
+        sqlx::query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE")
+            .bind(subtask.as_uuid())
+            .fetch_one(&mut *holder)
+            .await?;
+        holder.commit().await
+    };
+    let (recorded, held) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(recording, holding)
+    })
+    .await
+    .expect("no deadlock");
+
+    held.unwrap();
+    recorded.unwrap();
 }

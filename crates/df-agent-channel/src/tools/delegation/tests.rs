@@ -137,6 +137,148 @@ async fn create_task_refuses_unknown_personas_empty_input_and_invalid_dependenci
     assert_eq!(tasks, 1);
 }
 
+// Scenario "Own task" (`factory-tools`, "create_task explains a refused dependency"): the error
+// names the key, says why the target can never be satisfied and what to do instead, and creates
+// nothing.
+#[tokio::test]
+async fn create_task_refuses_a_dependency_on_its_own_task_with_the_advice() {
+    let (env, rc) = setup(pool().await).await;
+    let own = rc.task.key.to_string();
+    let result = execute(
+        &env.ctx,
+        &rc,
+        call(
+            "create_task",
+            json!({
+                "persona": "linus",
+                "title": "T",
+                "prompt": "P",
+                "depends_on": [{"task": own, "kind": "completion"}],
+            }),
+        ),
+    )
+    .await;
+
+    assert!(result.is_error);
+    let text = message(&result);
+    assert!(text.contains(&own), "{text}");
+    assert!(text.contains("your own task"), "{text}");
+    assert!(
+        text.contains("can't complete while the new task is open"),
+        "{text}"
+    );
+    assert!(text.contains("Leave this dependency out"), "{text}");
+    assert!(text.contains("`base_task` to your own key"), "{text}");
+    assert!(text.contains("starts after your turn"), "{text}");
+    assert_eq!(task_count(&env).await, 1, "no task was created");
+}
+
+// Scenario "Task that waits for the caller".
+#[tokio::test]
+async fn create_task_refuses_a_dependency_on_a_task_that_waits_for_the_caller() {
+    let (env, rc) = setup(pool().await).await;
+    // DF-2 waits for the caller's task DF-1 through an unsatisfied completion dependency.
+    let waiting = df_db::create_task(
+        &env.ctx.pool,
+        df_db::NewTask {
+            project_id: env.project_id,
+            persona_id: env.persona_id,
+            title: Some("Waiting".into()),
+            description: "Work".into(),
+            issue_number: None,
+            created_by: Principal::system("test"),
+            parent_id: None,
+            depends_on: vec![df_db::NewDependency {
+                key: rc.task.key.clone(),
+                kind: DependencyKind::Completion,
+            }],
+        },
+    )
+    .await
+    .unwrap()
+    .0;
+
+    let result = execute(
+        &env.ctx,
+        &rc,
+        call(
+            "create_task",
+            json!({
+                "persona": "linus",
+                "title": "T",
+                "prompt": "P",
+                "depends_on": [{"task": waiting.key.to_string(), "kind": "completion"}],
+            }),
+        ),
+    )
+    .await;
+
+    assert!(result.is_error);
+    let text = message(&result);
+    assert!(text.contains(&waiting.key.to_string()), "{text}");
+    assert!(text.contains("for your task or a task above it"), "{text}");
+    assert!(
+        text.contains("Create the new task without this dependency"),
+        "{text}"
+    );
+    assert!(text.contains("leave the work to your parent"), "{text}");
+    assert_eq!(task_count(&env).await, 2, "no task was created");
+}
+
+// Scenario "Chat": the agent of a chat that depends on itself gets the chat reason, which wins
+// over the own-task reason.
+#[tokio::test]
+async fn create_task_refuses_a_dependency_on_a_chat_with_the_chat_reason() {
+    let (env, _rc) = setup(pool().await).await;
+    let (chat, _) = df_db::chats::create_chat(
+        &env.ctx.pool,
+        df_db::chats::NewChat {
+            project_id: env.project_id,
+            persona_id: env.persona_id,
+            author: Principal::system("test"),
+            text: "Hello".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let run = env.insert_run(chat.id, 1, "running").await;
+    let rc = df_orchestrator::run_context::load_run_context(
+        &env.ctx.pool,
+        df_db::runs::get_run(&env.ctx.pool, run)
+            .await
+            .unwrap()
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let result = execute(
+        &env.ctx,
+        &rc,
+        call(
+            "create_task",
+            json!({
+                "persona": "linus",
+                "title": "T",
+                "prompt": "P",
+                "depends_on": [{"task": chat.key.to_string(), "kind": "completion"}],
+            }),
+        ),
+    )
+    .await;
+
+    assert!(result.is_error);
+    let text = message(&result);
+    assert!(text.contains(&chat.key.to_string()), "{text}");
+    assert!(text.contains("a chat never completes"), "{text}");
+    assert!(
+        text.contains("Create the task without this dependency"),
+        "{text}"
+    );
+    assert!(!text.contains("your own task"), "{text}");
+    assert_eq!(task_count(&env).await, 2, "no task was created");
+}
+
 #[tokio::test]
 async fn a_retried_create_task_returns_the_same_key_and_creates_one_task() {
     let (env, rc) = setup(pool().await).await;

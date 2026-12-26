@@ -2,6 +2,8 @@
 //! end of a read-only subtask"; `task-delegation`, "Parent wakes when a child ends" and
 //! "Read-only child completes once"), container-backed.
 
+use std::collections::HashMap;
+
 use df_core::{DependencyKind, QuestionSpec, TaskStatus};
 
 use super::*;
@@ -231,7 +233,7 @@ async fn marking_a_waiting_subtask_done_tells_the_parent_once() {
         .unwrap();
     assert!(child_ended_messages(&pool, env.task.id).await.is_empty());
 
-    mark_task_done(&pool, sub.task.id, env.human())
+    mark_task_done(&pool, sub.task.id, &HashMap::new(), true, env.human())
         .await
         .unwrap();
 
