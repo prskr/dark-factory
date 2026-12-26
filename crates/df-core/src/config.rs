@@ -577,6 +577,11 @@ impl SandboxProvisioningConfig {
             ));
         };
         sandbox_pod::validate_resources("sandbox.sidecarDefaultResources", sidecar_defaults)?;
+        if sidecar_defaults.limits.contains_key("ephemeral-storage") {
+            return Err(ConfigError::Invalid(
+                "`sandbox.sidecarDefaultResources.limits` must not hold `ephemeral-storage`: a limit on a sidecar limits the whole pod. Use a sidecar's scratch size limit instead".into(),
+            ));
+        }
         if let Some(name) = self
             .image_pull_secrets
             .iter()
