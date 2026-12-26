@@ -10,7 +10,7 @@ Each test is written first and fails before the code changes.
 
 ## 2. Stored sidecars (df-db)
 
-- [ ] 2.1 Write a migration test in `df-db` (pattern: `crates/df-db/src/tasks/tests/retention_migration.rs`) with the three rows of the table in design D5: each stored definition reads back as the expected `SidecarSpec`; then add the migration under `crates/df-db/migrations/`. Verify: `cargo nextest run -p df-db` (needs a container socket)
+- [x] 2.1 Write a migration test in `df-db` (pattern: `crates/df-db/src/tasks/tests/retention_migration.rs`) with the three rows of the table in design D5: each stored definition reads back as the expected `SidecarSpec`; then add the migration under `crates/df-db/migrations/`. Verify: `cargo nextest run -p df-db` (needs a container socket)
 - [ ] 2.2 Add the two breaking changes and the migration to `docs/content/operations/upgrades.md`, "Sidecar settings". Verify: `just docs-build`
 
 ## 3. Pod (df-k8s)
