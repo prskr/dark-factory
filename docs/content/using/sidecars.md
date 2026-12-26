@@ -28,8 +28,8 @@ run's pod needs on top of the agent. Sidecars start in the order of the list; **
 | --- | --- |
 | Container | Name (also the MCP server name; not `agent`, `factory`, `ext` or `new`), image, command and arguments (one per line; `$(NAME)` expands a variable of the container), environment variables. Variables are stored and shown as plain text: use development values, never secrets. |
 | Network | Ports, unique across the project's sidecars. Listen on all interfaces (`0.0.0.0`): the start probe connects to the pod IP. |
-| Resources | CPU, memory and ephemeral storage requests and limits. An empty field uses the instance default. |
-| Start | Start probe (TCP, HTTP or none; by default TCP on the MCP port, else on the first port), start timeout, scratch path. |
+| Resources | CPU and memory requests and limits and an ephemeral storage request, but no ephemeral storage limit: the kubelet applies the sum of these limits to the whole pod. An empty field uses the instance default. |
+| Start | Start probe (TCP, HTTP or none; by default TCP on the MCP port, else on the first port), start timeout, scratch path and scratch size limit. |
 | Files | [Files from the repository](#files-from-the-repository). |
 | Agent | Purpose, shown to the agent; **MCP server** with its port and path; **Shared directory** at `/var/factory/shared`. |
 
@@ -104,7 +104,8 @@ Dark Factory sets no variables such as `DATABASE_URL` in the agent's environment
   with its name in the reason ([Troubleshooting](../operations/troubleshooting.md#a-task-does-not-start)).
   Later the kubelet restarts it and the run goes on.
 - **No state.** Every run starts every sidecar from its image. The scratch path, if set, is an empty
-  directory in each run.
+  directory in each run. A run ends when a scratch directory grows above its scratch size limit: the
+  kubelet evicts the pod and the run ends as a lost sandbox ([Troubleshooting](../operations/troubleshooting.md)).
 - **Ports.** All containers of the pod share one network: a sidecar's ports are taken for the
   agent's own servers. Nothing outside the pod can reach them.
 - **Task runs only.** [Chats](chats.md) get no sidecars.
