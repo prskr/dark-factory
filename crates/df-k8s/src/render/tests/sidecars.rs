@@ -286,15 +286,81 @@ fn the_command_args_and_ports_are_passed_on_in_snapshot_order() {
 }
 
 #[test]
-fn a_scratch_path_is_an_empty_dir_with_the_ephemeral_storage_limit() {
+fn data_directory_with_a_size_limit() {
     let postgres = SidecarSpec {
         scratch_path: Some("/var/lib/postgresql/data".to_string()),
-        resources: resources(&[], &[("ephemeral-storage", "2Gi")]),
+        scratch_size_limit: Some("2Gi".to_string()),
         ..sidecar("postgres")
     };
     let pod = pod_with(vec![postgres], &test_config());
     let volume = volume_at(&pod, init(&pod, "postgres"), "/var/lib/postgresql/data").unwrap();
     assert_eq!(volume["emptyDir"], json!({"sizeLimit": "2Gi"}));
+}
+
+#[test]
+fn data_directory_without_a_size_limit() {
+    let postgres = SidecarSpec {
+        scratch_path: Some("/var/lib/postgresql/data".to_string()),
+        ..sidecar("postgres")
+    };
+    let pod = pod_with(vec![postgres], &test_config());
+    let volume = volume_at(&pod, init(&pod, "postgres"), "/var/lib/postgresql/data").unwrap();
+    assert_eq!(volume["emptyDir"], json!({}));
+}
+
+#[test]
+fn scratch_size_limit_stays_off_the_container() {
+    let postgres = SidecarSpec {
+        scratch_path: Some("/var/lib/postgresql/data".to_string()),
+        scratch_size_limit: Some("2Gi".to_string()),
+        ..sidecar("postgres")
+    };
+    let pod = pod_with(vec![postgres], &test_config());
+    for container in [agent(&pod), init(&pod, "postgres")] {
+        assert_eq!(
+            container["resources"]["limits"]["ephemeral-storage"],
+            Value::Null
+        );
+    }
+}
+
+#[test]
+fn request_without_a_limit() {
+    let mut config = test_config();
+    config.sandbox.sidecar_default_resources =
+        Some(resources(&[("ephemeral-storage", "256Mi")], &[]));
+    let postgres = SidecarSpec {
+        resources: resources(&[("ephemeral-storage", "1Gi")], &[]),
+        ..sidecar("postgres")
+    };
+    let pod = pod_with(vec![postgres, sidecar("redis")], &config);
+    for (name, request) in [("postgres", "1Gi"), ("redis", "256Mi")] {
+        let container = init(&pod, name);
+        assert_eq!(
+            container["resources"]["requests"]["ephemeral-storage"], request,
+            "{name}"
+        );
+        assert_eq!(
+            container["resources"]["limits"]["ephemeral-storage"],
+            Value::Null,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn limit_of_the_operator_on_the_agent_container() {
+    let mut config = test_config();
+    config.sandbox.resources = resources(&[], &[("ephemeral-storage", "20Gi")]);
+    let pod = pod_with(vec![sidecar("postgres")], &config);
+    assert_eq!(
+        agent(&pod)["resources"]["limits"]["ephemeral-storage"],
+        "20Gi"
+    );
+    assert_eq!(
+        init(&pod, "postgres")["resources"]["limits"]["ephemeral-storage"],
+        Value::Null
+    );
 }
 
 #[test]
