@@ -201,6 +201,66 @@ fn resources_are_cpu_memory_and_ephemeral_storage_quantities() {
 }
 
 #[test]
+fn an_ephemeral_storage_limit_is_refused() {
+    let sidecar = SidecarSpec {
+        resources: resources(&[], &[("ephemeral-storage", "2Gi")]),
+        ..spec("s")
+    };
+    only(
+        &sidecar,
+        SidecarField::Limit("ephemeral-storage".into()),
+        "Only cpu and memory can be limited.",
+    );
+}
+
+#[test]
+fn a_scratch_size_limit_without_a_scratch_path_is_refused() {
+    let sidecar = SidecarSpec {
+        scratch_size_limit: Some("512Mi".into()),
+        ..spec("s")
+    };
+    only(
+        &sidecar,
+        SidecarField::ScratchSizeLimit,
+        "Set a scratch path, or leave this empty.",
+    );
+}
+
+#[test]
+fn an_invalid_scratch_size_limit_is_refused() {
+    for limit in ["0", "lots"] {
+        let sidecar = SidecarSpec {
+            scratch_path: Some("/data".into()),
+            scratch_size_limit: Some(limit.into()),
+            ..spec("s")
+        };
+        only(
+            &sidecar,
+            SidecarField::ScratchSizeLimit,
+            "Use a Kubernetes quantity above zero such as 1Gi.",
+        );
+    }
+    let valid = SidecarSpec {
+        scratch_path: Some("/data".into()),
+        scratch_size_limit: Some("2Gi".into()),
+        ..spec("s")
+    };
+    assert_eq!(errors(&valid), []);
+}
+
+#[test]
+fn an_ephemeral_storage_request_above_the_scratch_size_limit_is_valid() {
+    // The request also covers the writable layer and the logs, so it may exceed the limit.
+    let sidecar = SidecarSpec {
+        resources: resources(&[("ephemeral-storage", "3Gi")], &[]),
+        scratch_path: Some("/data".into()),
+        scratch_size_limit: Some("2Gi".into()),
+        ..spec("s")
+    };
+    assert_eq!(errors(&sidecar), []);
+}
+
+#[test]
 fn a_proxy_variable_in_env_is_refused() {
     for name in [
         "HTTP_PROXY",

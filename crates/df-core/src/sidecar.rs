@@ -31,8 +31,9 @@ pub struct SidecarSpec {
     pub ports: Vec<u16>,
     #[serde(default)]
     pub env: Vec<SidecarEnvVar>,
-    /// The sidecar's own CPU, memory and ephemeral storage; missing values come from
-    /// `sandbox.sidecarDefaultResources`.
+    /// The sidecar's own CPU and memory and its ephemeral storage request; missing values come
+    /// from `sandbox.sidecarDefaultResources`. No ephemeral storage limit: it would limit the
+    /// whole pod.
     #[serde(default)]
     pub resources: SandboxResources,
     /// `None`: the default probe (TCP on the MCP port, else on the first port, else none).
@@ -42,6 +43,10 @@ pub struct SidecarSpec {
     pub start_timeout_seconds: u32,
     #[serde(default)]
     pub scratch_path: Option<String>,
+    /// Size limit of the scratch directory's `emptyDir`, a Kubernetes quantity above zero.
+    /// Needs a scratch path; limits the scratch directory and nothing else.
+    #[serde(default)]
+    pub scratch_size_limit: Option<String>,
     /// Shown to the agent in the run instructions.
     #[serde(default)]
     pub purpose: String,
@@ -115,6 +120,7 @@ pub enum SidecarField {
     StartProbe,
     StartTimeout,
     ScratchPath,
+    ScratchSizeLimit,
     Purpose,
     McpPort,
     McpPath,
@@ -151,6 +157,7 @@ impl SidecarSpec {
             start_probe: None,
             start_timeout_seconds: DEFAULT_START_TIMEOUT_SECONDS,
             scratch_path: None,
+            scratch_size_limit: None,
             purpose: String::new(),
             mcp: None,
             shared_dir: false,
@@ -234,13 +241,22 @@ impl SidecarSpec {
 
     fn check_resources(&self, errors: &mut Vec<SidecarError>) {
         let SandboxResources { requests, limits } = &self.resources;
-        for (entries, field) in [
-            (requests, SidecarField::Request as fn(String) -> _),
-            (limits, SidecarField::Limit),
+        for (entries, field, allowed, message) in [
+            (
+                requests,
+                SidecarField::Request as fn(String) -> _,
+                &["cpu", "memory", "ephemeral-storage"][..],
+                "Only cpu, memory and ephemeral-storage can be set.",
+            ),
+            (
+                limits,
+                SidecarField::Limit,
+                &["cpu", "memory"][..],
+                "Only cpu and memory can be limited.",
+            ),
         ] {
             for (name, quantity) in entries {
-                if !["cpu", "memory", "ephemeral-storage"].contains(&name.as_str()) {
-                    let message = "Only cpu, memory and ephemeral-storage can be set.";
+                if !allowed.contains(&name.as_str()) {
                     errors.push(error(field(name.clone()), message));
                 } else if quantity_nanos(quantity).is_none() {
                     let message = "Use a Kubernetes quantity such as 500m or 1Gi.";
@@ -288,6 +304,15 @@ impl SidecarSpec {
     /// the container.
     fn check_mounts(&self, errors: &mut Vec<SidecarError>) {
         const BAD_MOUNT: &str = "Use an absolute path without ., .., : or empty parts.";
+        if let Some(limit) = &self.scratch_size_limit {
+            if self.scratch_path.is_none() {
+                let message = "Set a scratch path, or leave this empty.";
+                errors.push(error(SidecarField::ScratchSizeLimit, message));
+            } else if quantity_nanos(limit).is_none_or(|nanos| nanos <= 0) {
+                let message = "Use a Kubernetes quantity above zero such as 1Gi.";
+                errors.push(error(SidecarField::ScratchSizeLimit, message));
+            }
+        }
         let shared = self.shared_dir.then_some(SANDBOX_SHARED_DIR);
         let mut mounted: Vec<&str> = Vec::new();
         if let Some(path) = &self.scratch_path {

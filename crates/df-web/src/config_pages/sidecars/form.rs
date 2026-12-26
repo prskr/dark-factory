@@ -250,6 +250,7 @@ pub(super) fn field_name(field: &SidecarField) -> String {
         SidecarField::StartProbe => "start_probe".into(),
         SidecarField::StartTimeout => "start_timeout".into(),
         SidecarField::ScratchPath => "scratch_path".into(),
+        SidecarField::ScratchSizeLimit => "scratch_size_limit".into(),
         SidecarField::Purpose => "purpose".into(),
         SidecarField::McpPort => "mcp_port".into(),
         SidecarField::McpPath => "mcp_path".into(),

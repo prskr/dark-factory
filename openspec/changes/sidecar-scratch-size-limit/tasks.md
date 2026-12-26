@@ -4,7 +4,7 @@ Each test is written first and fails before the code changes.
 
 ## 1. Definition and configuration (df-core)
 
-- [ ] 1.1 In `crates/df-core/src/sidecar/tests.rs`, write tests for "Size limit without a scratch path", "Invalid size limit" (`0`, `lots`) and "Ephemeral storage request above the scratch size limit", and one that a sidecar with `ephemeral-storage` in `resources.limits` is refused; then add `scratch_size_limit` and `SidecarField::ScratchSizeLimit` to `crates/df-core/src/sidecar.rs` and change `check_resources` (design D1, D4). Verify: `cargo nextest run -p df-core`
+- [x] 1.1 In `crates/df-core/src/sidecar/tests.rs`, write tests for "Size limit without a scratch path", "Invalid size limit" (`0`, `lots`) and "Ephemeral storage request above the scratch size limit", and one that a sidecar with `ephemeral-storage` in `resources.limits` is refused; then add `scratch_size_limit` and `SidecarField::ScratchSizeLimit` to `crates/df-core/src/sidecar.rs` and change `check_resources` (design D1, D4). Verify: `cargo nextest run -p df-core`
 - [ ] 1.2 In `crates/df-core/src/config/tests.rs`, write a test for "Limit in the instance defaults" and one that a default ephemeral storage request is accepted; then add the check to `SandboxProvisioningConfig::validate` in `crates/df-core/src/config.rs` (design D2). Verify: `cargo nextest run -p df-core`
 - [ ] 1.3 Name the refused entry in the rows of `sandbox.sidecarDefaultResources` in `crates/df-agent-channel/docs/configuration.md`, `crates/df-k8s/README.md` and `deploy/helm/dark-factory/README.md`, and in the comment in `deploy/helm/dark-factory/values.yaml`. Verify: `just docs-build`
 
