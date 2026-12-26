@@ -1133,7 +1133,13 @@ fn egress_log_relay(
 
 /// Serves `router` with a span per request until the listener fails.
 async fn serve_http(listener: TcpListener, router: axum::Router, name: &str) {
-    let router = router.layer(axum::middleware::from_fn(df_telemetry::http::request_span));
+    // The body span inside the request span: a child of `http.request` that stays open while
+    // the response body streams, outside the compression layer of the UI router.
+    let router = router
+        .layer(axum::middleware::from_fn(
+            df_telemetry::http::response_body_span,
+        ))
+        .layer(axum::middleware::from_fn(df_telemetry::http::request_span));
     if let Err(err) = axum::serve(listener, router).await {
         error!(error = %err, listener = name, "listener failed");
     }
