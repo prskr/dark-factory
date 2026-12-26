@@ -2,13 +2,16 @@
 //! fixed per run"; design D5, D14): rendered once, stored with the ids and counts of what is in
 //! it, and answered unchanged on every later call and to a concurrent first call.
 
+use std::collections::HashMap;
+
 use df_core::RunId;
 use df_core::memory::MemoryId;
 use df_core::memory::block::{BlockMemory, render};
 use df_proto::transcript::v1::{FactoryActivity, MemoryLoaded, factory_activity};
 use sqlx::PgExecutor;
+use uuid::Uuid;
 
-use super::{MemoryRow, RunMemoryChange, Visibility, run_changes, visible};
+use super::{MemoryRow, RunMemoryChange, Visibility, run_changes_of_runs, visible};
 use crate::pool::DbError;
 use crate::transcript::{ItemWriter, factory_event, lock_run_and_task};
 
@@ -79,24 +82,57 @@ pub struct RunMemory {
     pub changes: Vec<RunMemoryChange>,
 }
 
-/// The memory section of `run`; `None` for a run that got no record and changed nothing, which
-/// shows no section.
-pub async fn run_memory(
+/// The counts of a stored record, without the block text the run list does not show.
+struct ContextCountsRecord {
+    run_id: Uuid,
+    pinned: i32,
+    indexed: i32,
+    left_out: i32,
+    has_block: bool,
+}
+
+/// The memory sections of the runs of `run_ids`, by run id; a run that got no record and changed
+/// nothing has no entry, which shows no section.
+pub async fn run_memories_of_runs(
     executor: impl PgExecutor<'_> + Copy,
-    run: RunId,
-) -> Result<Option<RunMemory>, DbError> {
-    let context = run_memory_context(executor, run).await?;
-    let changes = run_changes(executor, run).await?;
-    if context.is_none() && changes.is_empty() {
-        return Ok(None);
+    run_ids: &[Uuid],
+) -> Result<HashMap<Uuid, RunMemory>, DbError> {
+    let records = sqlx::query_as!(
+        ContextCountsRecord,
+        r#"SELECT run_id AS "run_id!", pinned, indexed, left_out, block <> '' AS "has_block!"
+           FROM run_memory_context WHERE run_id = ANY($1)"#,
+        run_ids
+    )
+    .fetch_all(executor)
+    .await?;
+    let mut changes = run_changes_of_runs(executor, run_ids).await?;
+    let count = |n: i32| u32::try_from(n).unwrap_or_default();
+    let mut memories: HashMap<Uuid, RunMemory> = HashMap::new();
+    for record in records {
+        memories.insert(
+            record.run_id,
+            RunMemory {
+                pinned: count(record.pinned),
+                indexed: count(record.indexed),
+                left_out: count(record.left_out),
+                has_block: record.has_block,
+                changes: changes.remove(&record.run_id).unwrap_or_default(),
+            },
+        );
     }
-    Ok(Some(RunMemory {
-        pinned: context.as_ref().map_or(0, |c| c.pinned),
-        indexed: context.as_ref().map_or(0, |c| c.indexed),
-        left_out: context.as_ref().map_or(0, |c| c.left_out),
-        has_block: context.is_some_and(|c| !c.block.is_empty()),
-        changes,
-    }))
+    for (run_id, run_changes) in changes {
+        memories.insert(
+            run_id,
+            RunMemory {
+                pinned: 0,
+                indexed: 0,
+                left_out: 0,
+                has_block: false,
+                changes: run_changes,
+            },
+        );
+    }
+    Ok(memories)
 }
 
 /// The record of `run`: the stored one, or, at the first call, the block of the run's project and

@@ -963,14 +963,7 @@ pub async fn list_runs(pool: &PgPool, task_id: TaskId) -> Result<Vec<RunView>, D
     .await?;
     let run_ids: Vec<Uuid> = runs.iter().map(|run| run.id).collect();
     let mut mcp_calls = crate::mcp_servers::list_mcp_calls_of_runs(pool, &run_ids).await?;
-    let mut memory = std::collections::HashMap::new();
-    for id in &run_ids {
-        if let Some(section) =
-            crate::memories::run_memory(pool, df_core::RunId::from_uuid(*id)).await?
-        {
-            memory.insert(*id, section);
-        }
-    }
+    let mut memory = crate::memories::run_memories_of_runs(pool, &run_ids).await?;
     runs.into_iter()
         .map(|r| {
             Ok(RunView {

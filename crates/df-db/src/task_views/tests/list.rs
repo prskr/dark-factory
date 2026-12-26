@@ -113,6 +113,147 @@ async fn lists_runs_newest_first() {
     assert_eq!(numbers, [2, 1]);
 }
 
+/// A memory change of `run`, with the summary in `after` (a delete: in `before`).
+async fn insert_change(
+    pool: &PgPool,
+    project: Uuid,
+    run: Uuid,
+    memory_id: i64,
+    action: &str,
+    summary: &str,
+) {
+    let snapshot = serde_json::json!({"summary": summary});
+    // As the writer stores them: the side that does not apply is NULL, not a JSON null.
+    let (before, after) = if action == "delete" {
+        (Some(snapshot), None)
+    } else {
+        (None, Some(snapshot))
+    };
+    sqlx::query(
+        "INSERT INTO memory_changes (project_id, memory_id, action, actor_kind, run_id, before, after)
+         VALUES ($1, $2, $3, 'agent', $4, $5, $6)",
+    )
+    .bind(project)
+    .bind(memory_id)
+    .bind(action)
+    .bind(run)
+    .bind(before)
+    .bind(after)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The stored memory record of `run`; an empty block is one the run got none with.
+async fn insert_context(
+    pool: &PgPool,
+    run: Uuid,
+    block: &str,
+    pinned: i32,
+    indexed: i32,
+    left_out: i32,
+) {
+    sqlx::query(
+        "INSERT INTO run_memory_context (run_id, block, memory_on, pinned, indexed, left_out)
+         VALUES ($1, $2, true, $3, $4, $5)",
+    )
+    .bind(run)
+    .bind(block)
+    .bind(pinned)
+    .bind(indexed)
+    .bind(left_out)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+// The run list loads the memory section of every run in one batch: each run gets only its own
+// record and changes, a run with neither shows no section, and one memory changed by two runs is
+// grouped per run.
+#[tokio::test]
+async fn list_runs_loads_the_memory_of_every_run_in_one_batch() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (task, run1) = seed(&pool).await;
+    let project: Uuid = sqlx::query_scalar("SELECT project_id FROM tasks WHERE id = $1")
+        .bind(task.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut extra = Vec::new();
+    for number in 2..=4 {
+        let run = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO runs (id, task_id, number, state) VALUES ($1, $2, $3, 'succeeded')",
+        )
+        .bind(run)
+        .bind(task.as_uuid())
+        .bind(number)
+        .execute(&pool)
+        .await
+        .unwrap();
+        extra.push(run);
+    }
+    let run2 = extra[0];
+    let run3 = extra[1];
+    // Run 1: a record with a block and two changes. Run 2: changes only, among them memory 101,
+    // which run 1 created. Run 3: a record with an empty block, no changes. Run 4 (extra[2]):
+    // neither.
+    insert_context(&pool, run1, "the block", 1, 2, 3).await;
+    insert_change(&pool, project, run1, 101, "create", "Alpha").await;
+    insert_change(&pool, project, run1, 102, "update", "Beta").await;
+    insert_change(&pool, project, run2, 101, "update", "Alpha v2").await;
+    insert_change(&pool, project, run2, 103, "delete", "Gamma").await;
+    insert_context(&pool, run3, "", 0, 1, 0).await;
+
+    let views = list_runs(&pool, task).await.unwrap();
+    assert_eq!(views.len(), 4);
+    let view = |number: i64| {
+        views
+            .iter()
+            .find(|v| v.number == number)
+            .unwrap_or_else(|| panic!("run {number} is missing"))
+    };
+    let changes = |number: i64| {
+        view(number).memory.as_ref().map_or_default(|m| {
+            m.changes
+                .iter()
+                .map(|c| (c.memory.get(), c.label, c.summary.as_str()))
+                .collect::<Vec<_>>()
+        })
+    };
+
+    assert!(
+        view(4).memory.is_none(),
+        "run 4 got no record and changed nothing"
+    );
+    let m3 = view(3).memory.as_ref().unwrap();
+    assert!(!m3.has_block, "an empty block shows no block dialog");
+    assert_eq!((m3.pinned, m3.indexed, m3.left_out), (0, 1, 0));
+    assert!(m3.changes.is_empty());
+    let m2 = view(2).memory.as_ref().unwrap();
+    assert!(!m2.has_block);
+    assert_eq!((m2.pinned, m2.indexed, m2.left_out), (0, 0, 0));
+    assert_eq!(
+        changes(2),
+        [
+            (101, crate::memories::ChangeLabel::Replaced, "Alpha v2"),
+            (103, crate::memories::ChangeLabel::Deleted, "Gamma"),
+        ],
+        "run 2 gets only its own changes, in the order of its first change"
+    );
+    let m1 = view(1).memory.as_ref().unwrap();
+    assert!(m1.has_block);
+    assert_eq!((m1.pinned, m1.indexed, m1.left_out), (1, 2, 3));
+    assert_eq!(
+        changes(1),
+        [
+            (101, crate::memories::ChangeLabel::Created, "Alpha"),
+            (102, crate::memories::ChangeLabel::Replaced, "Beta"),
+        ],
+        "memory 101 is grouped per run: run 1 created it, run 2 replaced it"
+    );
+}
+
 /// Three tasks with chosen times: DF-1 updated last, DF-2 and DF-3 with the same update time,
 /// and a creation order (DF-3, DF-1, DF-2) unlike the order of the IDs, so that the sorts
 /// and the tie breaker (ID) can be told apart.

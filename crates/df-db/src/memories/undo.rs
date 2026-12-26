@@ -8,6 +8,7 @@
 //! Each memory is its own transaction under the memory's lock, so no write can slip in between
 //! the skip check and the revert.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use df_core::RunId;
@@ -15,6 +16,7 @@ use df_core::memory::{Author, MemoryId, MemoryScope, MemoryText, clean_display_n
 use jiff_sqlx::ToSqlx;
 use sqlx::types::Json;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
+use uuid::Uuid;
 
 use super::ChangeAction;
 use super::{
@@ -46,36 +48,17 @@ pub struct RunMemoryChange {
 }
 
 struct RunChangeRecord {
+    run_id: Uuid,
     memory_id: i64,
     first_change: i64,
     actions: Vec<String>,
     summary: Option<String>,
 }
 
-/// The memories `run` created, replaced or deleted, in the order of its first change.
-pub async fn run_changes(
-    executor: impl PgExecutor<'_>,
-    run: RunId,
-) -> Result<Vec<RunMemoryChange>, DbError> {
-    sqlx::query_as!(
-        RunChangeRecord,
-        r#"
-        SELECT memory_id AS "memory_id!", min(id) AS "first_change!",
-               array_agg(action ORDER BY id) AS "actions!",
-               (array_agg(COALESCE(after ->> 'summary', before ->> 'summary') ORDER BY id DESC))[1]
-                   AS summary
-        FROM memory_changes
-        WHERE run_id = $1 AND action IN ('create', 'update', 'delete')
-        GROUP BY memory_id
-        ORDER BY min(id)
-        "#,
-        run.as_uuid()
-    )
-    .fetch_all(executor)
-    .await?
-    .into_iter()
-    .map(|record| {
-        let actions = record
+impl RunChangeRecord {
+    /// The change with the label its actions give it.
+    fn into_change(self) -> Result<RunMemoryChange, DbError> {
+        let actions = self
             .actions
             .iter()
             .map(|action| action.parse::<ChangeAction>())
@@ -88,13 +71,55 @@ pub async fn run_changes(
             ChangeLabel::Replaced
         };
         Ok(RunMemoryChange {
-            memory: MemoryId::new(record.memory_id),
+            memory: MemoryId::new(self.memory_id),
             label,
-            summary: record.summary.unwrap_or_default(),
-            first_change: record.first_change,
+            summary: self.summary.unwrap_or_default(),
+            first_change: self.first_change,
         })
-    })
-    .collect()
+    }
+}
+
+/// The memories the runs of `run_ids` created, replaced or deleted, by run id, each run's in the
+/// order of its first change.
+pub async fn run_changes_of_runs(
+    executor: impl PgExecutor<'_>,
+    run_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<RunMemoryChange>>, DbError> {
+    let mut changes: HashMap<Uuid, Vec<RunMemoryChange>> = HashMap::new();
+    for record in sqlx::query_as!(
+        RunChangeRecord,
+        r#"
+        SELECT run_id AS "run_id!", memory_id AS "memory_id!", min(id) AS "first_change!",
+               array_agg(action ORDER BY id) AS "actions!",
+               (array_agg(COALESCE(after ->> 'summary', before ->> 'summary') ORDER BY id DESC))[1]
+                   AS summary
+        FROM memory_changes
+        WHERE run_id = ANY($1) AND action IN ('create', 'update', 'delete')
+        GROUP BY run_id, memory_id
+        ORDER BY run_id, min(id)
+        "#,
+        run_ids
+    )
+    .fetch_all(executor)
+    .await?
+    {
+        changes
+            .entry(record.run_id)
+            .or_default()
+            .push(record.into_change()?);
+    }
+    Ok(changes)
+}
+
+/// The memories `run` created, replaced or deleted, in the order of its first change.
+pub async fn run_changes(
+    executor: impl PgExecutor<'_>,
+    run: RunId,
+) -> Result<Vec<RunMemoryChange>, DbError> {
+    Ok(run_changes_of_runs(executor, &[run.as_uuid()])
+        .await?
+        .remove(&run.as_uuid())
+        .unwrap_or_default())
 }
 
 /// A run as the Memory tab names it: its task, number and persona.

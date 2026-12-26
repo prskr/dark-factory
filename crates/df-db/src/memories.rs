@@ -27,7 +27,8 @@ mod read;
 mod undo;
 
 pub use context::{
-    RunMemory, RunMemoryContext, ensure_run_memory_context, run_memory, run_memory_context,
+    RunMemory, RunMemoryContext, ensure_run_memory_context, run_memories_of_runs,
+    run_memory_context,
 };
 pub use read::{
     AuthorFilter, ChangeAction, MemoryChange, MemoryFilter, ScopeFilter, Visibility,
@@ -35,7 +36,7 @@ pub use read::{
 };
 pub use undo::{
     ChangeLabel, RunInfo, RunMemoryChange, SkipReason, UndoEntry, UndoOutcome, UndoReport,
-    run_changes, run_info, undo_run,
+    run_changes, run_changes_of_runs, run_info, undo_run,
 };
 
 /// Who wrote a change.
