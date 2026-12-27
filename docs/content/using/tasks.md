@@ -116,13 +116,18 @@ yours in view; everything the agent does in between is collapsed into rows.
   message or thought that was cut at the limit of 1 MiB shows "truncated" in the same place. The
   row "Interrupted by *name*" (or the reason the run ended, such as "Sandbox lost: *detail*")
   follows the interrupted items.
-- **Tool call details**: an opened tool call shows labelled sections. **Input** is the call's JSON,
-  indented and highlighted; when it has a `command`, the command comes first as a highlighted shell
-  line. **Output** is rendered as Markdown (highlighted code, tables, lists) once the call is
-  completed or failed, and stays plain text while it runs. **Result** is the raw result as
-  indented JSON. Input that is not valid JSON is shown as plain text. The safety rules of
-  [agent messages](#agent-messages-markdown-code-and-diagrams) apply: nothing in a tool call runs
-  in the page.
+- **Tool call details**: a tool call row loads its content when it is opened — the page needs
+  JavaScript for it, and without scripts the row stays without its content. If the load fails
+  (no connection, a server error), the opened row keeps a **Load content** button that tries
+  again, and closing and reopening the row tries again too. A call that changes while its row is
+  open shows its new content in the live update. An opened tool call shows labelled sections.
+  **Input** is the call's JSON, indented and highlighted; when it has a `command`, the command
+  comes first as a highlighted shell line. **Output** is rendered as Markdown (highlighted code,
+  tables, lists) once the call is completed or failed, and stays plain text while it runs.
+  **Result** is the raw result as indented JSON. Input that is not valid JSON is shown as plain
+  text. The safety rules of [agent messages](#agent-messages-markdown-code-and-diagrams) apply:
+  nothing in a tool call runs in the page. The browser's search finds only the content of the rows
+  that are open.
 - **File changes**: an edit that carries a diff shows one block per file instead of its **Input**
   and **Result**; text output, if any, stays. The header has the file path, a **New file** badge
   when the file was created, and the counts of added (`+3`) and removed (`−2`) lines. Below it is

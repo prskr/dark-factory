@@ -1,6 +1,6 @@
 # ADR-0047: Markdown rendering with class-based syntect themes and sandboxed Mermaid
 
-- **Status:** Accepted (implemented with `iter3-markdown-rendering`; amended on 2026-11-05: own syntect adapter instead of comrak's, syntect features without `yaml-load`)
+- **Status:** Accepted (implemented with `iter3-markdown-rendering`; amended on 2026-11-05: own syntect adapter instead of comrak's, syntect features without `yaml-load`; amended on 2026-12-27: the content of a tool call loads when its row is opened, `lazy-tool-call-content`)
 - **Date:** 2026-11-02
 - **Related:** [ADR-0004](0004-server-rendered-ui-maud-htmx-alpine.md), [ADR-0020](0020-configuration-in-database.md), [ADR-0044](0044-task-artifacts-and-cross-task-reading.md), [ADR-0048](0048-image-artifacts.md)
 
@@ -21,7 +21,7 @@ ADR-0004 renders Markdown on the server with `comrak` + `syntect`; only comrak w
 
 - No colour in the server's HTML; a theme change is a restart, not a re-render of stored content.
 - The binary grows by syntect's bundled syntaxes and themes.
-- The page needs JavaScript for diagrams only; code highlighting works without it.
+- The page needs JavaScript for diagrams and for the content of a tool call, which loads when its row is opened (amendment of 2026-12-27, `lazy-tool-call-content`); code highlighting works without it.
 - Mermaid adds a large vendored script that pages without diagrams never load.
 - Bubble-aware code themes and custom `.tmTheme` files can be added later without changing the HTML.
 
