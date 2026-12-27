@@ -14,7 +14,52 @@
 //   decision (the answer of its own POST) until the page is reloaded;
 // - a keep template (`data-request-keep="<card ids>"`, the first send of a connection) removes
 //   every card of the list it does not name: those were decided while the page was offline.
+//
+// A removal (a delete, or a keep that does not name the card) never takes a card whose own
+// decision POST is still in flight: the stream can overtake the response of the POST that
+// decided the card, and htmx drops a response whose target left the page. The removal waits for
+// `htmx:finally:request` and then takes the card only while it is still pending: the response
+// either replaced it with its decision (a decided card keeps showing it, as a delete alone
+// would), or never arrived — the request is decided on the server, the removal says so, so no
+// answerable card stays behind and the error toast says what happened.
 // Without this script the sink stays hidden and live card updates do nothing until a reload.
+
+// The cards a request of this page is in flight for (htmx swaps the response into the card,
+// `ctx.target`), and the removals that wait for such a request to settle.
+const inFlight = new Map<string, number>();
+const removalWaiting = new Set<string>();
+
+// The card a htmx request swaps its response into, if the target is one (`data-state` marks a
+// card). htmx 4 fires `htmx:before:request` when a request starts and `htmx:finally:request`
+// when it settles, on success and on error alike; both carry `{ ctx }` in the detail.
+function requestedCard(event: Event): HTMLElement | null {
+  const ctx = (event as CustomEvent<{ ctx?: { target?: unknown } }>).detail?.ctx;
+  const target = ctx?.target;
+  return target instanceof HTMLElement && target.dataset.state !== undefined ? target : null;
+}
+
+document.addEventListener('htmx:before:request', (event) => {
+  const card = requestedCard(event);
+  if (card) inFlight.set(card.id, (inFlight.get(card.id) ?? 0) + 1);
+});
+
+document.addEventListener('htmx:finally:request', (event) => {
+  const card = requestedCard(event);
+  // A request that never started (a declined confirm) settles without having counted.
+  const count = card ? inFlight.get(card.id) : undefined;
+  if (!card || count === undefined) return;
+  if (count > 1) {
+    inFlight.set(card.id, count - 1);
+    return;
+  }
+  inFlight.delete(card.id);
+  if (!removalWaiting.delete(card.id)) return;
+  // The removal that waited is due: the card leaves unless the response replaced it with its
+  // decision.
+  const current = document.getElementById(card.id);
+  if (current?.dataset.state === 'pending') current.remove();
+});
+
 document.addEventListener('alpine:init', () => {
   // A question form, or the form of a pending approval (comment and scope).
   const FORM = 'form[data-question], form[data-approval]';
@@ -46,7 +91,10 @@ document.addEventListener('alpine:init', () => {
     const keep = new Set(ids.split(' '));
     const list = document.querySelector(template.dataset.into ?? '#request-list');
     for (const card of list?.querySelectorAll<HTMLElement>(':scope > [data-state]') ?? []) {
-      if (!keep.has(card.id)) card.remove();
+      if (keep.has(card.id)) continue;
+      // Like a delete: a card whose own request is in flight stays until that request settles.
+      if (inFlight.has(card.id)) removalWaiting.add(card.id);
+      else card.remove();
     }
   }
 
@@ -55,7 +103,12 @@ document.addEventListener('alpine:init', () => {
     if (removed !== undefined) {
       const card = document.getElementById(removed);
       // A card this page decided already shows the answer from its own POST: it stays.
-      if (card?.dataset.state === 'pending') card.remove();
+      if (card?.dataset.state === 'pending') {
+        // The stream overtook the POST that decides this card: the removal waits for it, so the
+        // response still finds its target.
+        if (inFlight.has(removed)) removalWaiting.add(removed);
+        else card.remove();
+      }
       return;
     }
     const kept = template.dataset.requestKeep;
