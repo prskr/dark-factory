@@ -895,7 +895,7 @@ pub fn render_group_head(members: &[Item]) -> Markup {
 /// Renders one item. The outer element carries the item's DOM id. `panel` says what a tool
 /// call row puts into its panel: the button that loads the content, or the content itself
 /// (design D4); every other item ignores it.
-pub fn render_item(item: &Item, panel: Panel) -> Markup {
+pub fn render_item(item: &Item, panel: Panel<'_>) -> Markup {
     let id = item.dom_id.as_str();
     match &item.kind {
         ItemKind::User {

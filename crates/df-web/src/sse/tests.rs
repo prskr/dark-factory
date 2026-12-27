@@ -10,6 +10,8 @@ use crate::testkit::{
     Seed, SseReader, TestApp, add_event, chunk, insert_run, new_subtask, new_task, row, seed,
 };
 
+mod lazy_content;
+
 /// Deadline for updates that a notification triggers; it must stay well below the poll, which
 /// would otherwise mask a missing notification arm.
 const LIVE: Duration = Duration::from_secs(1);

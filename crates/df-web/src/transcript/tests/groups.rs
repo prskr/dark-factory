@@ -220,7 +220,8 @@ fn a_card_raised_inside_a_streak_follows_the_group() {
     // Raised between the 4th and 5th call (events 4 and 5 are minutes 4 and 5).
     let card = (at(4) + SignedDuration::from_secs(30), card_markup("card-1"));
 
-    let html = render_transcript(folder.items(), std::slice::from_ref(&card), TASK_PAGE).into_string();
+    let html =
+        render_transcript(folder.items(), std::slice::from_ref(&card), TASK_PAGE).into_string();
 
     let message = html.find("id=\"item-10\"").unwrap();
     let card_at = html.find("id=\"card-1\"").expect("card");
@@ -292,7 +293,8 @@ fn a_thought_is_a_collapsed_row_with_a_preview_of_its_first_line() {
 #[test]
 fn a_thought_is_plain_text_while_streaming_and_highlighted_markdown_after_the_turn_ends() {
     let mut folder = fold(&[thought_chunk(1, "```rust\nlet x = 1;\n```")]);
-    let streaming = render_item(folder.items().last().unwrap(), Panel::Load(TASK_PAGE)).into_string();
+    let streaming =
+        render_item(folder.items().last().unwrap(), Panel::Load(TASK_PAGE)).into_string();
     assert!(
         !streaming.contains("hl-") && streaming.contains("```rust"),
         "{streaming}"
