@@ -4,8 +4,8 @@ Write each test first and watch it fail (TDD). Quoted names are scenarios of thi
 
 ## 1. Check the assumption
 
-- [ ] 1.1 Ask Peter Kurfer for two results of the slow page in the dev environment and write them into `design.md` (D6): the `transcript.render` attributes (duration, `highlight.secs`, `transcript.html_bytes`), and the stored size per kind: `SELECT kind, count(*), sum(octet_length(payload::text)) FROM transcript_items WHERE task_id = (SELECT id FROM tasks WHERE key = '<key>') GROUP BY kind`. Verify: tool calls hold clearly more text than agent messages. If not, stop and ask before you continue.
-- [ ] 1.2 Run `cargo xtask tech-debt for --change openspec/changes/lazy-tool-call-content` again and name new entries in `proposal.md`. Verify: `openspec validate lazy-tool-call-content --strict --no-interactive` passes.
+- [x] 1.1 Ask Peter Kurfer for two results of the slow page in the dev environment and write them into `design.md` (D6): the `transcript.render` attributes (duration, `highlight.secs`, `transcript.html_bytes`), and the stored size per kind: `SELECT kind, count(*), sum(octet_length(payload::text)) FROM transcript_items WHERE task_id = (SELECT id FROM tasks WHERE key = '<key>') GROUP BY kind`. Verify: tool calls hold clearly more text than agent messages. If not, stop and ask before you continue. (Done 2026-12-27, task `DF-101`: `tool_call` 2,300,661 bytes vs `agent_message` 48,910; assumption holds.)
+- [x] 1.2 Run `cargo xtask tech-debt for --change openspec/changes/lazy-tool-call-content` again and name new entries in `proposal.md`. Verify: `openspec validate lazy-tool-call-content --strict --no-interactive` passes. (Done 2026-12-27: no new entries; validate passes.)
 
 ## 2. Endpoint
 
