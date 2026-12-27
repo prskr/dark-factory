@@ -130,13 +130,21 @@ pub(super) fn list_column(
                     button type="button" aria-label="Collapse chat list" "x-on:click"="setListCollapsed(true)" class={(ICON_BUTTON_CLASS) " ml-auto max-md:hidden"} { (icon(Icon::PanelLeft)) }
                     (phone_profile_menu(shell))
                 }
-                nav aria-label="Projects" class="hidden md:block" {
-                    ul class="-mx-2" {
+                // Many projects must not push the chat list out of the column: the list scrolls
+                // inside a limited height. The negative margin sits on the scroll container
+                // itself, so the hover background still reaches into the panel padding and no
+                // horizontal scrollbar appears. The links carry the outline inside their box
+                // (-outline-offset-2, as the detail head): the scroll container clips the outline
+                // that the global style draws outside them.
+                nav aria-label="Projects" class="hidden md:block -mx-2 max-h-[40dvh] overflow-y-auto" {
+                    ul {
                         @for project in projects {
                             @let current = project.key == selected.key;
                             li {
                                 a href={"/chats?project=" (url_encode(&project.key))} aria-current=[current.then_some("true")]
-                                    class={"flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-sunk " (if current { "bg-sunk font-medium text-text" } else { "text-muted" })} {
+                                    x-data=[current.then_some("")]
+                                    x-init=[current.then_some("$el.scrollIntoView({ block: 'nearest' })")]
+                                    class={"flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm hover:bg-sunk focus-visible:-outline-offset-2 " (if current { "bg-sunk font-medium text-text" } else { "text-muted" })} {
                                     span class="min-w-0 flex-1 truncate" { (project.name) }
                                     @if project.needs_you { (needs_you_dot(None)) }
                                     span class="font-mono text-xs text-faint" { (project.chats) }

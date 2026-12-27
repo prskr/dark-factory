@@ -148,6 +148,39 @@ async fn projects_show_their_chat_counts_and_the_archive_entry_its_own() {
     assert!(html.contains("hx-sse:connect=\"/chats/events?project=DF\""));
 }
 
+// Many projects must not push the chat list out of the column (DF-150): the project list scrolls
+// inside a limited height, the negative margin that lets the hover background into the panel
+// padding sits on the scroll container itself, the selected project is scrolled into view when
+// the page opens, and the focus outline of a project link is drawn inside its box because the scroll
+// container clips the outline the global style draws outside it.
+#[tokio::test]
+async fn the_project_list_scrolls_in_a_limited_height_and_shows_the_selected_project() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    idle_chat(&app).await;
+
+    let html = text(app.get("/chats", &cookie).await).await;
+
+    let projects = between(&html, "<nav aria-label=\"Projects\"", "</nav>");
+    let tag = &projects[..projects.find('>').unwrap()];
+    assert!(tag.contains("max-h-[40dvh]"), "a limited height: {tag}");
+    assert!(tag.contains("overflow-y-auto"), "scrolls inside it: {tag}");
+    assert!(
+        tag.contains("-mx-2"),
+        "the hover background still reaches into the panel padding: {tag}"
+    );
+    let current = between(projects, "aria-current=\"true\"", "</a>");
+    assert!(
+        current.contains("scrollIntoView"),
+        "the selected project is scrolled into view when the page opens: {current}"
+    );
+    let link = &current[..current.find('>').unwrap()];
+    assert!(
+        link.contains("focus-visible:-outline-offset-2"),
+        "the focus outline is not clipped by the scroll container: {link}"
+    );
+}
+
 // Scenario "Persona with a chat that needs you".
 #[tokio::test]
 async fn the_collapsed_strip_links_each_persona_to_its_chat_that_needs_you_else_its_latest() {
