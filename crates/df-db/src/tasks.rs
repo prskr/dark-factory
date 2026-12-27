@@ -28,6 +28,30 @@ use crate::task_events::{apply_task_event, execute_effects, open_branch_holder};
 pub(crate) use crate::task_events::{branch_violation, insert_message};
 use crate::task_events::{lock_runs_then_task, request_stop_tx};
 
+/// The most attempts a subtree operation makes when a descendant reopened under its locks —
+/// between the first read and the locks, or between the status check and the closing of a
+/// two-pass merge. The attempt that saw [`DbError::SubtreeChanged`] rolls its transaction back
+/// and the operation starts again with the reopened descendant in the locked set (one locked set
+/// per transaction, design D1 "Locks" of `wake-parent-on-stopped-subtask`), so a run row is
+/// never locked while task rows are held; the rollback is explicit, because a dropped
+/// transaction releases its locks only when the connection is used again. After this many
+/// attempts the operation fails with [`DbError::SubtreeRetriesExhausted`] instead of looping
+/// while writers keep reopening descendants; the user or the forge retries. The loops of
+/// `cancel_task`, `tree::lock_subtree_retrying`, `df_agent_channel`'s `record_merge` and
+/// `df_orchestrator`'s merge webhook share this rule.
+pub const MAX_SUBTREE_RETRIES: u32 = 3;
+
+/// What a subtree operation does when its attempt `attempt` (1-based) failed with
+/// [`DbError::SubtreeChanged`]: start again while attempts remain, otherwise fail with
+/// [`DbError::SubtreeRetriesExhausted`]. The caller has rolled the transaction back already.
+pub fn subtree_retry_or_fail(attempt: u32) -> Result<(), DbError> {
+    if attempt < MAX_SUBTREE_RETRIES {
+        Ok(())
+    } else {
+        Err(DbError::SubtreeRetriesExhausted(attempt))
+    }
+}
+
 /// Parameters for creating a new task.
 #[derive(Debug, Clone)]
 pub struct NewTask {
@@ -1212,8 +1236,8 @@ pub async fn mark_task_done(
     confirmed: bool,
     actor: Principal,
 ) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
-    let tree = tree::lock_subtree(&mut tx, task_id).await?;
+    // A reopened descendant rolls back and retries, bounded by subtree_retry_or_fail.
+    let (mut tx, tree) = tree::lock_subtree_retrying(pool, task_id).await?;
     let plan = closing::plan_closing(
         &mut tx,
         task_id,
@@ -1234,72 +1258,6 @@ pub async fn mark_task_done(
     }
     tx.commit().await?;
     Ok(())
-}
-
-/// `system` reason of the `task.done` audit entry of a merged pull request.
-pub const MERGED_REASON: &str = "pr.merged";
-
-/// Completes the task of a merged pull request (`iter3-webhooks` design D4) in the caller's
-/// transaction: records the merge and, unless the task is `completed` or `cancelled`, sets
-/// `completed`, stops its active run, closes its pending requests, closes its subtasks with it
-/// (`task-tree` "Closing subtasks with their parent", [`closing::close_locked`]) and audits
-/// `task.done` as [`MERGED_REASON`] with the merging login. The pull request is left as it is.
-/// `states` holds the forge's answers by pull request number, read before the transaction
-/// (design D7, step 2). Returns `false` for a merge already seen (a redelivery) or an unknown
-/// task.
-pub async fn complete_on_merge_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    task_id: TaskId,
-    login: &str,
-    states: &PullRequestStates,
-) -> Result<bool, DbError> {
-    complete_on_merge_as_tx(
-        tx,
-        task_id,
-        login,
-        &Principal::system(MERGED_REASON),
-        states,
-    )
-    .await
-}
-
-/// [`complete_on_merge_tx`] for a merge that Dark Factory requested itself
-/// (`merge_subtask_pr`): `actor`, the agent of the parent task, is the actor of the audit entry.
-pub async fn complete_on_merge_as_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    task_id: TaskId,
-    login: &str,
-    actor: &Principal,
-    states: &PullRequestStates,
-) -> Result<bool, DbError> {
-    // The subtree lock comes first (design D7): the run rows of the root and its descendants
-    // ordered by id, then their task rows, so a run end of a descendant cannot deadlock with
-    // the closing.
-    let tree = tree::lock_subtree(tx, task_id).await?;
-    let Some(root) = tree.first() else {
-        return Ok(false);
-    };
-    if root.pr_merged_at.is_some() {
-        // A redelivery: the merge is recorded already.
-        return Ok(false);
-    }
-    sqlx::query!(
-        "UPDATE tasks SET pr_merged_at = now() WHERE id = $1",
-        task_id.as_uuid()
-    )
-    .execute(&mut **tx)
-    .await?;
-    let status = root.status;
-    if TaskStatus::CLOSED.contains(&status) {
-        // The task does not *become* Done: only the merge time is recorded and the subtree
-        // stays as it is (design D4, "Merge on a task that is already completed or cancelled").
-        return Ok(true);
-    }
-    let done = TaskEvent::MarkedDone(DoneBy::Merge {
-        login: login.to_string(),
-    });
-    closing::close_locked(tx, task_id, tree, done, states, actor).await?;
-    Ok(true)
 }
 
 /// A board member stops the active run of a task (design D1). The run gets the stop marker; a
@@ -1396,10 +1354,23 @@ async fn open_turn_id(
 /// A `completed` or `cancelled` task is rejected with [`DbError::Conflict`]. The PR and the issue
 /// are not touched.
 pub async fn cancel_task(pool: &PgPool, task_id: TaskId, actor: Principal) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
-    tree::cancel_subtree(&mut tx, task_id, &actor).await?;
-    tx.commit().await?;
-    Ok(())
+    // A reopened descendant rolls back and retries, bounded by subtree_retry_or_fail.
+    let mut attempt = 1;
+    loop {
+        let mut tx = pool.begin().await?;
+        match tree::cancel_subtree(&mut tx, task_id, &actor).await {
+            Ok(()) => {
+                tx.commit().await?;
+                return Ok(());
+            }
+            Err(DbError::SubtreeChanged) => {
+                tx.rollback().await?;
+                subtree_retry_or_fail(attempt)?;
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// Records what a run that ended reported for its task: the harness session (kept if empty) and
@@ -1477,10 +1448,14 @@ async fn set_title_in(
 }
 
 mod closing;
+mod merge;
 mod tree;
 pub use closing::{ClosingCancel, ClosingCancelReason};
+pub use merge::{
+    MERGED_REASON, complete_on_merge_as_tx, complete_on_merge_locked_tx, complete_on_merge_tx,
+};
 pub use tree::{
-    BaseTask, DelegationLimit, OpenSubtask, SubtaskToMerge, base_branch, base_task,
+    BaseTask, DelegationLimit, OpenSubtask, SubtaskToMerge, SubtreeLock, base_branch, base_task,
     lock_task_status, merge_closing_pending, open_subtasks, pr_numbers_to_ask, subtask_to_merge,
 };
 

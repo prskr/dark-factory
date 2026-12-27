@@ -702,6 +702,16 @@ fn child(how: ChildEnd) -> ChildEnded {
     }
 }
 
+fn stalled() -> ChildStalled {
+    ChildStalled {
+        key: "DF-21".into(),
+        title: "Review DF-20".into(),
+        stall: 1,
+        pr_url: None,
+        last_text: None,
+    }
+}
+
 fn queued_text(next: &Transition) -> Option<(&Principal, &str)> {
     next.effects.iter().find_map(|e| match e {
         Effect::QueueMessage { author, text } => Some((author, text.as_str())),
@@ -773,6 +783,7 @@ fn event_name(event: &TaskEvent) -> &'static str {
         TaskEvent::Cancelled { .. } => "Cancelled",
         TaskEvent::DependencySatisfied => "DependencySatisfied",
         TaskEvent::ChildEnded(_) => "ChildEnded",
+        TaskEvent::ChildStalled(_) => "ChildStalled",
         TaskEvent::Archived { .. } => "Archived",
         TaskEvent::Unarchived => "Unarchived",
     }
@@ -796,6 +807,7 @@ fn the_status_diagram_names_every_status_and_event() {
         TaskEvent::Cancelled { via: None },
         TaskEvent::DependencySatisfied,
         TaskEvent::ChildEnded(child(ChildEnd::Done)),
+        TaskEvent::ChildStalled(stalled()),
         TaskEvent::Archived {
             by: Principal::system("test"),
         },

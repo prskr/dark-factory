@@ -1,10 +1,12 @@
 //! The task tree (`task-tree`): the effective base branch, open subtasks, base task resolution
 //! and the delegation limits.
 
+use std::collections::HashSet;
+
 use df_core::config::TasksConfig;
 use df_core::task_transition::TaskEvent;
 use df_core::{Principal, TaskId, TaskKey, TaskStatus};
-use sqlx::{PgExecutor, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::PR_SYNC_KIND;
@@ -147,7 +149,7 @@ pub(super) async fn cancel_subtree(
     root: TaskId,
     actor: &Principal,
 ) -> Result<(), DbError> {
-    let tree = lock_subtree(tx, root).await?;
+    let tree = lock_subtree(tx, root).await?.tree;
     let events: Vec<(TaskId, TaskEvent)> = tree
         .iter()
         .filter(|task| task.depth == 0 || !task.is_final())
@@ -216,16 +218,38 @@ impl TryFrom<SubtreeTaskRow> for SubtreeTask {
     }
 }
 
+/// The task ids whose run rows and task rows `lock_subtree` locked in the caller's transaction.
+/// One locked set for the whole transaction: a later pass takes it and checks the
+/// subtree against it instead of locking again, so a run row is never locked while task rows
+/// are held.
+#[derive(Debug, Clone)]
+pub struct SubtreeLock {
+    ids: HashSet<Uuid>,
+}
+
+/// The subtree of a root as `lock_subtree` locked and read it: the tree under the locks and the
+/// locked set that stays valid for the whole transaction.
+pub(super) struct LockedSubtree {
+    pub(super) tree: Vec<SubtreeTask>,
+    pub(super) lock: SubtreeLock,
+}
+
 /// Locks the subtree of `root` (design D7): the run rows of the root and its descendants that
 /// are not final, ordered by id, then their task rows, ordered by id (ADR-0055) — the first half
 /// of a cancelling, and the first thing every path that closes takes. Returns the whole subtree
 /// read again under the locks: every descendant with its parent, status, pull request number and
 /// merge time, parents before children, including the final ones the walk of a closing needs to
 /// know what lies below a subtask that stays open (design D5).
+///
+/// A descendant that was final at the first read and is open in the reread is outside
+/// the locked set. Locking its run row now would hold task rows already and deadlock with the
+/// transaction that reopened it, so the reread reports [`DbError::SubtreeChanged`] and the
+/// caller rolls back and starts again, with the descendant in the locked set from the first
+/// read.
 pub(super) async fn lock_subtree(
     tx: &mut Transaction<'_, Postgres>,
     root: TaskId,
-) -> Result<Vec<SubtreeTask>, DbError> {
+) -> Result<LockedSubtree, DbError> {
     let tree = subtree(tx, root).await?;
     // The lock list: the root and its descendants that are not final.
     let ids: Vec<Uuid> = tree
@@ -246,7 +270,61 @@ pub(super) async fn lock_subtree(
     .fetch_all(&mut **tx)
     .await?;
     // The tree is read again under the locks: a descendant may have finished meanwhile.
-    subtree(tx, root).await
+    let tree = subtree(tx, root).await?;
+    let lock = SubtreeLock {
+        ids: ids.into_iter().collect(),
+    };
+    if outside_locked_set(&tree, &lock) {
+        return Err(DbError::SubtreeChanged);
+    }
+    Ok(LockedSubtree { tree, lock })
+}
+
+/// Whether the tree read under the locks holds a task that is open but outside the locked set:
+/// a descendant that was final at the first read and reopened meanwhile, or a new
+/// descendant below one.
+fn outside_locked_set(tree: &[SubtreeTask], lock: &SubtreeLock) -> bool {
+    tree.iter()
+        .any(|task| !task.is_final() && !lock.ids.contains(&task.id))
+}
+
+/// Reads the subtree of `root` again under the locks `lock` took: the later pass of a
+/// transaction that locked the subtree before, as `record_merge` does between its status check
+/// and the closing. Like [`lock_subtree`], a task that is open but outside the locked set
+/// reports [`DbError::SubtreeChanged`]; unlike it, this never locks a row, so no run row is
+/// locked while task rows are held.
+pub(super) async fn rescan_subtree(
+    tx: &mut Transaction<'_, Postgres>,
+    root: TaskId,
+    lock: &SubtreeLock,
+) -> Result<Vec<SubtreeTask>, DbError> {
+    let tree = subtree(tx, root).await?;
+    if outside_locked_set(&tree, lock) {
+        return Err(DbError::SubtreeChanged);
+    }
+    Ok(tree)
+}
+
+/// Begins a transaction on `pool` and locks the subtree of `root` in it, retrying a reopened
+/// descendant as [`super::subtree_retry_or_fail`] bounds it. Returns the transaction and the
+/// tree read under the locks.
+pub(super) async fn lock_subtree_retrying(
+    pool: &PgPool,
+    root: TaskId,
+) -> Result<(Transaction<'_, Postgres>, Vec<SubtreeTask>), DbError> {
+    let mut attempt = 1;
+    loop {
+        let mut tx = pool.begin().await?;
+        match lock_subtree(&mut tx, root).await {
+            Ok(locked) => return Ok((tx, locked.tree)),
+            Err(DbError::SubtreeChanged) => {
+                tx.rollback().await?;
+                super::subtree_retry_or_fail(attempt)?;
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 /// `root` and its descendants (at any depth), parents before children, with their parent,
@@ -377,14 +455,15 @@ pub async fn subtask_to_merge(
 
 /// Locks the subtree of `task` (design D7: the run rows of the root and its descendants ordered
 /// by id, then their task rows — the order every closing takes, so a run end of a descendant
-/// cannot deadlock with a closing that started here) and returns the status of `task`; `None`
-/// for an unknown task.
+/// cannot deadlock with a closing that started here) and returns the status of `task` with the
+/// locked set, which a later pass of the same transaction checks instead of locking
+/// again; `None` for an unknown task.
 pub async fn lock_task_status(
     tx: &mut Transaction<'_, Postgres>,
     task: TaskId,
-) -> Result<Option<TaskStatus>, DbError> {
-    let tree = lock_subtree(tx, task).await?;
-    Ok(tree.first().map(|task| task.status))
+) -> Result<(Option<TaskStatus>, SubtreeLock), DbError> {
+    let locked = lock_subtree(tx, task).await?;
+    Ok((locked.tree.first().map(|task| task.status), locked.lock))
 }
 
 /// The id of the base task `key` of a new task in `project`: a task of the project that is not

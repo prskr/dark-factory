@@ -1,13 +1,13 @@
 //! `merge_subtask_pr`: the parent's agent merges the pull request of a subtask that builds on its
 //! branch (`task-tree` "Merging subtask PRs", "Merge outcome"; design D7).
 
-use df_core::{IntegrationError, SubtaskMerge, TaskKey, TaskStatus};
-use df_db::complete_on_merge_as_tx;
+use df_core::forge::PullRequestStates;
+use df_core::{IntegrationError, Principal, SubtaskMerge, TaskKey, TaskStatus};
 use df_db::git_pushes::last_accepted_head;
 use df_db::tasks::{PR_SYNC_KIND, PrSyncJob};
 use df_db::{lock_task_status, subtask_to_merge};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 
 use super::{Outcome, agent, text_arg};
 use crate::ChannelContext;
@@ -134,6 +134,9 @@ async fn check(
 /// status is left as it is (a completed one is done already, a cancelled one stays cancelled) and
 /// the result is that status. The merge itself is recorded (`pr_merged_at`) in every case: the
 /// base branch of a read-only subtask depends on it.
+///
+/// A descendant that reopened under the locks rolls the transaction back and retries, bounded
+/// by [`df_db::tasks::subtree_retry_or_fail`].
 pub(super) async fn record_merge(
     ctx: &ChannelContext,
     rc: &RunContext,
@@ -144,16 +147,48 @@ pub(super) async fn record_merge(
     let states =
         df_core::forge::pull_request_states(ctx.forge.as_ref(), &rc.project.id, &numbers, deadline)
             .await;
-    let mut tx = ctx.pool.begin().await?;
     let actor = agent(rc);
-    let status = lock_task_status(&mut tx, merged.task).await?;
+    let mut attempt = 1;
+    loop {
+        let mut tx = ctx.pool.begin().await?;
+        match record_merge_locked(rc, merged, &actor, &states, &mut tx).await {
+            Ok(not_done) => {
+                tx.commit().await?;
+                return Ok(not_done);
+            }
+            Err(ChannelError::Orchestrator(df_orchestrator::OrchestratorError::Db(
+                df_db::DbError::SubtreeChanged,
+            ))) => {
+                tx.rollback().await?;
+                df_db::tasks::subtree_retry_or_fail(attempt)
+                    .map_err(df_orchestrator::OrchestratorError::from)
+                    .map_err(ChannelError::from)?;
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// One attempt of [`record_merge`], in the caller's transaction: the status check under the
+/// subtree lock, the merge recording on the locked subtree, and the draft PR job of the
+/// parent.
+async fn record_merge_locked(
+    rc: &RunContext,
+    merged: &Mergeable,
+    actor: &Principal,
+    states: &PullRequestStates,
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<Option<TaskStatus>, ChannelError> {
+    let (status, lock) = lock_task_status(tx, merged.task).await?;
     let not_done = status.filter(|s| TaskStatus::CLOSED.contains(s));
-    complete_on_merge_as_tx(
-        &mut tx,
+    df_db::complete_on_merge_locked_tx(
+        tx,
         merged.task,
         &rc.persona.display_name,
-        &actor,
-        &states,
+        actor,
+        states,
+        &lock,
     )
     .await?;
     let job = PrSyncJob {
@@ -162,7 +197,6 @@ pub(super) async fn record_merge(
         open: true,
         ready: None,
     };
-    df_db::outbox::enqueue(&mut tx, PR_SYNC_KIND, &serde_json::to_value(job)?).await?;
-    tx.commit().await?;
+    df_db::outbox::enqueue(tx, PR_SYNC_KIND, &serde_json::to_value(job)?).await?;
     Ok(not_done)
 }

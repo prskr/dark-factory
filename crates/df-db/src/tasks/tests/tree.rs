@@ -777,3 +777,20 @@ async fn existing_projects_keep_subtask_merges_with_humans() {
         .unwrap();
     assert_eq!(merge, "human");
 }
+
+#[test]
+fn the_subtree_retry_limit_returns_an_error_instead_of_looping() {
+    // The shared rule of the subtree retry loops (`cancel_task`, `lock_subtree_retrying`, the
+    // merge recording and the merge webhook): attempts before the limit retry, the attempt at
+    // the limit fails with `SubtreeRetriesExhausted`.
+    for attempt in 1..MAX_SUBTREE_RETRIES {
+        assert!(
+            subtree_retry_or_fail(attempt).is_ok(),
+            "attempt {attempt} starts again"
+        );
+    }
+    assert!(matches!(
+        subtree_retry_or_fail(MAX_SUBTREE_RETRIES),
+        Err(DbError::SubtreeRetriesExhausted(MAX_SUBTREE_RETRIES))
+    ));
+}

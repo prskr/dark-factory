@@ -38,7 +38,7 @@ At worst the parent starts when it would have started with the other choice.
 
 - **Race with a message:** `turn_ended` and `queue_message_tx` both lock the task row. A message that comes first is undelivered when the turn end is applied, so the task stays `running`. One that comes second finds the parent already told; the child gets both messages.
 - **Once per stall:** a stall needs the change from `running` to `waiting`. When the idle run ends later, the task is `waiting` already.
-- **Locks** go from the child to the parent only, as for a child that ends (ADR-0055). The turn end holds the child's run row, so a subtree cancel waits for it before it locks any task.
+- **Locks** go from the child to the parent only, as for a child that ends (ADR-0055). The turn end holds the child's run row, so a subtree cancel waits for it before it locks any task. That holds only for a child that was open when the close first read the tree. A child that was final then and was reopened meanwhile (a completed subtask that its parent sent a message) isn't in the locked set: the close would lock its run while it holds task locks, and the stall waits for the parent's task row, so PostgreSQL aborts one of the two (TD-158). So `lock_subtree` keeps one locked set for the whole transaction. If the reread under the locks finds a non-final descendant outside it, the close rolls back and starts again, and never locks a run while it holds task locks. The second subtree-lock pass of a merge (`record_merge`, `complete_on_merge_as_tx`) follows the same rule. The retry is bounded: at most `MAX_SUBTREE_RETRIES` (3) attempts, then the close, mark done or merge recording fails with an error and the user or the forge retries.
 
 ### D2: What counts as a stall
 

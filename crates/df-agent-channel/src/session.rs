@@ -1179,7 +1179,13 @@ impl<'l, 's> BatchApply<'l, 's> {
                 }
             }
             agent_message::Body::PhaseChanged(change) => {
-                self.idle_changed |= apply_phase(tx, rc, change.phase()).await?;
+                let applied = apply_phase(tx, rc, change.phase()).await?;
+                self.idle_changed |= applied.idle_changed;
+                if applied.stalled {
+                    self.observations.push(Observation::Stall {
+                        model: rc.persona.model.clone(),
+                    });
+                }
             }
             agent_message::Body::TranscriptEvent(raw) => {
                 if self.frozen {
@@ -1242,12 +1248,21 @@ async fn apply_push(
     Ok(())
 }
 
-/// Applies a phase change of the run. True if it changed whether the run is idle.
+/// What a phase change applied to the run and the task.
+struct PhaseApplied {
+    /// The run's idle state changed.
+    idle_changed: bool,
+    /// The turn end stalled the task (design D6 of `wake-parent-on-stopped-subtask`); the session
+    /// counts it in `df.agent.stalls`.
+    stalled: bool,
+}
+
+/// Applies a phase change of the run.
 async fn apply_phase(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     rc: &RunContext,
     phase: RunPhase,
-) -> Result<bool, ChannelError> {
+) -> Result<PhaseApplied, ChannelError> {
     match phase {
         // The control plane decides these two itself (`Connected` moves the run to `preparing`,
         // a finalize or stop to `finalizing`); the runtime never sends them.
@@ -1258,15 +1273,24 @@ async fn apply_phase(
         // visible here or waits for this transaction.
         RunPhase::Running => {
             set_idle_tx(tx, rc.run.id, false).await?;
-            return Ok(true);
+            return Ok(PhaseApplied {
+                idle_changed: true,
+                stalled: false,
+            });
         }
         RunPhase::AwaitingInput => {
-            set_idle_tx(tx, rc.run.id, true).await?;
-            return Ok(true);
+            let stalled = set_idle_tx(tx, rc.run.id, true).await?;
+            return Ok(PhaseApplied {
+                idle_changed: true,
+                stalled,
+            });
         }
         RunPhase::Unspecified => {}
     }
-    Ok(false)
+    Ok(PhaseApplied {
+        idle_changed: false,
+        stalled: false,
+    })
 }
 
 /// Sleeps until `at`; never wakes without a deadline.
@@ -1397,5 +1421,7 @@ mod parent_turn_tests;
 mod release_idle_tests;
 #[cfg(test)]
 mod run_report_tests;
+#[cfg(test)]
+mod stall_tests;
 #[cfg(test)]
 mod tests;

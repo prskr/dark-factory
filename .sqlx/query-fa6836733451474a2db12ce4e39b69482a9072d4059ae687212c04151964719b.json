@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH turns AS (\n             SELECT run_id, turn_id, max(id) AS last_id,\n                    bool_or(payload #> '{userMessage,author}' -> 'human' IS NOT NULL) AS human,\n                    bool_or(payload #>> '{userMessage,author,system,reason}'\n                            IS DISTINCT FROM 'run.resumed') AS has_other\n             FROM transcript_items\n             WHERE task_id = $1 AND kind = 'user_message'\n             GROUP BY run_id, turn_id\n           )\n           SELECT human AS \"human!\"\n           FROM turns\n           WHERE has_other\n           ORDER BY last_id DESC\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "human!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fa6836733451474a2db12ce4e39b69482a9072d4059ae687212c04151964719b"
+}

@@ -77,6 +77,9 @@ pub struct AppliedRun {
     pub changed: bool,
     /// The task's status after the event, if the event raised a task event for the run end.
     pub task_status: Option<TaskStatus>,
+    /// The turn end stalled the task (design D6 of `wake-parent-on-stopped-subtask`); the session
+    /// counts it in `df.agent.stalls`.
+    pub stalled: bool,
 }
 
 struct Facts {
@@ -136,6 +139,7 @@ pub async fn apply_run_event(
         state: next.state,
         changed: next.changes(),
         task_status: None,
+        stalled: false,
     };
     if !applied.changed {
         return Ok(Some(applied));
@@ -174,7 +178,9 @@ pub async fn apply_run_event(
             }
             RunEffect::Task(TaskCue::TurnEnded) => {
                 let actor = Principal::system("run.turn");
-                raise_task_event(tx, task_id, TaskEvent::TurnEnded, &actor).await?;
+                let transition =
+                    raise_task_event(tx, task_id, TaskEvent::TurnEnded, &actor).await?;
+                applied.stalled = transition.stalled;
             }
             RunEffect::Task(TaskCue::RunEnded) => {
                 if let Some(end) = &next.set.end {

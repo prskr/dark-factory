@@ -100,6 +100,17 @@ pub enum DbError {
     /// (`task-retention` D9). Carries the task key.
     #[error("task `{0}` was deleted")]
     TaskDeleted(df_core::TaskKey),
+    /// A descendant of a closing subtree was final at the first read and is open under the
+    /// locks now: locking its run row now would hold task rows already. The caller
+    /// rolls the transaction back and starts again, so the run row is locked before any task
+    /// row.
+    #[error("the subtree changed under the locks; roll back and retry")]
+    SubtreeChanged,
+    /// A subtree operation exhausted [`crate::tasks::MAX_SUBTREE_RETRIES`] attempts and the
+    /// subtree kept changing under its locks; it fails instead of looping while writers keep
+    /// reopening descendants.
+    #[error("the subtree kept changing under the locks after {0} attempts")]
+    SubtreeRetriesExhausted(u32),
     /// The content a write put under its key is gone: the sweep of unreferenced keys removed
     /// it before the metadata transaction locked the key row (`task-retention` D13, step 2).
     /// The writer puts again under a fresh key.

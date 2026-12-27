@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT text AS \"text!\" FROM transcript_items\n                 WHERE task_id = $1 AND run_id = $2 AND turn_id = $3\n                   AND kind = 'agent_message' AND text IS NOT NULL\n                 ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "text!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "text"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "680c1de2362da984272ec01d8059a9d84ccdd69d2e47d7108228b03cd7fc3333"
+}

@@ -114,32 +114,28 @@ impl WebhookApplier {
             } else {
                 PullRequestStates::new()
             };
-        let mut tx = self.pool.begin().await?;
-        let applied = async {
-            if let WebhookEvent::PullRequestClosed {
-                merged: true,
-                actor,
-                ..
-            } = event
-            {
-                if !complete_on_merge_tx(&mut tx, task_id, actor, &states).await? {
-                    tracing::debug!(task_id = %task_id, "merge already applied");
+        // A reopened descendant rolls back and retries, bounded by df_db::tasks::subtree_retry_or_fail.
+        let mut attempt = 1;
+        loop {
+            let mut tx = self.pool.begin().await?;
+            match apply_event_tx(&mut tx, task_id, event, &states).await {
+                Ok(()) => {
+                    tx.commit().await?;
+                    return Ok(());
                 }
-            } else {
-                queue_event_tx(&mut tx, task_id, event).await?;
+                Err(OrchestratorError::Db(df_db::DbError::SubtreeChanged)) => {
+                    tx.rollback().await?;
+                    df_db::tasks::subtree_retry_or_fail(attempt)?;
+                    attempt += 1;
+                }
+                // A deleted task takes no messages and no changes; the event is dropped, not
+                // retried (`task-retention` D9).
+                Err(OrchestratorError::Db(df_db::DbError::TaskDeleted(key))) => {
+                    tracing::debug!(task = %key, "webhook event of a deleted task dropped");
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
             }
-            tx.commit().await?;
-            Ok::<(), OrchestratorError>(())
-        }
-        .await;
-        match applied {
-            // A deleted task takes no messages and no changes; the event is dropped, not
-            // retried (`task-retention` D9).
-            Err(OrchestratorError::Db(df_db::DbError::TaskDeleted(key))) => {
-                tracing::debug!(task = %key, "webhook event of a deleted task dropped");
-                Ok(())
-            }
-            result => result,
         }
     }
 
@@ -175,6 +171,29 @@ impl WebhookApplier {
         }
         Ok(wakes)
     }
+}
+
+/// Applies one webhook event to `task_id` in the caller's transaction: a merge records the merge
+/// and closes the subtree, any other event is queued as a message.
+async fn apply_event_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    task_id: TaskId,
+    event: &WebhookEvent,
+    states: &PullRequestStates,
+) -> Result<(), OrchestratorError> {
+    if let WebhookEvent::PullRequestClosed {
+        merged: true,
+        actor,
+        ..
+    } = event
+    {
+        if !complete_on_merge_tx(tx, task_id, actor, states).await? {
+            tracing::debug!(task_id = %task_id, "merge already applied");
+        }
+    } else {
+        queue_event_tx(tx, task_id, event).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

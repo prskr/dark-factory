@@ -54,6 +54,12 @@ pub(crate) enum Observation {
     Turn {
         stop_reason: StopReason,
     },
+    /// A turn ended without a Completion and nothing else continues the task (a stall, design D6
+    /// of `wake-parent-on-stopped-subtask`); `model` is the model of the run's persona, read from
+    /// the database.
+    Stall {
+        model: String,
+    },
     ToolCall {
         kind: ToolKind,
         origin: ToolOrigin,
@@ -77,6 +83,7 @@ pub struct Metrics {
     runs_ended: Counter<u64>,
     run_duration: Histogram<f64>,
     turns: Counter<u64>,
+    stalls: Counter<u64>,
     tokens: Counter<u64>,
     tool_calls: Counter<u64>,
     pushes: Counter<u64>,
@@ -115,6 +122,12 @@ impl Metrics {
             turns: meter
                 .u64_counter("df.agent.turns")
                 .with_description("Agent turns that ended")
+                .build(),
+            stalls: meter
+                .u64_counter("df.agent.stalls")
+                .with_description(
+                    "Turns that ended without a Completion while nothing else continues the task",
+                )
                 .build(),
             tokens: meter
                 .u64_counter("df.agent.tokens")
@@ -221,6 +234,16 @@ impl Metrics {
                             project.clone(),
                             persona.clone(),
                             KeyValue::new("stop_reason", reason),
+                        ],
+                    );
+                }
+                Observation::Stall { model } => {
+                    self.stalls.add(
+                        1,
+                        &[
+                            project.clone(),
+                            persona.clone(),
+                            KeyValue::new("model", self.models.map(model)),
                         ],
                     );
                 }

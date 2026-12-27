@@ -168,6 +168,59 @@ fn a_subtask_marker_makes_it_ask_its_parent() {
     );
 }
 
+/// The steps the `delegation` script plays for a turn with `prompt`.
+fn delegation_steps_for(prompt: &str) -> Vec<Step> {
+    let script = Script::from_yaml_str(include_str!("../../scripts/delegation.yaml")).unwrap();
+    Step::expand(script.sessions.new[0].steps.clone(), prompt)
+}
+
+#[test]
+fn the_delegation_script_continues_a_stalled_child() {
+    // The stall scenario of `crates/df-e2e/tests/delegation.rs`: the coordinator (`[stall-coord]`)
+    // creates the child that stalls (`[stall-child]`), the stalled-child message wakes it, and it
+    // continues the child (`[stall-continue]`), which then completes.
+    let creation = delegation_steps_for("[stall-coord] Get the greeting written.");
+    let created = creation
+        .iter()
+        .find_map(|step| match step {
+            Step::Mcp(mcp) if mcp.tool == "create_task" => Some(mcp),
+            _ => None,
+        })
+        .expect("the coordinator creates the child");
+    assert!(
+        created.args["prompt"]
+            .as_str()
+            .is_some_and(|prompt| prompt.contains("[stall-child]")),
+        "{created:?}"
+    );
+
+    let stalled = "DG-9 \"Stalling greeting\" stopped without calling complete_task, and nothing \
+        else will continue it. Stall 1 of 3 in a row.";
+    let wake_up = delegation_steps_for(stalled);
+    let continued = wake_up
+        .iter()
+        .find_map(|step| match step {
+            Step::Mcp(mcp) if mcp.tool == "send_message" => Some(mcp),
+            _ => None,
+        })
+        .expect("the woken coordinator continues the child");
+    assert_eq!(continued.args["task"].as_str(), Some("${stall}"));
+    assert!(
+        continued.args["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("[stall-continue]")),
+        "{continued:?}"
+    );
+
+    let completed = delegation_steps_for("[stall-continue] Continue with the tests.");
+    assert!(
+        completed
+            .iter()
+            .any(|step| matches!(step, Step::Mcp(mcp) if mcp.tool == "complete_task")),
+        "{completed:?}"
+    );
+}
+
 #[test]
 fn every_checked_in_script_loads_under_the_strict_parse() {
     // Keep in step with `scripts/`: Bazel gives the test the files as `compile_data` only.

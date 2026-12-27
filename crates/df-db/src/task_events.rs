@@ -15,8 +15,8 @@ use std::collections::VecDeque;
 
 use df_core::run_transition::{FinalizeReason, RunEvent};
 use df_core::task_transition::{
-    ActiveRun, ChildEnd, ChildEnded, Effect, First, Notice, PrState, StopScope, TaskEvent,
-    TaskSnapshot, Transition, transition,
+    ActiveRun, ChildEnd, ChildEnded, ChildStalled, Effect, First, Notice, PrState, StallFacts,
+    StopScope, TaskEvent, TaskSnapshot, Transition, transition,
 };
 use df_core::{Principal, RunState, TaskId, is_satisfied};
 use sqlx::{Postgres, Transaction};
@@ -42,6 +42,13 @@ pub(crate) enum Followup {
         child: TaskId,
         parent: TaskId,
         how: ChildEnd,
+    },
+    /// The parent hears of a stall of a child (design D4 of `wake-parent-on-stopped-subtask`).
+    /// The message is built from the child's rows when the follow-up is applied.
+    ChildStalled {
+        child: TaskId,
+        parent: TaskId,
+        stall: i32,
     },
 }
 
@@ -75,9 +82,17 @@ pub async fn apply_task_events(
                 parent,
                 TaskEvent::ChildEnded(load_child_ended(tx, child, how).await?),
             ),
+            Followup::ChildStalled {
+                child,
+                parent,
+                stall,
+            } => (
+                parent,
+                TaskEvent::ChildStalled(load_child_stalled(tx, child, stall).await?),
+            ),
         };
         // A follow-up never fails on a deleted target: a deleted task is always closed, so
-        // `DependencySatisfied` and `ChildEnded` change nothing on it.
+        // `DependencySatisfied`, `ChildEnded` and `ChildStalled` change nothing on it.
         let (_, more) = apply_one(tx, target, event, &cascade, false).await?;
         queue.extend(more);
     }
@@ -120,7 +135,7 @@ async fn apply_one(
         TaskEvent::RunEnded(end) => end.stop_requested_at,
         _ => None,
     };
-    let snapshot = load_snapshot(tx, task_id, after, reject_deleted).await?;
+    let snapshot = load_snapshot(tx, task_id, after, reject_deleted, &event).await?;
     let next =
         transition(&snapshot, event).map_err(|rejected| DbError::Conflict(rejected.to_string()))?;
     if next.touch || next.changes(&snapshot) {
@@ -191,15 +206,8 @@ pub(crate) async fn execute_effects(
                 write_audit_entry(&mut **tx, &entry).await?;
             }
             Effect::Publish(Notice::ParentTaskChanged) => {
-                let parent = sqlx::query_scalar!(
-                    "SELECT parent_id FROM tasks WHERE id = $1",
-                    task_id.as_uuid()
-                )
-                .fetch_one(&mut **tx)
-                .await?;
-                if let Some(parent) = parent {
-                    let task_id = TaskId::from_uuid(parent);
-                    publish(&mut **tx, &Notification::TaskChanged { task_id }).await?;
+                if let Some(parent) = parent_of(tx, task_id).await? {
+                    publish(&mut **tx, &Notification::TaskChanged { task_id: parent }).await?;
                 }
             }
             Effect::Publish(notice) => {
@@ -212,17 +220,20 @@ pub(crate) async fn execute_effects(
                 }
             }
             Effect::NotifyParent(how) => {
-                let parent = sqlx::query_scalar!(
-                    "SELECT parent_id FROM tasks WHERE id = $1",
-                    task_id.as_uuid()
-                )
-                .fetch_one(&mut **tx)
-                .await?;
-                if let Some(parent) = parent {
+                if let Some(parent) = parent_of(tx, task_id).await? {
                     followups.push(Followup::ChildEnded {
                         child: task_id,
-                        parent: TaskId::from_uuid(parent),
+                        parent,
                         how: *how,
+                    });
+                }
+            }
+            Effect::NotifyParentOfStall { stall } => {
+                if let Some(parent) = parent_of(tx, task_id).await? {
+                    followups.push(Followup::ChildStalled {
+                        child: task_id,
+                        parent,
+                        stall: *stall,
                     });
                 }
             }
@@ -236,6 +247,20 @@ pub(crate) async fn execute_effects(
         }
     }
     Ok(followups)
+}
+
+/// The parent of `task_id`, if it has one.
+async fn parent_of(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+) -> Result<Option<TaskId>, DbError> {
+    let parent = sqlx::query_scalar!(
+        "SELECT parent_id FROM tasks WHERE id = $1",
+        task_id.as_uuid()
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(parent.map(TaskId::from_uuid))
 }
 
 /// Archives the chat by `by` now, or with `None` takes it out of the archive.
@@ -370,6 +395,54 @@ async fn load_child_ended(
     })
 }
 
+/// What the parent is told about the stalled child, read from the child's rows as they are now
+/// (design D4 of `wake-parent-on-stopped-subtask`): its key, title and pull request, and the
+/// last text its agent wrote in its last turn — the newest agent message with text of the turn
+/// of the newest `turn_ended` item. A turn without one has `None`.
+async fn load_child_stalled(
+    tx: &mut Transaction<'_, Postgres>,
+    child: TaskId,
+    stall: i32,
+) -> Result<ChildStalled, DbError> {
+    let facts = sqlx::query!(
+        "SELECT key, title, pr_url FROM tasks WHERE id = $1",
+        child.as_uuid()
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    let last_turn = sqlx::query!(
+        r#"SELECT run_id, turn_id FROM transcript_items
+         WHERE task_id = $1 AND kind = 'turn_ended'
+         ORDER BY id DESC LIMIT 1"#,
+        child.as_uuid()
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    let last_text = match last_turn {
+        Some(turn) => {
+            sqlx::query_scalar!(
+                r#"SELECT text AS "text!" FROM transcript_items
+                 WHERE task_id = $1 AND run_id = $2 AND turn_id = $3
+                   AND kind = 'agent_message' AND text IS NOT NULL
+                 ORDER BY id DESC LIMIT 1"#,
+                child.as_uuid(),
+                turn.run_id,
+                turn.turn_id,
+            )
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+        None => None,
+    };
+    Ok(ChildStalled {
+        key: facts.key,
+        title: facts.title,
+        stall,
+        pr_url: facts.pr_url,
+        last_text,
+    })
+}
+
 /// Whether a dependency of the stored `kind` is satisfied by a target with these first-times.
 fn dependency_satisfied(
     kind: &str,
@@ -394,15 +467,19 @@ fn notification(notice: Notice, task_id: TaskId) -> Notification {
 /// Locks the task row and reads what the rules need. With `after`, only messages queued after
 /// that time count as undelivered: for a run a board member stopped, the earlier ones wait for
 /// the next message. With `reject_deleted`, a deleted task is [`DbError::TaskDeleted`]: deleted
-/// tasks are final, no event applies to them (`task-retention` D9).
+/// tasks are final, no event applies to them (`task-retention` D9). The stall facts of design D2
+/// of `wake-parent-on-stopped-subtask` are read for `TurnEnded` only; every other event never
+/// reports a stall.
 async fn load_snapshot(
     tx: &mut Transaction<'_, Postgres>,
     task_id: TaskId,
     after: Option<Timestamp>,
     reject_deleted: bool,
+    event: &TaskEvent,
 ) -> Result<TaskSnapshot, DbError> {
     let row = sqlx::query!(
-        r#"SELECT t.status, t.resume_at, t.auto_resumes, t.pr_number IS NOT NULL AS "has_pr!",
+        r#"SELECT t.status, t.resume_at, t.auto_resumes, t.stalls_in_a_row,
+             t.pr_number IS NOT NULL AS "has_pr!",
              t.pr_merged_at IS NOT NULL AS "merged!", t.parent_id IS NOT NULL AS "has_parent!",
              t.kind, t.archived_at IS NOT NULL AS "archived!", t.read_only_workspace,
              t.key, t.branch, t.deleted_at IS NOT NULL AS "deleted!",
@@ -487,6 +564,76 @@ async fn load_snapshot(
         existing_branch,
         task_branch_ever_pushed: task_branch_ever_pushed(tx, task_id).await?,
         is_base_task,
+        stalls_in_a_row: row.stalls_in_a_row,
+        stall_facts: if matches!(event, TaskEvent::TurnEnded) {
+            Some(load_stall_facts(tx, task_id).await?)
+        } else {
+            None
+        },
+    })
+}
+
+/// The facts that decide whether the end of a turn is a stall (design D2 of
+/// `wake-parent-on-stopped-subtask`), read from the rows the real events wrote. The last turn is
+/// the newest `turn_ended` item of the task; its messages are the `user_message` items of its
+/// `(run_id, turn_id)`, whose payloads carry the author as the runtime echoed it.
+async fn load_stall_facts(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: TaskId,
+) -> Result<StallFacts, DbError> {
+    // A board member interrupted the last turn when its `TurnEnded` event names one.
+    let interrupted = sqlx::query_scalar!(
+        r#"SELECT payload #>> '{turnEnded,interruptedBy}'
+         FROM transcript_items
+         WHERE task_id = $1 AND kind = 'turn_ended'
+         ORDER BY id DESC LIMIT 1"#,
+        task_id.as_uuid(),
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten()
+    .is_some_and(|by| !by.is_empty());
+    // The turn that ended answered a board member's message when the newest turn with a message
+    // other than an automatic resume (`run.resumed`) has one with a human author. A turn started
+    // only by a resume continues the turn before it, so resume-only turns are skipped.
+    let answered_human = sqlx::query_scalar!(
+        r#"WITH turns AS (
+             SELECT run_id, turn_id, max(id) AS last_id,
+                    bool_or(payload #> '{userMessage,author}' -> 'human' IS NOT NULL) AS human,
+                    bool_or(payload #>> '{userMessage,author,system,reason}'
+                            IS DISTINCT FROM 'run.resumed') AS has_other
+             FROM transcript_items
+             WHERE task_id = $1 AND kind = 'user_message'
+             GROUP BY run_id, turn_id
+           )
+           SELECT human AS "human!"
+           FROM turns
+           WHERE has_other
+           ORDER BY last_id DESC
+           LIMIT 1"#,
+        task_id.as_uuid(),
+    )
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(false);
+    // A question or approval request of the task is pending, blocking or not.
+    let pending_request = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM agent_requests WHERE task_id = $1 AND state = $2
+           ) AS "pending!""#,
+        task_id.as_uuid(),
+        crate::requests::RequestState::Pending.as_str(),
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    let open_subtask = !crate::tasks::open_subtasks(&mut **tx, task_id)
+        .await?
+        .is_empty();
+    Ok(StallFacts {
+        interrupted,
+        answered_human,
+        pending_request,
+        open_subtask,
     })
 }
 
@@ -571,12 +718,14 @@ async fn write_status(
     next: &Transition,
 ) -> Result<(), DbError> {
     sqlx::query!(
-        "UPDATE tasks SET status = $2, resume_at = $3, auto_resumes = $4, updated_at = now()
+        "UPDATE tasks SET status = $2, resume_at = $3, auto_resumes = $4, stalls_in_a_row = $5,
+         updated_at = now()
          WHERE id = $1",
         task_id.as_uuid(),
         next.status.as_str(),
         next.resume_at.map(ToSqlx::to_sqlx),
         next.auto_resumes,
+        next.stalls_in_a_row,
     )
     .execute(&mut **tx)
     .await?;

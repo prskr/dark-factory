@@ -617,6 +617,9 @@ pub mod system_reason {
     pub const WEBHOOK: &str = "webhook";
     /// The message a parent gets when a subtask ends.
     pub const CHILD_ENDED: &str = "task.child_ended";
+    /// The message a parent gets when a subtask stalls (design D4 of
+    /// `wake-parent-on-stopped-subtask`).
+    pub const CHILD_STALLED: &str = "task.child_stalled";
     /// The message a parent gets when a subtask asks it a question.
     pub const QUESTION_ASKED: &str = "question.asked";
     /// The message a task gets when the issue of an approved `create-issue` request exists, or
@@ -629,13 +632,14 @@ pub mod system_reason {
     pub const FALLBACK_NAME: &str = "Dark Factory";
 
     /// Every reason above with the author name shown for it.
-    pub const NAMES: [(&str, &str); 9] = [
+    pub const NAMES: [(&str, &str); 10] = [
         (TASK_ASSIGNED, "Task assignment"),
         (RUN_RESUMED, "Resume"),
         (REQUEST_DECIDED, "Request decision"),
         (PUSH_REJECTED, "Push check"),
         (WEBHOOK, "Forge events"),
         (CHILD_ENDED, "Subtask update"),
+        (CHILD_STALLED, "Subtask stalled"),
         (QUESTION_ASKED, "Subtask question"),
         (ISSUE_CREATED, "Issue"),
         (RETENTION, "Task retention"),

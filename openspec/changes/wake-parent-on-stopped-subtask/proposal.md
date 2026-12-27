@@ -35,22 +35,26 @@ None.
 
 - `task-delegation`: what a stall is, the message to the parent and its content, the count of stalls in a row; the scenario "Child waits for a human".
 - `telemetry`: the counter `df.agent.stalls`.
+- `factory-tools`: the description of `complete_task` (design D5).
 
 ## Impact
 
-- **Code:** `crates/df-core/src/task_transition.rs`, `crates/df-core/src/domain.rs` (`system_reason`), `crates/df-db/src/task_events.rs`, `crates/df-db/src/run_events.rs`, `crates/df-db/src/runs.rs`; `crates/df-agent-channel/src/session.rs`, `crates/df-agent-channel/src/metrics.rs`; `contract/mcp/factory-tools.v2.json` (description only).
+- **Code:** `crates/df-core/src/task_transition.rs`, `crates/df-core/src/domain.rs` (`system_reason`), `crates/df-db/src/task_events.rs`, `crates/df-db/src/run_events.rs`, `crates/df-db/src/runs.rs`, `crates/df-db/src/tasks/tree.rs` (`lock_subtree`), `crates/df-db/src/tasks.rs` (`complete_on_merge_as_tx`); `crates/df-agent-channel/src/session.rs`, `crates/df-agent-channel/src/metrics.rs`, `crates/df-agent-channel/src/tools/delegation/merge.rs`, `crates/df-orchestrator/src/webhooks.rs` (the merge webhook path); `contract/mcp/factory-tools.v2.json` (description only).
 - **Database:** one column, `tasks.stalls_in_a_row`. No configuration key, no protobuf change, no new dependency.
 - **Docs:** `docs/content/using/delegation.md`, `docs/content/observability/telemetry.md`, `crates/df-agent-channel/docs/configuration.md`, `crates/df-core/docs/task-transitions.md`; `product/agent-playbook.md` and `crates/df-core/skills/dark-factory-basics/SKILL.md`.
 - **Domain model:** new glossary term **Stall**; **Parent task** changed. ADR-0043 amended (a parent also wakes when a child stalls). ADR-0055 stays: the stall uses its function, applier and transaction.
-- **Tech debt** (`cargo xtask tech-debt for --change openspec/changes/wake-parent-on-stopped-subtask`, run on 2026-12-24; every entry stays):
+- **Tech debt** (`cargo xtask tech-debt for --change openspec/changes/wake-parent-on-stopped-subtask`, run on 2026-12-24 and 2026-12-27; every entry but TD-158 stays):
+  - TD-68 (keep-alive tests wait on real deadlines, `crates/df-agent-channel/src/session/tests.rs`): out of scope; this change adds no keep-alive test.
   - TD-89 (the check enum exists three times, `crates/df-db/src/push_checks.rs`): out of scope; the design names this file only as the pattern for the limit.
   - TD-122 (the live appearance of the Artifacts tab has no browser test, `crates/df-e2e/tests/delegation.rs`): out of scope; this change only adds its own test to that file.
   - TD-142 (a teardown aborted at shutdown leaves the sandbox, `crates/df-agent-channel/src/session.rs`): out of scope; this change only records a metric there.
   - TD-147 (the base-branch rule exists twice in SQL, `crates/df-db/src/tasks/tree.rs`): out of scope; this change only calls `open_subtasks`.
+  - TD-157 (a queued parent and its subtask on the parent's branch can start in the same scheduler pass, `crates/df-db/src/runs.rs`): out of scope; this change doesn't touch the scheduler's admission, it only ends turns and queues messages.
+  - TD-158 (closing a subtree locks runs only of descendants that were open at the first read, `crates/df-db/src/tasks/tree.rs`): fixed by task 3.3, which deletes the entry. A stall of a reopened child ("Reopened after a Completion") holds the child's run row and waits for the parent, so this change makes the deadlock common (design D1, "Locks").
 
 ### Relation to other changes
 
-- **`subtask-closing-and-deadlocks`** (merged as a proposal, not built): no common requirement, either order works. Both edit the descriptions of `create_task` and `send_message` and the section "Delegating" of the base skill and the playbook. The sentences are different: this change edits the bullet "You wake on every child that ends", the other one the rule about the own branch and new bullets. The second to be built keeps both.
+- **`subtask-closing-and-deadlocks`** (archived 2026-12-26 as a proposal, not built; its sentences were kept): no common requirement. Both edit the descriptions of `create_task` and `send_message` and the section "Delegating" of the base skill and the playbook. The sentences are different: this change edits the bullet "You wake on every child that ends", the other one the rule about the own branch and new bullets, and this change kept the other one's sentences in the shared texts.
 - **`subtask-without-pr-done`** (not built): acts when `complete_task` was called, this change when it was not.
 - **`run-job-tool`** (not built): a task that waits for its job stays `running`, so it doesn't stall. The second to be built adds a test for this.
 - **`project-links-delegation`** (not built): a delegated task that stalls wakes its parent like a subtask. That change takes delegated tasks out of the open subtasks, so a parent that waits only for a delegated task would count as stalled. The second to be built has to decide this case. It also adds "Parent hears of a stalled child" to the requirement "Delegated task wakes its parent across projects", which lists by name what applies to delegated tasks.
