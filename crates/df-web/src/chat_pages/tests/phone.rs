@@ -22,7 +22,9 @@ async fn the_chat_list_is_a_page_with_a_project_picker_the_chats_the_archive_and
         "{picker}"
     );
     assert!(
-        list.contains("<nav aria-label=\"Projects\" class=\"hidden md:block\""),
+        list.contains(
+            "<nav aria-label=\"Projects\" class=\"hidden md:block -mx-2 max-h-[40dvh] overflow-y-auto\"",
+        ),
         "{list}"
     );
     assert!(
