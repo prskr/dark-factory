@@ -15,7 +15,8 @@ use df_db::git_pushes::RefUpdate;
 use df_db::push_checks::{ExceptionFinding, PUSH_CHECK_EXCEPTION, request_findings};
 use df_db::requests::RequestState;
 use df_proto::transcript::v1::{
-    Diff, Event, ToolCall, ToolCallContent, ToolCallStatus, ToolKind, event, tool_call_content,
+    Diff, Event, ToolCall, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolKind, event,
+    tool_call_content,
 };
 use sqlx::Executor;
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -555,6 +556,53 @@ pub async fn append_edit_tool_call(
         ..ToolCall::default()
     };
     append_call(pool, key, seq, call).await
+}
+
+/// Like [`append_tool_call`] for a call that is still running, with a command input.
+pub async fn append_running_tool_call(
+    pool: &PgPool,
+    key: &str,
+    seq: u64,
+    call_id: &str,
+    title: &str,
+) -> Result<()> {
+    let call = ToolCall {
+        tool_call_id: call_id.to_owned(),
+        title: title.to_owned(),
+        kind: ToolKind::Execute.into(),
+        status: ToolCallStatus::InProgress.into(),
+        raw_input_json: serde_json::json!({ "command": "cargo test" }).to_string(),
+        ..ToolCall::default()
+    };
+    append_call(pool, key, seq, call).await
+}
+
+/// Finishes the running call `call_id` of task `key` with the output `output`, as the runtime's
+/// update (see [`append_tool_call`] for the numbering).
+pub async fn finish_tool_call(
+    pool: &PgPool,
+    key: &str,
+    seq: u64,
+    call_id: &str,
+    output: &str,
+) -> Result<()> {
+    let task = df_core::TaskId::from_uuid(task_id(pool, key).await?);
+    let run = df_core::RunId::from_uuid(latest_run_id(pool, key).await?);
+    let update = Event {
+        schema_version: 1,
+        occurred_at: None,
+        turn_id: "e2e-streak".to_owned(),
+        kind: Some(event::Kind::ToolCallUpdate(ToolCallUpdate {
+            tool_call_id: call_id.to_owned(),
+            status: Some(ToolCallStatus::Completed.into()),
+            raw_output_json: Some(serde_json::json!(output).to_string()),
+            ..ToolCallUpdate::default()
+        })),
+    };
+    df_db::transcript::testing::store_event(pool, task, run, 1_000_000 + seq, update)
+        .await
+        .context("finish the tool call")?;
+    Ok(())
 }
 
 /// Appends `text` to the agent message `message` of the newest run of task `key` as the runtime's
