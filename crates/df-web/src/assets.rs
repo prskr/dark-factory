@@ -812,15 +812,34 @@ mod tests {
         assert!(js.contains("setSelectionRange(start, end)"), "{js}");
         // A keep template removes the list's cards it does not name.
         assert!(js.contains("dataset.requestKeep"), "{js}");
-        assert!(
-            js.contains("if (!keep.has(card.id)) card.remove();"),
-            "{js}"
-        );
+        assert!(js.contains("if (keep.has(card.id)) continue;"), "{js}");
         // Inserted cards are processed by htmx, or their forms would not post through it.
         assert_eq!(js.matches("htmx.process(card)").count(), 2, "{js}");
         // Delete.
         assert!(js.contains("dataset.requestDelete"), "{js}");
         assert!(js.contains("?.remove()"), "{js}");
+        // A removal never takes a card whose own request is in flight: it waits for the request
+        // to settle and takes the card only while it is still pending.
+        assert!(
+            js.contains("document.addEventListener('htmx:before:request'"),
+            "{js}"
+        );
+        assert!(
+            js.contains("document.addEventListener('htmx:finally:request'"),
+            "{js}"
+        );
+        assert!(
+            js.contains("if (inFlight.has(removed)) removalWaiting.add(removed);"),
+            "{js}"
+        );
+        assert!(
+            js.contains("if (inFlight.has(card.id)) removalWaiting.add(card.id);"),
+            "{js}"
+        );
+        assert!(
+            js.contains("if (current?.dataset.state === 'pending') current.remove();"),
+            "{js}"
+        );
     }
 
     #[test]

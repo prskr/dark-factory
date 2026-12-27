@@ -14,7 +14,7 @@ use df_e2e::fixture::{self, World};
 use df_e2e::wait::{RECONNECT_TIMEOUT, RUN_TIMEOUT, UI_TIMEOUT, eventually};
 use df_e2e::{data, db};
 use playwright_rs::expect;
-use playwright_rs::protocol::{AriaRole, GetByRoleOptions, Locator};
+use playwright_rs::protocol::{AriaRole, FulfillOptions, GetByRoleOptions, Locator, Route};
 
 const PG_QUESTION: &str = "Which PostgreSQL version should the chart default to?";
 const PARTS_QUESTION: &str = "Which parts does the change touch?";
@@ -61,6 +61,28 @@ async fn task_asking(world: &World, marker: &str) -> Result<String> {
             None,
         )
         .await
+}
+
+/// Answers the held route with the response its fetch got, once `release` is notified: the
+/// server has decided the request, but the browser gets the answer only when the test lets go.
+async fn fulfill_when_released(
+    route: Route,
+    release: Arc<tokio::sync::Notify>,
+) -> playwright_rs::Result<()> {
+    let response = route.fetch(None).await?;
+    release.notified().await;
+    let content_type = response
+        .headers()
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.clone());
+    let mut fulfill = FulfillOptions::builder()
+        .status(response.status())
+        .body(response.body().to_vec());
+    if let Some(content_type) = content_type {
+        fulfill = fulfill.content_type(content_type);
+    }
+    route.fulfill(fulfill.build()).await
 }
 
 /// The smallest height in px of the options and the "Answer" button of the card `id` on `phone`.
@@ -542,6 +564,93 @@ async fn a_card_answered_in_the_inbox_keeps_its_answer_after_the_live_update() -
                 .await
                 .context("the request raised after the answer arrives live")?;
             expect_text_in(&inbox, "Answered by", UI_TIMEOUT).await?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// Spec "Answered in the inbox": the delete of the card can overtake the response of the POST
+/// that answered it (the stream debounces, the response does not), and htmx drops a response
+/// whose target left the page. The card must stay until its own request settles and then show
+/// the answer. The route holds the POST response until the delete has reached the sink, so the
+/// order is forced and does not depend on timing.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_delete_that_overtakes_the_answer_post_still_shows_the_answer() -> Result<()> {
+    fixture::run(
+        "a_delete_that_overtakes_the_answer_post_still_shows_the_answer",
+        |world: Arc<World>| async move {
+            let key = task_asking(&world, "[kind-single]").await?;
+            let asked = db::question(&world.pool, &key, PG_QUESTION).await?;
+            let card = world.session.open_inbox_card(&world.env, asked.id).await?;
+
+            // Flag when the delete template of the card reaches the sink: the stream has sent
+            // it and the page has applied it (the component's own observer was created first
+            // and drains the sink before this one runs; the records still name the template).
+            let card_id = format!("request-{}", asked.id);
+            world
+                .session
+                .evaluate(
+                    "flag the delete of the card",
+                    &format!(
+                        r#"(() => {{
+  window.__deleteSeen = false;
+  const hits = (node) => {{
+    if (node instanceof HTMLTemplateElement) return node.dataset.requestDelete === '{card_id}';
+    if (node instanceof Element) return !!node.querySelector('template[data-request-delete="{card_id}"]');
+    return false;
+  }};
+  new MutationObserver((records) => {{
+    for (const r of records) for (const n of r.addedNodes) if (hits(n)) window.__deleteSeen = true;
+  }}).observe(document.querySelector('#request-updates'), {{ childList: true, subtree: true }});
+}})()"#
+                    ),
+                )
+                .await?;
+
+            // Hold the answer POST: fetch it, so the server decides the request and its stream
+            // sends the delete, but answer the browser only once the test lets go.
+            let release = Arc::new(tokio::sync::Notify::new());
+            let held = release.clone();
+            world
+                .session
+                .page
+                .route(&format!("**/requests/{}/answer", asked.id), move |route| {
+                    let held = held.clone();
+                    async move { fulfill_when_released(route, held).await }
+                })
+                .await?;
+
+            option_in(&card, AriaRole::Radio, "PostgreSQL 17")
+                .click(None)
+                .await?;
+            press_answer(&card).await?;
+
+            eventually(
+                "the delete of the card reaches the sink",
+                UI_TIMEOUT,
+                || async {
+                    let seen = world
+                        .session
+                        .evaluate("read the delete flag", "window.__deleteSeen")
+                        .await?;
+                    Ok((seen.trim_matches('"') == "true").then_some(()))
+                },
+            )
+            .await?;
+
+            // The delete was applied first; now the response of the POST arrives.
+            release.notify_one();
+
+            expect_text_in(&card, "Answered by", UI_TIMEOUT).await?;
+            assert_eq!(
+                db::answered_question(&world.pool, asked.id).await?.answer(),
+                Some(QuestionAnswer::Choice {
+                    selected: vec!["pg17".into()],
+                    other: None
+                })
+            );
             Ok(())
         },
     )
