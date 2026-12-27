@@ -84,6 +84,8 @@ Decision: the spec no longer promises it for tool calls. Agent messages stay rea
 - The load of one call is an `http.request` span with the route `/tasks/{key}/tool-calls/{item}`. The DEBUG spans `syntax.highlight` below it name the language and size.
 - `docs/content/observability/telemetry.md` explains both.
 
+**Before** (dev environment, Peter Kurfer, 2026-12-27, task 1.1): `transcript.render` duration 2.15 s, `highlight.secs` 1.9307, `markdown.secs` 0.0699, `diff_line.secs` 0.0018, `diff_word.secs` 0.0011, `transcript.html_bytes` 9,056,454. The stored size per kind (task 1.1, SQL result pending): to be added with the task key.
+
 ## Risks / Trade-offs
 
 - [The assumption is wrong and agent messages cause most of the highlighting] → Task 1.1 checks it before anything is built. The 9 MB of HTML would still shrink.
