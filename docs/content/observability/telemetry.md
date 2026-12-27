@@ -131,7 +131,7 @@ Only with `OTEL_TRACES_EXPORTER=otlp`. Attributes never contain credentials, pro
 | `<query summary>` | `db.system.name` (`postgresql`), `db.query.text` (the statement with placeholders, never bound values), `db.response.returned_rows` (one per SQL query that runs inside another span; the name is the summary `sqlx` reports, the span covers the query and is a child of the surrounding span) |
 | `db.acquire` | `db.system.name` (`postgresql`) (one per wait of 1 ms or longer for a connection of the database pool inside another span; the span covers the wait and is a child of the surrounding span) |
 | `transcript.load` | `transcript.items` (count of the transcript items; the run dividers of the view are not counted) (reading and folding the transcript of a task or chat page; the query spans of the read are its children) |
-| `transcript.render` | `transcript.items` (count, as in `transcript.load`), `transcript.html_bytes`, `markdown.calls`, `markdown.secs`, `highlight.calls`, `highlight.secs`, `diff_line.calls`, `diff_line.secs`, `diff_word.calls`, `diff_word.secs` (rendering the transcript of a task or chat page; the phase times are exclusive — the highlighting inside a Markdown fence or a diff counts as highlighting only — so they add up to at most the duration of the span, and the rest is HTML building) |
+| `transcript.render` | `transcript.items` (count, as in `transcript.load`), `transcript.html_bytes`, `markdown.calls`, `markdown.secs`, `highlight.calls`, `highlight.secs`, `diff_line.calls`, `diff_line.secs`, `diff_word.calls`, `diff_word.secs` (rendering the transcript of a task or chat page; a tool call row renders without its content, which loads when the row is opened, so the phase attributes cover the visible messages and thoughts only; the phase times are exclusive — the highlighting inside a Markdown fence or a diff counts as highlighting only — so they add up to at most the duration of the span, and the rest is HTML building) |
 | `syntax.highlight` | `syntax.name` (the syntect syntax, not the file extension or fence language), `input.bytes` (DEBUG level: one per highlighter call, exported only with `RUST_LOG=info,df_web=debug` or looser; a transcript can have thousands of items, so these spans exist per call, not per item) |
 
 Spans of the runtime and trace context propagation over the agent channel are not part of this.
@@ -204,7 +204,11 @@ export and exclude these pods from the node agent).
      attributes say where the render time went: `markdown.secs` (Markdown), `highlight.secs` (syntax
      highlighting), `diff_line.secs` and `diff_word.secs` (line and word diff), each with its `*.calls`
      count. The times are exclusive — highlighting inside a fence or a diff counts only as highlighting —
-     so whatever of the span's duration they do not cover is HTML building;
+     so whatever of the span's duration they do not cover is HTML building. A tool call row renders
+     without its content, so these attributes cover the visible messages and thoughts only; the content
+     of a row is rendered by the request that loads it when the row is opened, whose own `http.request`
+     span (route `/tasks/{key}/tool-calls/{item}` or `/chats/{key}/tool-calls/{item}`) carries the
+     `syntax.highlight` spans of that content below it;
    - `http.response.body` covers the streaming of the response body, `http.response.body.size` the
      bytes sent; the compression runs on its polls and shows as its `busy_ns`, the wait for the
      client as `idle_ns`. `http.request` ends when the handler returns the response, so the server
@@ -216,7 +220,8 @@ export and exclude these pods from the node agent).
    A span entered on each poll of a stream shows working and waiting time separately; for the
    synchronous render spans `busy_ns` is the interesting one.
 5. If `highlight.secs` is large, restart the control plane with `RUST_LOG=info,df_web=debug` and look at the
-   `syntax.highlight` spans below `transcript.render`: `syntax.name` is the language (the syntect syntax,
+   `syntax.highlight` spans below `transcript.render` (and below the `http.request` span of a load of a
+   tool call row, for its content): `syntax.name` is the language (the syntect syntax,
    not the extension or fence language the agent wrote) and `input.bytes` the size of the highlighted text,
    so the slow language and the oversized blocks show directly. At the default level these spans are
    disabled and cost nothing.

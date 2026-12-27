@@ -401,6 +401,7 @@ mod tests {
             "run_divider",
             "tool_row",
             "tool_group",
+            "tool_content",
             "webhook_row",
             "plan",
             "notice",
