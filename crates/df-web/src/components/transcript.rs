@@ -285,10 +285,22 @@ pub struct ToolRow<'a> {
     pub title: &'a str,
     pub kind: &'a str,
     pub status: ToolStatus,
-    pub locations: &'a [String],
-    /// The details: input, output, diffs, result.
-    pub blocks: &'a [ToolBlock],
-    pub truncated: bool,
+    /// What the panel holds (design D2, D4 of `lazy-tool-call-content`).
+    pub panel: ToolPanel<'a>,
+}
+
+/// What the panel of a tool call row holds.
+pub enum ToolPanel<'a> {
+    /// No content yet: the button that loads it (design D2). Pages, new rows and whole
+    /// transcripts render this; `path` is the path of the task or chat.
+    Load { path: &'a str },
+    /// The content itself: a changed row carries it in its live update (design D3).
+    Content {
+        locations: &'a [String],
+        /// The details: input, output, diffs, result.
+        blocks: &'a [ToolBlock],
+        truncated: bool,
+    },
 }
 
 /// One section of the details of a tool call.
@@ -442,13 +454,51 @@ pub fn tool_row(row: &ToolRow<'_>) -> Markup {
                 span class={"text-xs " (status_class)} { (row.status.label()) }
                 span class="text-faint transition-transform group-open:rotate-180" { (icon(Icon::ChevronDown)) }
             }
-            // The sunk panel, as under an opened thought.
-            div class="mb-3 space-y-3 rounded-lg bg-sunk p-3 text-sm" {
-                @for location in row.locations { div class="font-mono text-xs text-faint" { (location) } }
-                @for block in row.blocks { (tool_block(block)) }
-                @if row.truncated { div class="text-xs text-status-waiting-fg" { "Truncated" } }
+            // The sunk panel, as under an opened thought. `aria-live="off"`: the transcript is a
+            // log live region, and the loaded content must not count as an addition to it
+            // (design D2).
+            div class="mb-3 space-y-3 rounded-lg bg-sunk p-3 text-sm" aria-live="off" {
+                @match &row.panel {
+                    ToolPanel::Load { path } => (load_button(row.id, path)),
+                    ToolPanel::Content {
+                        locations,
+                        blocks,
+                        truncated,
+                    } => (tool_content(locations, blocks, *truncated)),
+                }
             }
         }
+    }
+}
+
+/// The button that loads the content of a row (design D2): opening the row (the `toggle` event
+/// of its `<details>`, for touch, mouse and keyboard) or pressing the button loads it. The answer
+/// replaces the button, so a loaded row has nothing left that could load again; after a failure
+/// the button is still there, and pressing it or reopening the row tries again. While the request
+/// runs, htmx sets the class `htmx-request` on the button and the stylesheet shows "Loading…"
+/// instead of "Load content".
+fn load_button(id: &str, path: &str) -> Markup {
+    // The id of the stored item is the number of the row's DOM id `item-<id>` (design D1).
+    let item = id.strip_prefix("item-").unwrap_or(id);
+    html! {
+        button type="button" hx-get=(format!("{path}/tool-calls/{item}")) hx-swap="outerHTML" hx-sync="this:drop"
+            hx-trigger="toggle[target.open] from:'closest details', click"
+            // The button disappears when the content arrives: the focus moves to the row's summary.
+            "x-on:click"="$el.closest('details').querySelector('summary').focus()"
+            class="tool-load w-fit cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs text-muted hover:text-text" {
+            span class="tool-load-label" { "Load content" }
+            span class="tool-load-loading" { "Loading\u{2026}" }
+        }
+    }
+}
+
+/// The content of an opened tool call row: the locations, the blocks and the note "Truncated".
+/// The load endpoint serves it (design D1) and a changed row renders it (design D3).
+pub fn tool_content(locations: &[String], blocks: &[ToolBlock], truncated: bool) -> Markup {
+    html! {
+        @for location in locations { div class="font-mono text-xs text-faint" { (location) } }
+        @for block in blocks { (tool_block(block)) }
+        @if truncated { div class="text-xs text-status-waiting-fg" { "Truncated" } }
     }
 }
 
@@ -891,36 +941,64 @@ mod tests {
     }
 
     #[test]
-    fn tool_row_summary_is_a_touch_target_and_shows_blocks() {
+    fn tool_row_summary_is_a_touch_target_and_the_panel_loads_the_content() {
+        let html = tool_row(&ToolRow {
+            id: "item-42",
+            title: "Run tests",
+            kind: "execute",
+            status: ToolStatus::Failed,
+            panel: ToolPanel::Load {
+                path: "/tasks/DF-1",
+            },
+        })
+        .into_string();
+        assert!(html.contains("<summary class=\"flex min-h-11"), "{html}");
+        assert!(html.contains("text-status-failed-fg"), "{html}");
+        // The panel holds the button that loads the content, and nothing of the content itself.
+        assert!(
+            html.contains("hx-get=\"/tasks/DF-1/tool-calls/42\"")
+                && html.contains("hx-swap=\"outerHTML\"")
+                && html.contains("hx-sync=\"this:drop\"")
+                && html
+                    .contains("hx-trigger=\"toggle[target.open] from:'closest details', click\""),
+            "{html}"
+        );
+        assert!(
+            html.contains(">Load content<") && html.contains("Loading"),
+            "{html}"
+        );
+        assert!(html.contains("aria-live=\"off\""), "{html}");
+        assert!(
+            !html.contains("Truncated") && !html.contains(">Input<"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn tool_content_shows_locations_blocks_and_the_truncated_note() {
         let blocks = vec![ToolBlock::Text {
             label: "Input",
             parts: vec![html! { "{}" }],
         }];
-        let html = tool_row(&ToolRow {
-            id: "ev-2",
-            title: "Run tests",
-            kind: "execute",
-            status: ToolStatus::Failed,
-            locations: &["src/lib.rs:3".to_string()],
-            blocks: &blocks,
-            truncated: true,
-        })
-        .into_string();
-        assert!(html.contains("<summary class=\"flex min-h-11"), "{html}");
-        assert!(html.contains("text-status-failed-fg") && html.contains("Truncated"));
-        assert!(html.contains("Input") && html.contains("src/lib.rs:3"));
+        let html = tool_content(&["src/lib.rs:3".to_string()], &blocks, true).into_string();
+        assert!(
+            html.contains("Input") && html.contains("src/lib.rs:3"),
+            "{html}"
+        );
+        assert!(html.contains("Truncated"), "{html}");
+        assert!(!html.contains("Load content"), "{html}");
     }
 
     #[test]
     fn tool_row_has_the_wrench_in_front_and_a_turning_chevron_at_the_end() {
         let html = tool_row(&ToolRow {
-            id: "ev-2",
+            id: "item-2",
             title: "Run tests",
             kind: "execute",
             status: ToolStatus::Completed,
-            locations: &[],
-            blocks: &[],
-            truncated: false,
+            panel: ToolPanel::Load {
+                path: "/tasks/DF-1",
+            },
         })
         .into_string();
         let wrench = html
@@ -933,7 +1011,7 @@ mod tests {
         assert!(html.find("completed").unwrap() < chevron, "{html}");
         assert!(
             html.contains(
-                "<details id=\"ev-2\" data-author=\"agent\" data-tool class=\"group ml-11\""
+                "<details id=\"item-2\" data-author=\"agent\" data-tool class=\"group ml-11\""
             ),
             "{html}"
         );
@@ -1174,20 +1252,10 @@ mod tests {
             label: "Output",
             parts: vec![html! { "d" }],
         }];
-        let html = tool_row(&ToolRow {
-            id: "ev-2",
-            title: "Edit",
-            kind: "edit",
-            status: ToolStatus::Completed,
-            locations: &[],
-            blocks: &blocks,
-            truncated: false,
-        })
-        .into_string();
+        let html = tool_content(&[], &blocks, false).into_string();
 
         let label = tag_around(&html, "Output");
         assert!(label.contains("uppercase"), "{label}");
-        assert!(html.contains("bg-sunk"), "{html}");
     }
 
     fn line(kind: LineKind, text: &str) -> DiffRow {

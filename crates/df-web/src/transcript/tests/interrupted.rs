@@ -23,7 +23,7 @@ fn row(folder: &Folder, dom_id: &str) -> String {
         .iter()
         .find(|item| item.dom_id == dom_id)
         .unwrap_or_else(|| panic!("no item {dom_id}"));
-    render_item(item).into_string()
+    render_item(item, Panel::Load(TASK_PAGE)).into_string()
 }
 
 /// A stored message or thought as the control plane would store it after a cut at the size cap.
@@ -129,8 +129,8 @@ fn a_message_cut_at_the_cap_shows_truncated_and_both_markers_read_in_one_order()
         ItemState::Interrupted,
     ));
 
-    let cut = render_item(&folder.items()[1]).into_string();
-    let both = render_item(&folder.items()[2]).into_string();
+    let cut = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
+    let both = render_item(&folder.items()[2], Panel::Load(TASK_PAGE)).into_string();
 
     assert!(
         cut.contains("\u{b7} truncated") && !cut.contains("interrupted"),
@@ -157,7 +157,7 @@ fn an_interrupted_tool_call_shows_the_marker_in_place_of_its_status_and_the_grou
     let folder = fold(&[tool_call(1, IN_PROGRESS), interrupt(2)]);
 
     let call = row(&folder, "item-1");
-    let group = render_group(folder.group_members(1)).into_string();
+    let group = render_group(folder.group_members(1), TASK_PAGE).into_string();
 
     // The marker sits where the status label does: after the kind, before the chevron.
     let kind_at = call.find(">execute<").expect("kind");
@@ -201,7 +201,7 @@ fn a_thought_cut_at_the_cap_shows_truncated_before_the_chevron() {
         .inner
         .apply(&stored_text(1, item::Kind::Thought, ItemState::Complete));
 
-    let thought = render_item(&folder.items()[1]).into_string();
+    let thought = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
 
     let marker_at = thought.find("truncated").expect("marker");
     let chevron_at = thought.find("group-open:rotate-180").expect("chevron");
@@ -235,10 +235,10 @@ fn a_message_of_a_lost_sandbox_is_followed_by_the_run_row_with_the_danger_tint()
         run_started_at: at(0),
     });
 
-    let ended = render_item(&folder.items()[2]).into_string();
+    let ended = render_item(&folder.items()[2], Panel::Load(TASK_PAGE)).into_string();
 
     assert!(
-        render_item(&folder.items()[1])
+        render_item(&folder.items()[1], Panel::Load(TASK_PAGE))
             .into_string()
             .contains("\u{b7} interrupted")
     );

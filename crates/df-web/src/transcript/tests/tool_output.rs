@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// The content of a finished call, as a changed row and the load endpoint render it (design D3).
 fn finished_tool(input: &str, output: &str, status: &str) -> String {
     let call = stored(
         1,
@@ -10,7 +11,29 @@ fn finished_tool(input: &str, output: &str, status: &str) -> String {
             "status": status, "rawInputJson": input,
             "content": [{"content": {"text": {"text": output}}}]}}),
     );
-    render_all(&fold(&[call]))
+    render_changed(&fold(&[call]))
+}
+
+#[test]
+fn a_page_render_shows_the_row_without_its_content() {
+    let call = stored(
+        1,
+        "t1",
+        json!({"toolCall": {"toolCallId": "c1", "title": "Run tests", "kind": "TOOL_KIND_EXECUTE",
+            "status": COMPLETED, "rawInputJson": "{}",
+            "content": [{"content": {"text": {"text": "41 passed"}}}]}}),
+    );
+    let html = render_all(&fold(&[call]));
+
+    // Title, kind and status stay; the content is nowhere in the page.
+    assert!(html.contains("Run tests") && html.contains("completed"), "{html}");
+    assert!(!html.contains("41 passed"), "{html}");
+    // The panel holds the button that loads the content of this call (design D2).
+    assert!(
+        html.contains("hx-get=\"/tasks/DF-1/tool-calls/1\"") && html.contains(">Load content<"),
+        "{html}"
+    );
+    assert!(html.contains("aria-live=\"off\""), "{html}");
 }
 
 #[test]
@@ -103,7 +126,7 @@ fn an_input_that_is_not_json_is_plain_escaped_text() {
 fn a_call_with_a_diff_shows_its_diffs_and_output_but_no_input_or_result() {
     // Call c1 has input, text output, a diff and a raw result.
     let folder = fold(&every_kind()[..7]);
-    let html = render_all(&folder);
+    let html = render_changed(&folder);
 
     let diff = &html[html.find("a.rs").unwrap()..];
     assert!(
@@ -124,7 +147,7 @@ fn the_raw_result_of_a_call_without_a_diff_is_pretty_json() {
         json!({"toolCall": {"toolCallId": "c1", "title": "Run", "kind": "TOOL_KIND_EXECUTE",
             "status": COMPLETED, "rawInputJson": "{}", "rawOutputJson": "{\"exit\":0}"}}),
     );
-    let html = render_all(&fold(&[call]));
+    let html = render_changed(&fold(&[call]));
 
     assert!(html.contains(">Input<"), "{html}");
     let result = &html[html.find(">Result<").unwrap()..];
