@@ -26,7 +26,10 @@ fn a_page_render_shows_the_row_without_its_content() {
     let html = render_all(&fold(&[call]));
 
     // Title, kind and status stay; the content is nowhere in the page.
-    assert!(html.contains("Run tests") && html.contains("completed"), "{html}");
+    assert!(
+        html.contains("Run tests") && html.contains("completed"),
+        "{html}"
+    );
     assert!(!html.contains("41 passed"), "{html}");
     // The panel holds the button that loads the content of this call (design D2).
     assert!(
