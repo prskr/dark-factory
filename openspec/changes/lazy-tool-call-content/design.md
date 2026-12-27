@@ -84,7 +84,7 @@ Decision: the spec no longer promises it for tool calls. Agent messages stay rea
 - The load of one call is an `http.request` span with the route `/tasks/{key}/tool-calls/{item}`. The DEBUG spans `syntax.highlight` below it name the language and size.
 - `docs/content/observability/telemetry.md` explains both.
 
-**Before** (dev environment, Peter Kurfer, 2026-12-27, task 1.1): `transcript.render` duration 2.15 s, `highlight.secs` 1.9307, `markdown.secs` 0.0699, `diff_line.secs` 0.0018, `diff_word.secs` 0.0011, `transcript.html_bytes` 9,056,454. The stored size per kind (task 1.1, SQL result pending): to be added with the task key.
+**Before** (dev environment, Peter Kurfer, 2026-12-27, task 1.1, task `DF-101`): `transcript.render` duration 2.15 s, `highlight.secs` 1.9307, `markdown.secs` 0.0699, `diff_line.secs` 0.0018, `diff_word.secs` 0.0011, `transcript.html_bytes` 9,056,454. Stored size per kind (`SELECT kind, count(*), sum(octet_length(payload::text)) ... GROUP BY kind`): `tool_call` 349 items, 2,300,661 bytes; `thought` 181, 336,719; `agent_message` 29, 48,910; `user_message` 6, 5,063; the rest under 2 KiB each. Tool calls hold clearly more text than agent messages (47x), and more than everything else together: the assumption holds.
 
 ## Risks / Trade-offs
 
