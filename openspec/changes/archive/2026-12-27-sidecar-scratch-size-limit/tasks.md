@@ -27,4 +27,4 @@ Each test is written first and fails before the code changes.
 
 ## 5. Checks
 
-- [ ] 5.1 Run `cargo clippy --all-targets --all-features -- -D warnings`, `cargo nextest run --workspace` and `openspec validate sidecar-scratch-size-limit --strict`; name the container-backed tests that could not run
+- [x] 5.1 Run `cargo clippy --all-targets --all-features -- -D warnings`, `cargo nextest run --workspace` and `openspec validate sidecar-scratch-size-limit --strict`; name the container-backed tests that could not run

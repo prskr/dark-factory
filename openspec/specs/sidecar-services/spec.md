@@ -7,7 +7,7 @@ Sidecars are service containers an admin defines for a project, such as a headle
 ## Requirements
 
 ### Requirement: Sidecar definition
-Users with the `admin` role SHALL create, edit, reorder and delete up to 5 sidecars per project, each with name, image, command and args, ports, env, resources, start probe (`tcp`, `http` or `none`), start timeout, scratch path, purpose (at most 500 characters), MCP endpoint, shared directory (default off) and repository files. Every change SHALL be audited. Board members without `admin` and agents SHALL have no way to create or change sidecars.
+Users with the `admin` role SHALL create, edit, reorder and delete up to 5 sidecars per project, each with name, image, command and args, ports, env, resources, start probe (`tcp`, `http` or `none`), start timeout, scratch path and size limit, purpose (at most 500 characters), MCP endpoint, shared directory (default off) and repository files. Every change SHALL be audited. Board members without `admin` and agents SHALL have no way to create or change sidecars.
 
 #### Scenario: Playwright sidecar
 - **WHEN** an admin adds sidecar `playwright` to project `DF` with image `mcr.microsoft.com/playwright/mcp@sha256:…`, port 8931, MCP endpoint on 8931 with path `/mcp`, requests `500m`/`1Gi`, limits `2`/`2Gi` and shared directory on
@@ -45,7 +45,7 @@ A sidecar name SHALL be a DNS label of 1–40 characters, unique in the project,
 - **THEN** the form shows the validation error "Use one of the sidecar's ports: 8931." at the MCP port
 
 ### Requirement: Sidecar resources
-CPU, memory and ephemeral storage requests and limits of a sidecar SHALL be optional; each missing value SHALL come from `sandbox.sidecarDefaultResources`, and the form SHALL show the instance defaults as placeholders of empty resource fields. Every request SHALL be at most its limit.
+A sidecar MAY set CPU and memory requests and limits and an ephemeral storage request, but no ephemeral storage limit; each missing value SHALL come from `sandbox.sidecarDefaultResources`, and the form SHALL show the instance defaults as placeholders of empty resource fields. A CPU or memory request SHALL be at most its limit.
 
 #### Scenario: Sidecar without resources
 - **WHEN** an admin saves sidecar `postgres` without requests and limits and the chart defaults apply
@@ -58,6 +58,25 @@ CPU, memory and ephemeral storage requests and limits of a sidecar SHALL be opti
 #### Scenario: Request above limit
 - **WHEN** an admin saves a sidecar with memory request `4Gi` and limit `2Gi`
 - **THEN** the form shows the validation error "The request is above the limit of 2Gi." at the memory request
+
+#### Scenario: Ephemeral storage request above the scratch size limit
+- **WHEN** an admin saves sidecar `postgres` with ephemeral storage request `3Gi`, a scratch path and scratch size limit `2Gi`
+- **THEN** it is stored, because the request also covers the writable layer and the logs
+
+### Requirement: Sidecar scratch size limit
+A sidecar with a scratch path MAY have a scratch size limit, a Kubernetes quantity above zero. It SHALL limit the scratch directory only. Without it, the scratch directory SHALL have no size limit. A scratch size limit without a scratch path SHALL be refused.
+
+#### Scenario: Scratch directory with a size limit
+- **WHEN** an admin saves sidecar `postgres` with scratch path `/var/lib/scratch` and scratch size limit `2Gi`
+- **THEN** it is stored, and the sidecar's page shows both values again
+
+#### Scenario: Size limit without a scratch path
+- **WHEN** an admin saves sidecar `playwright` with scratch size limit `512Mi` and no scratch path
+- **THEN** the form shows the validation error "Set a scratch path, or leave this empty." at the scratch size limit and nothing is stored
+
+#### Scenario: Invalid size limit
+- **WHEN** an admin saves a sidecar with a scratch path and scratch size limit `0` or `lots`
+- **THEN** the form shows the validation error "Use a Kubernetes quantity above zero such as 1Gi." at the scratch size limit and nothing is stored
 
 ### Requirement: Sidecar env
 Env names SHALL be C identifiers; `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `http_proxy`, `https_proxy` and `no_proxy` SHALL be rejected, because every sidecar gets the agent's proxy settings. The form SHALL say that env values are plain text, not for secrets ("Values are stored and shown as plain text. Use development values only, never secrets.").
