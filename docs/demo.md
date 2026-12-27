@@ -184,7 +184,7 @@ The suite repeats: with `E2E_REPEAT=2` (or a second run of the script on a kept 
 | `<test name>/screenshot.png`, `console.txt` | The browser of the failed test (see [Fixture and cleanup](#fixture-and-cleanup)). |
 | `cluster/<namespace>-<pod>.log` | The last 500 lines of the control plane, the gateway, every sandbox pod, Forgejo and the fake upstream, and `<pod>.previous.log` where a container restarted. Written by `just e2e-local` when the run fails. |
 
-CI uploads the directory as the artifact `e2e-artifacts` when the job fails (`.github/workflows/e2e.yaml`).
+CI uploads the directory as the artifact `e2e-artifacts` when the job fails and also when it is cancelled (`.github/workflows/e2e.yaml`, `if: failure() || cancelled()`), a job that hits `timeout-minutes` included; a cancellation by `cancel-in-progress` (a newer push) uploads too.
 
 | Test | Scenarios (`openspec/specs/task-delivery/spec.md`) |
 |---|---|
