@@ -586,7 +586,10 @@ run_suite() {
   [[ "$repeat" =~ ^[1-9][0-9]*$ ]] || { echo "E2E_REPEAT must be a positive number, got '$repeat'" >&2; exit 1; }
   for ((run = 1; run <= repeat; run++)); do
     ((repeat > 1)) && log "Test run $run of $repeat"
-    cargo test -p df-e2e "${suite_tests[@]}" -- "${test_args[@]}"
+    # `--no-fail-fast` is a cargo option (before `--`): every test binary runs, also after a failure,
+    # so one run shows all of the failures. Cargo still exits non-zero when any test failed, so
+    # `set -e` stops the repetitions and the EXIT trap collects the cluster logs as today.
+    cargo test -p df-e2e --no-fail-fast "${suite_tests[@]}" -- "${test_args[@]}"
   done
 }
 
