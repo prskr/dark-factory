@@ -86,6 +86,8 @@ Decision: the spec no longer promises it for tool calls. Agent messages stay rea
 
 **Before** (dev environment, Peter Kurfer, 2026-12-27, task 1.1, task `DF-101`): `transcript.render` duration 2.15 s, `highlight.secs` 1.9307, `markdown.secs` 0.0699, `diff_line.secs` 0.0018, `diff_word.secs` 0.0011, `transcript.html_bytes` 9,056,454. Stored size per kind (`SELECT kind, count(*), sum(octet_length(payload::text)) ... GROUP BY kind`): `tool_call` 349 items, 2,300,661 bytes; `thought` 181, 336,719; `agent_message` 29, 48,910; `user_message` 6, 5,063; the rest under 2 KiB each. Tool calls hold clearly more text than agent messages (47x), and more than everything else together: the assumption holds.
 
+**Render time of one load** (sandbox, release build, 2026-12-27, task 5.2): the sandbox cannot run the server (no PostgreSQL), so this measures the render function `transcript::tool_call_content` alone — no database read, no axum response, no network. A typical row (about 7 kB of console output) renders in 31 ms cold (the first render in the process, where the lazy statics of the highlighter and the renderers initialize, as on the first request after a start) and 0.15–0.24 ms warm, into 8.6 kB of HTML. A large row (a diff with about 64 kB per side, 150 kB of content) renders in 212 ms cold and 180–195 ms warm, into 4.8 MB of HTML. The server time of the deployed endpoint (first request after a start and a later one) stays to be measured with task 5.2.
+
 ## Risks / Trade-offs
 
 - [The assumption is wrong and agent messages cause most of the highlighting] → Task 1.1 checks it before anything is built. The 9 MB of HTML would still shrink.
