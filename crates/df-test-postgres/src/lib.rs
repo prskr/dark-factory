@@ -137,6 +137,15 @@ pub async fn migrated_pool(migrator: &Migrator) -> PgPool {
 /// # Panics
 /// When no connection waits for a lock within 10 seconds.
 pub async fn wait_for_lock_wait(pool: &PgPool) {
+    wait_for_lock_waits(pool, 1).await;
+}
+
+/// Waits until `n` connections of the pool's database wait for a lock, for a test that holds a
+/// row and checks that several transactions queue behind it.
+///
+/// # Panics
+/// When fewer than `n` connections wait for a lock within 10 seconds.
+pub async fn wait_for_lock_waits(pool: &PgPool, n: i64) {
     let wait = async {
         loop {
             let waiting: i64 = sqlx::query_scalar(
@@ -146,7 +155,7 @@ pub async fn wait_for_lock_wait(pool: &PgPool) {
             .fetch_one(pool)
             .await
             .expect("read pg_stat_activity");
-            if waiting > 0 {
+            if waiting >= n {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;

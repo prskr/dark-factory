@@ -553,19 +553,23 @@ async fn release_idle_chat_run(
 /// forwards it), otherwise back to `running` for both. A `finalizing` or terminal run is never
 /// moved: once the control plane decided to end it, the runtime cannot reopen it.
 ///
+/// Returns whether the turn end stalled the task (design D6 of
+/// `wake-parent-on-stopped-subtask`): the session counts it in `df.agent.stalls`. A phase that
+/// changes nothing — a replayed message, a run already in the phase — stalls nothing.
+///
 /// The caller holds the task row lock (see `queue_message`).
 pub async fn set_idle_tx(
     tx: &mut Transaction<'_, Postgres>,
     run_id: RunId,
     idle: bool,
-) -> Result<(), DbError> {
+) -> Result<bool, DbError> {
     let event = if idle {
         RunEvent::TurnEnded
     } else {
         RunEvent::TurnStarted
     };
-    apply_run_event(tx, run_id, event, &RunEnv::none()).await?;
-    Ok(())
+    let applied = apply_run_event(tx, run_id, event, &RunEnv::none()).await?;
+    Ok(applied.is_some_and(|applied| applied.stalled))
 }
 
 /// Result of [`end_run`].

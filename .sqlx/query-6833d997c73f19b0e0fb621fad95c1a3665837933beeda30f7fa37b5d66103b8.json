@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT payload #>> '{turnEnded,interruptedBy}'\n         FROM transcript_items\n         WHERE task_id = $1 AND kind = 'turn_ended'\n         ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "?column?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6833d997c73f19b0e0fb621fad95c1a3665837933beeda30f7fa37b5d66103b8"
+}

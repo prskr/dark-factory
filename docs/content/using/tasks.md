@@ -84,8 +84,9 @@ its old messages. Every row of the task list shows the avatar of the task's pers
 (its label is the display name), and the persona in the details is the avatar, the display name and
 the `@handle`, linked to the persona list. In the queued-message stack, messages from agents and
 the system are prefixed with their name; your own messages have none. System authors use
-readable names instead of internal reason codes: **Task assignment**, **Resume**, **Request decision**,
-**Push check**, **Forge events** and **Subtask update**. Other system authors show **Dark Factory**.
+readable names instead of internal reason codes: **Task assignment**, **Resume**, **Request
+decision**, **Push check**, **Forge events**, **Subtask update** and **Subtask stalled**. Other
+system authors show **Dark Factory**.
 [Request decisions](requests.md#what-happens-on-a-decision) appear on their cards; their delivery
 messages are hidden by default.
 

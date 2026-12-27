@@ -20,6 +20,7 @@ mod pr_sync;
 mod read_only;
 mod read_only_migrations;
 mod retention_migration;
+mod stall;
 mod status_changes;
 mod stop;
 mod stop_ordering;

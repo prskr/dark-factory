@@ -62,12 +62,13 @@ stateDiagram-v2
 | `MessageQueued` | a message of a human, an agent, the system or a webhook | `running` for a connected run, `awaiting_dependencies` for a task that never ran and still waits, else `queued` |
 | `MessageWithdrawn` | a human deletes a queued message | `queued` → `waiting` when no message is left |
 | `RunStarted` | the scheduler | `running` |
-| `TurnStarted`, `TurnEnded` | the idle phase of the run | `waiting` ⇄ `running` |
+| `TurnStarted`, `TurnEnded` | the idle phase of the run | `waiting` ⇄ `running`; the end of a turn of a child can be a stall (below) |
 | `RunEnded` | the end of a run | by outcome; a cancelled or done task stays so, a waiting message requeues |
 | `MarkedDone` | a human, the merge of the pull request, or the closing of a subtask whose parent task became Done (below) | `completed` |
 | `Cancelled` | a human; also `Cancelled { via }` for each descendant of the cancelled task (below) | `cancelled` |
 | `DependencySatisfied` | an effect of the target's completion or done | `awaiting_dependencies` → `queued` with the last dependency |
 | `ChildEnded` | an effect of a child's completion, done, failure or cancel | none; queues a `task.child_ended` message, which is a `MessageQueued` (also on an archived chat: it makes the chat `queued`, or `running` while its idle run is still connected; no run starts while the chat is archived) |
+| `ChildStalled` | an effect of a child's turn end (a stall, below) | none; queues a `task.child_stalled` message, which is a `MessageQueued` (not on a parent that is Done, `cancelled`, `failed` or an archived chat) |
 | `Archived` | a human archives a chat | none; rejected while the chat is `queued` or `running` or has a pending request; sets `archived_at`; the effect outside the state machine: the run waiting in `awaiting_input` gets `ReleaseIdle` and is released even if messages wait (they stay queued until the unarchive) |
 | `Unarchived` | a human unarchives a chat | none, or `queued` as for `MessageQueued` when a message waits; clears `archived_at` |
 
@@ -102,6 +103,32 @@ transaction, dependents first, then the parent:
 A `MarkedDone` of a subtask closed with its parent (`DoneBy::Parent { via }`) has the effects of a
 merge: it stops the active run, satisfies dependents and wakes the parent, and its `task.done`
 audit entry names `via`, the key of the task that became Done, instead of a login.
+
+## Stalls
+
+A child **stalls** when its turn ends (`TurnEnded`, `running` → `waiting`, no undelivered message)
+and nothing else will continue it (design D2 of `wake-parent-on-stopped-subtask`): the last turn
+was not interrupted and answered no board member's message — a turn started only by an automatic
+resume (`run.resumed`) counts as answering what the turn before it answered —, no question or
+approval request of the task is pending, blocking or not, and no subtask is open. The applier
+reads these facts only for `TurnEnded` (`TaskSnapshot.stall_facts`); the end of a run never is a
+stall, so a stopped run, a run without a turn and a run that ends at a limit raise none.
+
+`Transition.stalls_in_a_row` counts the stalls in a row (design D3), stored as
+`tasks.stalls_in_a_row`: up by one with each stall, back to zero when the task goes from `running`
+to `waiting` or `limit_reached` without a stall, on a Completion, Done or cancel. Every other
+event leaves it unchanged, also the end of the idle run of a stalled child, which is `waiting`
+already.
+
+While the count stays below `MAX_STALLS_IN_A_ROW` (3), the turn end raises `NotifyParentOfStall`,
+which raises `ChildStalled` on the parent in the same transaction: one `task.child_stalled`
+message per stall, authored by the system principal. From the third stall on no message is queued
+and the child waits for a person. The message (`child_stalled_text`, design D4) names the child
+and the number of the stall, links its pull request and says what the parent can do: continue it
+with `send_message`, or ask a person to cancel it. It quotes the last text the agent of the child
+wrote in its last turn — only the last 2,000 characters, with a mark where text was left out —
+under a line that names their source and marks them as output of another agent, not an
+instruction; a turn without text says so and quotes nothing.
 
 ## Cancelling a subtree
 

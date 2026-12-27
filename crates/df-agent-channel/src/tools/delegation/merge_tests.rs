@@ -24,6 +24,17 @@ async fn pool() -> PgPool {
     df_test_postgres::migrated_pool(&df_db::MIGRATOR).await
 }
 
+/// A pool on the migrated database with room for the notifier's two listener connections and
+/// the several holding transactions of the lock-ordering tests.
+async fn wide_pool() -> PgPool {
+    let pool = pool().await;
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(10)
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap()
+}
+
 fn merge(task: &str) -> df_proto::agent::v1::ToolCallRequest {
     call("merge_subtask_pr", json!({ "task": task }))
 }
@@ -550,4 +561,95 @@ async fn recording_a_merge_does_not_deadlock_with_a_run_end_of_a_descendant() {
 
     held.unwrap();
     recorded.unwrap();
+}
+
+// The two-pass merge path: the first pass of `record_merge` sees the completed child, a
+// message reopens it and its next turn ends in a stall that waits for the subtask's row the
+// recording holds. The recording rolls back and retries instead of locking the child's run row
+// while it holds task rows: both transactions commit, no deadlock.
+#[tokio::test]
+async fn recording_a_merge_retries_when_a_completed_child_reopens_and_stalls() {
+    let (env, rc) = setup(wide_pool().await).await;
+    let subtask = iteration(&env, &rc).await;
+    let child = subtask_of(&env, subtask, "completed").await;
+    sqlx::query("UPDATE task_messages SET delivered_at = now() WHERE task_id = $1")
+        .bind(child.id.as_uuid())
+        .execute(&env.ctx.pool)
+        .await
+        .unwrap();
+    // The holder pauses the recording between its first read and the locks, on the subtask's row.
+    let mut holder = env.ctx.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(subtask.as_uuid())
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    let merged = super::merge::Mergeable {
+        task: subtask,
+        number: 5,
+        url: "u".into(),
+        head: HEAD.into(),
+    };
+    let ctx = env.ctx.clone();
+    let rc = rc.clone();
+    let recording =
+        tokio::spawn(async move { super::merge::record_merge(&ctx, &rc, &merged).await });
+    df_test_postgres::wait_for_lock_wait(&env.ctx.pool).await;
+
+    // A message of the subtask's agent reopens the child; its next turn ends in a stall.
+    let author = df_core::Principal::agent(env.persona_id, "Linus", None, subtask);
+    df_db::queue_message(
+        &env.ctx.pool,
+        child.id,
+        author,
+        vec![df_db::text_block("continue".into(), false)],
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE task_messages SET delivered_at = now() WHERE task_id = $1")
+        .bind(child.id.as_uuid())
+        .execute(&env.ctx.pool)
+        .await
+        .unwrap();
+    let run = env.insert_run(child.id, 1, "running").await;
+    let mut tx = env.ctx.pool.begin().await.unwrap();
+    df_db::apply_task_event(
+        &mut tx,
+        child.id,
+        df_core::task_transition::TaskEvent::RunStarted,
+        &df_core::Principal::system("test"),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let stall = tokio::spawn({
+        let pool = env.ctx.pool.clone();
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            df_db::apply_run_event(
+                &mut tx,
+                run,
+                df_core::run_transition::RunEvent::TurnEnded,
+                &df_db::run_events::RunEnv::none(),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+    });
+    // The recording and the stall queue behind the holder on the subtask's row; the recording
+    // asked first.
+    df_test_postgres::wait_for_lock_waits(&env.ctx.pool, 2).await;
+    holder.commit().await.unwrap();
+
+    let (recorded, stalled) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(recording, stall)
+    })
+    .await
+    .expect("no deadlock");
+    recorded.unwrap().unwrap();
+    stalled.unwrap();
+
+    assert_eq!(status(&env, "DF-2").await, "completed");
+    assert_eq!(status(&env, &child.key.to_string()).await, "cancelled");
 }

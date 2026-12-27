@@ -60,6 +60,7 @@ never for replayed messages, so a crash between commit and recording loses the s
 | `df.runs.ended` | counter | | `project`, `persona`, `outcome` | `RunReport` |
 | `df.run.duration` | histogram | s | `project`, `persona`, `outcome` | run start to `RunReport` |
 | `df.agent.turns` | counter | | `project`, `persona`, `stop_reason` | `TurnEnded` |
+| `df.agent.stalls` | counter | | `project`, `persona`, `model` | a turn end that stalls the task: the agent stopped without a Completion and nothing else continues it; every stall counts, also one the parent is not told of |
 | `df.agent.tokens` | counter | | `project`, `persona`, `model`, `token_type` (`input`, `output`, `cache_read`, `cache_write`) | stored gateway usage records (a record that is stored twice counts once) |
 | `df.minion.tokens` | counter | | `job` (`task-title`, `persona-description`, `skill-description`, `continuation-summary`), `model`, `token_type` (as `df.agent.tokens`) | stored gateway usage records of the factory minion; these tokens are not counted in `df.agent.tokens` |
 | `df.minion.jobs` | counter | | `job`, `outcome` (`ok`, `failed`, `rejected_output`, `skipped`) | every factory minion job: `skipped` when the minion was off, `rejected_output` when the model's answer was empty or malformed |
@@ -92,6 +93,15 @@ Attributes that originate from the sandbox are bounded: `model` is cut to 64 byt
 values per process further ones are `other`. `persona` is the operator-defined persona handle, read from the
 database; it is not sandbox-originated and not bounded. Run ids, task keys, tool titles, repository URLs and
 hosts are never attributes.
+
+The share of stalls per persona — `df.agent.stalls` divided by the turns that ended with `end_turn` — shows
+which personas and prompts need work. `df.agent.turns` carries no `model`, so per model there is only the
+number of stalls:
+
+```promql
+sum by (project, persona) (rate(df_agent_stalls_total[1h]))
+  / sum by (project, persona) (rate(df_agent_turns_total{stop_reason="end_turn"}[1h]))
+```
 
 `df.storage.size` and `df.storage.table_size` are observable gauges that only the leader replica reports: a
 loop refreshes the cached values every 15 minutes and when the replica becomes leader, and a scrape reads the

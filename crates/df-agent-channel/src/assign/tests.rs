@@ -80,9 +80,42 @@ fn complete_task_is_described_for_runs_with_nothing_left_to_do() {
     assert!(
         complete.description.contains("leave nothing to do")
             && complete.description.contains("summary that says why")
-            && complete.description.contains("the task waits for a human"),
+            && complete.description.contains(
+                "the task stays unfinished, and your parent task or a human has to continue it"
+            ),
         "{}",
         complete.description
+    );
+}
+
+// Design D5 of `wake-parent-on-stopped-subtask`: the parent is also told of a child whose agent
+// stops without completing.
+#[test]
+fn create_task_description_says_a_stalled_child_also_wakes_the_parent() {
+    let tools = tool_descriptors();
+    let create = tools.iter().find(|t| t.name == "create_task").unwrap();
+    for term in [
+        "you also get a message when a child stops without completing: continue it with send_message",
+        "You do not get a message for a child that waits for a human",
+    ] {
+        assert!(
+            create.description.contains(term),
+            "{term}: {}",
+            create.description
+        );
+    }
+}
+
+// Design D5 of `wake-parent-on-stopped-subtask`.
+#[test]
+fn send_message_description_says_a_stalled_subtask_also_wakes_the_parent() {
+    let tools = tool_descriptors();
+    let send = tools.iter().find(|t| t.name == "send_message").unwrap();
+    assert!(
+        send.description
+            .contains("you are woken when the subtask ends again or stops without completing"),
+        "{}",
+        send.description
     );
 }
 

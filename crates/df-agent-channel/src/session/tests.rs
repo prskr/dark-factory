@@ -1172,7 +1172,7 @@ async fn a_run_that_ends_during_a_turn_keeps_the_message_held_back() {
 // --- metrics (`specs/telemetry/spec.md`) ---
 
 /// An environment whose channel records into the returned probe.
-async fn metrics_env() -> (Env, Probe) {
+pub(super) async fn metrics_env() -> (Env, Probe) {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let mut env = Env::new(pool).await;
     let probe = Probe::new();

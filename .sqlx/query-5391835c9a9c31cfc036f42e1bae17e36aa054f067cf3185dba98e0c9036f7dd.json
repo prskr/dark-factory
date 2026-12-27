@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.status, t.resume_at, t.auto_resumes, t.pr_number IS NOT NULL AS \"has_pr!\",\n             t.pr_merged_at IS NOT NULL AS \"merged!\", t.parent_id IS NOT NULL AS \"has_parent!\",\n             t.kind, t.archived_at IS NOT NULL AS \"archived!\", t.read_only_workspace,\n             t.key, t.branch, t.deleted_at IS NOT NULL AS \"deleted!\",\n             (t.parent_id IS NULL OR p.kind = 'chat' OR p.project_id <> t.project_id)\n                 AS \"top_level!\"\n         FROM tasks t LEFT JOIN tasks p ON p.id = t.parent_id\n         WHERE t.id = $1 FOR UPDATE OF t",
+  "query": "SELECT t.status, t.resume_at, t.auto_resumes, t.stalls_in_a_row,\n             t.pr_number IS NOT NULL AS \"has_pr!\",\n             t.pr_merged_at IS NOT NULL AS \"merged!\", t.parent_id IS NOT NULL AS \"has_parent!\",\n             t.kind, t.archived_at IS NOT NULL AS \"archived!\", t.read_only_workspace,\n             t.key, t.branch, t.deleted_at IS NOT NULL AS \"deleted!\",\n             (t.parent_id IS NULL OR p.kind = 'chat' OR p.project_id <> t.project_id)\n                 AS \"top_level!\"\n         FROM tasks t LEFT JOIN tasks p ON p.id = t.parent_id\n         WHERE t.id = $1 FOR UPDATE OF t",
   "describe": {
     "columns": [
       {
@@ -38,24 +38,35 @@
       },
       {
         "ordinal": 3,
+        "name": "stalls_in_a_row",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "stalls_in_a_row"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "has_pr!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "merged!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "has_parent!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "kind",
         "type_info": "Text",
         "origin": {
@@ -66,13 +77,13 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "archived!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "read_only_workspace",
         "type_info": "Bool",
         "origin": {
@@ -83,7 +94,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "key",
         "type_info": "Text",
         "origin": {
@@ -94,7 +105,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "branch",
         "type_info": "Text",
         "origin": {
@@ -105,13 +116,13 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "deleted!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "top_level!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -126,6 +137,7 @@
       false,
       true,
       false,
+      false,
       null,
       null,
       null,
@@ -138,5 +150,5 @@
       null
     ]
   },
-  "hash": "1c851cfd8d71f96252db5a7886679f9421db9e2e641360f173f71dd6e2183e4d"
+  "hash": "5391835c9a9c31cfc036f42e1bae17e36aa054f067cf3185dba98e0c9036f7dd"
 }

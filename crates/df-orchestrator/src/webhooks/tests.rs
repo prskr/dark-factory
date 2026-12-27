@@ -171,6 +171,52 @@ async fn merged_pr_redelivery_writes_one_audit_entry() {
     assert_eq!(asked, 1, "{:?}", env.forge.calls());
 }
 
+// The merge webhook retries when a child reopens under the locks of its first attempt (the
+// retry loop of the delivery, design D1 "Locks" of `wake-parent-on-stopped-subtask`): the first
+// read sees the completed child, a message of the parent's agent reopens it while the attempt
+// waits for the parent's row, and the rescan must roll back and retry instead of locking the
+// child's run row while task rows are held. Without the retry the delivery would fail with
+// `SubtreeChanged`.
+#[tokio::test]
+async fn a_merge_webhook_retries_when_a_child_reopens_under_its_locks() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool).await;
+    set_status(&env, "in_review").await;
+    let child = env.subtask_of(&env.task).await;
+    sqlx::query("UPDATE tasks SET status = 'completed' WHERE id = $1")
+        .bind(child.id.as_uuid())
+        .execute(&env.ctx.pool)
+        .await
+        .unwrap();
+
+    // Hold the parent's task row, so the first attempt blocks after its first read.
+    let mut hold = env.ctx.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(env.task.id.as_uuid())
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let applier = applier(&env);
+    let delivery = tokio::spawn(async move { applier.apply(&[merged("carol")]).await });
+    df_test_postgres::wait_for_lock_wait(&env.ctx.pool).await;
+
+    // The parent's agent reopens the child while the first attempt holds its locks.
+    df_db::tasks::queue_message(
+        &env.ctx.pool,
+        child.id,
+        Principal::agent(env.persona_id, "Linus", None, env.task.id),
+        vec![df_db::tasks::text_block("continue".to_string(), false)],
+    )
+    .await
+    .unwrap();
+    hold.rollback().await.unwrap();
+    delivery.await.unwrap().unwrap();
+
+    assert_eq!(status(&env, env.task.id).await, "completed");
+    assert_eq!(status(&env, child.id).await, "cancelled");
+    assert_eq!(done_audits(&env).await.len(), 1);
+}
+
 #[tokio::test]
 async fn merged_pr_by_the_bot_completes_the_task_under_wake_policy_none() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;

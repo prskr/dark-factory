@@ -9,6 +9,10 @@
 #    woken after each of them.
 # 3. The review's message makes the coordinator relay `[fix]` to the implementation, which
 #    completes a second time; the last wake-up changes nothing.
+# 4. `[stall-coord]` creates a child (`[stall-child]`) that ends its turn without `complete_task`:
+#    it stalls, the stalled-child message wakes the coordinator, which continues the child
+#    (`[stall-continue]`); e2e runs with `keepAliveSeconds: 0`, so the next turn is in a new run
+#    that resumes the session, and the child completes.
 sessions:
   new:
     - &turn
@@ -76,6 +80,42 @@ sessions:
                   task: "${impl}"
                   text: "[fix] Address the review findings."
             - say: "Relayed the findings."
+      - when:
+          prompt_contains: "[stall-coord]"
+          steps:
+            - mcp:
+                server: factory
+                tool: create_task
+                args:
+                  persona: e2e
+                  title: Stalling greeting
+                  prompt: "[stall-child] Write the greeting."
+                save:
+                  stall: /key
+            - say: "Delegated the stalling greeting; waiting for the child."
+      - when:
+          prompt_contains: "[stall-child]"
+          steps:
+            - say: "Wrote the greeting. Next I would write the tests."
+      - when:
+          prompt_contains: "stopped without calling complete_task"
+          steps:
+            - mcp:
+                server: factory
+                tool: send_message
+                args:
+                  task: "${stall}"
+                  text: "[stall-continue] Continue with the tests."
+            - say: "Told the stalling child to continue."
+      - when:
+          prompt_contains: "[stall-continue]"
+          steps:
+            - say: "Wrote the tests."
+            - mcp:
+                server: factory
+                tool: complete_task
+                args:
+                  summary: "Greeting written and tested."
       - end: end_turn
     - *turn
     - *turn

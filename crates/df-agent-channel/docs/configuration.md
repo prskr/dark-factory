@@ -278,6 +278,11 @@ result and runs its effects in the caller's transaction. Besides the table above
 - The message to the parent has the author `system` with reason `task.child_ended` and goes through
   the same rules as any message. No message is queued on a parent that is `completed`, `cancelled`
   or `failed`.
+- A child that stalls — its turn ends without a Completion and nothing else will continue it —
+  queues a message on its parent in the same transaction, authored by `system` with reason
+  `task.child_stalled`, for the first two stalls in a row; from the third on none is queued, and
+  none on a parent that is `completed`, `cancelled`, `failed` or an archived chat. What counts as a
+  stall and what the message contains: [Delegation](../../using/delegation.md#the-parent-hears-of-a-stalled-child).
 - Cross-task effects lock only the other task's row, never its run rows.
 
 The factory tools `create_task`, `list_personas` and `send_message` are described in
