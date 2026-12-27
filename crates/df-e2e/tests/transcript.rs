@@ -3,17 +3,22 @@
 //! environment of `E2eEnv`, so the tests are ignored by default.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
+use df_core::TaskStatus;
 use df_e2e::browser::{
-    DESKTOP, PHONE, Session, assert_no_sideways_scroll, diff_block, diff_block_selector,
+    DESKTOP, PHONE, Session, assert_no_sideways_scroll, button_in, diff_block, diff_block_selector,
 };
 use df_e2e::fixture::{self, World};
-use df_e2e::wait::{RUN_TIMEOUT, UI_TIMEOUT};
+use df_e2e::wait::{RECONNECT_TIMEOUT, RUN_TIMEOUT, UI_TIMEOUT, eventually};
 use df_e2e::{data, db};
 use df_proto::transcript::v1::Diff;
 use playwright_rs::expect;
-use playwright_rs::protocol::{AriaRole, GetByRoleOptions, Locator};
+use playwright_rs::protocol::{
+    AriaRole, ContinueOptions, FulfillOptions, GetByRoleOptions, Locator, Route,
+};
+use tokio::sync::Notify;
 
 /// What the first turn of the `[blocking-question]` script asks.
 const QUESTION: &str = "Which greeting should the file contain?";
@@ -453,4 +458,684 @@ async fn late_viewer_body(world: Arc<World>) -> Result<()> {
     .await;
     viewer.close_page().await;
     result
+}
+
+// --- Lazy tool call content (design D2, D3 of `lazy-tool-call-content`) ---
+
+/// The summary of the tool call row titled `title`.
+fn row_summary(transcript: &Locator, title: &str) -> Locator {
+    transcript
+        .get_by_text(title, true)
+        .locator("xpath=ancestor::summary")
+}
+
+/// The input of the calls these tests append (`db::append_tool_call`): the path in its JSON.
+const CALL_INPUT: &str = "src/lib.rs";
+
+/// Opens the row titled `title` of the transcript and waits for its content (the input).
+async fn open_row(session: &Session, title: &str) -> Result<Locator> {
+    let transcript = session.page.locator("#transcript");
+    let summary = row_summary(&transcript, title);
+    expect(summary.clone())
+        .with_timeout(UI_TIMEOUT)
+        .to_be_visible()
+        .await
+        .with_context(|| format!("the row {title} arrives"))?;
+    // The page has the row without its content.
+    expect(transcript.get_by_text(CALL_INPUT, false))
+        .with_timeout(UI_TIMEOUT)
+        .to_have_count(0)
+        .await
+        .context("the content is not in the page")?;
+    summary
+        .click(None)
+        .await
+        .with_context(|| format!("open {title}"))?;
+    expect(transcript.get_by_text(CALL_INPUT, false))
+        .with_timeout(UI_TIMEOUT)
+        .to_be_visible()
+        .await
+        .with_context(|| format!("the opened row {title} shows its content"))?;
+    Ok(transcript)
+}
+
+/// The answer of a load of a tool call row, fetched when the row is opened and delivered only
+/// when the test releases it: the way the scenarios "Slow answer" and "Change while the content
+/// loads" keep the content on its way.
+struct HeldLoad {
+    held: Arc<AtomicBool>,
+    release: Arc<Notify>,
+    delivered: Arc<AtomicBool>,
+}
+
+impl HeldLoad {
+    fn new() -> Self {
+        Self {
+            held: Arc::new(AtomicBool::new(false)),
+            release: Arc::new(Notify::new()),
+            delivered: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Installs the route that holds the answer of every load of tool call content.
+    async fn install(&self, session: &Session) -> Result<()> {
+        let (held, release, delivered) = (
+            Arc::clone(&self.held),
+            Arc::clone(&self.release),
+            Arc::clone(&self.delivered),
+        );
+        session
+            .page
+            .route("**/tool-calls/*", move |route| {
+                let (held, release, delivered) = (
+                    Arc::clone(&held),
+                    Arc::clone(&release),
+                    Arc::clone(&delivered),
+                );
+                async move { hold_answer(route, held, release, delivered).await }
+            })
+            .await
+            .context("route the loads of tool call content")
+    }
+
+    /// Waits until the answer of a load is fetched and held.
+    async fn wait_held(&self) -> Result<()> {
+        let held = Arc::clone(&self.held);
+        eventually("the answer of the load to be held", UI_TIMEOUT, move || {
+            let held = Arc::clone(&held);
+            async move { Ok(held.load(Ordering::SeqCst).then_some(())) }
+        })
+        .await
+    }
+
+    /// Delivers the held answer.
+    fn release(&self) {
+        self.release.notify_one();
+    }
+
+    /// Waits until the held answer is delivered to the page.
+    async fn wait_delivered(&self) -> Result<()> {
+        let delivered = Arc::clone(&self.delivered);
+        eventually("the held answer to be delivered", UI_TIMEOUT, move || {
+            let delivered = Arc::clone(&delivered);
+            async move { Ok(delivered.load(Ordering::SeqCst).then_some(())) }
+        })
+        .await
+    }
+}
+
+/// Fetches the answer of a load now and fulfils the request with it only once `release` is
+/// notified: while the test holds it, the answer is on its way and the row shows "Loading…".
+async fn hold_answer(
+    route: Route,
+    held: Arc<AtomicBool>,
+    release: Arc<Notify>,
+    delivered: Arc<AtomicBool>,
+) -> std::result::Result<(), playwright_rs::Error> {
+    let response = route.fetch(None).await?;
+    held.store(true, Ordering::SeqCst);
+    release.notified().await;
+    let result = route
+        .fulfill(
+            FulfillOptions::builder()
+                .status(response.status)
+                .body(response.body)
+                .content_type("text/html; charset=utf-8")
+                .build(),
+        )
+        .await;
+    delivered.store(true, Ordering::SeqCst);
+    result
+}
+
+/// task-ui, "Tool call content loads when its row is opened", scenario "Open a row with the
+/// keyboard": Enter on the focused row opens it and loads its content, and the focus stays on
+/// the row.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_tool_call_row_opens_with_the_keyboard_and_loads_its_content() -> Result<()> {
+    fixture::run(
+        "a_tool_call_row_opens_with_the_keyboard_and_loads_its_content",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            db::append_tool_call(&world.pool, &key, 1, "lazy-1", "Read settings").await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Read settings");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+
+            summary
+                .press("Enter", None)
+                .await
+                .context("open the row with Enter")?;
+
+            expect(transcript.get_by_text(CALL_INPUT, false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the opened row shows its input")?;
+            let focused = session
+                .page
+                .evaluate_value("document.activeElement.tagName")
+                .await?;
+            anyhow::ensure!(
+                focused == "SUMMARY",
+                "the focus stays on the row, got {focused}"
+            );
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Slow answer": the opened row shows "Loading…" until the content replaces
+/// it.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn an_opened_row_shows_loading_until_its_content_arrives() -> Result<()> {
+    fixture::run(
+        "an_opened_row_shows_loading_until_its_content_arrives",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            // The answer of the load is held until the test releases it.
+            let load = HeldLoad::new();
+            load.install(session).await?;
+            db::append_tool_call(&world.pool, &key, 1, "lazy-2", "Read settings").await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Read settings");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+
+            summary.click(None).await.context("open the row")?;
+            load.wait_held().await?;
+
+            expect(transcript.locator(".tool-load-loading"))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the row shows Loading… while the answer is on its way")?;
+            load.release();
+
+            expect(transcript.get_by_text(CALL_INPUT, false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the content replaces the button")?;
+            expect(transcript.locator(".tool-load-loading"))
+                .with_timeout(UI_TIMEOUT)
+                .to_have_count(0)
+                .await
+                .context("a loaded row has no button left")?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Reopen a row": closing and reopening a loaded row shows its content at
+/// once, without a new request.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_reopened_row_shows_its_content_without_a_new_request() -> Result<()> {
+    fixture::run(
+        "a_reopened_row_shows_its_content_without_a_new_request",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            let loads = Arc::new(AtomicUsize::new(0));
+            let seen = Arc::clone(&loads);
+            session
+                .page
+                .route("**/tool-calls/*", move |route| {
+                    let seen = Arc::clone(&seen);
+                    async move {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        route.continue_(None).await
+                    }
+                })
+                .await?;
+            db::append_tool_call(&world.pool, &key, 1, "lazy-3", "Read settings").await?;
+            let transcript = open_row(session, "Read settings").await?;
+            let summary = row_summary(&transcript, "Read settings");
+
+            summary.click(None).await.context("close the row")?;
+            summary.click(None).await.context("reopen the row")?;
+
+            expect(transcript.get_by_text(CALL_INPUT, false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the reopened row shows its content at once")?;
+            anyhow::ensure!(
+                loads.load(Ordering::SeqCst) == 1,
+                "one request for the row, got {}",
+                loads.load(Ordering::SeqCst)
+            );
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Row that arrived live": a new tool call on an open page arrives without
+/// its content, and opening its row loads it.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_row_that_arrived_live_loads_its_content_when_opened() -> Result<()> {
+    fixture::run(
+        "a_row_that_arrived_live_loads_its_content_when_opened",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            // The page is open; the call arrives over its stream.
+            db::append_tool_call(&world.pool, &key, 1, "lazy-4", "Read settings").await?;
+            open_row(session, "Read settings").await?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Archived chat": a tool call row in the transcript of an archived chat,
+/// selected in the archive modal, loads its content in the modal.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_tool_call_row_of_an_archived_chat_loads_its_content_in_the_modal() -> Result<()> {
+    fixture::run(
+        "a_tool_call_row_of_an_archived_chat_loads_its_content_in_the_modal",
+        |world| async move {
+            let session = &world.session;
+            // A chat whose turn ends without output: no marker of the chat script matches.
+            let topic = world.unique("Plan the archive");
+            let chat = session
+                .create_chat(&world.env, data::CHAT_PROJECT_KEY, &topic)
+                .await?;
+            world.wait_for_status(&chat, TaskStatus::Waiting).await?;
+            db::append_tool_call(&world.pool, &chat, 1, "lazy-5", "Read settings").await?;
+            session.archive_chat().await?;
+
+            // The modal part runs at phone width: at desktop width the projects nav takes the
+            // whole height of the list column when there are many projects (the seed creates 35),
+            // so the chat list with the "Archived chats" button has no height to click.
+            session.page.set_viewport_size(PHONE).await?;
+
+            // The archive modal of the project, with the chat selected.
+            session
+                .page
+                .goto(
+                    &format!(
+                        "{}/chats?project={}",
+                        world.env.base_url,
+                        data::CHAT_PROJECT_KEY
+                    ),
+                    None,
+                )
+                .await?;
+            session
+                .page
+                .get_by_role(
+                    AriaRole::Button,
+                    Some(GetByRoleOptions::default().name("Archived chats")),
+                )
+                .click(None)
+                .await
+                .context("open the archive modal")?;
+            let dialog = session.page.locator("dialog#archive");
+            expect(dialog.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+            // The row shows the topic twice, as its title and as its last message, so the text
+            // matches two elements; the link of the row is unique.
+            dialog
+                .get_by_role(
+                    AriaRole::Link,
+                    Some(GetByRoleOptions::default().name(&topic)),
+                )
+                .click(None)
+                .await
+                .context("select the archived chat")?;
+
+            let transcript = dialog.locator("#transcript");
+            let summary = row_summary(&transcript, "Read settings");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the row of the archived chat")?;
+            summary.click(None).await.context("open the row")?;
+            expect(transcript.get_by_text(CALL_INPUT, false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the content loads in the modal")?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, "Failed load of tool call content", scenario "No connection": the row stays open
+/// with the button "Load content", and a toast says the server could not be reached.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_row_opened_offline_keeps_its_load_button_and_shows_a_toast() -> Result<()> {
+    fixture::run(
+        "a_row_opened_offline_keeps_its_load_button_and_shows_a_toast",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            db::append_tool_call(&world.pool, &key, 1, "lazy-6", "Read settings").await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Read settings");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+
+            session.set_offline(true).await?;
+            summary.click(None).await.context("open the row offline")?;
+
+            expect(button_in(&transcript, "Load content"))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the row keeps its load button")?;
+            expect(session.page.locator("#toasts"))
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text("Could not reach the server")
+                .await
+                .context("the toast names the lost connection")?;
+            session.set_offline(false).await?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Server error": the row stays open with the button, and a toast shows the
+/// error.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_row_whose_load_answers_an_error_keeps_its_button_and_shows_a_toast() -> Result<()> {
+    fixture::run(
+        "a_row_whose_load_answers_an_error_keeps_its_button_and_shows_a_toast",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            db::append_tool_call(&world.pool, &key, 1, "lazy-7", "Read settings").await?;
+            // The load is answered by the server with an error: an unknown item.
+            let missing = format!("{}/tasks/{key}/tool-calls/999999999", world.env.base_url);
+            session
+                .page
+                .route("**/tool-calls/*", move |route| {
+                    let missing = missing.clone();
+                    async move {
+                        route
+                            .continue_(Some(ContinueOptions::builder().url(missing).build()))
+                            .await
+                    }
+                })
+                .await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Read settings");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+
+            summary.click(None).await.context("open the row")?;
+
+            expect(button_in(&transcript, "Load content"))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the row keeps its load button")?;
+            expect(session.page.locator("#toasts"))
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text("404")
+                .await
+                .context("the toast shows the error")?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Try again with the button": with the connection back, Enter on the button
+/// loads the content, and the focus moves to the row.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_failed_load_is_retried_with_the_button_and_the_focus_moves_to_the_row() -> Result<()> {
+    fixture::run(
+        "a_failed_load_is_retried_with_the_button_and_the_focus_moves_to_the_row",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            db::append_tool_call(&world.pool, &key, 1, "lazy-8", "Read settings").await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Read settings");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+            session.set_offline(true).await?;
+            summary.click(None).await.context("open the row offline")?;
+            let load = button_in(&transcript, "Load content");
+            expect(load.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+            session.set_offline(false).await?;
+
+            load.press("Enter", None)
+                .await
+                .context("press the button with Enter")?;
+
+            expect(transcript.get_by_text(CALL_INPUT, false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the button loads the content")?;
+            let focused = session
+                .page
+                .evaluate_value("document.activeElement.tagName")
+                .await?;
+            anyhow::ensure!(
+                focused == "SUMMARY",
+                "the focus moves to the row, got {focused}"
+            );
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Try again by reopening": with the connection back, closing and opening
+/// the row loads the content.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_failed_load_is_retried_by_reopening_the_row() -> Result<()> {
+    fixture::run(
+        "a_failed_load_is_retried_by_reopening_the_row",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            db::append_tool_call(&world.pool, &key, 1, "lazy-9", "Read settings").await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Read settings");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+            session.set_offline(true).await?;
+            summary.click(None).await.context("open the row offline")?;
+            expect(button_in(&transcript, "Load content"))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+            session.set_offline(false).await?;
+
+            summary.click(None).await.context("close the row")?;
+            summary.click(None).await.context("reopen the row")?;
+
+            expect(transcript.get_by_text(CALL_INPUT, false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("reopening loads the content")?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, "Live updates of an opened tool call row", scenario "Running call finishes": the
+/// open row of a running call shows the result when the call finishes, without an action.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn an_open_row_of_a_running_call_shows_the_result_when_it_finishes() -> Result<()> {
+    fixture::run(
+        "an_open_row_of_a_running_call_shows_the_result_when_it_finishes",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            db::append_running_tool_call(&world.pool, &key, 1, "lazy-10", "Run tests").await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Run tests");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+            summary.click(None).await.context("open the running row")?;
+            // The opened row shows the input of the running call.
+            expect(transcript.get_by_text("cargo test", true))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the opened running row shows its input")?;
+
+            db::finish_tool_call(&world.pool, &key, 2, "lazy-10", "41 passed").await?;
+
+            expect(transcript.get_by_text("41 passed", false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the open row shows the result")?;
+            expect(transcript.get_by_text("completed", true))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the row shows the finished status")?;
+            expect(transcript.get_by_text("cargo test", true))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the row stays open")?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Call finishes while the page is disconnected": the reconnect brings the
+/// change with its content, and the row is still open.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn an_open_row_shows_the_result_of_a_call_that_finished_while_disconnected() -> Result<()> {
+    fixture::run(
+        "an_open_row_shows_the_result_of_a_call_that_finished_while_disconnected",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            db::append_running_tool_call(&world.pool, &key, 1, "lazy-11", "Run tests").await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Run tests");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+            summary.click(None).await.context("open the running row")?;
+            expect(transcript.get_by_text("cargo test", true))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+
+            session.set_offline(true).await?;
+            db::finish_tool_call(&world.pool, &key, 2, "lazy-11", "41 passed").await?;
+            session.set_offline(false).await?;
+
+            expect(transcript.get_by_text("41 passed", false))
+                .with_timeout(RECONNECT_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the reconnect brings the result")?;
+            expect(transcript.get_by_text("cargo test", true))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the row is still open")?;
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// task-ui, scenario "Change while the content loads": the call finishes while the answer of
+/// the load is on its way; the late answer with the older content must not replace the newer
+/// content.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_change_while_the_content_loads_wins_over_the_late_answer() -> Result<()> {
+    fixture::run(
+        "a_change_while_the_content_loads_wins_over_the_late_answer",
+        |world| async move {
+            let key = held_task(&world).await?;
+            let session = &world.session;
+            // The answer of the load is fetched now (the running call) and delivered only when
+            // released.
+            let load = HeldLoad::new();
+            load.install(session).await?;
+            db::append_running_tool_call(&world.pool, &key, 1, "lazy-12", "Run tests").await?;
+            let transcript = session.page.locator("#transcript");
+            let summary = row_summary(&transcript, "Run tests");
+            expect(summary.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await?;
+            summary.click(None).await.context("open the running row")?;
+            // The answer of the load is fetched and held.
+            load.wait_held().await?;
+
+            // The call finishes while the answer is held: the morph brings the new content.
+            db::finish_tool_call(&world.pool, &key, 2, "lazy-12", "41 passed").await?;
+            expect(transcript.get_by_text("41 passed", false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the change arrives with its content")?;
+
+            // Release the older answer: it must not replace the newer content.
+            load.release();
+            load.wait_delivered().await?;
+            expect(transcript.get_by_text("41 passed", false))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the late answer did not replace the newer content")?;
+            expect(transcript.get_by_text("completed", true))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the row still shows the finished call")?;
+            Ok(())
+        },
+    )
+    .await
 }
