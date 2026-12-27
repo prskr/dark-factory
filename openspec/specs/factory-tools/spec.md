@@ -62,7 +62,7 @@ Each `call_id` SHALL be executed at most once; a repeated request with the same 
 - **THEN** the task's status line is "tests pass"
 
 ### Requirement: complete_task
-`complete_task` SHALL store the summary on the task and return a result with `end_run_after_turn: true`. Its description SHALL ask the agent to call it also when the instructions leave nothing to do, with a summary that says why, and SHALL say that ending the turn without it leaves the task waiting for a human.
+`complete_task` SHALL store the summary on the task and return a result with `end_run_after_turn: true`. Its description SHALL ask the agent to call it also when the instructions leave nothing to do, with a summary that says why, and SHALL say that ending the turn without it leaves the task unfinished, and the parent task or a human has to continue it.
 
 #### Scenario: Completion
 - **WHEN** the agent calls `complete_task`
