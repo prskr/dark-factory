@@ -19,6 +19,7 @@ use crate::components::{
     initials, tab_class, tab_marker,
 };
 use crate::htmx::Region;
+use crate::layout::item_path;
 use crate::responses::{gone, internal_error, not_found};
 use crate::transcript::render_transcript;
 
@@ -360,8 +361,9 @@ async fn chat_pane(
                 crate::task_pages::load_folder(state, id, crate::task_pages::persona_label(chat))
                     .await
                     .map_err(|e| Box::new(internal_error(&e)))?;
-            // Read-only: the transcript without its message box.
-            html! { div class="min-h-0 flex-1 overflow-y-auto p-4" { (render_transcript(folder.items(), &[])) } }
+            // Read-only: the transcript without its message box. Tool call rows carry the button
+            // that loads their content from this chat (design D2).
+            html! { div class="min-h-0 flex-1 overflow-y-auto p-4" { (render_transcript(folder.items(), &[], &item_path(&chat.key))) } }
         }
         Tab::Artifacts => {
             artifacts_content(state, stand, chat, id, query.artifact.as_deref()).await?

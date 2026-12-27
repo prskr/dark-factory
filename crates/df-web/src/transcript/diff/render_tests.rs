@@ -1,6 +1,6 @@
 //! The opened details of an edit tool call with diffs.
 
-use crate::components::transcript::{ToolRow, ToolStatus, tool_row};
+use crate::components::transcript::{ToolPanel, ToolRow, ToolStatus, tool_row};
 use crate::transcript::tool::blocks;
 use crate::transcript::{ToolContent, ToolItem};
 
@@ -28,9 +28,11 @@ fn opened(raw_input: &str, content: Vec<ToolContent>) -> String {
         title: &tool.title,
         kind: &tool.kind,
         status: tool.status,
-        locations: &[],
-        blocks: &blocks,
-        truncated: false,
+        panel: ToolPanel::Content {
+            locations: &[],
+            blocks: &blocks,
+            truncated: false,
+        },
     })
     .into_string()
 }

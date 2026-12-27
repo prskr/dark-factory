@@ -788,7 +788,7 @@ fn cards_merge_into_the_transcript_by_time() {
         (at(5), maud::html! { div id="card" {} }),
         (at(30), maud::html! { div id="late" {} }),
     ];
-    let html = crate::transcript::render_transcript(&items, &cards).into_string();
+    let html = crate::transcript::render_transcript(&items, &cards, "/tasks/DF-1").into_string();
     let pos = |id: &str| html.find(&format!("id=\"{id}\"")).unwrap();
     assert!(
         pos("a") < pos("card") && pos("card") < pos("b") && pos("b") < pos("late"),

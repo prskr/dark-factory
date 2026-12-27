@@ -22,7 +22,7 @@ use crate::WebState;
 use crate::auth::CurrentUser;
 use crate::components::{EmptyPanel, EmptySize, FormErrors, Icon, icon};
 use crate::htmx::Region;
-use crate::layout::{Shell, View, chat_layout};
+use crate::layout::{Shell, View, chat_layout, item_path};
 use crate::responses::{action_error, htmx_redirect, internal_error, invalid, not_found};
 use crate::sse;
 use crate::task_pages::{
@@ -48,6 +48,10 @@ pub(crate) fn routes() -> Router<WebState> {
         .route(
             "/chats/{key}/runs/{run}/memory-block",
             get(crate::task_pages::memory_block),
+        )
+        .route(
+            "/chats/{key}/tool-calls/{item}",
+            get(crate::task_pages::tool_call_content),
         )
         .route("/chats/{key}/title", post(chat_rename))
         .route("/chats/{key}/stop", post(task_stop))
@@ -270,7 +274,7 @@ fn chat_columns(s: &Selected, show_hidden: bool) -> Markup {
             (head_region(task))
             div class="flex min-h-0 flex-1" {
                 div class="flex min-w-0 flex-1 flex-col" {
-                    (transcript_scroll(render_transcript_page(s.folder.items(), &timeline_cards(&s.requests))))
+                    (transcript_scroll(render_transcript_page(s.folder.items(), &timeline_cards(&s.requests), &item_path(key))))
                     @if task.archived_at.is_some() {
                         (archived_notice(key))
                     } @else {

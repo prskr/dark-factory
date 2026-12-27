@@ -734,10 +734,22 @@ pub(crate) fn card_goes_before(card_at: Timestamp, item_at: Timestamp) -> bool {
     card_at <= item_at
 }
 
+/// What [`render_item`] puts into the panel of a tool call row (design D4 of
+/// `lazy-tool-call-content`).
+#[derive(Debug, Clone, Copy)]
+pub enum Panel<'a> {
+    /// The button that loads the content from `path`, the path of the task or chat: pages, new
+    /// rows and whole transcripts render this (design D2, D3).
+    Load(&'a str),
+    /// The content itself: only a changed row asks for it, in its live update (design D3).
+    Content,
+}
+
 /// Renders the transcript container with all `items`. `cards` (a time and the markup) are
 /// merged in by time (see [`card_goes_before`]).
 /// A card inside a tool call group follows the group: it is merged in before the item after it.
-pub fn render_transcript(items: &[Item], cards: &[(Timestamp, Markup)]) -> Markup {
+/// Tool calls render with the button that loads their content from `item_path` (design D2).
+pub fn render_transcript(items: &[Item], cards: &[(Timestamp, Markup)], item_path: &str) -> Markup {
     let mut cards = cards.iter().peekable();
     html! {
         // A log live region: the live update appends items, and screen readers announce them
@@ -748,9 +760,9 @@ pub fn render_transcript(items: &[Item], cards: &[(Timestamp, Markup)]) -> Marku
                 @if let Some(first) = chunk.first() {
                     @while let Some((_, card)) = cards.next_if(|(at, _)| card_goes_before(*at, first.at)) { (card) }
                     @if first.group.is_some() {
-                        (render_group(chunk))
+                        (render_group(chunk, item_path))
                     } @else {
-                        (render_item(first))
+                        (render_item(first, Panel::Load(item_path)))
                     }
                 }
             }
@@ -763,8 +775,13 @@ pub fn render_transcript(items: &[Item], cards: &[(Timestamp, Markup)]) -> Marku
 /// `transcript.render` span with the number of items, the size of the HTML in bytes and the
 /// totals of the render phases ([`crate::render_timing`]), so a trace shows where the time of
 /// the render went. Live updates and previews call [`render_transcript`] directly and get no
-/// span and no totals.
-pub fn render_transcript_page(items: &[Item], cards: &[(Timestamp, Markup)]) -> Markup {
+/// span and no totals. `item_path` is the path of the task or chat, for the load button of a
+/// tool call row.
+pub fn render_transcript_page(
+    items: &[Item],
+    cards: &[(Timestamp, Markup)],
+    item_path: &str,
+) -> Markup {
     let span = tracing::info_span!(
         "transcript.render",
         transcript.items = item_count(items),
@@ -780,7 +797,7 @@ pub fn render_transcript_page(items: &[Item], cards: &[(Timestamp, Markup)]) -> 
     );
     let _entered = span.enter();
     let scope = crate::render_timing::enter();
-    let markup = render_transcript(items, cards);
+    let markup = render_transcript(items, cards, item_path);
     let totals = scope.finish();
     span.record("transcript.html_bytes", markup.0.len() as u64);
     span.record("markdown.calls", totals.markdown_calls);
@@ -854,15 +871,16 @@ fn group_head(members: &[Item]) -> c::GroupHead {
     head
 }
 
-/// A tool call group with all its `members` (design D3).
-pub fn render_group(members: &[Item]) -> Markup {
+/// A tool call group with all its `members` (design D3). The calls render with the button that
+/// loads their content from `item_path` (design D2).
+pub fn render_group(members: &[Item], item_path: &str) -> Markup {
     let Some(first) = members.first() else {
         return Markup::default();
     };
     let Some(id) = &first.group else {
         return Markup::default();
     };
-    let items = html! { @for item in members { (render_item(item)) } };
+    let items = html! { @for item in members { (render_item(item, Panel::Load(item_path))) } };
     c::tool_group(id, group_head(members), &items)
 }
 
@@ -874,8 +892,10 @@ pub fn render_group_head(members: &[Item]) -> Markup {
     }
 }
 
-/// Renders one item. The outer element carries the item's DOM id.
-pub fn render_item(item: &Item) -> Markup {
+/// Renders one item. The outer element carries the item's DOM id. `panel` says what a tool
+/// call row puts into its panel: the button that loads the content, or the content itself
+/// (design D4); every other item ignores it.
+pub fn render_item(item: &Item, panel: Panel) -> Markup {
     let id = item.dom_id.as_str();
     match &item.kind {
         ItemKind::User {
@@ -902,7 +922,7 @@ pub fn render_item(item: &Item) -> Markup {
             complete,
             markers,
         } => c::thought(id, text, *complete, *markers),
-        ItemKind::Tool(tool) => render_tool(id, tool),
+        ItemKind::Tool(tool) => render_tool(id, tool, panel),
         ItemKind::Plan(entries) => {
             let entries: Vec<(String, String)> = entries
                 .iter()
@@ -979,18 +999,45 @@ fn render_forge(id: &str, forge: &ForgeItem) -> Markup {
     }
 }
 
-fn render_tool(id: &str, tool: &ToolItem) -> Markup {
-    let blocks = tool::blocks(tool);
+fn render_tool(id: &str, tool: &ToolItem, panel: Panel<'_>) -> Markup {
     let delegation = delegation_title(tool);
-    c::tool_row(&c::ToolRow {
-        id,
-        title: delegation.as_deref().unwrap_or(&tool.title),
-        kind: &tool.kind,
-        status: tool.status,
-        locations: &tool.locations,
-        blocks: &blocks,
-        truncated: tool.truncated,
-    })
+    let title = delegation.as_deref().unwrap_or(&tool.title);
+    match panel {
+        Panel::Load(path) => c::tool_row(&c::ToolRow {
+            id,
+            title,
+            kind: &tool.kind,
+            status: tool.status,
+            panel: c::ToolPanel::Load { path },
+        }),
+        Panel::Content => {
+            let blocks = tool::blocks(tool);
+            c::tool_row(&c::ToolRow {
+                id,
+                title,
+                kind: &tool.kind,
+                status: tool.status,
+                panel: c::ToolPanel::Content {
+                    locations: &tool.locations,
+                    blocks: &blocks,
+                    truncated: tool.truncated,
+                },
+            })
+        }
+    }
+}
+
+/// The content of the stored tool call `stored`, as the load endpoint serves it (design D1 of
+/// `lazy-tool-call-content`): the locations, the blocks and the note "Truncated", from the same
+/// functions that fill a changed row. `None` if the item is not a tool call.
+pub fn tool_call_content(stored: &TranscriptItem) -> Option<Markup> {
+    let item = stored.item.as_ref()?;
+    let item::Kind::ToolCall(call) = item.kind.as_ref()? else {
+        return None;
+    };
+    let tool = tool_item(call, stored.state);
+    let blocks = tool::blocks(&tool);
+    Some(c::tool_content(&tool.locations, &blocks, tool.truncated))
 }
 
 /// The title of a `create_task` call that created a task: `Created DF-20 · <title> · <persona>`.

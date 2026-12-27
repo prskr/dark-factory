@@ -101,7 +101,7 @@ fn the_webhook_summary_is_one_sentence_for_the_queued_stack() {
 
 #[test]
 fn the_transcript_is_a_polite_log_live_region() {
-    let html = render_transcript(&[], &[]).into_string();
+    let html = render_transcript(&[], &[], TASK_PAGE).into_string();
 
     let tag = &html[..html.find('>').unwrap()];
     assert!(

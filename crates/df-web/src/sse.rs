@@ -39,7 +39,7 @@ use crate::task_pages::{
     subtasks_panel, task_rows,
 };
 use crate::transcript::{
-    Change, Delta, Folder, ItemKind, render_group, render_group_head, render_item,
+    Change, Delta, Folder, ItemKind, Panel, render_group, render_group_head, render_item,
     render_transcript,
 };
 
@@ -105,6 +105,8 @@ pub(crate) async fn task_events(
             key: task.key.clone(),
             title: task.title.clone(),
         },
+        // The path of the task or chat, for the load button of a tool call row (design D2).
+        item_path: crate::layout::item_path(&task.key),
         requests: HashMap::new(),
         check_requests: true,
         rx: state.notifier.subscribe(),
@@ -135,6 +137,8 @@ struct DetailStream {
     /// A chat's page has other regions than a task's.
     kind: TaskKind,
     task: TaskRef,
+    /// The path of the task or chat, for the load button of a tool call row (design D2).
+    item_path: String,
     /// Last sent markup of every request card of the task; absent until the connection sent it.
     requests: HashMap<RequestId, String>,
     /// Re-render the request cards at the next opportunity.
@@ -210,7 +214,7 @@ impl DetailStream {
                 whole = Some(partial(
                     Region::Transcript.selector(),
                     "outerMorph",
-                    render_transcript(self.folder.items(), &[]),
+                    render_transcript(self.folder.items(), &[], &self.item_path),
                 ));
             }
         }
@@ -362,7 +366,8 @@ impl DetailStream {
     /// appended to the transcript or morphed. The first call of a streak appends the whole group.
     /// A later call goes `beforeend` into the items of its group and a changed member is morphed,
     /// and the head of every touched group is replaced once. The wrapper of a group is never
-    /// morphed, so its open state survives.
+    /// morphed, so its open state survives. A new row arrives without its content (the button
+    /// that loads it), a changed row with it (design D3 of `lazy-tool-call-content`).
     fn transcript_partials(&self, touched: &[Change]) -> Vec<Markup> {
         let items = self.folder.items();
         let mut partials = Vec::new();
@@ -377,6 +382,7 @@ impl DetailStream {
                     item,
                     change.added,
                     Region::Transcript.selector(),
+                    &self.item_path,
                 ));
                 continue;
             };
@@ -389,11 +395,16 @@ impl DetailStream {
                 partials.push(partial(
                     Region::Transcript.selector(),
                     "beforeend",
-                    render_group(members),
+                    render_group(members, &self.item_path),
                 ));
                 continue;
             }
-            partials.push(item_partial(item, change.added, &format!("#{group}-items")));
+            partials.push(item_partial(
+                item,
+                change.added,
+                &format!("#{group}-items"),
+                &self.item_path,
+            ));
             if !dirty.iter().any(|(g, _)| *g == group) {
                 dirty.push((group, change.index));
             }
@@ -771,9 +782,21 @@ pub(crate) async fn chat_list_events(
 }
 
 /// The partial of one item: a new item goes `beforeend` into `container`, a changed one replaces
-/// itself in place.
-fn item_partial(item: &crate::transcript::Item, added: bool, container: &str) -> Markup {
-    let rendered = render_item(item);
+/// itself in place. A new tool call row arrives without its content (the button that loads it
+/// from `item_path`), a changed one with its new content (design D3 of
+/// `lazy-tool-call-content`).
+fn item_partial(
+    item: &crate::transcript::Item,
+    added: bool,
+    container: &str,
+    item_path: &str,
+) -> Markup {
+    let panel = if added {
+        Panel::Load(item_path)
+    } else {
+        Panel::Content
+    };
+    let rendered = render_item(item, panel);
     if added {
         partial(container, "beforeend", &rendered)
     } else {

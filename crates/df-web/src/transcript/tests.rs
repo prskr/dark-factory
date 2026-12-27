@@ -7,6 +7,10 @@ use super::*;
 use crate::components::Icon;
 use crate::testkit::tag_around;
 
+/// The path of a task page, for the load button of a tool call row (design D2 of
+/// `lazy-tool-call-content`): tests that render items as a page does pass it as the panel.
+const TASK_PAGE: &str = "/tasks/DF-1";
+
 /// An event of the runtime as the tests of this module write them. The control plane folds the
 /// events of a run into items; [`Folder`] below does that for the tests, so they keep their
 /// vocabulary: chunks, tool call updates, turn ends.
@@ -188,8 +192,20 @@ fn fold(events: &[StoredEvent]) -> Folder {
 }
 
 fn render_all(folder: &Folder) -> String {
-    render_transcript(folder.items(), &[])
+    render_transcript(folder.items(), &[], TASK_PAGE)
         .into_string()
+        .replace("><", ">\n<")
+}
+
+/// Every item as a changed row renders it: a tool call with its content (design D3 of
+/// `lazy-tool-call-content`). Tests of the content of a tool call use this.
+fn render_changed(folder: &Folder) -> String {
+    folder
+        .items()
+        .iter()
+        .map(|item| render_item(item, Panel::Content).into_string())
+        .collect::<Vec<_>>()
+        .join("\n")
         .replace("><", ">\n<")
 }
 
@@ -296,7 +312,7 @@ fn chunks_of_one_message_share_one_element_that_grows() {
         }]
     );
     assert_eq!(folder.items().len(), 2);
-    let html = render_item(&folder.items()[1]).into_string();
+    let html = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
     assert!(
         html.contains(r#"id="item-1""#) && html.contains("Hi there"),
         "{html}"
@@ -308,7 +324,7 @@ fn chunks_of_one_message_share_one_element_that_grows() {
 fn turn_end_completes_agent_messages_and_renders_markdown() {
     let mut folder = fold(&[chunk(1, "t", "m1", "**bold**")]);
     assert!(
-        render_item(&folder.items()[1])
+        render_item(&folder.items()[1], Panel::Load(TASK_PAGE))
             .into_string()
             .contains("**bold**")
     );
@@ -326,7 +342,7 @@ fn turn_end_completes_agent_messages_and_renders_markdown() {
         }]
     );
     assert_eq!(folder.items().len(), 2);
-    let done = render_item(&folder.items()[1]).into_string();
+    let done = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
     assert!(done.contains("<strong>bold</strong>"), "{done}");
 }
 
@@ -351,13 +367,13 @@ fn html_in_agent_output_is_shown_literally() {
         "m1",
         "<script>alert(1)</script> and [x](javascript:alert(2))",
     )]);
-    let streaming = render_item(&folder.items()[1]).into_string();
+    let streaming = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
     folder.apply(&stored(
         2,
         "t",
         json!({"turnEnded": {"stopReason": "STOP_REASON_END_TURN"}}),
     ));
-    let complete = render_item(&folder.items()[1]).into_string();
+    let complete = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
     for html in [&streaming, &complete] {
         assert!(!html.contains("<script>"), "{html}");
         assert!(
@@ -372,7 +388,7 @@ fn html_in_agent_output_is_shown_literally() {
 #[test]
 fn tool_details_are_escaped() {
     let folder = fold(&every_kind()[..7]);
-    let html = render_all(&folder);
+    let html = render_changed(&folder);
     assert!(!html.contains("<script>x"), "{html}");
     assert!(html.contains("ok &lt;script&gt;x&lt;/script&gt;"));
 }
@@ -467,7 +483,7 @@ fn each_run_starts_with_a_divider_before_its_first_item() {
             .collect::<Vec<_>>(),
         [(2, true), (3, true)]
     );
-    let divider = render_item(&folder.items()[2]).into_string();
+    let divider = render_item(&folder.items()[2], Panel::Load(TASK_PAGE)).into_string();
     assert!(
         divider.contains("Run #2 started") && divider.contains("10:20"),
         "{divider}"
@@ -538,7 +554,7 @@ fn agent_items_carry_the_persona_name_and_the_time_of_their_first_event() {
     let item = &folder.items()[1];
     assert_eq!(item.author, "Linus");
     assert_eq!(item.at, at(7));
-    let html = render_item(item).into_string();
+    let html = render_item(item, Panel::Load(TASK_PAGE)).into_string();
     assert!(
         html.contains("Linus · <time") && html.contains(">10:07<"),
         "{html}"
@@ -547,7 +563,7 @@ fn agent_items_carry_the_persona_name_and_the_time_of_their_first_event() {
     let mut anonymous = Folder::default();
     anonymous.apply(&chunk(1, "t", "m1", "Hi"));
     assert!(
-        render_item(&anonymous.items()[1])
+        render_item(&anonymous.items()[1], Panel::Load(TASK_PAGE))
             .into_string()
             .contains("Agent · <time")
     );
@@ -563,7 +579,7 @@ fn an_agent_message_shows_the_persona_as_display_name_handle_and_avatar() {
     });
     folder.apply(&chunk(7, "t", "m1", "Hi"));
 
-    let html = render_item(&folder.items()[1]).into_string();
+    let html = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
 
     assert!(
         html.contains("Code Reviewer <span class=\"text-faint\">@reviewer</span> · <time"),
@@ -608,13 +624,13 @@ fn agent_writes_twice_with_a_collapsed_tool_row_between_and_css_that_hides_the_f
 
     let ids: Vec<&str> = folder.items().iter().map(|i| i.dom_id.as_str()).collect();
     assert_eq!(ids, ["run-1", "item-1", "item-2", "item-3"]);
-    let tool = render_item(&folder.items()[2]).into_string();
+    let tool = render_item(&folder.items()[2], Panel::Load(TASK_PAGE)).into_string();
     assert!(
         tool.starts_with("<details ") && !tool.contains(" open"),
         "{tool}"
     );
     for message in [1, 3] {
-        let html = render_item(&folder.items()[message]).into_string();
+        let html = render_item(&folder.items()[message], Panel::Load(TASK_PAGE)).into_string();
         assert!(html.contains("data-author=\"agent\"") && html.contains("class=\"avatar "));
     }
     // The stylesheet hides an avatar when the next item is by the same author.
@@ -668,7 +684,7 @@ const OLD: &str = "abc1234567890123456789012345678901234567";
 fn forge_row(event: &StoredEvent) -> String {
     let folder = fold(std::slice::from_ref(event));
     // The run divider comes first.
-    render_item(folder.items().last().unwrap()).into_string()
+    render_item(folder.items().last().unwrap(), Panel::Load(TASK_PAGE)).into_string()
 }
 
 #[test]
@@ -785,14 +801,14 @@ fn c_icon(glyph: Icon) -> String {
 #[test]
 fn code_is_highlighted_only_after_the_turn_ends() {
     let mut folder = fold(&[chunk(1, "t", "m1", "```rust\nlet x = 1;\n```")]);
-    let streaming = render_item(&folder.items()[1]).into_string();
+    let streaming = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
     assert!(!streaming.contains("hl-"), "{streaming}");
     folder.apply(&stored(
         2,
         "t",
         json!({"turnEnded": {"stopReason": "STOP_REASON_END_TURN"}}),
     ));
-    let complete = render_item(&folder.items()[1]).into_string();
+    let complete = render_item(&folder.items()[1], Panel::Load(TASK_PAGE)).into_string();
     assert!(complete.contains("hl-keyword"), "{complete}");
 }
 
@@ -811,7 +827,7 @@ fn an_interrupted_turn_ends_with_the_row_naming_who_interrupted() {
 
     let ids: Vec<&str> = folder.items().iter().map(|i| i.dom_id.as_str()).collect();
     assert_eq!(ids, ["run-1", "item-1", "item-2", "item-3"]);
-    let row = render_item(&folder.items()[2]).into_string();
+    let row = render_item(&folder.items()[2], Panel::Load(TASK_PAGE)).into_string();
     assert!(row.contains("Interrupted by Peter Kurfer"), "{row}");
     assert!(row.contains("data-system"), "{row}");
 }
@@ -849,7 +865,7 @@ fn a_memory_loaded_event_is_an_activity_row_with_the_counts_and_a_link_to_the_ru
         json!({"factoryActivity": {"memoryLoaded": {"pinned": 1, "indexed": 37}}}),
     )]);
 
-    let html = render_item(folder.items().last().unwrap()).into_string();
+    let html = render_item(folder.items().last().unwrap(), Panel::Load(TASK_PAGE)).into_string();
 
     assert!(html.contains("id=\"item-1\""), "{html}");
     assert!(
@@ -874,7 +890,7 @@ fn a_memory_loaded_event_names_the_memories_left_out_of_the_block() {
         json!({"factoryActivity": {"memoryLoaded": {"pinned": 2, "indexed": 40, "leftOut": 4}}}),
     )]);
 
-    let html = render_item(folder.items().last().unwrap()).into_string();
+    let html = render_item(folder.items().last().unwrap(), Panel::Load(TASK_PAGE)).into_string();
 
     assert!(
         html.contains("Memory loaded: 2 pinned, 40 in index, 4 left out"),
@@ -916,7 +932,7 @@ fn the_memory_loaded_row_follows_the_run_separator_and_comes_before_the_first_me
 fn an_artifact_written_event_renders_the_artifact_row_with_the_label_of_its_mime_type() {
     let folder = fold(&[artifact_written(1, "findings.md", "text/markdown")]);
 
-    let html = render_item(folder.items().last().unwrap()).into_string();
+    let html = render_item(folder.items().last().unwrap(), Panel::Load(TASK_PAGE)).into_string();
 
     assert!(html.contains("id=\"item-1\""), "{html}");
     assert!(
@@ -939,7 +955,7 @@ fn an_artifact_written_event_of_an_unknown_kind_renders_as_a_text_row() {
             "name": "notes.txt", "kind": "ARTIFACT_KIND_UNSPECIFIED", "mimeType": "text/plain"}}}),
     )]);
 
-    let html = render_item(folder.items().last().unwrap()).into_string();
+    let html = render_item(folder.items().last().unwrap(), Panel::Load(TASK_PAGE)).into_string();
 
     assert!(
         html.contains("data-artifact-written=\"notes.txt\""),

@@ -108,33 +108,11 @@ expression: render_all(&folder)
 </svg>
 </span>
 </summary>
-<div class="mb-3 space-y-3 rounded-lg bg-sunk p-3 text-sm">
-<div class="font-mono text-xs text-faint">src/lib.rs:3</div>
-<div>
-<div class="mb-1 flex items-baseline gap-2 text-2xs font-semibold uppercase tracking-wide text-faint">Input</div>
-<div class="md-body md-tool">
-<pre class="hl-code">
-<code>
-<span class="hl-source hl-json">
-<span class="hl-meta hl-structure hl-dictionary hl-json">
-<span class="hl-punctuation hl-section hl-dictionary hl-begin hl-json">{</span>
-  <span class="hl-meta hl-structure hl-dictionary hl-key hl-json">
-<span class="hl-string hl-quoted hl-double hl-json">
-<span class="hl-punctuation hl-definition hl-string hl-begin hl-json">&quot;</span>cmd<span class="hl-punctuation hl-definition hl-string hl-end hl-json">&quot;</span>
-</span>
-</span>
-<span class="hl-meta hl-structure hl-dictionary hl-value hl-json">
-<span class="hl-punctuation hl-separator hl-dictionary hl-key-value hl-json">:</span> <span class="hl-string hl-quoted hl-double hl-json">
-<span class="hl-punctuation hl-definition hl-string hl-begin hl-json">&quot;</span>cargo test<span class="hl-punctuation hl-definition hl-string hl-end hl-json">&quot;</span>
-</span>
-</span>
-<span class="hl-punctuation hl-section hl-dictionary hl-end hl-json">}</span>
-</span>
-</span>
-</code>
-</pre>
-</div>
-</div>
+<div class="mb-3 space-y-3 rounded-lg bg-sunk p-3 text-sm" aria-live="off">
+<button type="button" hx-get="/tasks/DF-1/tool-calls/6" hx-swap="outerHTML" hx-sync="this:drop" hx-trigger="toggle[target.open] from:'closest details', click" x-on:click="$el.closest('details').querySelector('summary').focus()" class="tool-load w-fit cursor-pointer rounded-md border border-border px-3 py-1.5 text-xs text-muted hover:text-text">
+<span class="tool-load-label">Load content</span>
+<span class="tool-load-loading">Loading…</span>
+</button>
 </div>
 </details>
 </div>

@@ -713,3 +713,18 @@
     max-height: none;
   }
 }
+
+/* The button that loads the content of a tool call row (`load_button` in
+   `components/transcript.rs`, design D2 of `lazy-tool-call-content`). While htmx runs the
+   request it sets the class `htmx-request` on the button: "Loading…" replaces "Load content". */
+@layer components {
+  .tool-load-loading {
+    display: none;
+  }
+  .tool-load.htmx-request .tool-load-label {
+    display: none;
+  }
+  .tool-load.htmx-request .tool-load-loading {
+    display: inline;
+  }
+}

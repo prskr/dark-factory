@@ -5,7 +5,8 @@ use jiff::Timestamp;
 use opentelemetry_sdk::trace::SpanData;
 
 use super::super::{
-    Item, ItemKind, ToolContent, ToolItem, render_transcript, render_transcript_page,
+    Item, ItemKind, Panel, ToolContent, ToolItem, render_item, render_transcript,
+    render_transcript_page,
 };
 use crate::components::transcript::{Markers, ToolStatus};
 use crate::span_testkit::{span_attr, span_dispatch, span_test_lock};
@@ -48,7 +49,7 @@ fn the_page_render_is_a_child_span_of_the_request_with_item_count_and_html_size(
     let request = tracing::info_span!("http.request");
     let markup = {
         let _entered = request.enter();
-        render_transcript_page(&items, &[])
+        render_transcript_page(&items, &[], "/tasks/DF-1")
     };
     drop(request);
 
@@ -71,7 +72,7 @@ fn a_render_outside_a_page_gets_no_span() {
     let _guard = tracing::dispatcher::set_default(&dispatch);
     let items = vec![agent_item("item-1", "hello")];
 
-    render_transcript(&items, &[]);
+    render_transcript(&items, &[], "/tasks/DF-1");
 
     assert!(
         exporter.get_finished_spans().unwrap().is_empty(),
@@ -92,13 +93,14 @@ fn tool_item(dom_id: &str, tool: ToolItem) -> Item {
 }
 
 #[test]
-fn the_totals_cover_markdown_highlighting_and_diffing_exclusively() {
+fn the_page_render_totals_cover_only_the_visible_messages() {
     let _serial = span_test_lock();
     let (dispatch, exporter, _provider) = span_dispatch("info");
     let _guard = tracing::dispatcher::set_default(&dispatch);
 
-    // A Markdown fence, a JSON tool call with a command and a diff, all with content that must
-    // not reach any attribute.
+    // A Markdown fence in an agent message, and two tool calls whose content a page does not
+    // render (design D2 of `lazy-tool-call-content`): their input, output and diff must not
+    // reach any attribute and cost no highlighting on the page.
     let items = vec![
         agent_item("item-1", "Code:\n\n```rust\nfn super_secret_fn() {}\n```\n"),
         tool_item(
@@ -137,7 +139,7 @@ fn the_totals_cover_markdown_highlighting_and_diffing_exclusively() {
     let request = tracing::info_span!("http.request");
     {
         let _entered = request.enter();
-        render_transcript_page(&items, &[]);
+        render_transcript_page(&items, &[], "/tasks/DF-1");
     }
     drop(request);
 
@@ -146,15 +148,14 @@ fn the_totals_cover_markdown_highlighting_and_diffing_exclusively() {
     let int = |key: &str| span_attr(render, key).unwrap().parse::<u64>().unwrap();
     let secs = |key: &str| span_attr(render, key).unwrap().parse::<f64>().unwrap();
 
-    // One Markdown render; the fence, the command, the JSON and both diff sides highlighted.
+    // One Markdown render and one highlighted fence; the tool calls contribute nothing.
     assert_eq!(int("markdown.calls"), 1, "{spans:?}");
-    assert_eq!(int("highlight.calls"), 5, "{spans:?}");
-    assert_eq!(int("diff_line.calls"), 1, "{spans:?}");
-    assert_eq!(int("diff_word.calls"), 1, "{spans:?}");
+    assert_eq!(int("highlight.calls"), 1, "{spans:?}");
+    assert_eq!(int("diff_line.calls"), 0, "{spans:?}");
+    assert_eq!(int("diff_word.calls"), 0, "{spans:?}");
 
     // Exclusive: the phase times add up to at most the duration of the span, so no work is
-    // counted twice (the highlighting inside the fence and the diff counts as highlighting
-    // only).
+    // counted twice.
     let duration = render
         .end_time
         .duration_since(render.start_time)
@@ -186,11 +187,64 @@ fn the_totals_cover_markdown_highlighting_and_diffing_exclusively() {
 }
 
 #[test]
+fn a_transcript_of_only_tool_calls_has_no_highlight_calls() {
+    let _serial = span_test_lock();
+    let (dispatch, exporter, _provider) = span_dispatch("info");
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+
+    let items = vec![
+        tool_item(
+            "item-1",
+            ToolItem {
+                title: "Execute".to_string(),
+                kind: "TOOL_KIND_EXECUTE".to_string(),
+                status: ToolStatus::Completed,
+                content: vec![ToolContent::Text("41 passed".to_string())],
+                locations: Vec::new(),
+                raw_input: r#"{"command":"cargo test"}"#.to_string(),
+                raw_output: r#"{"exit":0}"#.to_string(),
+                truncated: false,
+            },
+        ),
+        tool_item(
+            "item-2",
+            ToolItem {
+                title: "Edit".to_string(),
+                kind: "TOOL_KIND_EDIT".to_string(),
+                status: ToolStatus::Completed,
+                content: vec![ToolContent::Diff {
+                    path: "src/lib.rs".to_string(),
+                    old: Some("fn old() {}\n".to_string()),
+                    new: "fn new() {}\n".to_string(),
+                    truncated: false,
+                }],
+                locations: Vec::new(),
+                raw_input: String::new(),
+                raw_output: String::new(),
+                truncated: false,
+            },
+        ),
+    ];
+
+    render_transcript_page(&items, &[], "/tasks/DF-1");
+
+    let spans = exporter.get_finished_spans().unwrap();
+    let render = find(&spans, "transcript.render");
+    let int = |key: &str| span_attr(render, key).unwrap().parse::<u64>().unwrap();
+    assert_eq!(int("highlight.calls"), 0, "{spans:?}");
+    assert_eq!(int("markdown.calls"), 0, "{spans:?}");
+    assert_eq!(int("diff_line.calls"), 0, "{spans:?}");
+    assert_eq!(int("diff_word.calls"), 0, "{spans:?}");
+}
+
+#[test]
 fn every_highlighter_call_is_a_debug_span_with_syntax_name_and_input_size() {
     let _serial = span_test_lock();
     let (dispatch, exporter, _provider) = span_dispatch("debug");
     let _guard = tracing::dispatcher::set_default(&dispatch);
 
+    // The content of a tool call, as a changed row and the load endpoint render it (design D3):
+    // the command of the JSON input and the JSON itself.
     let items = vec![
         agent_item("item-1", "Code:\n\n```rust\nfn main() {}\n```\n"),
         tool_item(
@@ -211,17 +265,19 @@ fn every_highlighter_call_is_a_debug_span_with_syntax_name_and_input_size() {
     let request = tracing::info_span!("http.request");
     {
         let _entered = request.enter();
-        render_transcript_page(&items, &[]);
+        for item in &items {
+            render_item(item, Panel::Content);
+        }
     }
     drop(request);
 
     let spans = exporter.get_finished_spans().unwrap();
-    let render = find(&spans, "transcript.render");
+    let http = find(&spans, "http.request");
     let highlights: Vec<_> = spans
         .iter()
         .filter(|s| s.name == "syntax.highlight")
         .collect();
-    // The fence, the command of the JSON input and the JSON itself.
+    // The fence of the message, the command of the JSON input and the JSON itself.
     assert_eq!(highlights.len(), 3, "{spans:?}");
     let mut names: Vec<String> = highlights
         .iter()
@@ -234,7 +290,7 @@ fn every_highlighter_call_is_a_debug_span_with_syntax_name_and_input_size() {
         "{spans:?}"
     );
     for highlight in &highlights {
-        assert_eq!(highlight.parent_span_id, render.span_context.span_id());
+        assert_eq!(highlight.parent_span_id, http.span_context.span_id());
         assert!(
             span_attr(highlight, "input.bytes").is_some_and(|v| v.parse::<u64>().unwrap() > 0),
             "{spans:?}"
@@ -252,7 +308,7 @@ fn the_highlight_spans_are_hidden_at_the_default_level() {
         "Code:\n\n```rust\nfn main() {}\n```\n",
     )];
 
-    render_transcript_page(&items, &[]);
+    render_transcript_page(&items, &[], "/tasks/DF-1");
 
     let spans = exporter.get_finished_spans().unwrap();
     assert!(

@@ -11,6 +11,7 @@ mod resume;
 pub(crate) mod retention;
 mod sidecars;
 mod subtasks;
+mod tool_call;
 mod tree;
 mod view;
 
@@ -49,6 +50,7 @@ pub(crate) use image_wait::ImageWait;
 pub(crate) use memory_block::memory_block;
 pub(crate) use resume::ResumeNote;
 pub(crate) use subtasks::tab_panel as subtasks_panel;
+pub(crate) use tool_call::tool_call_content;
 pub(crate) use tree::{load_list, task_rows};
 pub(crate) use view::{
     CancelNote, Filters, StatusFilter, composer_action, details_region, head_region, interruptible,
@@ -83,6 +85,7 @@ pub(crate) fn routes() -> Router<WebState> {
         .route("/tasks/{key}/retention-hold", post(task_retention_hold))
         .route("/tasks/{key}/reset-workspace", post(task_reset_workspace))
         .route("/tasks/{key}/runs/{run}/memory-block", get(memory_block))
+        .route("/tasks/{key}/tool-calls/{item}", get(tool_call_content))
         .route("/tasks/{key}/sidecars", get(sidecars::section))
         .route(
             "/tasks/{key}/runs/{run}/sidecars/{name}/log",
@@ -304,7 +307,7 @@ fn selected_columns(s: &Selected) -> Markup {
             (head_region(&s.detail, None, s.minion_on, &menu))
             div class="flex min-h-0 flex-1" {
                 div class="flex min-w-0 flex-1 flex-col" {
-                    (transcript_scroll(render_transcript_page(s.folder.items(), &timeline_cards(&s.requests))))
+                    (transcript_scroll(render_transcript_page(s.folder.items(), &timeline_cards(&s.requests), &item_path(key))))
                     (message_area(key, &s.detail.persona_display_name, s.detail.status, &s.runs, &s.pending, s.show_hidden))
                 }
                 (crate::artifacts::split_pane())
