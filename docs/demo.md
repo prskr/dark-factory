@@ -49,7 +49,7 @@ flowchart TD
     P --> E[helm install values-e2e.yaml]
     E --> F[seed]
     F --> X["egress probe: skip the internet test (fail in CI)"]
-    X --> G["cargo test -p df-e2e (every test binary) -- --ignored --test-threads=N, E2E_REPEAT times"]
+    X --> G["cargo test -p df-e2e --no-fail-fast (every test binary, also after a failure) -- --ignored --test-threads=N, E2E_REPEAT times"]
     G --> H[kind delete cluster, unless E2E_KEEP=1]
 ```
 
@@ -60,7 +60,7 @@ flowchart TD
 3. Installs cert-manager and its CSI driver, PostgreSQL (`postgres:17-alpine`, no persistence), Dex (static user `admin@example.com`), the Playwright server (after the images are loaded), the lifecycle event receiver (`deploy/e2e/receiver.yaml`: stores every POST, returns them as JSON on GET), the fake Anthropic upstream (`deploy/e2e/fake-upstream.yaml`: `fake-acp-agent --serve-fake-anthropic` from the test project image; it answers `401` unless the request carries the key `e2e-model-api-key`, which only the gateway knows) and Forgejo (Helm chart, SQLite, no persistence).
 4. Waits for the `setup` binary and runs `setup playwright-versions`, which stops the run unless `playwright-core` of the browser server image, the base image tag in `MODULE.bazel` and the driver of the locked `playwright-rs` agree (and prints the versions the driver install needs). It applies the output of `setup secrets` (`crates/df-e2e/src/setup/secrets.rs`, values from `src/data.rs`): the Secrets `fake-llm-key` and `fake-mcp-key` of the credential references in the release namespace, and `fake-upstream-key` and `fake-mcp-token` with the key and token the fake upstreams expect in `fake-upstream`. Then runs `setup forgejo` (`crates/df-e2e/src/setup/`, through the Forgejo API as the admin that the script passes to the chart and to the binary), which creates the Forgejo users `factory` (the bot) and `reviewer` (collaborator with write access) if missing and a new token `e2e` for each (the script reads both from the JSON on stdout), the repositories `factory/demo` (with issue 1 and `secret/value.txt`) and `factory/existing-branch` (project `EB`, whose tests move and merge into its `main`), each with a repository webhook to `http://dark-factory-control-plane.dark-factory.svc:8080/webhooks/forgejo` (the events of [Forge webhooks](content/integrations/forges/webhooks.md), secret `e2e-webhook-secret`; `deploy/e2e/forgejo-values.yaml` allows the host in `webhook.ALLOWED_HOST_LIST`). The script then writes the bot's token to the Secret `forgejo-token` for the credential reference and, on a new cluster, the hash of `deploy/e2e/*.yaml` to the Secret `e2e-state`.
 5. Creates the Secret `forge-webhooks` (key `forgejo`, the webhook secret), and installs the chart with `deploy/values-e2e.yaml`.
-6. Seeds the database and runs the ignored tests of `crates/df-e2e` (`E2E_TEST_THREADS` at a time) `E2E_REPEAT` times in a row against the same database and repositories.
+6. Seeds the database and runs the ignored tests of `crates/df-e2e` (`E2E_TEST_THREADS` at a time) `E2E_REPEAT` times in a row against the same database and repositories. All test binaries run, also after a failure (`--no-fail-fast`, a cargo option before the `--`); the run still exits with an error when any test failed, and a failed run stops the repetition.
 7. Deletes the cluster on exit, also after a failure or `Ctrl-C`, unless `E2E_KEEP=1`.
 
 ### Reusing a kept cluster
