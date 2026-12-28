@@ -136,6 +136,12 @@ passes them as `VENDOR_SCRIPTS`; a Bazel build fails without them. Plain `cargo`
 not available"). The versions at the switch (2026-11) equal the files checked in before: Mermaid 11.17.2,
 `htmx.org` 4.0.0, `alpinejs` 3.17.5.
 
+The page loads htmx, the `sse-cleanup` extension and `hx-sse` as one script, `/assets/vendor/htmx-bundle.js`
+(joined in that order by `stage_htmx_bundle` in `build_assets.rs`): a `defer` script starts htmx on a timer
+that can fire while a later script still downloads, and htmx would process the page before `hx-sse` is
+registered, so its `hx-sse:connect` elements would never connect. The parts keep their own served paths
+above, byte for byte.
+
 ## Spike: htmx 4 SSE (task 1.1, htmx 4.0.0, `hx-sse.js`)
 
 Result from reading the extension source (`dist/ext/hx-sse.js`):

@@ -109,6 +109,25 @@ pub(crate) const VENDOR: [(&str, &str, &str); 4] = [
     ("vendor/alpine.min.js", "alpinejs", "dist/cdn.min.js"),
 ];
 
+/// The served path of the htmx bundle: htmx, the `sse-cleanup` extension and `hx-sse` joined
+/// into one script. A `defer` script starts htmx on a timer, and that timer can fire while a
+/// later script still downloads, so htmx would process the page before `hx-sse` is registered
+/// and its `hx-sse:connect` elements would never connect. One file cannot interleave.
+/// The parts keep their own served paths, byte for byte.
+pub(crate) const HTMX_BUNDLE: &str = "vendor/htmx-bundle.js";
+
+/// The parts of [`HTMX_BUNDLE`], in load order: htmx, the cleanup extension (its hook must
+/// register before the one of `hx-sse`), `hx-sse`.
+const HTMX_BUNDLE_PARTS: [&str; 3] = [
+    "vendor/htmx.min.js",
+    "sse-cleanup.js",
+    "vendor/hx-sse.min.js",
+];
+
+/// Between the parts of [`HTMX_BUNDLE`]: a statement boundary no minified part can run
+/// through, on its own lines so the last line comment of a part cannot swallow the next part.
+pub(crate) const HTMX_BUNDLE_SEPARATOR: &str = "\n;\n";
+
 /// Bazel's `$(execpaths)` value of `WEB_SCRIPTS`: space-separated paths, each resolved by
 /// [`resolve_path`].
 pub(crate) fn parse_web_scripts(
@@ -242,6 +261,7 @@ pub(crate) fn stage_assets(config: &Config, staged: &Path) -> Result<Report> {
         Some(why) => report.warnings.push(why),
     }
     stage_vendor(config, staged, &mut report)?;
+    stage_htmx_bundle(staged)?;
     Ok(report)
 }
 
@@ -314,6 +334,29 @@ fn stage_vendor(config: &Config, staged: &Path, report: &mut Report) -> Result<(
         fs::copy(source, target)?;
     }
     report.cfgs.push(VENDOR_CFG);
+    Ok(())
+}
+
+/// Joins the parts of [`HTMX_BUNDLE`] into one staged script, when every part was staged. A part
+/// missing (a build without `swc` or without the npm packages) means no bundle; the warnings of
+/// the missing kind already say what the UI lacks.
+fn stage_htmx_bundle(staged: &Path) -> Result<()> {
+    let mut bundle = Vec::new();
+    for part in HTMX_BUNDLE_PARTS {
+        let path = staged.join(part);
+        if !path.is_file() {
+            return Ok(());
+        }
+        if !bundle.is_empty() {
+            bundle.extend_from_slice(HTMX_BUNDLE_SEPARATOR.as_bytes());
+        }
+        bundle.extend_from_slice(&fs::read(path)?);
+    }
+    let target = staged.join(HTMX_BUNDLE);
+    if let Some(dir) = target.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(target, bundle)?;
     Ok(())
 }
 
@@ -753,6 +796,55 @@ mod tests {
                 format!("{package}/{file}")
             );
         }
+    }
+
+    #[test]
+    fn the_htmx_bundle_joins_its_parts_in_load_order() {
+        let fixture = Fixture::new();
+        let built = fixture.dir.path().join("built");
+        fs::create_dir_all(&built).unwrap();
+        fs::write(built.join("sse-cleanup.js"), "CLEANUP").unwrap();
+        let mut config = fixture.config(NOT_INSTALLED, NOT_INSTALLED);
+        config.web_scripts = Some(vec![built.join("sse-cleanup.js")]);
+
+        stage_assets(&config, &fixture.staged()).unwrap();
+
+        let mut expected = String::from("htmx.org/dist/htmx.min.js");
+        expected.push_str(HTMX_BUNDLE_SEPARATOR);
+        expected.push_str("CLEANUP");
+        expected.push_str(HTMX_BUNDLE_SEPARATOR);
+        expected.push_str("htmx.org/dist/ext/hx-sse.min.js");
+        assert_eq!(served(&fixture.staged(), HTMX_BUNDLE), expected);
+        // The parts keep their own served paths, byte for byte.
+        for (part, content) in [
+            ("vendor/htmx.min.js", "htmx.org/dist/htmx.min.js"),
+            ("sse-cleanup.js", "CLEANUP"),
+            ("vendor/hx-sse.min.js", "htmx.org/dist/ext/hx-sse.min.js"),
+        ] {
+            assert_eq!(served(&fixture.staged(), part), content, "{part}");
+        }
+    }
+
+    #[test]
+    fn the_htmx_bundle_is_not_staged_when_a_part_is_missing() {
+        // The third-party scripts without the compiled scripts.
+        let fixture = Fixture::new();
+        stage_assets(
+            &fixture.config(NOT_INSTALLED, NOT_INSTALLED),
+            &fixture.staged(),
+        )
+        .unwrap();
+        assert!(!fixture.staged().join(HTMX_BUNDLE).exists());
+        // The compiled scripts without the third-party scripts.
+        let fixture = Fixture::new();
+        fs::remove_dir_all(fixture.dir.path().join("node_modules")).unwrap();
+        let built = fixture.dir.path().join("built");
+        fs::create_dir_all(&built).unwrap();
+        fs::write(built.join("sse-cleanup.js"), "CLEANUP").unwrap();
+        let mut config = fixture.config(NOT_INSTALLED, NOT_INSTALLED);
+        config.web_scripts = Some(vec![built.join("sse-cleanup.js")]);
+        stage_assets(&config, &fixture.staged()).unwrap();
+        assert!(!fixture.staged().join(HTMX_BUNDLE).exists());
     }
 
     #[test]
