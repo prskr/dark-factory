@@ -40,6 +40,7 @@ An agent that starts a long command (the Dark Factory test suite takes 30 minute
   - TD-142 "A teardown aborted at shutdown leaves the sandbox": stays; the teardown path does not change.
   - TD-7 "Behaviors without a test": stays; it lists older runtime behaviors this change does not touch, and every new behavior gets its own test.
   - TD-15 "Duplicated run update and publish" and TD-22 "`pod_ip` missing when the runtime connects first": stay; `mark_started`, `mark_connected` and `notify_run` in `crates/df-db/src/runs.rs` do not change.
+  - TD-157 "A queued parent and its subtask on the parent's branch can start in the same scheduler pass": stays; the change only touches `release_idle_chat_run` in `crates/df-db/src/runs.rs`, not `due_tasks`.
   - TD-66 "`start_finalizing` takes a flag argument": stays; no third finalize variant is added (the new state reuses the `Done` and `Budget` paths in `crates/df-core/src/run_transition.rs`).
   - TD-68 "Keep-alive tests wait on real deadlines": stays; the new keep-alive tests follow the existing pattern with short windows, and the clock injection is a change of its own.
   - TD-89 "The check enum exists three times": stays; `crates/df-db/src/push_checks.rs` is only named as the precedent for a system message and does not change.
