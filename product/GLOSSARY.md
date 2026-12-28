@@ -212,6 +212,14 @@ _Avoid_: Config file mount
 One sandbox session in which an agent works on a task, from start until it finishes, is stopped or runs out of budget. A task can have many runs.
 _Avoid_: Session, execution
 
+**Starting**:
+A task or chat whose run has not begun its first turn: its sandbox is being created, its runtime connects, or its workspace is prepared. People see it in place of the status running; it is not a status of its own.
+_Avoid_: Restarting (it is starting again), pending, provisioning
+
+**Infrastructure failure**:
+The end of a run for a reason outside the agent's work: its sandbox could not be created, did not connect or was lost. The task starts again by itself a limited number of times. A run that found no capacity is not one; it is tried again without a limit.
+_Avoid_: Crash, sandbox error
+
 **Session snapshot**:
 The harness session of a task with a read-only workspace (a chat, a read-only subtask), stored when a run ends and restored into the next run's home, so the conversation continues across runs. It is deleted with the task.
 _Avoid_: Session cache, session backup
@@ -259,7 +267,7 @@ A text built from a task's transcript that starts a new agent session when the e
 _Avoid_: Compaction, context, handover, recap
 
 **Notice**:
-A transcript item that reports something that is not model output: the agent runtime reports, for example, a diverged task branch, and the control plane writes one when a run ends with items unfinished (`run.ended`, "Sandbox lost: ...").
+A transcript item that reports something that is not model output: the agent runtime reports, for example, a diverged task branch, and the control plane writes one when a run ends with items unfinished or by an infrastructure failure (`run.ended`, "Sandbox lost: ...").
 _Avoid_: System event, warning
 
 **Forge activity**:
