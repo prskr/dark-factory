@@ -6,7 +6,7 @@ Write each test first and watch it fail (TDD). Quoted names are scenarios of thi
 
 - [ ] 1.1 Check the assumption of `proposal.md` with one of Peter Kurfer's affected tasks: `SELECT r.number, r.state, r.outcome, r.detail, r.started_at, r.connected_at, r.ended_at FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.key = '<key>' ORDER BY r.number`. Write the result into `design.md`. Verify: at least one run after the `sandbox_lost` run has no `connected_at`. If not, stop and ask before you continue.
 - [ ] 1.2 Run `cargo xtask tech-debt for --change openspec/changes/show-starting-tasks` again and name new entries in `proposal.md`. Verify: `openspec validate show-starting-tasks --strict --no-interactive` passes.
-- [ ] 1.3 PenPot (design D8, skill `penpot`): the variant `Starting` of `Status badge` and the partial board on "Tasks - Details Overview". Add the board to `openspec/changes/show-starting-tasks/design-boards.md` with the columns of `docs/design-workflow.md`, "Mapping views to boards". Verify: Peter Kurfer approved the board before group 4 starts.
+- [x] 1.3 PenPot (design D8, skill `penpot`): the variant `Starting` of `Status badge` and the partial board on "Tasks - Details Overview". Add the board to `openspec/changes/show-starting-tasks/design-boards.md` with the columns of `docs/design-workflow.md`, "Mapping views to boards". Verify: Peter Kurfer approved the board before group 4 starts. (approved 2026-12-28)
 
 ## 2. Transcript notice
 
