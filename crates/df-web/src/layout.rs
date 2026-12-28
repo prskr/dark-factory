@@ -61,10 +61,6 @@ const MERMAID_ASSET: &str = "vendor/mermaid.min.js";
 /// field; a build without it has no `data-editor-src` and the field stays a text field.
 const EDITOR_ASSET: &str = "editor.js";
 
-/// htmx extension in `scripts/sse-cleanup.ts`; loaded between htmx and `hx-sse`, so its cleanup
-/// hook runs before the one of `hx-sse`.
-pub(crate) const SSE_CLEANUP_SCRIPT: &str = "sse-cleanup.js";
-
 /// htmx keeps the `open` state of `<details>` (tool calls, the runs list) when it morphs an
 /// updated element, and the `aria-expanded` that Alpine sets on the head of a tool call group.
 /// No settle step: after a delay it resets each swapped element that has the
@@ -309,9 +305,12 @@ fn document(
                 }
                 link rel="preload" as="font" type="font/woff2" crossorigin
                     href=(asset_url("fonts/inter-latin-wght-normal.woff2"));
-                script src=(asset_url("vendor/htmx.min.js")) defer {}
-                script src=(asset_url(SSE_CLEANUP_SCRIPT)) defer {}
-                script src=(asset_url("vendor/hx-sse.min.js")) defer {}
+                // One script, not three: a `defer` script starts htmx on a timer that can fire
+                // while a later script still downloads, and htmx would process the page before
+                // `hx-sse` is registered, so its `hx-sse:connect` elements never connect. The
+                // bundle joins htmx, `sse-cleanup` and `hx-sse` in that order; the path is
+                // `HTMX_BUNDLE` in build_assets.rs (a test below keeps the two in sync).
+                script src=(asset_url("vendor/htmx-bundle.js")) defer {}
                 // Modules run deferred, in document order with the `defer` scripts, so the
                 // components register first; each has its own scope (no clashing top-level names).
                 @for script in COMPONENT_SCRIPTS {
@@ -687,15 +686,14 @@ mod tests {
 
     #[test]
     #[cfg_attr(
-        not(all(df_web_styles, df_web_vendor)),
-        ignore = "needs compiled app.css and the third-party scripts: tailwindcss on PATH, pnpm install --frozen-lockfile in crates/df-web"
+        not(all(df_web_styles, df_web_scripts, df_web_vendor)),
+        ignore = "needs compiled app.css, compiled scripts and the third-party scripts: tailwindcss and swc on PATH, pnpm install --frozen-lockfile in crates/df-web"
     )]
-    fn page_loads_vendored_scripts_stylesheet_and_fonts_with_hashes() {
+    fn page_loads_the_scripts_stylesheet_and_fonts_with_hashes() {
         let page = layout("T", Nav::Tasks, &Shell::default(), html! {}).into_string();
         for asset in [
             "app.css",
-            "vendor/htmx.min.js",
-            "vendor/hx-sse.min.js",
+            crate::build_assets::HTMX_BUNDLE,
             "vendor/alpine.min.js",
             "fonts/inter-latin-wght-normal.woff2",
         ] {
@@ -751,14 +749,32 @@ mod tests {
         not(all(df_web_scripts, df_web_vendor)),
         ignore = "needs compiled scripts and the third-party scripts: swc on PATH, pnpm install --frozen-lockfile in crates/df-web"
     )]
-    fn sse_cleanup_extension_loads_between_htmx_and_hx_sse() {
+    fn htmx_and_its_sse_extensions_load_as_one_script_before_the_components() {
+        // The literal in the template above stays the served path of `HTMX_BUNDLE`.
+        assert_eq!("vendor/htmx-bundle.js", crate::build_assets::HTMX_BUNDLE);
         let page = layout("T", Nav::Tasks, &Shell::default(), html! {}).into_string();
-        let htmx = page.find("/assets/vendor/htmx.min.js?v=").unwrap();
-        let cleanup = page
-            .find(&format!("/assets/{SSE_CLEANUP_SCRIPT}?v="))
-            .expect(SSE_CLEANUP_SCRIPT);
-        let sse = page.find("/assets/vendor/hx-sse.min.js?v=").unwrap();
-        assert!(htmx < cleanup && cleanup < sse, "{page}");
+        let bundle = page
+            .find(&format!("/assets/{}?v=", crate::build_assets::HTMX_BUNDLE))
+            .expect("the page loads the htmx bundle");
+        // The parts are still served, but the page loads only the bundle: a defer script
+        // starts htmx on a timer that can fire while a later script still downloads, and
+        // htmx would process the page before `hx-sse` is registered.
+        for part in [
+            "vendor/htmx.min.js",
+            "sse-cleanup.js",
+            "vendor/hx-sse.min.js",
+        ] {
+            assert!(
+                !page.contains(&format!("src=\"/assets/{part}?v=")),
+                "{part} is loaded separately: {page}"
+            );
+        }
+        for script in COMPONENT_SCRIPTS {
+            let component = page.find(&format!("/assets/{script}?v=")).expect(script);
+            assert!(bundle < component, "{script}");
+        }
+        let alpine = page.find("/assets/vendor/alpine.min.js?v=").unwrap();
+        assert!(bundle < alpine, "{page}");
     }
 
     #[test]

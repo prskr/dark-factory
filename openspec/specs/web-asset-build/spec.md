@@ -7,7 +7,7 @@ Defines how the web UI's own scripts and stylesheet are built from TypeScript an
 ## Requirements
 
 ### Requirement: Scripts are compiled from TypeScript
-The web UI's own scripts SHALL be written in TypeScript. Each source file SHALL compile to one minified JavaScript file, served under the source's name with the `.js` extension. Sources SHALL NOT be bundled or merged, with one exception: the Markdown editor bundle ("Editor bundle"). Third-party scripts SHALL be served byte for byte as published in their npm package.
+The web UI's own scripts SHALL be written in TypeScript. Each source file SHALL compile to one minified JavaScript file, served under the source's name with the `.js` extension. Sources SHALL NOT be bundled or merged, with two exceptions: the Markdown editor bundle ("Editor bundle") and the htmx bundle ("htmx bundle"). Third-party scripts SHALL be served byte for byte as published in their npm package.
 
 #### Scenario: Component compiled
 - **WHEN** the control plane is built with the asset tools available and a page uses the `tabs` component
@@ -86,6 +86,17 @@ The Markdown editor SHALL be built from one TypeScript entry module and the Code
 #### Scenario: Bundle grows too large
 - **WHEN** a change makes the gzip-compressed bundle 300 KiB or larger
 - **THEN** a test fails and names the size
+
+### Requirement: htmx bundle
+htmx, the `sse-cleanup` extension and `hx-sse` SHALL be served to the page as one script, `/assets/vendor/htmx-bundle.js`, joined in that order by the asset staging (`build_assets.rs`): a `defer` script starts htmx on a timer that can fire while a later script still downloads, and one file cannot interleave. The parts SHALL keep their own served paths, byte for byte. When a part is missing, no bundle SHALL be staged.
+
+#### Scenario: Page load
+- **WHEN** a page with an `hx-sse:connect` element loads, whatever the order and time in which the asset files arrive
+- **THEN** the page loads only `/assets/vendor/htmx-bundle.js` for htmx and its SSE extensions, and the stream connects
+
+#### Scenario: Part missing
+- **WHEN** `cargo build -p df-web` runs without the compiled scripts or without the third-party scripts
+- **THEN** the build succeeds with its warnings and `/assets/vendor/htmx-bundle.js` is not served
 
 ### Requirement: CodeMirror packages from the npm lockfile
 The CodeMirror packages of the editor bundle SHALL be pinned in `crates/df-web/package.json` and locked in its pnpm lockfile, so that an update changes only those two files. No install script SHALL run.

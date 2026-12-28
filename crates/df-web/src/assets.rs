@@ -169,6 +169,31 @@ mod tests {
 
     #[test]
     #[cfg_attr(
+        not(all(df_web_scripts, df_web_vendor)),
+        ignore = "needs compiled scripts and the third-party scripts: swc on PATH, pnpm install --frozen-lockfile in crates/df-web"
+    )]
+    fn the_htmx_bundle_is_htmx_then_the_cleanup_extension_then_hx_sse() {
+        let bundle =
+            get_asset(crate::build_assets::HTMX_BUNDLE).expect("the htmx bundle is embedded");
+        let mut expected = std::fs::read(package_file("htmx.org", "dist/htmx.min.js")).unwrap();
+        for part in [
+            get_asset("sse-cleanup.js")
+                .expect("sse-cleanup.js is embedded")
+                .data
+                .into_owned(),
+            std::fs::read(package_file("htmx.org", "dist/ext/hx-sse.min.js")).unwrap(),
+        ] {
+            expected.extend_from_slice(crate::build_assets::HTMX_BUNDLE_SEPARATOR.as_bytes());
+            expected.extend_from_slice(&part);
+        }
+        assert!(
+            bundle.data.as_ref() == expected.as_slice(),
+            "the bundle is not htmx + sse-cleanup + hx-sse joined in load order"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(
         not(df_web_vendor),
         ignore = "needs third-party scripts: pnpm install --frozen-lockfile in crates/df-web, or VENDOR_SCRIPTS"
     )]
