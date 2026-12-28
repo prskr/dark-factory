@@ -79,7 +79,7 @@ Two details that the benchmark showed:
 
 `arborium`'s main branch has the same code for all five (checked 2026-12-28). The fix is 1 to 5 lines per scanner. With it, the inputs above render. A fuzzer with the address sanitizer found no further error in any of the 30 grammars, with 30 to 60 seconds for each. That is short: it did not find the Ruby error by itself. So the code that saves the state was also read for all 30 grammars, and only the five above have an error there. Task 1.2 repeats the fuzzer for longer.
 
-**Decision:** Peter Kurfer reports the fixes to `arborium` (PHP is already issue 229 there). Until a release has them, a small GitHub repository that he provides holds the five crates as published on crates.io plus the fix. `[patch.crates-io]` points to a fixed commit of it, and `deny.toml` allows this one Git source. The change does not ship with an unfixed grammar. A fork of `arborium` itself cannot be used: its repository does not contain the generated `Cargo.toml` files and most of the generated `parser.c` files.
+**Decision:** The errors are reported to `arborium`: PHP is issue 229, the other four are [issue 230](https://github.com/bearcove/arborium/issues/230) (filed by Peter Kurfer on 2026-12-28). Until a release has them, a small GitHub repository that he provides holds the five crates as published on crates.io plus the fix. `[patch.crates-io]` points to a fixed commit of it, and `deny.toml` allows this one Git source. The change does not ship with an unfixed grammar. A fork of `arborium` itself cannot be used: its repository does not contain the generated `Cargo.toml` files and most of the generated `parser.c` files.
 
 What the repository needs:
 
