@@ -22,7 +22,7 @@ use df_core::{RequestId, TaskId, TaskKind};
 use df_db::Notification;
 use df_db::notify::TranscriptDelta;
 use df_db::requests::TaskRef;
-use df_db::task_views::TranscriptItem;
+use df_db::task_views::{ToolCallContent, TranscriptItem};
 use df_proto::transcript::v1::item;
 use futures::StreamExt;
 use maud::{Markup, html};
@@ -256,14 +256,21 @@ impl DetailStream {
 
     /// Reads the items once, when the connection starts (design D5): the whole transcript, in
     /// pieces, then what changed while it was read. The folder knows every item afterwards; the
-    /// ones the client lacks or has outdated are touched.
+    /// ones the client lacks or has outdated are touched. The read leaves the content of the
+    /// tool calls up to the client's revision out: the client has those rows, and a row new
+    /// since then renders without its content. What changed while the items were read keeps
+    /// its content, and so do the live changes afterwards.
     async fn load(
         &mut self,
         touched: &mut Vec<Change>,
         streamed: &mut bool,
     ) -> Result<(), df_db::DbError> {
         let pool = self.state.pool.clone();
-        df_db::task_views::read_transcript(&pool, self.task_id, BATCH, |item| {
+        let content = match self.start {
+            Start::Revision(after) => ToolCallContent::LeftOutUpTo(after),
+            Start::Legacy => ToolCallContent::LeftOut,
+        };
+        df_db::task_views::read_transcript(&pool, self.task_id, BATCH, content, |item| {
             let changes = self.folder.apply(item);
             let changes = self.since_start(item, changes);
             self.note(item, changes, touched, streamed);
