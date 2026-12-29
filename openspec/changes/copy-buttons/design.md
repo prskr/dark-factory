@@ -68,6 +68,7 @@ The text is not complete, and the page shows it as plain text. The live update t
 `copyButtons.ts` puts one object on `window`, because the scripts have no imports: `dfClipboard.writeText(text | Promise<text>)` and `dfClipboard.writePng(Promise<Blob>)`. Both call `navigator.clipboard.write` inside the click, with a `ClipboardItem` that holds the promise. `copyValues` and `secretField` call `writeText` too; their markup and messages stay.
 
 - **Why:** Safari refuses a write that comes after an awaited `fetch`; [web.dev](https://web.dev/articles/async-clipboard) names the promise as the solution. Chromium refuses it too when the answer is slow (see the table).
+- **Always a promise of a `Blob`, never of a string:** Chromium accepts strings only from version 133. With blobs, the documented minimum is Chromium 98, Firefox 127 and Safari 13.1 ([MDN browser-compat-data](https://github.com/mdn/browser-compat-data/blob/main/api/ClipboardItem.json), read on 2026-12-29). MDN also says that Firefox and Safari write only shortly after a user action and have no permission that lifts this ([Clipboard API](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API)).
 - **Requests:** `fetch` with `redirect: 'error'` and a check of `response.ok`. Without this, an ended session would copy the sign-in page.
 - **Images:** the clipboard takes `image/png` reliably. A PNG is passed on as it is. JPEG, WebP and GIF are drawn on a canvas and written as PNG. An animated GIF becomes its first frame. *Alternative:* no button for these types. Rejected: agents choose the format, and the reader wants the picture.
 
@@ -81,7 +82,7 @@ Tested on 2026-12-29 with a prototype (the page styles of this repository, htmx 
 | 410 answer, redirect to the sign-in page | error, the clipboard keeps its content |
 | PNG, JPEG, WebP, GIF | `image/png` with the same width and height |
 | Morph of a finished message; morph from streaming to finished | same button and focus; buttons appear |
-| **Safari (macOS, iOS) and Firefox** | **not tested (unverified)**, task 5.1 |
+| **Safari (macOS, iOS) and Firefox** | **not tested (unverified)**; supported according to MDN; task 5.1 |
 
 ### D6: Place, visibility and feedback
 
