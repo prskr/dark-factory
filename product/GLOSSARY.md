@@ -248,6 +248,12 @@ _Avoid_: Cancel, interrupt, kill
 Ending a task for good, on a human's request, by the agent of its parent task if it is a subtask, or because a task above it was cancelled or became Done while this one was unfinished or its pull request was closed without a merge: its run stops and undelivered messages are discarded.
 _Avoid_: Stop, abort, delete
 
+### Messages
+
+**Composer**:
+The box in which a board member writes to an agent: a message on a task or chat, the first message of a new chat, or the description of a new task. On the page of a task or chat it is called the message box.
+_Avoid_: Prompt box, message editor
+
 ### Transcript
 
 **Transcript**:
