@@ -67,6 +67,7 @@ One page per section; PenPot only draws the open page, so a page of about 1,000 
 | Tasks - Questions | Question card per kind (single choice, multiple choice, text) and state: pending, Other open, field errors, answered (partial boards: cards only); phone |
 | Tasks - Status | Stop and cancel (full screen); status `in_review`, reset workspace, reset while running (partial boards: details only); cancel and reset confirmations (dialog only); rename task (transcript only) |
 | Tasks - Queue | Queued messages: many, editing one; phone |
+| Tasks - Composer | The shared composer: message box, new chat, new task and the persona list (partial boards: box or dialog only); phone |
 | Tasks - Details Overview | Details overview: awaiting dependencies (full screen); description collapsed and expanded, attached PR, dependencies collapsed, overview with base task, overview of a read-only subtask (partial boards: details only) |
 | Tasks - Details Sidebar | Details runs: details collapsed (full screen); many runs, run usage, runs collapsed (partial boards: details only) |
 | Tasks - Phone | Phone task list, sort, tasks of one project, new task, details sheet, profile menu (main component `Profile menu`) |
