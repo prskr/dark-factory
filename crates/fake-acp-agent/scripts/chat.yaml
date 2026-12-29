@@ -125,6 +125,31 @@ sessions:
           steps:
             - say_shell: 'printf "notes:%s\n" "$([ -e "$HOME/notes.md" ] && echo yes || echo no)"'
             - say: "Welcome back to the chat."
+      # `[job]` and `[chat-job]` (crates/df-e2e/tests/jobs.rs): a task and a chat start a job
+      # that outlives the turn; the job's end wakes them.
+      - when:
+          prompt_contains: "[job]"
+          steps:
+            - mcp:
+                server: factory
+                tool: run_job
+                args:
+                  command: "sleep 20; echo done; exit 3"
+                report_input: true
+            - say: "Started the job."
+      - when:
+          prompt_contains: "[chat-job]"
+          steps:
+            - mcp:
+                server: factory
+                tool: run_job
+                args:
+                  command: "sleep 5; pwd; git rev-parse --abbrev-ref HEAD; git branch -r --points-at HEAD; echo done; exit 3"
+            - say: "Started the job of the chat."
+      - when:
+          prompt_contains: "Job `job-1` ended"
+          steps:
+            - say: "The job ended."
       - when:
           prompt_contains: "[chat]"
           steps:

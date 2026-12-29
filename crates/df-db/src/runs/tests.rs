@@ -1204,6 +1204,14 @@ async fn a_run_past_its_hard_stop_is_overdue() {
 }
 
 #[tokio::test]
+async fn a_run_waiting_for_a_job_past_its_hard_stop_is_overdue() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    let late = aged_run(&env, "awaiting_job", 2000, Some(1021), None).await;
+    assert_eq!(overdue(&pool, &limits()).await, [late]);
+}
+
+#[tokio::test]
 async fn runs_within_all_limits_and_without_a_stop_request_are_not_overdue() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
     let env = Env::new(pool.clone()).await;

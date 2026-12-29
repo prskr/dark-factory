@@ -15,7 +15,7 @@ use df_core::{RunOutcome, RunState};
 use df_db::notify::{TranscriptDelta, publish, publish_delta};
 use df_db::runs::{
     ContextUsage, EndedRun, PersistState, RunRow, get_run, mark_connected, persist_state,
-    set_context_usage, set_idle_tx, set_last_persisted_seq, start_finalizing,
+    set_context_usage, set_idle_tx, set_job_wait_tx, set_last_persisted_seq, start_finalizing,
 };
 use df_db::task_updates::mark_diverged;
 use df_db::transcript::items::{BuiltItem, Fold, fold_open, is_text_chunk};
@@ -1003,6 +1003,8 @@ async fn prepare_transcript_events(
 struct BatchApply<'l, 's> {
     ctx: &'l ChannelContext,
     rc: &'l RunContext,
+    /// The run and task rows the batch holds.
+    lock: &'l RunTaskLock,
     /// Writes the transcript items of the batch and publishes the notification once.
     writer: ItemWriter<'l>,
     /// The stream's draft and sequence numbers.
@@ -1030,6 +1032,7 @@ impl<'l, 's> BatchApply<'l, 's> {
         Self {
             ctx,
             rc,
+            lock,
             writer: ItemWriter::new(lock),
             last: stream.received,
             stream,
@@ -1162,6 +1165,10 @@ impl<'l, 's> BatchApply<'l, 's> {
             // `Hello` and `SignRequest` are answered before the batch is persisted
             // (`handle_batch`).
             agent_message::Body::Hello(_) | agent_message::Body::SignRequest(_) => {}
+            // Applied to an ended run too: it gets the notice (design D3 of `run-job-tool`).
+            agent_message::Body::JobEnded(job) => {
+                df_db::jobs::job_ended(tx, self.lock, &job::ended(job)).await?;
+            }
             agent_message::Body::ContextUsage(usage) => {
                 let usage = ContextUsage {
                     used: usage.used,
@@ -1285,6 +1292,13 @@ async fn apply_phase(
                 stalled,
             });
         }
+        RunPhase::AwaitingJob => {
+            set_job_wait_tx(tx, rc.run.id).await?;
+            return Ok(PhaseApplied {
+                idle_changed: true,
+                stalled: false,
+            });
+        }
         RunPhase::Unspecified => {}
     }
     Ok(PhaseApplied {
@@ -1402,6 +1416,7 @@ fn run_end(rc: &RunContext, report: &RunReport) -> RunEnd {
 }
 
 mod drafts;
+mod job;
 
 #[cfg(test)]
 mod command_tests;
@@ -1413,6 +1428,8 @@ mod draft_tests;
 mod drain_tests;
 #[cfg(test)]
 mod interrupt_tests;
+#[cfg(test)]
+mod job_tests;
 #[cfg(test)]
 mod keep_alive_tests;
 #[cfg(test)]

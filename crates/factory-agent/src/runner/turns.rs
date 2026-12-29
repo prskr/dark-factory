@@ -21,6 +21,7 @@ use crate::harness::{
     BudgetTracker, RateLimitInfo, RunOutcomeDecision, SessionSetupResult, TurnOutcomeInput,
     build_acp_prompt_blocks, determine_run_outcome, parse_rate_limit,
 };
+use crate::jobs::Jobs;
 use crate::run_control::{ControlOutcome, RunControl};
 use crate::transcript::{TranscriptTranslator, acp_to_proto_stop_reason};
 use crate::workspace::push_after_turn;
@@ -174,6 +175,9 @@ impl Turns {
         self.translator.lock().await.set_turn_id(&turn_id);
 
         let (prompts, start_events) = self.shared.prompt_queue.lock().await.start_turn(&turn_id);
+        if let Some(jobs) = self.shared.jobs.get() {
+            jobs.delivered(&prompts);
+        }
         for ev in start_events {
             send_body(
                 &self.ctx.outbound_tx,
@@ -386,10 +390,23 @@ impl Turns {
         }
     }
 
-    /// Waits (harness session kept up) for the next prompt after a normal turn end. `None` means
-    /// a prompt arrived; otherwise the run ends.
+    /// Waits (harness session kept up) for the next prompt after a normal turn end, for a pending
+    /// job if there is one. `None` means a prompt arrived; otherwise the run ends.
     async fn idle_until_next_prompt(&mut self) -> Option<LoopEnd> {
-        send_phase(&self.ctx.outbound_tx, RunPhase::AwaitingInput).await;
+        // A job ending during the wait changes nothing: its message is still to come.
+        let waits_for_job = self.shared.jobs.get().is_some_and(Jobs::is_pending);
+        let (phase, budget_detail) = if waits_for_job {
+            (
+                RunPhase::AwaitingJob,
+                "Wall clock budget ended while waiting for a job",
+            )
+        } else {
+            (
+                RunPhase::AwaitingInput,
+                "Wall clock budget ended while waiting for input",
+            )
+        };
+        send_phase(&self.ctx.outbound_tx, phase).await;
         let woke = wait_for_input(
             IdleSignals {
                 prompt_queue: &self.shared.prompt_queue,
@@ -414,10 +431,7 @@ impl Turns {
                 _ => (RunOutcome::EndTurn, "Released while waiting for input"),
             },
             // No work was cut off, so this is not LimitReached.
-            IdleWake::BudgetEnded => (
-                RunOutcome::EndTurn,
-                "Wall clock budget ended while waiting for input",
-            ),
+            IdleWake::BudgetEnded => (RunOutcome::EndTurn, budget_detail),
         };
         Some(LoopEnd::new(outcome, detail))
     }

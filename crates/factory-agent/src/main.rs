@@ -18,6 +18,7 @@ pub mod git;
 pub mod git_sign;
 pub mod harness;
 pub mod hidden_paths;
+pub mod jobs;
 pub mod mcp;
 pub mod mcp_relay;
 pub mod outbox;
@@ -199,6 +200,7 @@ async fn run_agent(log_format: LogFormat) -> ExitCode {
         runtime_dir: dirs.runtime,
         // Read-only empty hooks directory from the image, never a path the project or agent can write
         hooks_path: PathBuf::from(HARNESS_HOOKS_PATH),
+        tmp_dir: PathBuf::from("/tmp"),
         runtime_exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("factory-agent")),
         outbox,
         inbound_rx: conn_handle.inbound_rx,

@@ -4,11 +4,13 @@
 //! Setup failures end the process with [`SETUP_FAILED`] before the command runs; the harness
 //! never runs unrestricted by accident.
 
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use df_sandbox_contract::LandlockMode;
 use df_sandbox_contract::paths::SANDBOX_SHARED_DIR;
 
 use crate::config::{ENV_LOG_FORMAT, ENV_RUN_DIR, ENV_RUNTIME_SOCK, Layout};
@@ -76,6 +78,47 @@ pub fn hidden_runtime_vars(names: impl IntoIterator<Item = OsString>) -> Vec<OsS
         .into_iter()
         .filter(|name| is_hidden_runtime_var(name))
         .collect()
+}
+
+/// How the run starts a process with the rights of the harness. The harness and its jobs share
+/// it, so a job can do exactly what a shell command of the harness can.
+#[derive(Debug, Clone)]
+pub struct HarnessSpawn {
+    pub mode: LandlockMode,
+    /// The runtime's own binary, which is the `sandbox` wrapper.
+    pub runtime_exe: PathBuf,
+    /// The runtime's own environment, as of startup.
+    pub base_env: Vec<(OsString, OsString)>,
+    /// The variables of the run, set on top of it.
+    pub env: HashMap<String, String>,
+    pub workspace: PathBuf,
+}
+
+impl HarnessSpawn {
+    /// `program` with `args`, confined as the harness is, in the workspace and in a process group
+    /// of its own. The caller sets stdio.
+    pub fn command(&self, program: &str, args: &[String]) -> tokio::process::Command {
+        let (program, args) = match self.mode {
+            LandlockMode::Enforce => wrap_command(&self.runtime_exe, program, args),
+            LandlockMode::Disabled => (PathBuf::from(program), args.to_vec()),
+        };
+        let mut command = tokio::process::Command::new(program);
+        command
+            .args(args)
+            .current_dir(&self.workspace)
+            .process_group(0)
+            .env_clear();
+        // The wrapper removes the runtime's variables before it starts the program and needs them
+        // itself (the layout), so only without it the runtime hides them.
+        let hide = self.mode == LandlockMode::Disabled;
+        for (name, value) in &self.base_env {
+            if !(hide && is_hidden_runtime_var(name)) {
+                command.env(name, value);
+            }
+        }
+        command.envs(&self.env);
+        command
+    }
 }
 
 /// Applies the domain and replaces the process with `command`. Only returns on failure, with the

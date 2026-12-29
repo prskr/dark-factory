@@ -46,6 +46,10 @@ const REMOVED_ARGUMENTS: &[(&str, &str, &str)] = &[(
      for a choice, `options` as a list of {id, label}",
 )];
 
+/// The tools the runtime executes itself (`factory-mcp-server`, "Job tools executed by the
+/// runtime").
+const RUNTIME_TOOLS: &[&str] = &["run_job", "cancel_job"];
+
 /// Longest a tool handler may run (forge calls, model calls); then the call stores a timeout
 /// error, so a re-sent call reads it instead of "still in progress".
 const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -162,6 +166,13 @@ async fn try_execute(
             &Outcome::error(format!("unknown tool `{}`", request.tool_name)),
         ));
     };
+    // Only a runtime older than the job tools forwards them; nothing is executed or stored.
+    if RUNTIME_TOOLS.contains(&request.tool_name.as_str()) {
+        return Ok(result(
+            &call_id,
+            &Outcome::error(format!("{} is executed by the runtime", request.tool_name)),
+        ));
+    }
     if let Some(refused) = refused_for_run_kind(rc, &request.tool_name) {
         return Ok(result(&call_id, &Outcome::error(refused)));
     }

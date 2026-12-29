@@ -858,7 +858,7 @@ async fn run_changes_rerender_the_runs_region() {
     let f = fixture().await;
     let mut sse = f.events("/tasks/DF-1/events?after=r0").await;
     let first = sse.next().await;
-    assert!(first.data.contains(">running<"), "{}", first.data);
+    assert!(first.data.contains(">Running<"), "{}", first.data);
 
     sqlx::query("UPDATE runs SET state = 'failed', outcome = 'failed' WHERE id = $1")
         .bind(f.run)
@@ -881,7 +881,7 @@ async fn run_changes_rerender_the_runs_region() {
         frame.data
     );
     assert!(
-        frame.data.contains(">failed<") && !frame.data.contains(">running<"),
+        frame.data.contains(">Failed<") && !frame.data.contains(">Running<"),
         "{}",
         frame.data
     );
@@ -907,7 +907,7 @@ async fn stopping_the_run_shows_it_finalizing_and_turns_interrupt_back_into_send
 
     let frame = sse.next_within(LIVE).await;
     assert!(
-        frame.data.contains(r##"hx-target="#runs""##) && frame.data.contains(">finalizing<"),
+        frame.data.contains(r##"hx-target="#runs""##) && frame.data.contains(">Finalizing<"),
         "{}",
         frame.data
     );

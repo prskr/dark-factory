@@ -26,8 +26,8 @@ use crate::components::{
     ButtonKind, DotSize, EmptyPanel, EmptySize, ICON_BUTTON_CLASS, Icon, ResizeSide, StatusDot,
     Tone, action_class, attached_badge, change_label_badge, chip, column_resize, definition_list,
     deleted_marker, details_panel_with_heading, field_error, filter_chip, icon, icon_menu,
-    persona_avatar, phone_profile_menu, search_menu, section, section_marked, status_badge,
-    status_dot, task_link, task_link_class, tone_badge,
+    persona_avatar, phone_profile_menu, run_state_label, search_menu, section, section_marked,
+    status_badge, status_dot, task_link, task_link_class, tone_badge,
 };
 use crate::components::{
     Confirm, DIALOG_TEXT_CLASS, DialogFrame, MESSAGE_TEXTAREA_CLASS, ROUND_ACTION_CLASS,
@@ -1104,7 +1104,7 @@ fn run_card(task_key: &str, run: &RunView, persona_model: Option<&str>, deleted:
             // they overlay the transcript (no effect from 1280 px, where they are a column).
             a href={"#run-" (run.number)} "x-on:click"="details = false"
                 class="font-mono text-sm text-accent-strong hover:underline" { "#" (run.number) }
-            (tone_badge(Tone::of_run(run.state), run.state.as_str()))
+            (tone_badge(Tone::of_run(run.state), run_state_label(run.state)))
             @if let Some(outcome) = &run.outcome { span class="text-xs text-muted" { (outcome_text(outcome)) } }
             time datetime=(run.started_at.to_string()) class="ml-auto font-mono text-xs text-faint" { (short_time(run.started_at)) }
             // A run that is already ending cannot be stopped again; a deleted task takes no actions.

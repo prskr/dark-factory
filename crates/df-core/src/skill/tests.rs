@@ -290,3 +290,28 @@ fn dark_factory_basics_has_a_memory_section_that_points_to_the_memory_skill() {
     assert!(section.contains("dark-factory-memory"), "{section}");
     assert!(section.contains("hints"), "{section}");
 }
+
+#[test]
+fn dark_factory_basics_tells_agents_to_run_long_commands_with_run_job() {
+    let basics = builtin_skill(BASICS_SKILL).unwrap();
+
+    let section = basics
+        .skill
+        .body
+        .split("\n## ")
+        .find(|section| section.starts_with("Network and tools\n"))
+        .expect("the Network and tools section");
+    for part in [
+        "`run_job`",
+        "do not want to wait for",
+        "test suites and heavy builds",
+        "also after your turn has ended",
+        "A job never outlives its run",
+        "before you call `complete_task`",
+        "Do not use the background features of your harness",
+        "do not work in this sandbox",
+        "does not end the run as blocked",
+    ] {
+        assert!(section.contains(part), "{part}: {section}");
+    }
+}

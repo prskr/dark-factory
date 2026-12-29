@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use super::tests::{hello, run_of_running_task, run_session_with_output, session_for};
+use super::tests::{
+    hello, msg, report, run_of_running_task, run_session_with_output, session_for, state_and_status,
+};
 use super::*;
 use crate::testing::Env;
 
@@ -91,6 +93,103 @@ async fn a_board_stop_of_a_released_run_sends_nothing_after_the_release() {
         matches!(sent.as_slice(), [control_message::Body::Release(_)]),
         "{sent:?}"
     );
+}
+
+// Scenario "Stopped by a board member" of `jobs`, control plane side: the runtime kills the job,
+// reports a `job.killed` notice and no `JobEnded`.
+#[tokio::test]
+async fn stopping_a_run_that_waits_for_a_job_cancels_it_and_leaves_the_task_waiting() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    let run_id = run_of_running_task(&env, "awaiting_job").await;
+    let (mut session, mut rx) = session_for(&env, run_id).await;
+
+    df_db::stop_run(&pool, env.task.id, env.human())
+        .await
+        .unwrap();
+    assert!(session.reconcile_finalizing().await.unwrap());
+    let sent = rx.try_recv().unwrap().unwrap().body;
+    assert!(
+        matches!(sent, Some(control_message::Body::Cancel(_))),
+        "{sent:?}"
+    );
+
+    let killed = agent_message::Body::TranscriptEvent(Event {
+        schema_version: 1,
+        kind: Some(event::Kind::Notice(df_proto::transcript::v1::Notice {
+            code: "job.killed".into(),
+            message: "Job `job-1` was stopped because the run ended.".into(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    });
+    let batch = vec![msg(1, killed), msg(2, report(WireOutcome::Cancelled))];
+    session.handle_batch(batch).await.unwrap();
+
+    assert_eq!(
+        state_and_status(&env, run_id).await,
+        (RunState::Cancelled, "waiting".to_string())
+    );
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM task_messages WHERE task_id = $1 AND undelivered")
+            .bind(env.task.id.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, 0);
+    let started =
+        df_db::runs::start_queued_runs(&pool, 10, 100, 100, &df_core::ImageSources::default())
+            .await
+            .unwrap();
+    assert!(started.is_empty(), "{started:?}");
+}
+
+// Scenario "Job ends right before a stop" of `jobs`: the report reaches a run that is stopping.
+#[tokio::test]
+async fn a_job_that_ends_right_before_a_stop_leaves_a_notice_and_starts_no_run() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    let run_id = run_of_running_task(&env, "awaiting_job").await;
+    let (mut session, _rx) = session_for(&env, run_id).await;
+
+    df_db::stop_run(&pool, env.task.id, env.human())
+        .await
+        .unwrap();
+    let ended = agent_message::Body::JobEnded(df_proto::agent::v1::JobEnded {
+        job_id: "job-1".into(),
+        end: df_proto::agent::v1::JobEnd::Exited.into(),
+        exit_code: Some(0),
+        ..Default::default()
+    });
+    let batch = vec![msg(1, ended), msg(2, report(WireOutcome::Cancelled))];
+    session.handle_batch(batch).await.unwrap();
+
+    let messages: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM task_messages WHERE task_id = $1 AND author->>'reason' = 'job.ended'",
+    )
+    .bind(env.task.id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(messages, 0);
+    let notices: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM transcript_items
+         WHERE run_id = $1 AND kind = 'notice' AND source_key = 'job.ended:job-1'",
+    )
+    .bind(run_id.as_uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notices, 1);
+    assert_eq!(
+        state_and_status(&env, run_id).await,
+        (RunState::Cancelled, "waiting".to_string())
+    );
+    let started =
+        df_db::runs::start_queued_runs(&pool, 10, 100, 100, &df_core::ImageSources::default())
+            .await
+            .unwrap();
+    assert!(started.is_empty(), "{started:?}");
 }
 
 #[tokio::test]

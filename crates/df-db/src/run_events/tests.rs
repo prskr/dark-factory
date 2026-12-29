@@ -232,6 +232,17 @@ async fn a_turn_event_raises_the_task_event_in_the_same_transaction() {
 }
 
 #[tokio::test]
+async fn a_job_wait_moves_the_run_to_awaiting_job_and_keeps_the_task_running() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (task_id, run_id) = run_in(&pool, TaskStatus::Running, "running").await;
+
+    apply_plain(&pool, run_id, RunEvent::JobWaitStarted).await;
+
+    assert_eq!(stored(&pool, run_id).await.0, "awaiting_job");
+    assert_eq!(status_of(&pool, task_id).await, TaskStatus::Running);
+}
+
+#[tokio::test]
 async fn run_changed_is_published_only_for_a_change() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let (task_id, run_id) = run_in(&pool, TaskStatus::Running, "running").await;

@@ -15,7 +15,7 @@ See proposal.md, "Why". The relevant state of the code:
 **Goals:**
 - One job mechanism for every harness, with no harness-specific code.
 - Reuse the message path (hold-back, delivery confirmation, reconnect) for the job's end instead of a second way to wake the agent.
-- The control plane never ends a run that waits for a job because of the keep-alive, and every other end (stop, done, budget) still works.
+- The control plane never ends a run that waits for a job because of the keep-alive, and every other end (stop, cancel, budget) still works.
 
 **Non-Goals:**
 - Jobs that outlive their run or sandbox: rejected.
@@ -27,7 +27,7 @@ See proposal.md, "Why". The relevant state of the code:
 
 ### D1: The runtime executes the job tools; the control plane only lists them
 
-`run_job` and `cancel_job` are entries in `contract/mcp/factory-tools.v2.json` like every factory tool, so the control plane decides which runs get them (task runs, chat runs, and read-only subtasks, which get the tools of a task run minus `READ_ONLY_EXCLUDED_TOOLS`). The runtime's socket handler answers them itself, by name, before anything is forwarded; no `ToolCallRequest` is sent for them. The control plane answers a forwarded call of either tool (an old runtime) with an error result "run_job is executed by the runtime".
+`run_job` and `cancel_job` are entries in `contract/mcp/factory-tools.v2.json` like every factory tool, so the control plane decides which runs get them (task runs, chat runs, and read-only subtasks, which get the tools of a task run minus `READ_ONLY_EXCLUDED_TOOLS`). The runtime's socket handler answers them itself, by name, before anything is forwarded; no `ToolCallRequest` is sent for them. The control plane answers a forwarded call of either tool (an old runtime) with an error result "run_job is executed by the runtime". While the turn is being interrupted, a job tool returns the cancelled result of every other call and starts or stops nothing.
 
 - Why: only the runtime can start a process in the sandbox. A round trip to the control plane first (store the call, then tell the runtime to start) would add a command message, idempotency for "start" and a failure mode between "stored" and "started", for an audit record the transcript already has: the harness reports the tool call with its arguments (the command) in the transcript.
 - Alternative: a separate `jobs` MCP server of the runtime. Rejected: a second server to configure for every harness, and the tool list would no longer come from `Assign`.
@@ -52,7 +52,7 @@ When a job exits or times out, the runtime reads the last 50 lines of the log (a
 message AgentMessage {
   oneof body {
     // …
-    JobEnded job_ended = <n1>; // final number assigned when the change is implemented
+    JobEnded job_ended = 20;
   }
 }
 
@@ -110,7 +110,7 @@ After a turn the runtime decides in this order:
 
 1. A run-ending command (`Cancel`, `complete_task`, `Release`): finalize, as today (`RunControl::turn_outcome`).
 2. A queued prompt: next turn, as today.
-3. A job is pending: report `RUN_PHASE_AWAITING_JOB = <n2>` (final number assigned when the change is implemented) and wait for a prompt, `Cancel`, `Release` or the budget. A job that ends during this wait sends `JobEnded`; the wait continues until its message arrives as a prompt.
+3. A job is pending: report `RUN_PHASE_AWAITING_JOB = 5` and wait for a prompt, `Cancel`, `Release` or the budget. A job that ends during this wait sends `JobEnded`; the wait continues until its message arrives as a prompt.
 4. Otherwise: `RUN_PHASE_AWAITING_INPUT`, as today.
 
 A job is **pending** while it runs, and after it sent `JobEnded` until a prompt from the system principal `job.ended` arrives (the runtime counts ended jobs and decrements per such prompt, never below 0; one message per job). Without the second part, a job that ends during a turn would leave the run in `awaiting_input` until its held-back message arrives: the task would flip to `waiting` and a chat run could be released by slot pressure (`release_idle_chat_run` checks only the state). The control plane drops the message only for a run that is already ending (D3), so a pending count never keeps a run waiting that will not get its message.
@@ -120,9 +120,10 @@ The control plane maps the phase to the new run state `awaiting_job` through a n
 - The task stays `running`: the agent is still at work. (`awaiting_input` makes it `waiting`.)
 - The idle deadline is not armed: `refresh_idle` only arms it for `awaiting_input`, and `FinalizeReason::Idle` only moves an `awaiting_input` run. Both stay as they are, so no keep-alive `Release` reaches a run in `awaiting_job`.
 - Prompts are sent to it like to an `awaiting_input` run (`TurnStarted` moves it to `running`).
-- A stop and the budget work as for every connected run. Marking the task done (`FinalizeReason::Done`) also moves an `awaiting_job` run to `finalizing` and sends `Cancel`.
+- A stop (also that of a cancelled task) and the budget work as for every connected run. Mark done stays refused while the task is `running`, as during a turn; `FinalizeReason::Done` also moves an `awaiting_job` run, for consistency with `awaiting_input`, but no board action reaches it today.
+- `parent_at_work` counts an `awaiting_job` parent like an `awaiting_input` one: at work only with an undelivered message.
 - Chat slot pressure ignores it: `release_idle_chat_run` selects only `awaiting_input`. A chat with a running job keeps its slot until the job's turn ends; a queued chat waits like behind a chat in a turn.
-- `RunState::is_runtime_up` includes `AwaitingJob`. The web UI shows it as "Waiting for job" with the tone of a running run and no Interrupt button (no turn is open).
+- `RunState::is_runtime_up` includes `AwaitingJob`. The web UI shows it as "Waiting for job" with the tone of a running run and no Interrupt button (no turn is open). The run badges show readable labels for every run state (`task-ui`, "Run state labels"), not the raw state.
 - A turn that ended with a blocking question while a job runs still goes to `awaiting_job`: the job's message wakes the agent, and the answer arrives as a prompt as usual. Trade-off: while the job runs, the task shows `running`, not `blocked`, and the run does not end `blocked` after the keep-alive window; the question stays visible in the inbox. The skill says so (D6).
 
 Why a new state and not `running` without an open turn: the board asked for a waiting state like `AwaitingInput`, the UI and the logs can say what the run waits for, and the precedence rules can name it. Why not `awaiting_input` with a flag: it would change the task status to `waiting` and put the job run into the chat release and the idle deadline, the three things it must avoid.

@@ -42,6 +42,12 @@ Both pass with protoc 29.3 and wasm-tools 1.245.0. The factory tool file is plai
 - **A run waits after a normal turn end.** With no queued prompt the runtime reports `RUN_PHASE_AWAITING_INPUT` and keeps the harness session up. The control plane owns the idle deadline (last `TurnEnded` + `runs.keepAliveSeconds`) and sends `Release`; the run then ends `END_TURN`, or `BLOCKED` if the last turn had a blocking request (`ToolCallResult.await_input_after_turn`). `Prompt` starts the next turn, `Cancel` ends it `CANCELLED`. After `Release` or `Cancel` the control plane sends no more prompts on that run.
 - **Queued messages reach the runtime between turns.** The control plane sends a queued prompt when the run starts and after each persisted `TurnEnded`, and marks it as forwarded (`task_messages.forwarded_at`). A prompt queued while a turn is open (a persisted `TurnStarted` without a later `TurnEnded`) stays held back, so a board member can still edit or remove it. A forwarded prompt that is not yet delivered is sent again after a reconnect with the same `prompt_id`.
 
+### Jobs
+- A job is a long command the agent starts with `run_job` and stops with `cancel_job` (`mcp/factory-tools.v2.json`). Both tools are listed in `Assign.tools` like every factory tool, but the runtime executes them in the sandbox: no `ToolCallRequest` is sent, and the control plane answers a forwarded one with an error result (ADR-0078).
+- When a job exits or its timeout stops it, the runtime sends the sequenced `AgentMessage.job_ended` (`JobEnded`). The control plane turns it into a message of the system principal `job.ended`, unless the run is already ending. A cancelled job and a job stopped at run end send none.
+- A turn that ends while a job is pending (running, or its `job.ended` prompt not yet arrived) is reported as `RUN_PHASE_AWAITING_JOB` (run state `awaiting_job`): no idle deadline applies, so no `Release` ends the run for it.
+- No new transcript event: the start is the harness's tool call, the end a `UserMessage` of the `job.ended` principal, a job stopped at run end a `Notice` `job.killed`, and an end that reaches an ending run a `Notice` `job.ended`.
+
 ### Agent protocol: tool calls are typed, not raw MCP frames
 Recorded as ADR-0027 (*Accepted*). ADR-0007 mentioned `McpFrame`s. The draft uses typed `ToolCallRequest`/`ToolCallResult` instead:
 - The runtime answers `tools/list` locally from `Assign.tools`; only calls cross the stream.

@@ -65,7 +65,9 @@ fn embedded_tools_are_exactly_the_factory_tools() {
             "search_history",
             "remember",
             "recall",
-            "forget"
+            "forget",
+            "run_job",
+            "cancel_job"
         ]
     );
     let first = &tool_descriptors()[0];
@@ -117,6 +119,26 @@ fn send_message_description_says_a_stalled_subtask_also_wakes_the_parent() {
         "{}",
         send.description
     );
+}
+
+// Scenario "Tool description" (`jobs`).
+#[test]
+fn run_job_description_names_the_background_features_of_the_harness() {
+    let tools = tool_descriptors();
+    let run_job = tools.iter().find(|t| t.name == "run_job").unwrap();
+    for term in [
+        "instead of your harness's own background features",
+        "do not work in this sandbox",
+        "keeps running after your turn",
+        "a message arrives when it ends",
+        "Read the log with your own tools",
+    ] {
+        assert!(
+            run_job.description.contains(term),
+            "{term}: {}",
+            run_job.description
+        );
+    }
 }
 
 // Scenario "Refused targets" (`factory-tools`, "create_task describes its dependencies").
@@ -341,7 +363,7 @@ async fn assign_for_the_first_run_of_df_1() -> anyhow::Result<()> {
     assert_eq!(workspace.base_branch, "main");
     assert_eq!(workspace.rewrite_policy(), RewritePolicyProto::WithLease);
     assert!(!workspace.existing_branch);
-    assert_eq!(assign.tools.len(), 24);
+    assert_eq!(assign.tools.len(), 26);
     assert_eq!(assign.task.expect("task").task_key, "DF-1");
     assert!(assign.continuation.is_none());
     let Some(harness_kind::Kind::Acp(acp)) = assign.harness.expect("harness").kind else {
@@ -480,6 +502,9 @@ async fn assign_for_a_chat_run_is_read_only_without_branches_and_offers_the_chat
     assert!(tools.contains(&"list_issues"), "{tools:?}");
     assert!(tools.contains(&"create_issue"), "{tools:?}");
     assert!(tools.contains(&"ask_question"), "{tools:?}");
+    // Scenario "Job from a chat" of `chats`: the chat is offered the job tools.
+    assert!(tools.contains(&"run_job"), "{tools:?}");
+    assert!(tools.contains(&"cancel_job"), "{tools:?}");
     assert!(tools.contains(&"answer_question"), "{tools:?}");
     for excluded in ["complete_task", "update_pull_request", "comment_on_issue"] {
         assert!(!tools.contains(&excluded), "{excluded} in {tools:?}");
@@ -502,7 +527,10 @@ async fn assign_for_a_task_run_has_no_chat_instructions_and_a_writable_workspace
 
     assert!(!assign.workspace.clone().expect("workspace").read_only);
     assert!(!prompt_file(&assign, &env).contains(&chat_instructions(true)));
-    assert!(assign.tools.iter().any(|t| t.name == "complete_task"));
+    // Scenario "Job tools listed" of `factory-tools`.
+    for tool in ["complete_task", "run_job", "cancel_job"] {
+        assert!(assign.tools.iter().any(|t| t.name == tool), "{tool}");
+    }
     for tool in CHAT_ONLY_TOOLS {
         assert!(
             assign.tools.iter().all(|t| t.name != *tool),

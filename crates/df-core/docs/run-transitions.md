@@ -23,7 +23,12 @@ stateDiagram-v2
     awaiting_input --> running: TurnStarted
     preparing --> awaiting_input: TurnEnded
     running --> awaiting_input: TurnEnded
+    running --> awaiting_job: JobWaitStarted
+    awaiting_job --> running: TurnStarted
+    awaiting_job --> awaiting_input: TurnEnded
     awaiting_input --> finalizing: Finalize (idle, done)
+    awaiting_job --> finalizing: Finalize (done, budget), StopRequested (stop)
+    awaiting_job --> succeeded: Ended
     preparing --> finalizing: Finalize (budget), StopRequested (stop)
     running --> finalizing: Finalize (budget), StopRequested (stop)
     awaiting_input --> finalizing: Finalize (budget), StopRequested (stop)
@@ -54,10 +59,11 @@ the state (`RunOutcome::run_state`). The diagram draws one edge per kind of sour
 | `Connected` | the runtime's first `Hello` | not terminal | `connected_at`; `pending`, `provisioning`, `connecting` → `preparing`, or → `finalizing` with reason `stop` when a stop was requested before; a repeated one changes nothing |
 | `TurnStarted` | the runtime's `Running` phase | not `finalizing`, not terminal, not `running` | `running`; raises the task event `TurnStarted` |
 | `TurnEnded` | the runtime's `AwaitingInput` phase | not `finalizing`, not terminal, not `awaiting_input` | `awaiting_input`; raises the task event `TurnEnded` |
+| `JobWaitStarted` | the runtime's `AwaitingJob` phase | `running` | `awaiting_job`; no task event, the task stays `running` |
 | `Finalize(idle)` | the session's idle timer | `awaiting_input`, no undelivered message | `finalizing`, reason `idle` |
 | `Finalize(budget)` | the session's budget timer | not terminal; a `finalizing` run only if its reason is `idle` | `finalizing`, reason `budget` (a run `finalizing` for `stop`, `done` or `budget` keeps its reason) |
-| `Finalize(done)` | the task applier (`MarkedDone` by the board) | `awaiting_input`; a `finalizing` run only if its reason is `idle` | `finalizing`, reason `done` (a run `finalizing` for `stop`, `done` or `budget` keeps its reason) |
-| `StopRequested` | a board member, the merge, `Cancelled` of the task | rejected for a terminal run; no change if already stopped, or `finalizing` with scope `ActiveOnly` | `stop_requested_at`; `preparing`, `running`, `awaiting_input` and, with scope `IncludingFinalizing`, `finalizing` get reason `stop` |
+| `Finalize(done)` | the task applier (`MarkedDone` by the board) | `awaiting_input`, `awaiting_job`; a `finalizing` run only if its reason is `idle` | `finalizing`, reason `done` (a run `finalizing` for `stop`, `done` or `budget` keeps its reason) |
+| `StopRequested` | a board member, the merge, `Cancelled` of the task | rejected for a terminal run; no change if already stopped, or `finalizing` with scope `ActiveOnly` | `stop_requested_at`; `preparing`, `running`, `awaiting_input`, `awaiting_job` and, with scope `IncludingFinalizing`, `finalizing` get reason `stop` |
 | `Ended` | the run report, a lost or failed sandbox | not terminal | the state of the outcome, outcome fields, `ended_at`, `sandbox.provisioning_failed` or `sandbox.destroyed` if provisioning began, raises the task event `RunEnded` |
 | `Overdue` | the scheduler's timeout enforcement | `overdue` on the locked snapshot | `Ended`, or nothing if the run moved meanwhile |
 

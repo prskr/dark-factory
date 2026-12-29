@@ -92,8 +92,8 @@ async fn the_run_state_of_the_parent_decides_whether_the_subtask_waits() {
         .await
         .unwrap();
 
-        // A turn is open or about to start in these states; `awaiting_input` without an
-        // undelivered message of the parent and the final states let the subtask start.
+        // A turn is open or about to start in these states; `awaiting_input` and `awaiting_job`
+        // without an undelivered message of the parent and the final states let the subtask start.
         let holds = match state {
             RunState::Pending
             | RunState::Provisioning
@@ -102,6 +102,7 @@ async fn the_run_state_of_the_parent_decides_whether_the_subtask_waits() {
             | RunState::Running
             | RunState::Finalizing => true,
             RunState::AwaitingInput
+            | RunState::AwaitingJob
             | RunState::Succeeded
             | RunState::Failed
             | RunState::Cancelled => false,
@@ -159,39 +160,43 @@ async fn a_second_round_without_an_open_run_waits_for_the_turn_of_its_parent() {
 // run is `awaiting_input` holds the subtask back until the next turn of the parent has ended.
 #[tokio::test]
 async fn an_undelivered_message_of_the_parent_holds_the_subtask_back() {
-    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
-    let env = Env::new(pool.clone()).await;
-    parent_at_work(&env, "awaiting_input").await;
-    let subtask = subtask_on_parent(&env).await;
+    for state in ["awaiting_input", "awaiting_job"] {
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let env = Env::new(pool.clone()).await;
+        parent_at_work(&env, state).await;
+        let subtask = subtask_on_parent(&env).await;
 
-    // A `push.rejected` message is queued while the runtime pushes, just before it reports
-    // `awaiting_input`: the next turn of the parent is about to start.
-    queue_message(
-        &pool,
-        env.task.id,
-        Principal::system("push.rejected"),
-        text("the push was rejected"),
-    )
-    .await
-    .unwrap();
-    assert!(!starts(&pool, &subtask).await);
-    assert_eq!(status_of(&pool, subtask.id).await, "queued");
+        // A message is queued between the turns of the parent: its next turn is about to start.
+        queue_message(
+            &pool,
+            env.task.id,
+            Principal::system("push.rejected"),
+            text("the push was rejected"),
+        )
+        .await
+        .unwrap();
+        assert!(!starts(&pool, &subtask).await, "{state}");
+        assert_eq!(status_of(&pool, subtask.id).await, "queued", "{state}");
 
-    // The next turn of the parent ran and delivered its message: the subtask starts.
-    deliver_all(&pool, env.task.id).await;
-    assert!(starts(&pool, &subtask).await);
+        // The next turn of the parent ran and delivered its message: the subtask starts.
+        deliver_all(&pool, env.task.id).await;
+        assert!(starts(&pool, &subtask).await, "{state}");
+    }
 }
 
-// Scenario "Push fails without a new turn": the run of the parent becomes `awaiting_input`
-// without an undelivered message and the subtask starts on the commits that are on the forge.
+// Scenarios "Push fails without a new turn" and "Parent waits for a job": the run of the parent
+// is between turns without an undelivered message and the subtask starts on the commits that are
+// on the forge.
 #[tokio::test]
-async fn a_parent_awaiting_input_without_a_message_lets_the_subtask_start() {
-    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
-    let env = Env::new(pool.clone()).await;
-    parent_at_work(&env, "awaiting_input").await;
-    let subtask = subtask_on_parent(&env).await;
+async fn a_parent_between_turns_without_a_message_lets_the_subtask_start() {
+    for state in ["awaiting_input", "awaiting_job"] {
+        let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+        let env = Env::new(pool.clone()).await;
+        parent_at_work(&env, state).await;
+        let subtask = subtask_on_parent(&env).await;
 
-    assert!(starts(&pool, &subtask).await);
+        assert!(starts(&pool, &subtask).await, "{state}");
+    }
 }
 
 // Scenario "Parent's run ends": the subtask stays `queued` while the run of its parent is

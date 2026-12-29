@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use df_proto::agent::v1::{
@@ -13,6 +13,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::artifact_path::prepare_write_artifact;
+use crate::jobs::Jobs;
 use crate::runtime_socket::RuntimeHandler;
 
 /// Upper bound for a factory tool call to be answered by the control plane.
@@ -70,6 +71,8 @@ pub struct DriverRuntimeHandler {
     /// Directories `write_artifact` may read files from: the workspace, `/tmp` and a mounted
     /// shared directory.
     artifact_roots: Vec<PathBuf>,
+    /// Executes `run_job` and `cancel_job`; set once the harness is about to start.
+    jobs: Arc<OnceLock<Jobs>>,
 }
 
 impl DriverRuntimeHandler {
@@ -78,13 +81,33 @@ impl DriverRuntimeHandler {
         outbound_tx: mpsc::Sender<AgentMessage>,
         pending_tool_calls: SharedToolCalls,
         artifact_roots: Vec<PathBuf>,
+        jobs: Arc<OnceLock<Jobs>>,
     ) -> Self {
         Self {
             tools,
             outbound_tx,
             pending_tool_calls,
             artifact_roots,
+            jobs,
         }
+    }
+
+    /// Answers a job tool here, in the sandbox: the control plane never sees the call. `None` for
+    /// every other tool.
+    async fn call_job_tool(&self, name: &str, arguments_json: &str) -> Option<ToolCallResult> {
+        if !matches!(name, "run_job" | "cancel_job") {
+            return None;
+        }
+        // No harness, no caller: the socket is bound before the registry is set.
+        let jobs = self.jobs.get()?;
+        if let Some(by) = &self.pending_tool_calls.lock().await.interrupted_by {
+            return Some(cancelled_result(Uuid::now_v7().to_string(), by));
+        }
+        Some(if name == "run_job" {
+            jobs.run_job(arguments_json)
+        } else {
+            jobs.cancel_job(arguments_json).await
+        })
     }
 }
 
@@ -99,6 +122,9 @@ impl RuntimeHandler for DriverRuntimeHandler {
         name: &str,
         arguments_json: &str,
     ) -> Result<ToolCallResult, String> {
+        if let Some(result) = self.call_job_tool(name, arguments_json).await {
+            return Ok(result);
+        }
         let (arguments_json, attachment) = if name == "write_artifact" {
             let prepared = prepare_write_artifact(&self.artifact_roots, arguments_json).await?;
             (prepared.arguments_json, prepared.attachment)
@@ -168,6 +194,7 @@ mod tests {
             tx,
             Arc::new(Mutex::new(OpenToolCalls::default())),
             vec![tmp.path().to_path_buf()],
+            Arc::default(),
         ));
         let args = serde_json::json!({ "name": "login.png", "path": file }).to_string();
 
@@ -198,6 +225,7 @@ mod tests {
             tx,
             Arc::new(Mutex::new(OpenToolCalls::default())),
             vec![PathBuf::from("/data/repo")],
+            Arc::default(),
         );
 
         let err = handler
@@ -213,7 +241,13 @@ mod tests {
     async fn a_call_registered_while_the_turn_is_interrupted_is_cancelled_and_not_sent() {
         let (tx, mut rx) = mpsc::channel(4);
         let open: SharedToolCalls = Arc::new(Mutex::new(OpenToolCalls::default()));
-        let handler = DriverRuntimeHandler::new(Vec::new(), tx, Arc::clone(&open), Vec::new());
+        let handler = DriverRuntimeHandler::new(
+            Vec::new(),
+            tx,
+            Arc::clone(&open),
+            Vec::new(),
+            Arc::default(),
+        );
 
         open.lock().await.interrupt("Peter Kurfer");
         let result = handler
@@ -231,5 +265,75 @@ mod tests {
             tokio::spawn(async move { handler.handle_mcp_call_tool("ask_question", "{}").await });
         assert!(rx.recv().await.is_some());
         call.abort();
+    }
+
+    /// A handler with an unconfined job registry below `tmp`, and what it needs to interrupt a
+    /// turn and to see what goes to the control plane.
+    fn handler_with_jobs(
+        tmp: &tempfile::TempDir,
+    ) -> (
+        DriverRuntimeHandler,
+        SharedToolCalls,
+        mpsc::Receiver<AgentMessage>,
+    ) {
+        let (tx, rx) = mpsc::channel(4);
+        let spawn = crate::sandbox::HarnessSpawn {
+            mode: df_sandbox_contract::LandlockMode::Disabled,
+            runtime_exe: PathBuf::from("unused"),
+            base_env: Vec::new(),
+            env: HashMap::new(),
+            workspace: tmp.path().to_path_buf(),
+        };
+        let jobs = Arc::new(OnceLock::new());
+        jobs.get_or_init(|| Jobs::new(spawn, tmp.path().to_path_buf(), tx.clone()));
+        let open: SharedToolCalls = Arc::new(Mutex::new(OpenToolCalls::default()));
+        let handler =
+            DriverRuntimeHandler::new(Vec::new(), tx, Arc::clone(&open), Vec::new(), jobs);
+        (handler, open, rx)
+    }
+
+    #[tokio::test]
+    async fn a_job_tool_called_while_the_turn_is_interrupted_is_cancelled_and_starts_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handler, open, mut rx) = handler_with_jobs(&tmp);
+
+        open.lock().await.interrupt("Peter Kurfer");
+        let result = handler
+            .handle_mcp_call_tool("run_job", r#"{"command":"true"}"#)
+            .await
+            .unwrap();
+
+        assert!(result.is_error);
+        assert!(format!("{result:?}").contains("Interrupted by Peter Kurfer"));
+        assert!(!tmp.path().join("df-jobs").exists(), "no job was started");
+        assert!(rx.try_recv().is_err(), "nothing goes to the control plane");
+    }
+
+    #[tokio::test]
+    async fn cancel_job_called_while_the_turn_is_interrupted_leaves_the_job_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (handler, open, _rx) = handler_with_jobs(&tmp);
+        let started = handler
+            .handle_mcp_call_tool("run_job", r#"{"command":"sleep 600"}"#)
+            .await
+            .unwrap();
+        assert!(!started.is_error, "{started:?}");
+        let cancel = r#"{"job_id":"job-1"}"#;
+
+        open.lock().await.interrupt("Peter Kurfer");
+        let result = handler
+            .handle_mcp_call_tool("cancel_job", cancel)
+            .await
+            .unwrap();
+
+        assert!(result.is_error);
+        assert!(format!("{result:?}").contains("Interrupted by Peter Kurfer"));
+        // Cancelling an ended job is an error, so this shows that it still ran, and stops it.
+        open.lock().await.end_interrupt();
+        let stopped = handler
+            .handle_mcp_call_tool("cancel_job", cancel)
+            .await
+            .unwrap();
+        assert!(!stopped.is_error, "{stopped:?}");
     }
 }

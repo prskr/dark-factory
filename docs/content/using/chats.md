@@ -84,7 +84,8 @@ A chat run differs from a task run:
 - **Tools.** A chat run is offered `set_task_title`, `report_progress`, `create_task`,
   `list_personas`, `send_message`, `ask_question`, `answer_question`, `request_approval`,
   `list_issues`, `create_issue`, `search_history`, the [memory](agent-memory.md) tools `remember`,
-  `recall` and `forget` (not when memory was off for the project at the start of the run) and the
+  `recall` and `forget` (not when memory was off for the project at the start of the run), the
+  [job tools](../architecture/agent-runs.md#jobs) `run_job` and `cancel_job` and the
   [artifact](artifacts.md) tools ([issue tools](#file-and-list-issues) are offered in chats only).
   It is not offered `complete_task`, `update_pull_request`, `comment_on_issue` and the pull request
   tools; a call to one is answered with an error and changes nothing.
@@ -241,6 +242,8 @@ chat does not wait behind long task runs. After a turn the run waits `runs.chatK
 (default 1800, 30 minutes) for your next message, in the same pod, before the control plane
 releases it; `runs.keepAliveSeconds` stays for every other task. The window is bounded by
 `runs.maxWallClockSeconds`, which counts idle time. When a chat is queued and both chat slots are
-taken, the chat run that has been idle the longest after a turn is released. Its chat keeps its
-status and the next message starts a new run, which resumes the harness session from the stored
-files. See the [configuration reference](../reference/agent-channel/configuration.md).
+taken, the chat run that has been idle the longest after a turn is released. A chat run that waits
+for a [job](../architecture/agent-runs.md#jobs) is not idle: it keeps its slot and is not released
+until the job has ended. The released chat keeps its status and the next message starts a new run,
+which resumes the harness session from the stored files. See the
+[configuration reference](../reference/agent-channel/configuration.md).

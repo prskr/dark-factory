@@ -166,6 +166,8 @@ pub enum RunEvent {
     TurnStarted,
     /// The run is idle: its turn ended.
     TurnEnded,
+    /// The turn ended while a job is pending: the run waits for its `job.ended` message.
+    JobWaitStarted,
     /// The control plane ends the run on its own account.
     Finalize(FinalizeReason),
     /// A board member stopped the run.
@@ -267,6 +269,7 @@ pub fn run_transition(run: &RunSnapshot, event: RunEvent) -> Result<RunTransitio
         RunEvent::Connected => connected(run),
         RunEvent::TurnStarted => turn(run, RunState::Running, TaskCue::TurnStarted),
         RunEvent::TurnEnded => turn(run, RunState::AwaitingInput, TaskCue::TurnEnded),
+        RunEvent::JobWaitStarted => job_wait_started(run),
         RunEvent::Finalize(reason) => finalize(run, reason),
         RunEvent::StopRequested(scope) => return stop_requested(run, scope),
         RunEvent::Ended(end) => ended(run, end),
@@ -410,6 +413,16 @@ fn turn(run: &RunSnapshot, state: RunState, cue: TaskCue) -> RunTransition {
         .with(RunEffect::Task(cue))
 }
 
+/// The run waits for a job (design D4 of `run-job-tool`): no task event, the agent is still at
+/// work, so the task stays `running`. The runtime reports the wait only after a turn, so only a
+/// `running` run moves.
+fn job_wait_started(run: &RunSnapshot) -> RunTransition {
+    if run.state != RunState::Running {
+        return RunTransition::unchanged(run);
+    }
+    RunTransition::to(run, RunState::AwaitingJob).with(RunEffect::Publish)
+}
+
 /// `Finalize` moves a run to `finalizing` with the reason. The budget and a done task also take
 /// over a run that is `finalizing` for `idle` (the release is under way, the `Cancel` follows); a
 /// run `finalizing` for a stop, a done task or the budget keeps its reason.
@@ -424,7 +437,9 @@ fn finalize(run: &RunSnapshot, reason: FinalizeReason) -> RunTransition {
     }
     let allowed = match reason {
         FinalizeReason::Idle => run.state == RunState::AwaitingInput && !run.undelivered_messages,
-        FinalizeReason::Done => run.state == RunState::AwaitingInput,
+        FinalizeReason::Done => {
+            matches!(run.state, RunState::AwaitingInput | RunState::AwaitingJob)
+        }
         FinalizeReason::Budget => !run.state.is_terminal() && run.state != RunState::Finalizing,
         // A stop is `StopRequested`.
         FinalizeReason::Stop => false,

@@ -529,3 +529,35 @@ async fn a_message_to_a_final_task_whose_branch_is_taken_names_the_holder_and_qu
         .unwrap();
     assert_eq!(messages, 1, "only the assignment prompt exists");
 }
+
+/// `jobs`, "Message shown in the transcript".
+#[tokio::test]
+async fn the_transcript_shows_a_job_end_message_with_the_author_job() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let task = new_task(&app.pool, &seed, "t").await;
+    let run = insert_run(&app.pool, task.id, 1, "running").await;
+    crate::testkit::add_event(
+        &app.pool,
+        task.id,
+        run,
+        1,
+        "t1",
+        serde_json::json!({"userMessage": {
+            "promptId": "p1",
+            "author": {"system": {"reason": df_core::system_reason::JOB_ENDED}},
+            "content": [{"text": {"text": "Job `job-1` ended with exit code 1."}}]
+        }}),
+    )
+    .await;
+
+    let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+
+    let transcript = &html[html.find("id=\"transcript\"").unwrap()..];
+    assert!(transcript.contains(">Job · <time"), "{transcript}");
+    assert!(
+        transcript.contains("ended with exit code 1."),
+        "{transcript}"
+    );
+}

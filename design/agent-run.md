@@ -104,7 +104,7 @@ Status: **implemented** (iteration 2, `openspec/changes/iter2-task-volume-lifecy
 
 ## 6. Run lifecycle
 
-States: `Pending → Provisioning → Connecting → Preparing → Running ⇄ AwaitingInput → Finalizing → Succeeded | Blocked | Failed | Cancelled`. The runtime reports each phase transition over the stream. `Blocked` means the run ended waiting for an answer or approval; the next run resumes the task.
+States: `Pending → Provisioning → Connecting → Preparing → Running ⇄ AwaitingInput | AwaitingJob → Finalizing → Succeeded | Blocked | Failed | Cancelled`. `AwaitingJob` (`awaiting_job`) is a turn ended while a job (§6.4) is pending. The runtime reports each phase transition over the stream. `Blocked` means the run ended waiting for an answer or approval; the next run resumes the task.
 
 ### 6.0 Sequence as implemented
 
@@ -139,6 +139,8 @@ sequenceDiagram
     G->>F: forward
     G->>CP: GatewayGit.RecordPush (stored only)
     R->>H: spawn, initialize, session/new or session/load
+    R->>CP: PhaseChanged(RUNNING)
+    Note over CP: Running
     loop each turn
         R->>CP: TranscriptEvent TurnStarted / UserMessage (prompt delivered)
         R->>H: session/prompt
@@ -150,19 +152,30 @@ sequenceDiagram
         opt first push ahead of base, no PR yet
             CP->>F: find_open_pull_request / create_pull_request (draft)
         end
-        opt harness waits for input
-            R->>CP: PhaseChanged(AWAITING_INPUT)
-            Note over CP: AwaitingInput (task → waiting, idle_at = TurnEnded + keepAliveSeconds)
-            alt new prompt before idle_at
+        opt no queued prompt
+            alt a job is pending
+                R->>CP: PhaseChanged(AWAITING_JOB)
+                Note over CP: AwaitingJob (task stays running, no idle_at)
+                R->>CP: JobEnded (the job exited or timed out, also during a turn)
+                CP->>CP: queue message of job.ended
                 CP->>R: Prompt
                 R->>CP: PhaseChanged(RUNNING)
                 Note over CP: Running
-            else idle_at passed
-                Note over CP: Finalizing
-                CP->>R: Release
+            else harness waits for input
+                R->>CP: PhaseChanged(AWAITING_INPUT)
+                Note over CP: AwaitingInput (task → waiting, idle_at = TurnEnded + keepAliveSeconds)
+                alt new prompt before idle_at
+                    CP->>R: Prompt
+                    R->>CP: PhaseChanged(RUNNING)
+                    Note over CP: Running
+                else idle_at passed
+                    Note over CP: Finalizing
+                    CP->>R: Release
+                end
             end
         end
     end
+    R->>R: stop running jobs (notice job.killed each)
     R->>H: stop
     R->>G: push task branch, force-push WIP snapshot
     R->>CP: PushReport*, RunReport(outcome, WorkspaceState)
@@ -187,7 +200,7 @@ Failure and stop paths, each ending in `end_run_tx` and teardown. Each emits `sa
 `completed`, `end_turn`, `blocked`, `limit_reached` and `rate_limited` end the run as Succeeded. The task status (`in_review`, `waiting`, `blocked`, …) carries the difference.
 
 Deviations from the design in this section:
-- The runtime sends `PhaseChanged` only for `AWAITING_INPUT` and for `RUNNING` after an idle wake-up. The first turn therefore runs while the run is still Preparing. Finalizing is set only by the control plane (Release, Cancel, mark done), never by a runtime that ends on its own.
+- Finalizing is set only by the control plane (Release, Cancel, mark done), never by a runtime that ends on its own.
 - `Blocked` is an outcome, not a run state.
 - There is no user-triggered run cancel yet (`iter2-cancel`).
 - Gateway push records (`RecordPush`) don't drive the PR flow. It runs on the runtime's `PushReport` and `RunReport`.
@@ -262,12 +275,13 @@ Trust policy for configuration found in the repository:
 - **Pushes during the run**: after every turn whose `HEAD` differs from the last pushed commit, the runtime pushes the task branch and reports it; the control plane opens the draft PR on the first push that is ahead of base (ADR-0025). Under the project's `with-lease` rewrite policy (ADR-0033), a `HEAD` that does not contain `remote_sha` (the commit the runtime itself last fetched or pushed; never `refs/remotes/origin/*`, which the agent's own `git fetch` moves) is pushed with `--force-with-lease=refs/heads/<task branch>:<remote_sha>`; everything else is a plain push, and under `never` nothing is forced. A rejected lease maps to `REJECTED_NON_FAST_FORWARD`: the runtime rewrites nothing on its own.
 - **Permission requests** (`session/request_permission`): answered by a control-plane policy — auto-approve inside the sandbox by default, escalate selected categories to a human as a `harness-permission` approval request (ADR-0038).
 - **Blocking questions and approvals** (raised via factory tools to a human or another agent, ADR-0038): the run enters `AwaitingInput`, the sandbox stays alive for a short keep-alive window. An answer within the window is delivered as the next prompt in the same run; otherwise the run finalizes as `Blocked` and the answer later starts a new run.
+- **Jobs** (ADR-0078): for long commands the agent calls `run_job`, which starts `sh -c <command>` with the harness's rights in its own process group, logs to `/tmp/df-jobs/<id>/output.log` and returns at once; `cancel_job` stops it. At most 4 run at a time. When a job exits or times out, the runtime sends `JobEnded` and the control plane queues it as a message of the system principal `job.ended` (a run that is already ending gets only a transcript notice). A turn that ends while a job is pending leaves the run `awaiting_job`, also after a blocking question: no keep-alive applies; a stop and the budget end it.
 - **Full-harness mode**: same tool registry, model calls through the inference gateway.
 - **Continuity across runs**: the transcript belongs to the task. The harness's session state in `/data/home` allows `session/load` where the adapter supports it; otherwise the new session is seeded with a summary from the control plane (strategy pluggable later, DF-141). `Assign` rebuilds the summary from all transcript items of the task except those of the run being assigned (a reconnect mid-run never sees its own half-finished run). It holds the task header (title and description, cut to 4 KiB), user text (hidden blocks left out), agent text and one line per tool call (`Tool: <kind> <title> <input> (<status>)`: the input is the command, the paths, the search pattern or the URL, cut to 160 bytes; every call keeps its own line). The calls of the last 2 turns (the recent window) also show their output, indented below the line: the first 512 and last 1,536 bytes of the text, diffs as `diff <path> (+a -b lines)`, together at most 24 KiB. The cap is 64 KiB: at the cap, entries are dropped oldest first in this order: tool lines and agent messages outside the window, outputs inside the window (the line stays), user messages outside the window, entries inside the window; the newest entry stays. When entries were dropped, a line after the header gives their number and points to the factory tool `search_history` and the task key. The runtime puts the summary into the first prompt framed as data (a preamble, then `<earlier-work-summary>` … `</earlier-work-summary>`, tags of that name inside the summary neutralized by replacing their `<` with `[`), before the memory block. The project setting `continuation_summary` (`mechanical` by default, or `minion`) chooses the strategy; `minion` applies only with a factory minion model, else the mechanical summary is used (`Assign` never calls a model). With `minion`, the transaction that ends a run enqueues a `minion.continuation_summary` job (at most one waiting per task), which runs in an outbox dispatcher of its own: it sends the stored summary and the oldest whole turns of the ended runs after it that fit the minion's input, stores the updated text with the transcript item id it covers, and enqueues a follow-up job while items remain. `Assign` then sends the header, the stored summary (at most 32 KiB, a longer one keeps its first 8 KiB and last 24 KiB) and the mechanical entries after it and of the recent window; without a stored summary it sends the mechanical one, so a run never waits for a model.
 - **Cancellation**: control plane sends `Cancel`; the runtime stops the harness and still finalizes.
 
 ### 6.5 Finalize
-1. Stop the harness gracefully (timeout, then kill).
+1. Stop the running jobs (SIGTERM to each process group, SIGKILL after 5 s) with a `job.killed` notice per job and no `JobEnded`, then stop the harness gracefully (timeout, then kill).
 2. Rewrite `.git/config` again (§7).
 3. Push the task branch with an explicit refspec. Fast-forward pushes are plain; rewritten history (e.g. after a rebase) is pushed with `--force-with-lease=<ref>:<expected>` only if the project's branch rewrite policy allows it (`never` / `with-lease` (default) / `always`, ADR-0033). `<expected>` is the remote SHA the runtime last fetched or pushed:
    `git push <repo_url> refs/heads/factory/task/<key>:refs/heads/factory/task/<key>`.
@@ -369,7 +383,7 @@ The mTLS identity and third-party harness auth are the only credentials in the s
 ## 9. Tools: factory server and gateway MCP endpoint
 The harness sees two MCP servers, both configured by the runtime (ADR-0027, ADR-0032):
 
-- **`factory`** — the factory tools, which act on Dark Factory's state (iteration 1: update the PR, comment on the issue, report progress, complete the task; later: ask a question, request an approval (ADR-0038), create a task for another persona (delegation, ADR-0043), answer a question (`answer_question`), merge a subtask's PR into the task's own branch if `subtask_merge` allows it (ADR-0034), artifacts). Configured as a stdio command (`/opt/factory/factory-agent mcp`); no network listener — the subprocess connects to the parent runtime via a Unix socket on tmpfs (`/run/factory/mcp.sock`). The runtime answers `tools/list` from `Assign.tools` and forwards calls as typed tool-call messages over the agent stream; the control plane authorizes them against the task binding and executes them (database, run control, WASI plugins). Large results can be stored as artifacts and returned by reference.
+- **`factory`** — the factory tools, which act on Dark Factory's state (iteration 1: update the PR, comment on the issue, report progress, complete the task; later: ask a question, request an approval (ADR-0038), create a task for another persona (delegation, ADR-0043), answer a question (`answer_question`), merge a subtask's PR into the task's own branch if `subtask_merge` allows it (ADR-0034), artifacts). Configured as a stdio command (`/opt/factory/factory-agent mcp`); no network listener — the subprocess connects to the parent runtime via a Unix socket on tmpfs (`/run/factory/mcp.sock`). The runtime answers `tools/list` from `Assign.tools` and forwards calls as typed tool-call messages over the agent stream; the control plane authorizes them against the task binding and executes them (database, run control, WASI plugins). The job tools `run_job` and `cancel_job` are the exception: the runtime executes them in the sandbox and forwards nothing (§6.4). Large results can be stored as artifacts and returned by reference.
 - **Gateway MCP endpoint** *(later)* — third-party MCP servers (e.g. forgejo-mcp), aggregated by the gateway over Streamable HTTP. The gateway identifies the sandbox by pod IP, injects upstream credentials, exposes only the run's tool set (enabled catalog ∩ persona grants ∩ project restrictions) and offers `search_tools` / `load_server` when that set is large. No token is needed in the sandbox.
 - **Stdio MCP servers** never run in the gateway, which would put untrusted code next to all upstream credentials. Two options: a server that needs no project context runs behind a stdio → HTTP bridge and is registered as an HTTP upstream of the gateway; a server that needs the workspace runs in the sandbox as a project-scoped server from `.mcp.json`, activated by a `repository-mcp-server` approval (§6.3). Project-scoped servers get no credentials from the factory.
 

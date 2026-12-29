@@ -143,8 +143,38 @@ fn a_connect_of_a_terminal_run_changes_nothing() {
 }
 
 #[test]
+fn a_job_wait_moves_only_a_running_run_to_awaiting_job_and_leaves_the_task() {
+    let next = apply(&connected(Running), RunEvent::JobWaitStarted);
+    assert_eq!(next.state, AwaitingJob);
+    // No task event: the task stays `running`, and the wait is no stall.
+    assert_eq!(next.effects, [Publish]);
+    for state in [
+        Preparing,
+        AwaitingInput,
+        AwaitingJob,
+        Finalizing,
+        Succeeded,
+        Failed,
+        Cancelled,
+    ] {
+        let next = apply(&connected(state), RunEvent::JobWaitStarted);
+        assert!(!next.changes(), "{state}");
+    }
+}
+
+#[test]
+fn a_done_task_finalizes_a_run_that_waits_for_a_job() {
+    let next = apply(
+        &connected(AwaitingJob),
+        RunEvent::Finalize(FinalizeReason::Done),
+    );
+    assert_eq!(next.state, Finalizing);
+    assert_eq!(next.set.finalize_reason, Some(FinalizeReason::Done));
+}
+
+#[test]
 fn a_turn_start_moves_a_commandable_run_to_running_and_the_task_with_it() {
-    for state in [Preparing, AwaitingInput] {
+    for state in [Preparing, AwaitingInput, AwaitingJob] {
         let next = apply(&connected(state), RunEvent::TurnStarted);
         assert_eq!(next.state, Running, "{state}");
         assert_eq!(next.effects, [Publish, Task(TaskCue::TurnStarted)]);
@@ -225,7 +255,7 @@ fn a_done_task_finalizes_an_idle_run_whatever_waits() {
 
 #[test]
 fn the_budget_finalizes_every_run_that_is_not_ending() {
-    for state in [Preparing, Running, AwaitingInput] {
+    for state in [Preparing, Running, AwaitingInput, AwaitingJob] {
         let next = apply(
             &connected(state),
             RunEvent::Finalize(FinalizeReason::Budget),
@@ -592,6 +622,7 @@ fn event_name(event: &RunEvent) -> &'static str {
         RunEvent::Connected => "Connected",
         RunEvent::TurnStarted => "TurnStarted",
         RunEvent::TurnEnded => "TurnEnded",
+        RunEvent::JobWaitStarted => "JobWaitStarted",
         RunEvent::Finalize(_) => "Finalize",
         RunEvent::StopRequested(_) => "StopRequested",
         RunEvent::Ended(_) => "Ended",
@@ -616,6 +647,7 @@ fn the_state_diagram_names_every_state_event_and_finalize_reason() {
         RunEvent::Connected,
         RunEvent::TurnStarted,
         RunEvent::TurnEnded,
+        RunEvent::JobWaitStarted,
         RunEvent::Finalize(FinalizeReason::Idle),
         RunEvent::StopRequested(StopScope::ActiveOnly),
         end(&snapshot(Running), RunOutcome::Failed),

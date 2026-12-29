@@ -265,3 +265,47 @@ async fn test_scenario_mcp_image_result_reaches_the_harness_as_image_content() {
     assert_eq!(image.mime_type, "image/png");
     assert_eq!(image.data, "AQID");
 }
+
+#[tokio::test]
+async fn run_job_stays_in_the_sandbox() {
+    use df_proto::agent::v1::{ToolDescriptor, agent_message};
+
+    let script = r#"
+sessions:
+  new:
+    - - mcp: { server: factory, tool: run_job, args: { command: "echo started" } }
+      - shell: "sleep 0.5"
+      - end: end_turn
+"#;
+    let Some(scenario) = super::RunScenario::new("run-job", script) else {
+        return;
+    };
+    let tool = ToolDescriptor {
+        name: "run_job".into(),
+        input_schema_json: "{}".into(),
+        ..Default::default()
+    };
+    let scenario = scenario.tools(vec![tool]).release_up_front();
+    let log = scenario.tmp_dir().join("df-jobs/job-1/output.log");
+    // The scenario owns the temp directory and is gone once the run ended.
+    let read = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen_log = std::sync::Arc::clone(&read);
+
+    let (_, sent) = scenario
+        .run(move |message, _| {
+            if matches!(message.body, Some(agent_message::Body::PhaseChanged(_)))
+                && let Ok(text) = std::fs::read_to_string(&log)
+            {
+                *seen_log.lock().unwrap() = text;
+            }
+        })
+        .await;
+
+    assert_eq!(*read.lock().unwrap(), "started\n");
+    assert!(
+        !sent
+            .iter()
+            .any(|m| matches!(m.body, Some(agent_message::Body::ToolCallRequest(_)))),
+        "{sent:?}"
+    );
+}

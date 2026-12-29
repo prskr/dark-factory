@@ -20,19 +20,19 @@ An agent that starts a long command (the Dark Factory test suite takes 30 minute
 - `jobs`: jobs that an agent starts in its run's sandbox with `run_job` and `cancel_job`: start, output log, limits, timeout, the `job.ended` message, behaviour at run end and on reconnect, and the agent instructions about jobs.
 
 ### Modified Capabilities
-- `run-orchestration`: run phases gain `awaiting_job`; a new requirement for the run and task while a job is awaited (no idle deadline, ended by message, stop, done or budget); prompts reach an `awaiting_job` run.
+- `run-orchestration`: run phases gain `awaiting_job`; a new requirement for the run and task while a job is awaited (no idle deadline, ended by stop, cancel or budget, woken by a message); subtasks on the parent's branch treat an `awaiting_job` parent like an `awaiting_input` one; prompts reach an `awaiting_job` run.
 - `factory-tools`: the tool set v2 contains `run_job` and `cancel_job`; the control plane does not store or audit their calls (exactly-once execution names the exception).
 - `factory-mcp-server`: calls of the job tools are executed by the runtime and are not forwarded to the control plane.
 - `chats`: chat runs are offered `run_job` and `cancel_job`; an idle chat run that awaits a job does not give up its slot.
 
 ## Impact
 
-- Contract: `contract/mcp/factory-tools.v2.json` (two tools), `contract/proto/darkfactory/agent/v1/agent.proto` (`AgentMessage.job_ended = <n1>`, message `JobEnded`, enum `JobEnd`, `RunPhase.RUN_PHASE_AWAITING_JOB = <n2>`), `contract/README.md`.
+- Contract: `contract/mcp/factory-tools.v2.json` (two tools), `contract/proto/darkfactory/agent/v1/agent.proto` (`AgentMessage.job_ended = 20`, message `JobEnded`, enum `JobEnd`, `RunPhase.RUN_PHASE_AWAITING_JOB = 5`), `contract/README.md`.
 - `factory-agent`: new module `crates/factory-agent/src/jobs.rs` for the job registry (spawn through the `sandbox` wrapper, log file, timeout, cancel, kill at run end), `crates/factory-agent/src/runtime_handler.rs` (local dispatch of the job tools), `crates/factory-agent/src/runner.rs` and `crates/factory-agent/src/runner/turns.rs` (the idle wait also waits for jobs, phase `AWAITING_JOB`, kill before `stop_harness`).
 - `df-core`: `RunState::AwaitingJob` in `crates/df-core/src/domain.rs`, `RunEvent::JobWaitStarted` in `crates/df-core/src/run_transition.rs`, `system_reason::JOB_ENDED`.
 - `df-db`: migration for the run state `awaiting_job`; queueing the `job.ended` message.
 - `df-agent-channel`: `crates/df-agent-channel/src/session.rs` persists `JobEnded` and maps the new phase; a forwarded job tool call gets an error; `crates/df-agent-channel/src/assign.rs` adds the tools to `CHAT_TOOLS`.
-- `df-web`: run state label "Waiting for job" in the task and chat views.
+- `df-web`: readable run state labels in the task and chat views ("Waiting for input", "Waiting for job", …), in place of the raw state.
 - Docs: `design/agent-run.md` §6, `docs/content/architecture/agent-runs.md`, `docs/content/using/chats.md`, `crates/df-agent-channel/docs/configuration.md` (keep-alive keys), `product/agent-playbook.md` §1.
 - Domain model: new glossary term **Job**; **Run** no longer lists "job" under _Avoid_. New ADR-0078 "Jobs are owned by the runtime and end in a message".
 - Tech debt (`cargo xtask tech-debt for --change openspec/changes/run-job-tool`):
@@ -40,6 +40,7 @@ An agent that starts a long command (the Dark Factory test suite takes 30 minute
   - TD-142 "A teardown aborted at shutdown leaves the sandbox": stays; the teardown path does not change.
   - TD-7 "Behaviors without a test": stays; it lists older runtime behaviors this change does not touch, and every new behavior gets its own test.
   - TD-15 "Duplicated run update and publish" and TD-22 "`pod_ip` missing when the runtime connects first": stay; `mark_started`, `mark_connected` and `notify_run` in `crates/df-db/src/runs.rs` do not change.
+  - TD-92 "The continuation summary reads every earlier transcript item of the task", TD-150 "Harness-specific tool input keys of the continuation summary are unverified" and TD-151 "Tool calls without a turn id get no output in the recent window": stay; only an accessor is added to `crates/df-db/src/transcript.rs`.
   - TD-157 "A queued parent and its subtask on the parent's branch can start in the same scheduler pass": stays; the change only touches `release_idle_chat_run` in `crates/df-db/src/runs.rs`, not `due_tasks`.
   - TD-66 "`start_finalizing` takes a flag argument": stays; no third finalize variant is added (the new state reuses the `Done` and `Budget` paths in `crates/df-core/src/run_transition.rs`).
   - TD-68 "Keep-alive tests wait on real deadlines": stays; the new keep-alive tests follow the existing pattern with short windows, and the clock injection is a change of its own.

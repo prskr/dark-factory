@@ -28,6 +28,7 @@ mod git_sign;
 mod git_timeouts;
 mod harness;
 mod hidden_paths;
+mod jobs;
 mod mcp;
 mod outbox;
 mod push_rejections;
@@ -398,6 +399,11 @@ impl RunScenario {
         self.temp.path().join("home")
     }
 
+    /// The image's `/tmp` of the run, where the job logs go.
+    pub(crate) fn tmp_dir(&self) -> PathBuf {
+        self.temp.path().join("tmp")
+    }
+
     /// The parameters of the run, wired to the given channels.
     pub(crate) fn params(
         &self,
@@ -409,6 +415,7 @@ impl RunScenario {
         let runtime_dir = temp.join("runtime");
         let hooks_path = temp.join("hooks-empty");
         std::fs::create_dir_all(&hooks_path).unwrap();
+        std::fs::create_dir_all(self.tmp_dir()).unwrap();
         let outbox = std::sync::Arc::new(tokio::sync::Mutex::new(
             Outbox::open(&runtime_dir, &self.run_id, 10 * 1024 * 1024, 64 * 1024).unwrap(),
         ));
@@ -471,6 +478,7 @@ impl RunScenario {
             home_dir: self.home_dir(),
             runtime_dir,
             hooks_path,
+            tmp_dir: self.tmp_dir(),
             runtime_exe: self.runtime_exe.clone(),
             runtime_sock_path: temp.join("runtime.sock"),
             git: Git::new(&repo_dir).allow_protocols(["file", "https"]),

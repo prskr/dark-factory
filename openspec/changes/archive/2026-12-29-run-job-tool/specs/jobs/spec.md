@@ -18,7 +18,7 @@ Jobs let an agent run a long command in its run's sandbox beyond the end of its 
 - **THEN** the job exits with code 0 and its log holds `got:`
 
 #### Scenario: Same rights as the harness
-- **WHEN** a job runs `cat /data/runtime/outbox/*` in a run with Landlock confinement
+- **WHEN** a job runs `cat` on a file under `/data/runtime/outbox/`, named in full, in a run with Landlock confinement
 - **THEN** the job's log holds a permission error, as a Bash call of the harness would get
 
 #### Scenario: Runtime variables hidden without confinement
@@ -113,10 +113,6 @@ When a job end reaches the control plane while its run is `finalizing` or ended,
 #### Scenario: Job ends right before a stop
 - **WHEN** `job-1` of `DF-7` exits on its own, and a board member stops the run before the control plane persisted the job end
 - **THEN** no `job.ended` message is queued, the transcript shows a `job.ended` notice, `DF-7` becomes `waiting` and no new run starts
-
-#### Scenario: Job ends right before mark done
-- **WHEN** `job-1` of `DF-7` exits on its own, and a board member marks `DF-7` done before the control plane persisted the job end
-- **THEN** no `job.ended` message is queued, `DF-7` stays `completed` and no new run starts
 
 #### Scenario: Job end after an outside run end
 - **WHEN** run 2 of `DF-7` ended through a hard timeout while its runtime is still connected, and the runtime then sends the end of `job-1`

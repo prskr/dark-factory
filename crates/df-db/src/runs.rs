@@ -38,6 +38,7 @@ const CONNECTED: &[&str] = &[
     RunState::Preparing.as_str(),
     RunState::Running.as_str(),
     RunState::AwaitingInput.as_str(),
+    RunState::AwaitingJob.as_str(),
     RunState::Finalizing.as_str(),
 ];
 
@@ -570,6 +571,18 @@ pub async fn set_idle_tx(
     };
     let applied = apply_run_event(tx, run_id, event, &RunEnv::none()).await?;
     Ok(applied.is_some_and(|applied| applied.stalled))
+}
+
+/// Applies the runtime's job wait phase: the run becomes `awaiting_job`, the task stays
+/// `running`. A `finalizing` or terminal run is never moved.
+///
+/// The caller holds the task row lock, as for [`set_idle_tx`].
+pub async fn set_job_wait_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    run_id: RunId,
+) -> Result<(), DbError> {
+    apply_run_event(tx, run_id, RunEvent::JobWaitStarted, &RunEnv::none()).await?;
+    Ok(())
 }
 
 /// Result of [`end_run`].

@@ -119,6 +119,35 @@ async fn chat_runs_in_a_turn_at_their_limit_keep_a_third_chat_queued_and_release
     assert_eq!(status_of(&pool, third).await, "queued");
 }
 
+// Scenario "Chat waiting for a job" of `chats`: it has waited longer than any idle run, but it
+// is not idle.
+#[tokio::test]
+async fn a_chat_waiting_for_a_job_is_not_released_for_a_queued_chat() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let env = Env::new(pool.clone()).await;
+    park_seed_task(&env).await;
+    let (_, waiting) = idle_chat(&env, 20).await;
+    sqlx::query("UPDATE runs SET state = 'awaiting_job' WHERE id = $1")
+        .bind(waiting.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    running_chat(&env).await;
+    let third = chat_in(&env, "queued").await;
+
+    let mut started = Vec::new();
+    let seen = notifications_during(&pool, async {
+        started = start_queued_runs(&pool, 10, 4, 2, &ImageSources::default())
+            .await
+            .unwrap();
+    })
+    .await;
+
+    assert!(started.is_empty());
+    assert!(released(&seen).is_empty(), "{seen:?}");
+    assert_eq!(status_of(&pool, third).await, "queued");
+}
+
 #[tokio::test]
 async fn a_chat_run_does_not_use_a_task_slot() {
     let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;

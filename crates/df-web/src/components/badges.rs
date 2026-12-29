@@ -84,7 +84,7 @@ impl Tone {
     /// Tone of a run state.
     pub const fn of_run(state: RunState) -> Self {
         match state {
-            RunState::Running | RunState::Finalizing => Self::Running,
+            RunState::Running | RunState::AwaitingJob | RunState::Finalizing => Self::Running,
             RunState::Succeeded => Self::Completed,
             RunState::Failed => Self::Failed,
             RunState::AwaitingInput => Self::Waiting,
@@ -107,6 +107,23 @@ impl Tone {
             ImageBuildState::Failed => Self::Failed,
             ImageBuildState::Cancelled => Self::Cancelled,
         }
+    }
+}
+
+/// The label of a run state in a run badge (`task-ui`, "Run state labels").
+pub const fn run_state_label(state: RunState) -> &'static str {
+    match state {
+        RunState::Pending => "Pending",
+        RunState::Provisioning => "Provisioning",
+        RunState::Connecting => "Connecting",
+        RunState::Preparing => "Preparing",
+        RunState::Running => "Running",
+        RunState::AwaitingInput => "Waiting for input",
+        RunState::AwaitingJob => "Waiting for job",
+        RunState::Finalizing => "Finalizing",
+        RunState::Succeeded => "Succeeded",
+        RunState::Failed => "Failed",
+        RunState::Cancelled => "Cancelled",
     }
 }
 
@@ -440,6 +457,27 @@ mod tests {
         assert_eq!(Tone::of_run(RunState::Succeeded), Tone::Completed);
         assert_eq!(Tone::of_run(RunState::Failed), Tone::Failed);
         assert_eq!(Tone::of_run(RunState::AwaitingInput), Tone::Waiting);
+    }
+
+    #[test]
+    fn every_run_state_has_its_label() {
+        let expected = [
+            (RunState::Pending, "Pending"),
+            (RunState::Provisioning, "Provisioning"),
+            (RunState::Connecting, "Connecting"),
+            (RunState::Preparing, "Preparing"),
+            (RunState::Running, "Running"),
+            (RunState::AwaitingInput, "Waiting for input"),
+            (RunState::AwaitingJob, "Waiting for job"),
+            (RunState::Finalizing, "Finalizing"),
+            (RunState::Succeeded, "Succeeded"),
+            (RunState::Failed, "Failed"),
+            (RunState::Cancelled, "Cancelled"),
+        ];
+        assert_eq!(expected.len(), RunState::ALL.len());
+        for (state, label) in expected {
+            assert_eq!(run_state_label(state), label, "{state:?}");
+        }
     }
 
     #[test]

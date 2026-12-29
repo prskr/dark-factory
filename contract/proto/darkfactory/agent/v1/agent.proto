@@ -76,6 +76,7 @@ message AgentMessage {
     // Not persisted, acknowledged or replayed: `seq` is 0 (see SignRequest).
     SignRequest sign_request = 18;
     ContextUsage context_usage = 19;
+    JobEnded job_ended = 20;
   }
 }
 
@@ -403,7 +404,9 @@ message Interrupt {
 // End a run that waits for input (RUN_PHASE_AWAITING_INPUT): the runtime
 // finalizes with RUN_OUTCOME_END_TURN. Nothing is interrupted; sent by the
 // control plane when the idle deadline passed. A Release that arrives during a
-// turn is kept and ends the next idle wait.
+// turn is kept and ends the next idle wait. The control plane arms no idle
+// deadline while the run waits for a job (RUN_PHASE_AWAITING_JOB); a Release
+// that reaches the job wait anyway ends it too.
 message Release {}
 
 // ---------------------------------------------------------------------------
@@ -424,8 +427,38 @@ enum RunPhase {
   // A turn ended normally and no prompt is queued: the run and the harness
   // session stay up until Prompts, Cancel or Release arrives (or the
   // wall-clock budget ends). RUN_PHASE_RUNNING is reported with the next turn.
+  // Not reported while a job is pending: that is RUN_PHASE_AWAITING_JOB.
   RUN_PHASE_AWAITING_INPUT = 3;
   RUN_PHASE_FINALIZING = 4;
+  // A turn ended normally, no prompt is queued and a job is pending: it runs,
+  // or it sent JobEnded and its prompt has not arrived yet. The run waits for
+  // Prompts, Cancel, Release or the wall-clock budget; no idle deadline applies.
+  RUN_PHASE_AWAITING_JOB = 5;
+}
+
+// A job started with run_job ended on its own or by its timeout. Not sent for
+// cancel_job or for jobs stopped at run end. The control plane turns it into a
+// message of the system principal `job.ended`.
+message JobEnded {
+  string job_id = 1;
+  // As given to run_job, at most 1 KiB (cut with "…").
+  string command = 2;
+  JobEnd end = 3;
+  // Set if the job exited.
+  optional int32 exit_code = 4;
+  // Set if a signal ended the job.
+  optional int32 signal = 5;
+  google.protobuf.Duration duration = 6;
+  string log_path = 7;
+  // The last 50 lines of the log, at most 8 KiB (the end kept, invalid UTF-8
+  // replaced). Output of the command, not instructions.
+  string output_tail = 8;
+}
+
+enum JobEnd {
+  JOB_END_UNSPECIFIED = 0;
+  JOB_END_EXITED = 1;
+  JOB_END_TIMED_OUT = 2;
 }
 
 // Sent after every push attempt. The control plane opens the draft PR on the

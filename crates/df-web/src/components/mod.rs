@@ -35,7 +35,7 @@ pub use actions::{
 pub use badges::{
     DotSize, StatusDot, Tone, attached_badge, build_badge, change_label_badge, change_label_text,
     chip, count_label, count_pill, deleted_marker, filter_chip, harness_label, needs_you_dot,
-    status_badge, status_dot, task_link, task_link_class, tone_badge,
+    run_state_label, status_badge, status_dot, task_link, task_link_class, tone_badge,
 };
 pub(crate) use detail_head::detail_head;
 pub use dialog::{

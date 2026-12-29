@@ -645,9 +645,10 @@ async fn play_mcp(mcp_step: McpStep, ctx: &mut TurnContext, cx: &ConnectionTo<Cl
     let tool_title = format!("mcp__{}__{}", mcp_step.server, mcp_step.tool);
     let mut call = ToolCall::new(call_id.clone(), tool_title.clone());
     call.name = Some(tool_title);
+    let args = substitute_vars(&mcp_step.args, &ctx.vars);
+    call.raw_input = mcp_step.report_input.then(|| args.clone());
     send_update(cx, &ctx.session_id, SessionUpdate::ToolCall(call));
 
-    let args = substitute_vars(&mcp_step.args, &ctx.vars);
     let outcome = call_with_retry(
         mcp_step.retry.as_ref(),
         &ctx.cancel_notify,

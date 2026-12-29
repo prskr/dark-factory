@@ -1,6 +1,6 @@
 # ADR-0078: Jobs are owned by the runtime and end in a message
 
-- **Status:** Proposed (change `run-job-tool`)
+- **Status:** Accepted (change `run-job-tool`)
 - **Date:** 2026-12-14
 - **Related:** [ADR-0027](0027-agent-protocol-delivery-and-typed-tool-calls.md), [ADR-0061](0061-run-transitions-through-one-transition-function.md)
 

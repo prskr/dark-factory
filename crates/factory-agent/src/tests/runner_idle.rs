@@ -4,12 +4,14 @@
 use std::time::Duration;
 
 use df_proto::agent::v1::{
-    AgentMessage, Budgets, ControlMessage, Release, RunOutcome, RunPhase, ToolCallResult,
+    AgentMessage, Budgets, ControlMessage, Prompt, Release, RunOutcome, RunPhase, ToolCallResult,
     ToolDescriptor, agent_message, control_message,
 };
 use df_proto::transcript::v1::event::Kind as EventKind;
+use df_proto::transcript::v1::{Principal, SystemPrincipal, principal};
 use tokio::sync::mpsc;
 
+use super::jobs::{group_gone, log_when};
 use super::{RunScenario, prompts_body, text_prompt};
 use crate::outbox::Outbox;
 use crate::runner::{RunExecutionResult, Timeouts, run_session};
@@ -30,7 +32,8 @@ struct IdleRun {
     run: tokio::task::JoinHandle<RunExecutionResult>,
     /// Everything the runtime sent so far.
     seen: Vec<AgentMessage>,
-    _scenario: RunScenario,
+    /// Owns the temporary directory of the run.
+    scenario: RunScenario,
 }
 
 /// Reads agent messages until the `Hello`.
@@ -62,13 +65,14 @@ fn chunk_text(msg: &AgentMessage) -> Option<&str> {
 /// A run with `script` and one initial prompt. `None` when the helper binaries are not built
 /// (same convention as the other runner tests).
 fn scenario(script: &str, max_wall_clock_secs: Option<i64>) -> Option<RunScenario> {
-    let tools = ["ask_question", "complete_task"].map(|name| ToolDescriptor {
-        name: name.to_string(),
-        title: name.to_string(),
-        description: name.to_string(),
-        input_schema_json: "{}".to_string(),
-        ..Default::default()
-    });
+    let tools =
+        ["ask_question", "complete_task", "run_job", "cancel_job"].map(|name| ToolDescriptor {
+            name: name.to_string(),
+            title: name.to_string(),
+            description: name.to_string(),
+            input_schema_json: "{}".to_string(),
+            ..Default::default()
+        });
     let scenario = RunScenario::new("run-idle", script)?
         .prompt("go")
         .tools(tools.to_vec());
@@ -102,7 +106,7 @@ fn launch_with_outbound_capacity(scenario: RunScenario, capacity: usize) -> Idle
         outbound,
         run,
         seen: Vec::new(),
-        _scenario: scenario,
+        scenario,
     }
 }
 
@@ -999,4 +1003,267 @@ async fn a_run_without_a_memory_block_sends_no_memory_text_to_the_harness() {
     assert!(said.is_empty(), "{said:?}");
     run.send(control_message::Body::Release(Release {})).await;
     assert_eq!(run.finish().await.outcome, RunOutcome::EndTurn);
+}
+
+/// The message of the `job.ended` principal, as the control plane queues it for a `JobEnded`.
+fn job_ended_prompt(id: &str) -> Prompt {
+    Prompt {
+        author: Some(Principal {
+            kind: Some(principal::Kind::System(SystemPrincipal {
+                reason: "job.ended".into(),
+            })),
+        }),
+        ..text_prompt(id, "Job `job-1` ended.")
+    }
+}
+
+fn is_job_ended(body: &agent_message::Body) -> bool {
+    matches!(body, agent_message::Body::JobEnded(_))
+}
+
+impl IdleRun {
+    /// Reads until the job's end and the phase `want` were both seen, in either order.
+    async fn job_ended_and_phase(&mut self, want: RunPhase) {
+        self.both(
+            is_job_ended,
+            |b| matches!(b, agent_message::Body::PhaseChanged(p) if p.phase() == want),
+        )
+        .await;
+    }
+
+    /// Reads until both `first` and `second` were seen, in either order: a job's end races the
+    /// end of the turn or of the phase it started in.
+    async fn both(
+        &mut self,
+        first: impl Fn(&agent_message::Body) -> bool,
+        second: impl Fn(&agent_message::Body) -> bool,
+    ) {
+        let (mut seen_first, mut seen_second) = (false, false);
+        while !(seen_first && seen_second) {
+            let (a, b) = self
+                .next(|body| {
+                    let (a, b) = (first(body), second(body));
+                    (a || b).then_some((a, b))
+                })
+                .await;
+            seen_first |= a;
+            seen_second |= b;
+        }
+    }
+
+    /// Sends `prompt` and reads until its turn has ended.
+    async fn turn_for(&mut self, prompt: Prompt) {
+        self.send(prompts_body(vec![prompt])).await;
+        self.phase(RunPhase::Running).await;
+        self.turn_ended().await;
+    }
+
+    async fn cancel(&self) {
+        self.send(control_message::Body::Cancel(
+            df_proto::agent::v1::Cancel::default(),
+        ))
+        .await;
+    }
+
+    /// The log of the run's first job.
+    fn job_log(&self) -> std::path::PathBuf {
+        self.scenario.tmp_dir().join("df-jobs/job-1/output.log")
+    }
+}
+
+/// A script whose first turn starts a job running `command`, followed by `turns` plain turns.
+fn job_script(command: &str, turns: usize) -> String {
+    let first = format!(
+        r#"
+sessions:
+  new:
+    - - mcp: {{ server: factory, tool: run_job, args: {{ command: "{command}" }} }}
+      - end: end_turn
+"#
+    );
+    first + &"    - - say: \"ok\"\n      - end: end_turn\n".repeat(turns)
+}
+
+#[tokio::test]
+async fn a_prompt_during_the_job_wait_starts_a_turn_while_the_job_keeps_running() {
+    let Some(mut run) = start(&job_script("echo $$; sleep 600", 1), None) else {
+        return;
+    };
+    run.phase(RunPhase::AwaitingJob).await;
+    let leader = log_when(&run.job_log(), |log| log.ends_with('\n')).await;
+    let leader = rustix::process::Pid::from_raw(leader.trim().parse().unwrap()).unwrap();
+
+    run.turn_for(text_prompt("prompt-2", "go")).await;
+    run.phase(RunPhase::AwaitingJob).await;
+
+    rustix::process::test_kill_process_group(leader).expect("the job still runs");
+    assert_eq!(
+        phases_seen(&run.seen),
+        [
+            RunPhase::Running,
+            RunPhase::AwaitingJob,
+            RunPhase::Running,
+            RunPhase::AwaitingJob
+        ]
+    );
+    run.cancel().await;
+    run.finish().await;
+    rustix::process::kill_process_group(leader, rustix::process::Signal::KILL).ok();
+}
+
+#[tokio::test]
+async fn a_job_that_ends_during_a_turn_is_waited_for_until_its_message_arrives() {
+    let script = r#"
+sessions:
+  new:
+    - - mcp: { server: factory, tool: run_job, args: { command: "true" } }
+      - shell: "sleep 1"
+      - end: end_turn
+    - - say: "ok"
+      - end: end_turn
+    - - say: "ok"
+      - end: end_turn
+"#;
+    let Some(mut run) = start(script, None) else {
+        return;
+    };
+    run.job_ended_and_phase(RunPhase::AwaitingJob).await;
+
+    // Another message does not stand in for the job's.
+    run.turn_for(text_prompt("prompt-2", "go")).await;
+    run.phase(RunPhase::AwaitingJob).await;
+    run.turn_for(job_ended_prompt("prompt-3")).await;
+    run.phase(RunPhase::AwaitingInput).await;
+
+    run.send(control_message::Body::Release(Release {})).await;
+    run.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_that_ends_during_the_wait_is_reported_and_the_wait_goes_on() {
+    let Some(mut run) = start(&job_script("sleep 1", 1), None) else {
+        return;
+    };
+    run.job_ended_and_phase(RunPhase::AwaitingJob).await;
+
+    run.turn_for(job_ended_prompt("prompt-2")).await;
+    run.phase(RunPhase::AwaitingInput).await;
+
+    assert_eq!(
+        phases_seen(&run.seen),
+        [
+            RunPhase::Running,
+            RunPhase::AwaitingJob,
+            RunPhase::Running,
+            RunPhase::AwaitingInput
+        ]
+    );
+    run.send(control_message::Body::Release(Release {})).await;
+    run.finish().await;
+}
+
+/// Waits for the run to end with `outcome` and asserts that it stopped its running job: a
+/// `job.killed` notice, no `JobEnded` and no process left. Returns the run report's detail.
+async fn ends_with_its_job_killed(mut run: IdleRun, outcome: RunOutcome) -> String {
+    let result = tokio::time::timeout(Duration::from_secs(60), &mut run.run)
+        .await
+        .expect("run ends in time")
+        .unwrap();
+    while let Ok(message) = run.outbound.try_recv() {
+        run.seen.push(message);
+    }
+    assert_eq!(result.outcome, outcome);
+    let killed: Vec<&str> = run
+        .seen
+        .iter()
+        .filter_map(|message| match &message.body {
+            Some(agent_message::Body::TranscriptEvent(event)) => match &event.kind {
+                Some(EventKind::Notice(n)) if n.code == "job.killed" => Some(n.message.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(killed.len(), 1, "{killed:?}");
+    assert!(
+        killed[0].starts_with(
+            "Job `job-1` (`echo $$; sleep 600`) was stopped because the run ended, after "
+        ),
+        "{killed:?}"
+    );
+    assert!(result.notices.iter().any(|n| n.code == "job.killed"));
+    assert!(
+        !run.seen
+            .iter()
+            .any(|m| matches!(m.body, Some(agent_message::Body::JobEnded(_))))
+    );
+    group_gone(&std::fs::read_to_string(run.job_log()).unwrap()).await;
+    result.run_report.detail
+}
+
+#[tokio::test]
+async fn a_cancel_during_the_job_wait_kills_the_job() {
+    let Some(mut run) = start(&job_script("echo $$; sleep 600", 0), None) else {
+        return;
+    };
+    run.phase(RunPhase::AwaitingJob).await;
+    log_when(&run.job_log(), |log| log.ends_with('\n')).await;
+
+    run.cancel().await;
+
+    ends_with_its_job_killed(run, RunOutcome::Cancelled).await;
+}
+
+#[tokio::test]
+async fn the_budget_ending_during_the_job_wait_kills_the_job() {
+    // Real time is unavoidable: the budget is a wall-clock deadline of the run.
+    let Some(mut run) = start(&job_script("echo $$; sleep 600", 0), Some(3)) else {
+        return;
+    };
+    run.phase(RunPhase::AwaitingJob).await;
+
+    let detail = ends_with_its_job_killed(run, RunOutcome::EndTurn).await;
+    assert_eq!(detail, "Wall clock budget ended while waiting for a job");
+}
+
+#[tokio::test]
+async fn completing_the_task_kills_the_running_job() {
+    let script = r#"
+sessions:
+  new:
+    - - mcp: { server: factory, tool: run_job, args: { command: "echo $$; sleep 600" } }
+      - shell: "sleep 0.5"
+      - mcp: { server: factory, tool: complete_task, args: { summary: "done" } }
+      - end: end_turn
+"#;
+    let Some(mut run) = start(script, None) else {
+        return;
+    };
+    // `run_job` returns once the shell is spawned; the PID line shows the kill check its group.
+    log_when(&run.job_log(), |log| log.ends_with('\n')).await;
+
+    run.answer_call("complete_task", false, true).await;
+
+    ends_with_its_job_killed(run, RunOutcome::Completed).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_job_is_not_waited_for() {
+    let script = r#"
+sessions:
+  new:
+    - - mcp: { server: factory, tool: run_job, args: { command: "sleep 600" } }
+      - mcp: { server: factory, tool: cancel_job, args: { job_id: "job-1" } }
+      - end: end_turn
+"#;
+    let Some(mut run) = start(script, None) else {
+        return;
+    };
+    run.phase(RunPhase::AwaitingInput).await;
+    assert_eq!(
+        phases_seen(&run.seen),
+        [RunPhase::Running, RunPhase::AwaitingInput]
+    );
+    run.send(control_message::Body::Release(Release {})).await;
+    run.finish().await;
 }

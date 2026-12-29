@@ -22,6 +22,14 @@ pub fn to_proto(time: Timestamp) -> ProtoTimestamp {
     }
 }
 
+/// The protobuf form of `duration`; seconds beyond its range are capped.
+pub fn duration_to_proto(duration: std::time::Duration) -> pbjson_types::Duration {
+    pbjson_types::Duration {
+        seconds: i64::try_from(duration.as_secs()).unwrap_or(i64::MAX),
+        nanos: i32::try_from(duration.subsec_nanos()).unwrap_or_default(),
+    }
+}
+
 /// The time of `proto`; `None` for `nanos` outside `0..1_000_000_000` or seconds out of range.
 pub fn from_proto(proto: &ProtoTimestamp) -> Option<Timestamp> {
     if !(0..NANOS_PER_SECOND).contains(&proto.nanos) {

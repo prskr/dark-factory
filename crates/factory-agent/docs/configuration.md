@@ -119,7 +119,8 @@ of the run's persona identity (`design/agent-run.md` §12).
   `ask_question` with `blocking: true`), `Release` ends the run `BLOCKED` instead; the budget end
   still gives `END_TURN`. `complete_task` in the same turn wins and ends the run `COMPLETED`. The runtime has no idle timer of its own: the control plane decides when to send
   `Release` (`runs.keepAliveSeconds`, `runs.chatKeepAliveSeconds` for a chat). A lost stream does
-  not end the wait; the runtime reconnects.
+  not end the wait; the runtime reconnects. While a [job](#jobs) is pending, the runtime reports
+  `AWAITING_JOB` instead of `AWAITING_INPUT` and waits for the same messages.
 - **Interrupt.** `Interrupt { by, turn_id }` ends the current turn only. `by` is the display name
   of the board member, `turn_id` the id of the turn the control plane saw open (`turn_N`, the
   `turn_id` of its `TurnStarted`). The runtime ignores an `Interrupt` for any other turn, outside a
@@ -299,6 +300,23 @@ of the run's persona identity (`design/agent-run.md` §12).
   with a session state can be several MiB.
 - **Process group.** The harness starts as the leader of its own process group; when it is stopped
   the runtime kills the group, so a background process of the agent does not outlive the run.
+- <a id="jobs"></a>**Jobs.** The runtime executes the factory tools `run_job` and `cancel_job`
+  itself; no `ToolCallRequest` is sent for them.
+  - `run_job` (`command`, 1 to 8,192 characters; optional `timeout_seconds`, 1 to 86,400) starts
+    `/bin/sh -c <command>` in the workspace with the environment and confinement of the harness,
+    stdin closed, in its own process group. It returns the id `job-<n>` and the log path
+    `/tmp/df-jobs/<id>/output.log`, which gets stdout and stderr. The image needs a top-level
+    `/tmp` directory. At most 4 jobs run at the same time.
+  - A job past its timeout, or named by `cancel_job`, gets SIGTERM for its process group and
+    SIGKILL 10 seconds later if it has not exited.
+  - When a job exits or times out, the runtime sends `JobEnded` with the exit code or signal, the
+    duration, the log path and the last 50 lines of the log (at most 8 KiB). A cancelled job sends
+    none. A job is pending while it runs, and after `JobEnded` until a prompt of the system
+    principal `job.ended` has been part of a turn.
+  - A lost stream does not stop a job; `JobEnded` is delivered after the reconnect.
+  - At run end the runtime stops every running job before the harness (SIGTERM, SIGKILL after
+    5 seconds) and writes a warning notice `job.killed` with the id, command and duration. No
+    `JobEnded` is sent for it.
 - **Git retries.** A clone, fetch or push whose output shows HTTP 503 (`returned error: 503`) or a
   connection error (`Failed to connect to`, `Connection refused`, `Connection reset by peer`,
   `Empty reply from server`, and mid-transfer `Operation timed out`,

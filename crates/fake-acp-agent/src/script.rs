@@ -191,6 +191,10 @@ pub struct McpStep {
     pub tool: String,
     #[serde(default)]
     pub args: serde_json::Value,
+    /// Reports the call with its arguments, as a real harness does. Off by default: most e2e
+    /// tests look for output in the transcript, which the command in the arguments would match.
+    #[serde(default)]
+    pub report_input: bool,
     /// Variable name to JSON pointer into the call's structured result, saved for later calls.
     #[serde(default)]
     pub save: BTreeMap<String, String>,
