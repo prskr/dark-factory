@@ -309,10 +309,11 @@ The text is saved exactly as typed.
 **Highlighting while you type.** From 768 px width the text field is an editor that highlights
 Markdown (headings, emphasis, links, list and quote markers, inline code) and fenced code in Rust,
 TypeScript and JavaScript, JSON, YAML, TOML, shell, Python, SQL, Markdown and diff. A fence in
-another language stays plain. The colors come from the UI tokens and, for headings and inside
-fences, from the configured code theme (`web.codeTheme`; a heading takes the color of a function
-name there, its `#` stays a faint marker), so a fence looks the same in the editor and in the preview
-and follows the light or dark color scheme of the browser without a reload.
+another language stays plain. The colors come from the UI tokens and, for headings and for the
+code inside fences (keywords and tags, types and namespaces, numbers and constants, functions,
+properties and attributes, strings, comments), from the configured code theme (`web.codeTheme`;
+a heading takes the color of a function name there, its `#` stays a faint marker), and follow the
+light or dark color scheme of the browser without a reload.
 
 - **Tab and Escape.** Tab and Shift+Tab move the focus to the next or previous control and never
   insert a tab character; the hint below the editor says so ("Tab moves to the next field. Indent

@@ -194,8 +194,9 @@ Every key in `values.yaml` is documented below:
 | `artifacts.maxPerTask` | `int` | `50` | Artifacts per task (`artifacts.maxPerTask` of the instance config); replacing one does not count. |
 | `network.allowPlainHttp` | `bool` | `false` | Accept `http://` upstream URLs: forge plugin calls, the gateway's Git proxy towards the forge (sandboxes always use HTTPS to the gateway) and the project form (`network.allowPlainHttp` of the instance config). This setting was `forge.allowPlainHttp` before. Off, only `https://` works; this includes the upstream URLs of model providers, which the gateway's inference endpoint forwards over plain `http://` only when this is on (the provider form requires `https://` either way). The forge token and provider credentials travel unencrypted, so use it for throwaway clusters only; the control plane and the gateway log a warning at startup. A change restarts both. |
 | `web.showHiddenBlocks` | `bool` | `false` | Show transcript content blocks marked `hidden` (instructions for the agent, such as the title request) in the task UI, muted and labeled (`web.showHiddenBlocks` of the instance config). For debugging prompts. Read at startup: a change restarts the control plane. |
-| `web.codeTheme.light` | `string` | `InspiredGitHub` | Theme of highlighted code blocks in the light UI theme (`web.codeTheme.light` of the instance config). One of `InspiredGitHub`, `Solarized (light)`, `Solarized (dark)`, `base16-ocean.light`, `base16-ocean.dark`, `base16-eighties.dark`, `base16-mocha.dark`; any other name fails the schema check. Read at startup: a change restarts the control plane. |
-| `web.codeTheme.dark` | `string` | `base16-ocean.dark` | Theme of highlighted code blocks in the dark UI theme (`web.codeTheme.dark` of the instance config). Same names as `web.codeTheme.light`. |
+| `web.codeTheme.light` | `string` | `Dark Factory` | Theme of highlighted code blocks in the light UI theme (`web.codeTheme.light` of the instance config). `Dark Factory` or any bundled theme: both settings accept every valid name, and the lists below group the themes by color scheme for orientation only. Any other name — the old `syntect` names among them — fails the schema check (the enum of `values.schema.json` lists all valid names). Only the default `Dark Factory` is checked for the minimum contrast; another theme can miss it. Read at startup: a change restarts the control plane. |
+| `web.codeTheme.dark` | `string` | `Dark Factory` | Theme of highlighted code blocks in the dark UI theme (`web.codeTheme.dark` of the instance config). Same rules as `web.codeTheme.light`: `Dark Factory` or any bundled theme, the lists below grouping them by color scheme for orientation only. Only the default `Dark Factory` is checked for the minimum contrast; another theme can miss it. |
+| `web.preloadCodeLanguages` | `list` | `["bash", "python", "json", "yaml", "typescript", "markdown"]` | Languages whose highlighting is loaded at startup, before the control plane accepts requests (`web.preloadCodeLanguages` of the instance config). Every other supported language loads on first use, so the list does not change which languages are highlighted; an empty list preloads nothing. A name resolves like a fence tag: the canonical language names listed below, an alias or any case are valid. The enum of `values.schema.json` lists the canonical names and every alias, in lower case, and rejects any other name (a name in any other case passes the binary but not the schema). Read at startup: a change restarts the control plane. |
 | `controlPlane.replicas` | `int` | `1` | Number of control plane pod replicas. |
 | `controlPlane.logLevel` | `string` | `info` | `RUST_LOG` (`EnvFilter` syntax, e.g. `info,df_web=debug`) of the control plane and the migrate job. |
 | `controlPlane.serviceAccountName` | `string` | `""` | Optional override for the control plane `ServiceAccount` name. |
@@ -234,7 +235,7 @@ Every key in `values.yaml` is documented below:
 | `gateway.resources.limits.memory` | `string` | `"512Mi"` | Gateway memory limit. No CPU limit is set by default. |
 | `tls.ca.create` | `bool` | `true` | Create a private CA and a `ClusterIssuer` for it. Control plane, gateway and sandbox certificates are all issued by it, so they share one CA. See [TLS issuer](#tls-issuer). |
 | `tls.ca.clusterResourceNamespace` | `string` | `"cert-manager"` | cert-manager's cluster resource namespace. The CA `Certificate` and its self-signed bootstrap `Issuer` are created here, because a CA `ClusterIssuer` reads its key pair from this namespace. |
-| `tls.ca.existingIssuer.name` | `string` | `""` | Existing cert-manager issuer used when `tls.ca.create` is `false`. |
+| `tls.ca.existingIssuer.name` | `string` | `""` | Existing cert-manager issuer used when `tls.ca.create` is `false`. It must be a CA issuer that fills `ca.crt` into the Secrets of the certificates it issues: the control plane reads `ca.crt` as the client CA of `agent.tls` and does not start without it. |
 | `tls.ca.existingIssuer.kind` | `string` | `"ClusterIssuer"` | Kind of the existing issuer. Sandboxes need a `ClusterIssuer`; with `"Issuer"` you must also set `sandboxNamespace.issuerName` and `sandboxNamespace.issuerKind: ClusterIssuer` to a `ClusterIssuer` that trusts the same CA, otherwise the chart refuses to render. |
 | `tls.duration` | `string` | `"2160h"` | Certificate lifetime for control plane and gateway mTLS certificates. |
 | `tls.renewBefore` | `string` | `"360h"` | Renewal window before expiry for control plane and gateway mTLS certificates. |
@@ -248,6 +249,20 @@ Every key in `values.yaml` is documented below:
 | `networkPolicy.ingressController.podSelector` | `object` | `{}` | Optional pod label selector within the ingress controller namespace allowed to reach the UI port. |
 | `networkPolicy.metricsScraper.namespaceSelector` | `object` | `{}` | Namespace label selector allowed to reach the metrics port of the control plane and gateway. Empty: no rule, nobody can scrape. Selecting the sandbox namespace (`kubernetes.io/metadata.name: <sandboxNamespace.name>`) fails the render; only that label is checked, other labels the sandbox namespace shares with the selector are not (its default-deny egress still blocks sandboxes). |
 | `networkPolicy.metricsScraper.podSelector` | `object` | `{}` | Optional pod label selector within that namespace. |
+
+The valid names of `web.codeTheme.light` and `web.codeTheme.dark`, grouped by color scheme for
+orientation: both settings accept every name. `Dark Factory` has colors for each scheme; the
+others are the display names of the themes bundled with `arborium`:
+
+- Light: `Dark Factory`, `Alabaster`, `Ayu Light`, `Catppuccin Latte`, `Dayfox`, `GitHub Light`, `Gruvbox Light`, `Light Owl`, `Lucius Light`, `Melange Light`, `Rustdoc Light`, `Solarized Light`
+- Dark: `Dark Factory`, `Ayu Dark`, `Catppuccin Frappé`, `Catppuccin Macchiato`, `Catppuccin Mocha`, `Cobalt2`, `Desert256`, `Dracula`, `EF Melissa Dark`, `Evergarden Fall`, `GitHub Dark`, `Gruvbox Dark`, `Kanagawa Dragon`, `Melange Dark`, `Monokai`, `Nord`, `One Dark`, `Rosé Pine Moon`, `Rustdoc Ayu`, `Rustdoc Dark`, `Solarized Dark`, `Tokyo Night`, `Zenburn`
+
+The valid names of `web.preloadCodeLanguages` are the canonical names of the supported languages
+listed below; a name resolves like a fence tag, so an alias (for example `rs` or `yml`) and any
+case name the same language. The enum of `values.schema.json` lists the canonical names and every
+alias, in lower case:
+
+- Languages: `bash`, `c`, `c-sharp`, `cpp`, `css`, `diff`, `dockerfile`, `go`, `hcl`, `html`, `ini`, `java`, `javascript`, `json`, `make`, `markdown`, `php`, `proto`, `python`, `ruby`, `rust`, `scala`, `sql`, `starlark`, `toml`, `tsx`, `typescript`, `wit`, `xml`, `yaml`
 
 ## Telemetry
 
@@ -448,7 +463,7 @@ The release namespace is part of the names so that releases with the same name i
 
 One CA signs everything. The control plane trusts sandbox client certificates through the `ca.crt` of its own certificate, so sandboxes must use the same CA. Sandbox certificates are requested by the cert-manager CSI driver from the sandbox namespace, where only a `ClusterIssuer` can be referenced; the sandbox namespace itself holds no `Secret`.
 
-Installing the chart with `tls.ca.create: true` needs permission to create cert-manager `Issuer`s and `Certificate`s in `tls.ca.clusterResourceNamespace`. Without it, set `tls.ca.create: false` and point `tls.ca.existingIssuer` at a `ClusterIssuer` that already exists.
+Installing the chart with `tls.ca.create: true` needs permission to create cert-manager `Issuer`s and `Certificate`s in `tls.ca.clusterResourceNamespace`. Without it, set `tls.ca.create: false` and point `tls.ca.existingIssuer` at a `ClusterIssuer` that already exists. That issuer must be a CA issuer that fills `ca.crt` into the Secrets of the certificates it issues: the control plane trusts sandbox client certificates through the `ca.crt` of its own certificate (`agent.tls.clientCaFile`), and `serve` refuses to start without a readable `ca.crt` — an issuer that is not a CA issuer leaves the control plane crash-looping.
 
 ## Lifecycle event signing key
 

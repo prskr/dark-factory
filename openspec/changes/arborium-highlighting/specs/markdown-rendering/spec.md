@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Preloaded code languages
-The instance config option `web.preloadCodeLanguages` SHALL list the languages whose highlighting is loaded at startup, before the control plane accepts requests. The default SHALL be `bash`, `python`, `json`, `yaml`, `typescript` and `markdown`; an empty list SHALL be valid. The option SHALL NOT change which languages are highlighted. An unknown name SHALL fail control plane startup with an error naming the option and the valid names.
+The instance config option `web.preloadCodeLanguages` SHALL list the languages whose highlighting is loaded at startup, before the control plane accepts requests. The default SHALL be `bash`, `python`, `json`, `yaml`, `typescript` and `markdown`; an empty list SHALL be valid. A name SHALL resolve like a fence tag. The option SHALL NOT change which languages are highlighted. An unknown name SHALL fail startup with an error naming the option and the valid names.
 
 #### Scenario: Default languages
 - **WHEN** the control plane starts without `web.preloadCodeLanguages`
@@ -12,6 +12,10 @@ The instance config option `web.preloadCodeLanguages` SHALL list the languages w
 #### Scenario: Language of the operator's domain
 - **WHEN** the instance config sets `web.preloadCodeLanguages: [rust, sql]`
 - **THEN** Rust and SQL are loaded at startup, and a fence tagged `python` is still highlighted
+
+#### Scenario: Alias in the list
+- **WHEN** the instance config sets `web.preloadCodeLanguages: [py, Rust]`
+- **THEN** the control plane starts, and Python and Rust are loaded at startup
 
 #### Scenario: Typo in a language name
 - **WHEN** the instance config sets `web.preloadCodeLanguages: [pyton]`

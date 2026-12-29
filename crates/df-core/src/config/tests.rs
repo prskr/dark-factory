@@ -626,15 +626,48 @@ fn code_themes_default_and_can_be_set_individually() {
         .unwrap()
         .web
         .code_theme;
-    assert_eq!(themes.light, "InspiredGitHub");
-    assert_eq!(themes.dark, "base16-ocean.dark");
+    assert_eq!(themes.light, "Dark Factory");
+    assert_eq!(themes.dark, "Dark Factory");
 
-    let yaml = format!("{MINIMAL_CONFIG_YAML}web:\n  codeTheme:\n    dark: Solarized (dark)\n");
+    // "Only one theme configured": the other scheme keeps the default.
+    let yaml = format!("{MINIMAL_CONFIG_YAML}web:\n  codeTheme:\n    dark: Solarized Dark\n");
     let themes = InstanceConfig::from_yaml_str(&yaml).unwrap().web.code_theme;
-    assert_eq!(themes.light, "InspiredGitHub");
-    assert_eq!(themes.dark, "Solarized (dark)");
+    assert_eq!(themes.light, "Dark Factory");
+    assert_eq!(themes.dark, "Solarized Dark");
 
     let unknown = format!("{MINIMAL_CONFIG_YAML}web:\n  codeTheme:\n    mid: x\n");
+    assert!(InstanceConfig::from_yaml_str(&unknown).is_err());
+}
+
+#[test]
+fn preload_code_languages_default_to_the_six_and_can_be_set() {
+    // "Default languages" (D5): without the option the six default languages are preloaded.
+    let languages = InstanceConfig::from_yaml_str(MINIMAL_CONFIG_YAML)
+        .unwrap()
+        .web
+        .preload_code_languages;
+    assert_eq!(
+        languages,
+        ["bash", "python", "json", "yaml", "typescript", "markdown"]
+    );
+
+    // "Language of the operator's domain": the operator's own list replaces the default.
+    let yaml = format!("{MINIMAL_CONFIG_YAML}web:\n  preloadCodeLanguages: [rust, sql]\n");
+    let languages = InstanceConfig::from_yaml_str(&yaml)
+        .unwrap()
+        .web
+        .preload_code_languages;
+    assert_eq!(languages, ["rust", "sql"]);
+
+    // An empty list is valid and stays empty, not the default.
+    let yaml = format!("{MINIMAL_CONFIG_YAML}web:\n  preloadCodeLanguages: []\n");
+    let languages = InstanceConfig::from_yaml_str(&yaml)
+        .unwrap()
+        .web
+        .preload_code_languages;
+    assert!(languages.is_empty());
+
+    let unknown = format!("{MINIMAL_CONFIG_YAML}web:\n  preloadCodeLanguage: [rust]\n");
     assert!(InstanceConfig::from_yaml_str(&unknown).is_err());
 }
 

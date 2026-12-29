@@ -451,6 +451,13 @@ fn chunk(text: &str) -> Kind {
     })
 }
 
+fn thought_chunk(text: &str) -> Kind {
+    Kind::AgentThoughtChunk(df_proto::transcript::v1::AgentThoughtChunk {
+        message_id: "m".into(),
+        content: Some(df_proto::transcript::v1::ContentBlock::text(text)),
+    })
+}
+
 fn user_message(prompt: df_core::PromptId) -> Kind {
     Kind::UserMessage(df_proto::transcript::v1::UserMessage {
         prompt_id: prompt.to_string(),
@@ -557,6 +564,85 @@ async fn a_duplicate_chunk_adds_its_text_once() {
     }
 
     assert_eq!(items_of(&f.pool).await[0].2.as_deref(), Some("haha"));
+}
+
+/// The `created_revision` and `revision` of the item `id`.
+async fn revisions_of(pool: &PgPool, id: i64) -> (i64, i64) {
+    sqlx::query_as("SELECT created_revision, revision FROM transcript_items WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_message_that_starts_blank_moves_its_created_revision_to_the_write_with_text() {
+    let f = Fixture::new().await;
+    let id = testing::store_event(&f.pool, f.task, f.run, 1, event_of(chunk("\n\n")))
+        .await
+        .unwrap()
+        .unwrap();
+    let (created, revision) = revisions_of(&f.pool, id).await;
+    assert_eq!(created, revision, "created blank, not yet shown anywhere");
+
+    // The write that first holds text which is not whitespace is the one a reconnecting page
+    // has not seen: from it on the page shows the message (D10).
+    testing::store_event(&f.pool, f.task, f.run, 2, event_of(chunk("Hi")))
+        .await
+        .unwrap();
+    let (created, revision) = revisions_of(&f.pool, id).await;
+    assert_eq!(
+        created, revision,
+        "the write with text is the one that shows it"
+    );
+
+    // A later write keeps the created revision: a page that has seen it morphs the message.
+    testing::store_event(&f.pool, f.task, f.run, 3, event_of(chunk(" there")))
+        .await
+        .unwrap();
+    let (created_again, revision_again) = revisions_of(&f.pool, id).await;
+    assert_eq!(created_again, created);
+    assert!(revision_again > revision);
+}
+
+#[tokio::test]
+async fn a_message_with_text_from_its_first_chunk_keeps_its_insert_revision() {
+    let f = Fixture::new().await;
+    let id = testing::store_event(&f.pool, f.task, f.run, 1, event_of(chunk("Hi")))
+        .await
+        .unwrap()
+        .unwrap();
+    let (created, _) = revisions_of(&f.pool, id).await;
+
+    testing::store_event(&f.pool, f.task, f.run, 2, event_of(chunk(" there")))
+        .await
+        .unwrap();
+    let (created_again, revision) = revisions_of(&f.pool, id).await;
+    assert_eq!(
+        created_again, created,
+        "the page had the element from the insert on, so nothing moves"
+    );
+    assert!(revision > created);
+}
+
+#[tokio::test]
+async fn a_thought_keeps_its_insert_created_revision_when_a_write_gives_it_text() {
+    let f = Fixture::new().await;
+    let id = testing::store_event(&f.pool, f.task, f.run, 1, event_of(thought_chunk("\n\n")))
+        .await
+        .unwrap()
+        .unwrap();
+    let (created, _) = revisions_of(&f.pool, id).await;
+
+    testing::store_event(&f.pool, f.task, f.run, 2, event_of(thought_chunk("Hi")))
+        .await
+        .unwrap();
+    let (created_again, revision) = revisions_of(&f.pool, id).await;
+    assert_eq!(
+        created_again, created,
+        "only an agent message moves its created revision (D10)"
+    );
+    assert!(revision > created);
 }
 
 #[tokio::test]

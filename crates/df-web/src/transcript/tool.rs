@@ -80,16 +80,32 @@ fn diff_part<'a>(
 }
 
 /// Pretty-printed, highlighted JSON; with `with_command` a top-level `command` string comes
-/// first as a shell line. Text that is not JSON stays plain.
+/// first as a shell line and the JSON leaves it out, and no JSON block follows when the command
+/// was the only field. Text that is not JSON stays plain.
 fn json_parts(raw: &str, with_command: bool) -> Vec<Markup> {
-    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+    let Ok(mut value) = serde_json::from_str::<Value>(raw) else {
         return vec![markdown::plain_code(raw)];
     };
     let mut parts = Vec::new();
-    if with_command && let Some(command) = value.get("command").and_then(Value::as_str) {
+    // With `with_command` a top-level `command` string comes first as a shell line and the JSON
+    // leaves it out; a `command` that is not a string stays in the JSON.
+    let command = if with_command {
+        value.as_object_mut().and_then(|map| {
+            let command = map.get("command").and_then(Value::as_str)?.to_owned();
+            map.remove("command");
+            Some(command)
+        })
+    } else {
+        None
+    };
+    if let Some(command) = &command {
         parts.push(markdown::highlight_by_extension("sh", command));
     }
-    let pretty = serde_json::to_string_pretty(&value).unwrap_or_else(|_| raw.to_owned());
-    parts.push(markdown::highlight_by_extension("json", &pretty));
+    // No JSON block when the command was the only field: the shell line shows it already.
+    let nothing_left = command.is_some() && matches!(&value, Value::Object(map) if map.is_empty());
+    if !nothing_left {
+        let pretty = serde_json::to_string_pretty(&value).unwrap_or_else(|_| raw.to_owned());
+        parts.push(markdown::highlight_by_extension("json", &pretty));
+    }
     parts
 }

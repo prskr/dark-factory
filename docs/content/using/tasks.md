@@ -105,11 +105,14 @@ yours in view; everything the agent does in between is collapsed into rows.
   spinner with "running". Thoughts and notices that come after the first call of the streak are part
   of the group; a thought before it stays outside, and the count only counts tool calls. Any
   other row ends the group: an agent or user message, a push or pull request row, an
-  artifact row and the divider of the next run. A question or approval card that is raised during a
-  streak appears after the group, so the group keeps growing above it. A single tool call looks
-  like a plain tool row. Click or tap the group row (or focus it and press Enter) to open the
-  calls nested below it, each collapsed and expandable. A group and its open rows stay as you
-  left them while new calls arrive, and a reload shows the same groups as the live view.
+  artifact row and the divider of the next run. An agent message whose text is only whitespace
+  has no bubble, live or after a reload, and does not end a group; its bubble appears within
+  about a second once the message has text that is not whitespace. A question or approval card
+  that is raised during a streak appears after the group, so the group keeps growing above it.
+  A single tool call looks like a plain tool row. Click or tap the group row (or focus it and
+  press Enter) to open the calls nested below it, each collapsed and expandable. A group and its
+  open rows stay as you left them while new calls arrive, and a reload shows the same groups as
+  the live view.
 - **Thinking**: the agent's reasoning is a row with a brain icon, "Thinking" and the first line as
   a preview. Opening it shows the whole thought, as plain text while it streams and as Markdown
   (with highlighted code) once its turn ended.
@@ -127,8 +130,10 @@ yours in view; everything the agent does in between is collapsed into rows.
   (no connection, a server error), the opened row keeps a **Load content** button that tries
   again, and closing and reopening the row tries again too. A call that changes while its row is
   open shows its new content in the live update. An opened tool call shows labelled sections.
-  **Input** is the call's JSON, indented and highlighted; when it has a `command`, the command
-  comes first as a highlighted shell line. **Output** is rendered as Markdown (highlighted code,
+  **Input** is the call's JSON, indented and highlighted; when it has a `command` string, the
+  command comes first as a highlighted shell line and the JSON leaves it out (a `command` that is
+  not a string stays in the JSON); when the command is the only field, no JSON block follows.
+  **Output** is rendered as Markdown (highlighted code,
   tables, lists) once the call is completed or failed, and stays plain text while it runs.
   **Result** is the raw result as indented JSON. Input that is not valid JSON is shown as plain
   text. The safety rules of [agent messages](#agent-messages-markdown-code-and-diagrams) apply:
@@ -143,8 +148,8 @@ yours in view; everything the agent does in between is collapsed into rows.
   diffs of the same file, whose distance is unknown. Consecutive diffs of one file share a block
   and their counts add up. The code is highlighted by the file extension in the
   [code theme](../reference/agent-channel/configuration.md), with each line colored in the context
-  of its whole text; an unknown extension, or a text whose highlighting would be extremely large
-  (deeply nested comments or brackets), shows plain lines.
+  of its whole text; an unknown extension, a text above 64 KiB, or a text whose highlighting uses
+  up its time budget shows plain lines.
   Inside a change, the words that differ are on a stronger tint of the line's color: the n-th
   removed line of a change is paired with its n-th added line, and the words (a run of letters,
   digits and `_`, a run of whitespace, or one other character) that differ between the two are
@@ -181,11 +186,18 @@ An agent message is plain text while it streams and is rendered as Markdown when
   URL widens the table instead of breaking in the middle. Every row has a faint line, and the header
   row is bold. Inline code has a chip of its own on every surface; in an agent bubble the chip
   nearly matches the bubble in the dark theme, the text stays readable.
-- **Code**: a fenced block is highlighted when its info string names a language or file extension
-  (` ```rust `, ` ```rs `). Blocks without a language, with an unknown one or over 64 KiB stay
-  plain; the language is never guessed from the content. The theme follows the browser's light or
-  dark color scheme; the operator picks the themes with `web.codeTheme.light` and
-  `web.codeTheme.dark` ([instance configuration](../reference/agent-channel/configuration.md)).
+- **Code**: a fenced block is highlighted when its info string names one of the 30 supported
+  languages, by name, alias or file extension (` ```rust `, ` ```rs `; the
+  [configuration reference](../reference/agent-channel/configuration.md) lists the names).
+  Blocks without a language, with an unknown one, over 64 KiB or past the time budget of the text
+  stay plain; the language is never guessed from the content. The budget is 500 ms of parsing and
+  querying per rendered text (a Markdown text with all its fences, one file, both sides of a
+  diff): what does not finish in time stays plain, and so does everything after it in the same
+  text. The theme follows the browser's light or dark color scheme; the operator picks the themes
+  with `web.codeTheme.light` and `web.codeTheme.dark`, whose valid names the
+  [configuration reference](../reference/agent-channel/configuration.md) lists. Only the default
+  theme (`Dark Factory`) is checked for the minimum contrast, on the tinted lines and words of a
+  diff too; another theme can miss it.
 - **Diagrams**: a ` ```mermaid ` fence is drawn as a diagram in the browser, in a light or dark
   theme following the color scheme. The diagram runs isolated from the page (sandboxed iframe), so
   its source cannot run script in the page. A diagram that cannot be parsed stays a code block

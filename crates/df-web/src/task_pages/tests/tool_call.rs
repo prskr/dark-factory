@@ -58,9 +58,18 @@ async fn the_content_of_a_tool_call_is_served_under_its_task() {
 
     assert_eq!(response.status(), StatusCode::OK);
     let html = text(response).await;
-    // The content of "Readable tool input and output": input, Markdown output and result.
+    // The content of "Readable tool input and output": input, Markdown output and result. The
+    // input is the command as a highlighted shell line, without a JSON block (command only).
     assert!(html.contains(">Input<"), "{html}");
-    assert!(html.contains("cargo test"), "{html}");
+    assert!(
+        html.contains(r#"<span class="hl-function">cargo</span> test"#),
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("<pre class=\"hl-code\">").count(),
+        2,
+        "the shell line of the input and the JSON of the result, no JSON block for the command: {html}"
+    );
     assert!(html.contains(">Output<"), "{html}");
     assert!(html.contains("<p>41 passed</p>"), "{html}");
     assert!(html.contains(">Result<"), "{html}");

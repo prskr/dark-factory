@@ -169,6 +169,87 @@ async fn group_body(world: Arc<World>) -> Result<()> {
     Ok(())
 }
 
+/// task-ui, "Agent messages without text", scenarios "Blank message between tool calls" and
+/// "Blank message live": the page is open while a turn runs that has an agent message of only
+/// whitespace between two tool call streaks. Once the stream has processed the blank message it
+/// has no bubble, live and after a reload, the calls stay one group, and the message after the
+/// streak shows as a bubble of its own (D10).
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_blank_message_between_tool_calls_shows_no_bubble_live_and_keeps_one_group() -> Result<()>
+{
+    fixture::run(
+        "a_blank_message_between_tool_calls_shows_no_bubble_live_and_keeps_one_group",
+        |world| async move {
+            let session = &world.session;
+            let key = held_task(&world).await?;
+            let transcript = session.page.locator("#transcript");
+            let head = transcript.get_by_role(
+                AriaRole::Button,
+                Some(GetByRoleOptions::default().name("tool calls")),
+            );
+
+            db::append_tool_call(&world.pool, &key, 1, "blank-1", "Read a.rs").await?;
+            db::append_tool_call(&world.pool, &key, 2, "blank-2", "Read b.rs").await?;
+            db::append_tool_call(&world.pool, &key, 3, "blank-3", "Read c.rs").await?;
+            expect(head.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text("3 tool calls")
+                .await
+                .context("the first streak arrives as one group")?;
+
+            // The blank message and a live delta for it. The held task has an agent message and
+            // system rows of its own, so the check is on the element of the blank message itself:
+            // it must never exist, live or after a reload.
+            let blank = db::append_agent_text(&world.pool, &key, 4, "m1", "\n\n").await?;
+            let blank_item = transcript.locator(format!("#item-{blank}"));
+            db::publish_text_delta(&world.pool, &key, blank, 2, " ").await?;
+            db::append_tool_call(&world.pool, &key, 5, "blank-4", "Read d.rs").await?;
+            db::append_tool_call(&world.pool, &key, 6, "blank-5", "Read e.rs").await?;
+            expect(head.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text("5 tool calls")
+                .await
+                .context("the blank message did not split the group")?;
+
+            // The message after the streak appears as a bubble of its own. With it the stream has
+            // processed everything before it, so the absence of the blank bubble is no race.
+            let done = db::append_agent_text(&world.pool, &key, 7, "m2", "Done").await?;
+            let done_item = transcript.locator(format!("#item-{done}"));
+            expect(done_item.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text("Done")
+                .await
+                .context("the message after the streak appears as a bubble")?;
+            expect(blank_item.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_have_count(0)
+                .await
+                .context("the blank message has no bubble")?;
+
+            // After a reload the page shows the same facts.
+            session.open_task(&world.env, &key).await?;
+            expect(head.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text("5 tool calls")
+                .await
+                .context("the reloaded page has the one group of five calls")?;
+            expect(done_item.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_contain_text("Done")
+                .await
+                .context("the reloaded page has the bubble of the message after the streak")?;
+            expect(blank_item.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_have_count(0)
+                .await
+                .context("the reloaded page has no bubble of the blank message")?;
+            Ok(())
+        },
+    )
+    .await
+}
+
 /// The file of the diff the tests below show.
 const DIFF_PATH: &str = "src/cart/total.ts";
 

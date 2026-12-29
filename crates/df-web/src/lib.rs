@@ -14,6 +14,8 @@
 
 #[cfg(test)]
 mod alert_tests;
+#[cfg(test)]
+mod arborium_tests;
 mod artifacts;
 pub mod assets;
 pub mod auth;
@@ -26,6 +28,7 @@ pub mod components;
 mod config_pages;
 pub mod egress;
 mod emphasis;
+pub mod highlight;
 mod htmx;
 mod image_builds;
 pub mod layout;
@@ -322,7 +325,7 @@ mod tests {
 
     // Needs a PostgreSQL container (testcontainers).
     #[tokio::test]
-    async fn pages_link_the_hashed_code_theme_stylesheet() {
+    async fn pages_do_not_link_a_code_theme_stylesheet_with_the_default_themes() {
         let app = TestApp::new().await;
         let cookie = app.login().await;
         let plain = Request::get("/tasks")
@@ -337,8 +340,9 @@ mod tests {
                 .to_vec(),
         )
         .unwrap();
-        let url = crate::markdown::CodeTheme::default().url().to_owned();
-        assert!(page.contains(&format!("href=\"{url}\"")), "{page}");
+        // "no stylesheet and no link with the defaults" (D7): the test app runs the default
+        // themes, `Dark Factory` for both schemes.
+        assert!(!page.contains("/assets/code-theme.css"), "{page}");
     }
 
     // Needs a PostgreSQL container (testcontainers).

@@ -11,6 +11,7 @@ use crate::testkit::{
 };
 
 mod lazy_content;
+mod reconnect;
 
 /// Deadline for updates that a notification triggers; it must stay well below the poll, which
 /// would otherwise mask a missing notification arm.
@@ -128,124 +129,6 @@ async fn hidden_blocks_are_labelled_in_the_stream_only_with_the_option() {
             frame.data
         );
     }
-}
-
-#[tokio::test]
-async fn replay_after_an_id_has_no_gaps_and_no_duplicates() {
-    let f = fixture().await;
-    let e1 = f
-        .add(
-            1,
-            "t1",
-            json!({"userMessage": {"promptId": "p", "content": [{"text": {"text": "go"}}]}}),
-        )
-        .await;
-    let e2 = f.add(2, "t1", chunk("m1", "A")).await;
-    let seen = format!("r{}", f.revision(e2).await);
-    f.add(3, "t1", chunk("m1", "B")).await;
-    let e4 = f
-        .add(
-            4,
-            "t1",
-            json!({"toolCall": {"toolCallId": "c1", "title": "Run tests"}}),
-        )
-        .await;
-    let e5 = f.add(5, "t1", ended()).await;
-
-    let mut sse = f.events(&format!("/tasks/DF-1/events?after={seen}")).await;
-    let frame = sse.next().await;
-    assert_eq!(frame.id, Some(f.newest().await));
-    // What changed after the cursor arrives once. The message that grew is morphed in place,
-    // already as Markdown.
-    assert!(
-        frame
-            .data
-            .contains(&format!("hx-target=\"#item-{e2}\" hx-swap=\"outerMorph\"")),
-        "{}",
-        frame.data
-    );
-    assert!(frame.data.contains("<p>AB</p>"), "{}", frame.data);
-    assert_eq!(frame.data.matches(&format!("id=\"item-{e4}\"")).count(), 1);
-    // The turn end is no row.
-    assert_eq!(frame.data.matches(&format!("id=\"item-{e5}\"")).count(), 0);
-    assert!(
-        frame
-            .data
-            .contains(r##"hx-target="#transcript" hx-swap="beforeend""##)
-    );
-    // Nothing from before the cursor is sent again.
-    assert!(!frame.data.contains(&format!("id=\"item-{e1}\"")));
-
-    // A new item is delivered next, once.
-    let e6 = f.add(6, "t2", chunk("m2", "C")).await;
-    let next = sse.next().await;
-    assert_eq!(next.id, Some(f.newest().await));
-    assert_eq!(next.data.matches(&format!("id=\"item-{e6}\"")).count(), 1);
-    assert!(
-        !next.data.contains(&format!("id=\"item-{e2}\""))
-            && !next.data.contains(&format!("id=\"item-{e4}\""))
-    );
-}
-
-#[tokio::test]
-async fn a_phone_that_reconnects_gets_the_items_of_its_minute_once_and_in_order() {
-    let f = fixture().await;
-    let e1 = f.add(1, "t1", chunk("m1", "before")).await;
-    f.add(2, "t1", ended()).await;
-    let seen = f.newest().await;
-    // The minute the phone was away.
-    let e3 = f.add(3, "t2", chunk("m2", "first away")).await;
-    f.add(4, "t2", ended()).await;
-    let e5 = f.add(5, "t3", chunk("m3", "second away")).await;
-
-    let request = Request::get("/tasks/DF-1/events")
-        .header(header::COOKIE, &f.cookie)
-        .header("Last-Event-ID", seen)
-        .body(Body::empty())
-        .unwrap();
-    let frame = SseReader::new(f.app.send(request).await).next().await;
-
-    let at = |id: i64| frame.data.find(&format!("id=\"item-{id}\""));
-    assert_eq!(frame.data.matches(&format!("id=\"item-{e3}\"")).count(), 1);
-    assert_eq!(frame.data.matches(&format!("id=\"item-{e5}\"")).count(), 1);
-    assert!(at(e3) < at(e5), "{}", frame.data);
-    assert_eq!(at(e1), None, "{}", frame.data);
-    assert_eq!(frame.id, Some(f.newest().await));
-}
-
-#[tokio::test]
-async fn a_tool_call_finished_while_the_page_was_away_shows_completed_after_the_reconnect() {
-    let f = fixture().await;
-    let call = f
-        .add(
-            1,
-            "t1",
-            json!({"toolCall": {"toolCallId": "c1", "title": "Run tests", "status": "TOOL_CALL_STATUS_IN_PROGRESS"}}),
-        )
-        .await;
-    let seen = f.newest().await;
-    f.add(
-        2,
-        "t1",
-        json!({"toolCallUpdate": {"toolCallId": "c1", "status": "TOOL_CALL_STATUS_COMPLETED"}}),
-    )
-    .await;
-
-    let frame = f
-        .events(&format!("/tasks/DF-1/events?after={seen}"))
-        .await
-        .next()
-        .await;
-
-    assert!(
-        frame.data.contains(&format!(
-            "hx-target=\"#item-{call}\" hx-swap=\"outerMorph\""
-        )),
-        "{}",
-        frame.data
-    );
-    assert!(frame.data.contains("completed"), "{}", frame.data);
-    assert!(!frame.data.contains("in progress"), "{}", frame.data);
 }
 
 #[tokio::test]
@@ -658,23 +541,6 @@ async fn last_event_id_header_takes_precedence_over_the_query() {
         "{}",
         frame.data
     );
-}
-
-#[tokio::test]
-async fn reconnect_without_new_events_only_refreshes_the_regions() {
-    let f = fixture().await;
-    f.add(1, "t1", chunk("m1", "one")).await;
-    let after = f.newest().await;
-    let mut sse = f.events(&format!("/tasks/DF-1/events?after={after}")).await;
-    let frame = sse.next().await;
-    assert_eq!(frame.id, None);
-    for region in ["#task-head", "#task-details", "#runs", "#pending"] {
-        assert!(
-            frame.data.contains(&format!("hx-target=\"{region}\"")),
-            "{region}"
-        );
-    }
-    assert!(!frame.data.contains("#transcript"));
 }
 
 #[tokio::test]

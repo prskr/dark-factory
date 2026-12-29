@@ -5,14 +5,14 @@
 //! waits for it before axe runs. Needs the environment of `E2eEnv`, so the tests are ignored by
 //! default.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use df_e2e::browser::{self, Session};
 use df_e2e::fixture::{self, World};
 use df_e2e::wait::UI_TIMEOUT;
 use df_e2e::{data, db};
 use df_proto::transcript::v1::Diff;
 use playwright_rs::expect;
-use playwright_rs::protocol::{AriaRole, GetByRoleOptions};
+use playwright_rs::protocol::{AriaRole, ColorScheme, EmulateMediaOptions, GetByRoleOptions, Page};
 
 /// What a session does before axe runs on a page. The page is waited for (`ready` is text the
 /// seeded content shows), so a live region does not change under the check.
@@ -21,8 +21,9 @@ enum Step {
     Open { path: String, ready: String },
     /// Open the task and its details tab "Artifacts", and wait for the card of the artifact.
     ArtifactsTab { key: String },
-    /// Open the saved system prompt of the persona in the preview of its Markdown field.
-    PersonaPreview { display_name: String },
+    /// Open the saved system prompt of the persona in the preview of its Markdown field, and wait
+    /// for `ready` (a selector of the rendered content) to show.
+    PersonaPreview { display_name: String, ready: String },
     /// Open the task, open its edit tool call `title` and wait for the diff block.
     EditCall {
         key: String,
@@ -61,7 +62,10 @@ impl Step {
                     .await
                     .context("the Artifacts tab lists the artifact")
             }
-            Self::PersonaPreview { display_name } => {
+            Self::PersonaPreview {
+                display_name,
+                ready,
+            } => {
                 session
                     .open_persona_page(&world.env, display_name, "System prompt")
                     .await?;
@@ -72,11 +76,11 @@ impl Step {
                 .click(None)
                 .await
                 .context("show the preview of the system prompt")?;
-                expect(page.locator("[data-preview] table"))
+                expect(page.locator(ready.as_str()))
                     .with_timeout(UI_TIMEOUT)
                     .to_be_visible()
                     .await
-                    .context("the preview renders the table")
+                    .with_context(|| format!("the preview renders {ready}"))
             }
             Self::EditCall { key, title, path } => {
                 session
@@ -214,7 +218,14 @@ async fn the_markdown_preview_meets_the_minimum_contrast() -> Result<()> {
                 .await?;
             world.session.save_persona().await?;
 
-            check_both_themes(&world, &[Step::PersonaPreview { display_name }]).await
+            check_both_themes(
+                &world,
+                &[Step::PersonaPreview {
+                    display_name,
+                    ready: "[data-preview] table".to_owned(),
+                }],
+            )
+            .await
         },
     )
     .await
@@ -244,12 +255,10 @@ async fn the_settings_pages_meet_the_minimum_contrast() -> Result<()> {
 }
 
 /// task-ui, "Syntax highlighting in diffs", scenario "Readable in both themes": an opened edit
-/// call with a diff of an added and a removed line on their tints. The path has an extension the
-/// highlighter does not know: the syntax colours of the default code themes fail the minimum
-/// contrast on their own background already (a `.rs` diff: comment #969896 on white 2.9:1), as in
-/// a fenced block; that is a known limitation (`docs/tech-debt/TD-148.md`). The pair `floor` /
-/// `round` carries the emphasised words ("Changed words within a line"), so their stronger tint
-/// is checked too.
+/// call with a `.rs` diff whose changed lines carry a keyword (`let`), a string (`"cent"` /
+/// `"cents"`), a comment (the second line of the `/* … */` block) and emphasised words (the
+/// changed words within a line, `cent` / `cents` and `floor` / `round`), on their line and word
+/// tints, in the light and in the dark theme.
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
 async fn an_opened_diff_meets_the_minimum_contrast() -> Result<()> {
@@ -258,12 +267,12 @@ async fn an_opened_diff_meets_the_minimum_contrast() -> Result<()> {
         |world| async move {
             let key = world.start_held_task("Check the contrast of a diff").await?;
             let diff = Diff {
-                path: "src/money.unknownext".to_owned(),
+                path: "src/money.rs".to_owned(),
                 old_text: Some(
-                    "/* Rounds to cents.\n   Half up. */\nfn round(amount: f64) -> f64 {\n    let cents = amount * 100.0;\n    cents.floor() / 100.0\n}\n"
+                    "/* Rounds to cents.\n   Half up. */\nfn round(amount: f64) -> f64 {\n    let cents = amount * 100.0;\n    let unit = \"cent\";\n    cents.floor() / 100.0\n}\n"
                         .to_owned(),
                 ),
-                new_text: "/* Rounds to cents.\n   Half away from zero. */\nfn round(amount: f64) -> f64 {\n    let cents = amount * 100.0;\n    cents.round() / 100.0\n}\n"
+                new_text: "/* Rounds to cents.\n   Half away from zero. */\nfn round(amount: f64) -> f64 {\n    let cents = amount * 100.0;\n    let unit = \"cents\";\n    cents.round() / 100.0\n}\n"
                     .to_owned(),
                 truncated: false,
             };
@@ -272,6 +281,168 @@ async fn an_opened_diff_meets_the_minimum_contrast() -> Result<()> {
             db::append_edit_tool_call(&world.pool, &key, 1, "edit-1", &title, vec![diff]).await?;
 
             check_both_themes(&world, &[Step::EditCall { key, title, path }]).await
+        },
+    )
+    .await
+}
+
+/// The computed color of the one span of class `cls` inside `region` whose text is exactly
+/// `text`, as an `rgb(…)` string. Exactly one span must match: `querySelector` would silently
+/// take the first of several.
+async fn color_of_span(page: &Page, region: &str, cls: &str, text: &str) -> Result<String> {
+    let region = serde_json::to_string(region)?;
+    let cls = serde_json::to_string(cls)?;
+    let text = serde_json::to_string(text)?;
+    let color = page
+        .evaluate_value(&format!(
+            "(() => {{ const spans = [...document.querySelectorAll({region} + ' span.' + {cls})].filter((span) => span.textContent === {text}); if (spans.length !== 1) return 'matches=' + spans.length; return getComputedStyle(spans[0]).color; }})()"
+        ))
+        .await?;
+    ensure!(
+        !color.starts_with("matches="),
+        "expected exactly one span of class {cls} with the text {text} in {region}: {color}"
+    );
+    Ok(color)
+}
+
+/// The computed colors of the keyword, the string and the comment of the fence in the open
+/// preview, as `rgb(…)` strings.
+async fn fence_colors(page: &Page) -> Result<serde_json::Value> {
+    Ok(serde_json::json!({
+        "keyword": color_of_span(page, "[data-preview]", "hl-keyword", "fn").await?,
+        "string": color_of_span(page, "[data-preview]", "hl-string", "\"hi\"").await?,
+        "comment": color_of_span(page, "[data-preview]", "hl-comment", "// greeting").await?,
+    }))
+}
+
+/// markdown-rendering, "Code themes per color scheme", scenario "Default themes": with no code
+/// themes configured, a fenced block takes the colors of `Dark Factory` — the light colors in the
+/// light UI theme, the dark colors in the dark one — and its keywords, strings and comments meet
+/// the minimum contrast. The fence sits in the preview of a persona's system prompt, which the
+/// control plane renders like a message.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_fence_takes_the_default_theme_colors_and_meets_the_minimum_contrast() -> Result<()> {
+    fixture::run(
+        "a_fence_takes_the_default_theme_colors_and_meets_the_minimum_contrast",
+        |world| async move {
+            let handle = world.unique("contrast-fence");
+            let display_name = format!("Contrast Fence {}", world.suffix);
+            let email = format!("{handle}@example.org");
+            world
+                .session
+                .create_persona(&world.env, &display_name, &handle, &email)
+                .await?;
+            world
+                .session
+                .write_system_prompt(
+                    "```rust\nfn main() {\n    let s = \"hi\"; // greeting\n}\n```",
+                )
+                .await?;
+            world.session.save_persona().await?;
+
+            let step = || Step::PersonaPreview {
+                display_name: display_name.clone(),
+                ready: "[data-preview] pre.hl-code".to_owned(),
+            };
+            let mut failures = check(&world, &world.session, "light", &[step()]).await?;
+            // The light colors of `Dark Factory` (`styles/input.css`).
+            let light = fence_colors(&world.session.page).await?;
+            for (slot, expected) in [
+                ("keyword", "rgb(112, 26, 117)"),
+                ("string", "rgb(20, 83, 45)"),
+                ("comment", "rgb(68, 64, 60)"),
+            ] {
+                ensure!(
+                    light[slot] == expected,
+                    "the light {slot} of the fence is not `Dark Factory`: {light}"
+                );
+            }
+
+            let dark = Session::start_logged_in_dark(&world.env).await?;
+            let dark_run = async {
+                let failures = check(&world, &dark, "dark", &[step()]).await?;
+                // The dark colors of `Dark Factory`.
+                let dark = fence_colors(&dark.page).await?;
+                for (slot, expected) in [
+                    ("keyword", "rgb(240, 171, 252)"),
+                    ("string", "rgb(134, 239, 172)"),
+                    ("comment", "rgb(214, 211, 209)"),
+                ] {
+                    ensure!(
+                        dark[slot] == expected,
+                        "the dark {slot} of the fence is not `Dark Factory`: {dark}"
+                    );
+                }
+                Ok(failures)
+            }
+            .await;
+            dark.close_page().await;
+            failures.extend(dark_run?);
+            assert!(
+                failures.is_empty(),
+                "{} contrast violations:\n{}",
+                failures.len(),
+                failures.join("\n")
+            );
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// markdown-rendering, "Code themes per color scheme", scenario "Scheme changes while the page is
+/// open": a highlighted fence on a task page takes the colors of the browser's color scheme, and
+/// switching the scheme with `emulate_media` — without a reload — changes the computed color of a
+/// span from the light `Dark Factory` value to the dark one.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_fence_on_a_task_page_follows_the_color_scheme_without_a_reload() -> Result<()> {
+    fixture::run(
+        "a_fence_on_a_task_page_follows_the_color_scheme_without_a_reload",
+        |world| async move {
+            let key = world
+                .start_held_task("Check the color scheme of a fence")
+                .await?;
+            // A complete agent message with a rust fence: the tool call after it closes the
+            // message, and a complete message renders as Markdown, its fences highlighted.
+            db::append_agent_text(
+                &world.pool,
+                &key,
+                1,
+                "m1",
+                "```rust\nfn main() {\n    // greeting\n}\n```",
+            )
+            .await?;
+            db::append_tool_call(&world.pool, &key, 2, "read-1", "Read a file").await?;
+            world.session.open_task(&world.env, &key).await?;
+
+            let page = &world.session.page;
+            expect(page.locator("#transcript span.hl-comment"))
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the fence on the task page is highlighted")?;
+            // The light colors of `Dark Factory` (`styles/input.css`).
+            let light = color_of_span(page, "#transcript", "hl-keyword", "fn").await?;
+            ensure!(
+                light == "rgb(112, 26, 117)",
+                "the light keyword of the fence is not `Dark Factory`: {light}"
+            );
+
+            // Switch the color scheme without a reload: the span takes the dark color.
+            page.emulate_media(
+                EmulateMediaOptions::builder()
+                    .color_scheme(ColorScheme::Dark)
+                    .build(),
+            )
+            .await?;
+            let dark = color_of_span(page, "#transcript", "hl-keyword", "fn").await?;
+            ensure!(
+                dark == "rgb(240, 171, 252)",
+                "the keyword did not take the dark `Dark Factory` color without a reload: {dark}"
+            );
+            Ok(())
         },
     )
     .await

@@ -993,8 +993,9 @@ fn web_router(
     approval_types: df_db::requests::ApprovalTypes,
     delivery: &lifecycle_events::Delivery,
 ) -> anyhow::Result<(axum::Router, df_web::ExportTasks)> {
-    // Checked even without `auth`: a typo in a theme name fails startup.
+    // Checked even without `auth`: a typo in a theme name or a language name fails startup.
     let code_theme = web_code_theme(cfg)?;
+    web_preload_code_languages(cfg)?;
     let lifecycle_public_key = delivery
         .signing_key
         .as_ref()
@@ -1058,10 +1059,18 @@ fn web_router(
     ))
 }
 
-/// The code theme stylesheet of `web.codeTheme`; an unknown theme name is an error.
+/// The code theme of `web.codeTheme`; an unknown theme name is an error. With the default
+/// themes (`Dark Factory`) there is no override stylesheet.
 fn web_code_theme(cfg: &InstanceConfig) -> anyhow::Result<df_web::markdown::CodeTheme> {
     df_web::markdown::CodeTheme::new(&cfg.web.code_theme.light, &cfg.web.code_theme.dark)
         .context("invalid `web.codeTheme`")
+}
+
+/// The preloaded code languages of `web.preloadCodeLanguages` (D5); an unknown name is an error
+/// that names the option and the valid names. Called before the listeners serve, so the grammars
+/// compile before the first request.
+fn web_preload_code_languages(cfg: &InstanceConfig) -> anyhow::Result<()> {
+    Ok(df_web::highlight::preload(&cfg.web.preload_code_languages)?)
 }
 
 /// The forges and the sandbox provider the task pages act on, the Secret store of the persona

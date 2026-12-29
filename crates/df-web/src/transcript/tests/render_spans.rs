@@ -244,7 +244,7 @@ fn every_highlighter_call_is_a_debug_span_with_syntax_name_and_input_size() {
     let _guard = tracing::dispatcher::set_default(&dispatch);
 
     // The content of a tool call, as a changed row and the load endpoint render it (design D3):
-    // the command of the JSON input and the JSON itself.
+    // the command of the JSON input as a shell line and the JSON without it.
     let items = vec![
         agent_item("item-1", "Code:\n\n```rust\nfn main() {}\n```\n"),
         tool_item(
@@ -255,7 +255,7 @@ fn every_highlighter_call_is_a_debug_span_with_syntax_name_and_input_size() {
                 status: ToolStatus::Completed,
                 content: Vec::new(),
                 locations: Vec::new(),
-                raw_input: r#"{"command":"ls"}"#.to_string(),
+                raw_input: r#"{"command":"ls","timeout":1000}"#.to_string(),
                 raw_output: String::new(),
                 truncated: false,
             },
@@ -277,18 +277,14 @@ fn every_highlighter_call_is_a_debug_span_with_syntax_name_and_input_size() {
         .iter()
         .filter(|s| s.name == "syntax.highlight")
         .collect();
-    // The fence of the message, the command of the JSON input and the JSON itself.
+    // The fence of the message, the shell line of the command and the JSON without it.
     assert_eq!(highlights.len(), 3, "{spans:?}");
     let mut names: Vec<String> = highlights
         .iter()
         .map(|s| span_attr(s, "syntax.name").expect("syntax.name"))
         .collect();
     names.sort();
-    assert_eq!(
-        names,
-        ["Bourne Again Shell (bash)", "JSON", "Rust"],
-        "{spans:?}"
-    );
+    assert_eq!(names, ["bash", "json", "rust"], "{spans:?}");
     for highlight in &highlights {
         assert_eq!(highlight.parent_span_id, http.span_context.span_id());
         assert!(

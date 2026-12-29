@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 pub(crate) enum Phase {
     /// `markdown::render*`: Markdown to HTML, without the highlighting of its code fences.
     Markdown,
-    /// One call of the syntect highlighter.
+    /// One highlighting of one text (`highlight::parts`).
     Highlight,
     /// The line diff of a stored file change.
     DiffLine,

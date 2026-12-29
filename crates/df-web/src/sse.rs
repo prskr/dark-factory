@@ -39,7 +39,7 @@ use crate::task_pages::{
     subtasks_panel, task_rows,
 };
 use crate::transcript::{
-    Change, Delta, Folder, ItemKind, Panel, render_group, render_group_head, render_item,
+    Change, Delta, Folder, Item, ItemKind, Panel, render_group, render_group_head, render_item,
     render_transcript,
 };
 
@@ -270,12 +270,46 @@ impl DetailStream {
             Start::Revision(after) => ToolCallContent::LeftOutUpTo(after),
             Start::Legacy => ToolCallContent::LeftOut,
         };
+        // The indices of the visible items the page has: the non-divider changes of the items
+        // created at or before its cursor, collected before `since_start` filters them.
+        let mut seen = Vec::new();
         df_db::task_views::read_transcript(&pool, self.task_id, BATCH, content, |item| {
             let changes = self.folder.apply(item);
+            if let Start::Revision(after) = self.start
+                && item.created_revision <= after
+            {
+                seen.extend(
+                    changes
+                        .iter()
+                        .filter(|change| !is_run_start(self.folder.items(), change.index))
+                        .map(|change| change.index),
+                );
+            }
             let changes = self.since_start(item, changes);
             self.note(item, changes, touched, streamed);
         })
         .await?;
+        // A run divider goes with the first visible item of its run. A page that already has a
+        // visible item of the run has the divider, so a reconnect does not append it again: drop
+        // every added divider whose run (the items after it up to the next divider) has one.
+        if matches!(self.start, Start::Revision(_)) {
+            let items = self.folder.items();
+            touched.retain(|change| {
+                let Some(item) = items.get(change.index) else {
+                    return true;
+                };
+                if !change.added || !matches!(item.kind, ItemKind::RunStart { .. }) {
+                    return true;
+                }
+                !items
+                    .get(change.index + 1..)
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                    .take_while(|(_, item)| !matches!(item.kind, ItemKind::RunStart { .. }))
+                    .any(|(offset, _)| seen.contains(&(change.index + 1 + offset)))
+            });
+        }
         self.cursor = self.folder.last_revision();
         Ok(())
     }
@@ -294,11 +328,7 @@ impl DetailStream {
         changes
             .into_iter()
             .filter_map(|change| {
-                let divider = matches!(
-                    self.folder.items().get(change.index).map(|i| &i.kind),
-                    Some(ItemKind::RunStart { .. })
-                );
-                if divider {
+                if is_run_start(self.folder.items(), change.index) {
                     new.then_some(change)
                 } else {
                     Some(Change {
@@ -647,6 +677,14 @@ impl DetailStream {
     }
 }
 
+/// Whether the folder item at `index` is a run divider.
+fn is_run_start(items: &[Item], index: usize) -> bool {
+    matches!(
+        items.get(index).map(|item| &item.kind),
+        Some(ItemKind::RunStart { .. })
+    )
+}
+
 /// Adds `change` to the touched items; an item added in this batch stays added, now with its
 /// latest content.
 fn push_touched(touched: &mut Vec<Change>, change: Change) {
@@ -792,12 +830,7 @@ pub(crate) async fn chat_list_events(
 /// itself in place. A new tool call row arrives without its content (the button that loads it
 /// from `item_path`), a changed one with its new content (design D3 of
 /// `lazy-tool-call-content`).
-fn item_partial(
-    item: &crate::transcript::Item,
-    added: bool,
-    container: &str,
-    item_path: &str,
-) -> Markup {
+fn item_partial(item: &Item, added: bool, container: &str, item_path: &str) -> Markup {
     let panel = if added {
         Panel::Load(item_path)
     } else {

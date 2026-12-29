@@ -244,7 +244,9 @@ impl Folder {
             return self.update(index, stored).into_iter().collect();
         }
         self.now = stored.occurred_at;
-        if stored.run_number != self.run {
+        // Runs only grow; an item of an earlier run that shows late (a blank message that got
+        // text) starts no divider and does not move the fold back to its run.
+        if stored.run_number > self.run {
             self.run = stored.run_number;
             self.run_start = Some((stored.run_number, stored.run_started_at));
         }
@@ -378,11 +380,21 @@ impl Folder {
                     parts,
                 }
             }
-            item::Kind::AgentMessage(m) => ItemKind::Agent {
-                text: blocks_text(&m.content),
-                complete,
-                markers,
-            },
+            item::Kind::AgentMessage(m) => {
+                // D10: a message whose text is only whitespace has no bubble, neither complete
+                // nor while it streams only whitespace; the bubble appears with the next save
+                // of the draft that holds text which is not whitespace (about a second; live
+                // deltas to a hidden message are not shown, no text is lost). Hidden, it is no
+                // item, so it neither ends a tool call group nor receives live deltas.
+                if df_db::transcript::content_is_blank(&m.content) {
+                    return None;
+                }
+                ItemKind::Agent {
+                    text: blocks_text(&m.content),
+                    complete,
+                    markers,
+                }
+            }
             item::Kind::Thought(m) => ItemKind::Thought {
                 text: blocks_text(&m.content),
                 complete,

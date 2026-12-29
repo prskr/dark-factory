@@ -295,8 +295,10 @@ mod tests {
         // details column and wrapping log lines (already in `@layer components`), and to 64.5 KB
         // for the diff block of tool calls (its own utilities and the two line tints), to
         // 65 KB for its two word tints, and to 65.5 KB for the sidecar pages next to task
-        // retention.
-        const BUDGET: usize = 65_500;
+        // retention, and to 66.5 KB for the nine `hl-` classes and the `Dark Factory` code
+        // variables of `arborium-highlighting` (D7: nine variables in both color schemes and ten
+        // rules, nothing left to trim).
+        const BUDGET: usize = 66_500;
         let css = app_css().expect("app.css is embedded");
         assert!(
             css.len() < BUDGET,
@@ -614,20 +616,21 @@ mod tests {
     }
 
     #[test]
-    fn editor_headings_take_the_function_name_color_of_the_code_theme_and_markers_stay_faint() {
+    fn editor_headings_take_the_function_color_of_the_code_theme_and_markers_stay_faint() {
         let source = include_str!("../editor/markdown-editor.ts");
         let heading = source
             .lines()
             .find(|line| line.contains("tag: tags.heading"))
             .unwrap_or_else(|| panic!("no style for headings: {source}"));
-        // The classes of syntect's function-name scope: `/assets/code-theme.css` colors them.
+        // The `hl-function` class colors the heading text: its color is the `--hl-function`
+        // variable of `styles/input.css`, which `code-theme.css` overrides for a configured
+        // theme of `arborium` (D7).
         assert!(
-            heading.contains("class: 'hl-entity hl-name hl-function cm-md-heading'"),
+            heading.contains("class: 'hl-function cm-md-heading'"),
             "{heading}"
         );
         assert!(!heading.contains("color:"), "{heading}");
-        // The theme rule is stronger than the code theme's own (it makes the function name bold),
-        // so a heading stays semibold.
+        // The heading stays semibold through the editor's own rule, not through the class.
         assert!(
             source.contains("'.cm-md-heading': { fontWeight: '600 !important' }"),
             "{source}"
@@ -643,6 +646,60 @@ mod tests {
             source.contains("'.cm-md-marker': { color: 'var(--faint) !important' }"),
             "{source}"
         );
+    }
+
+    #[test]
+    fn the_editor_code_style_uses_the_nine_classes_of_the_code_theme() {
+        // D7: the editor emits the nine `hl-` classes instead of the pairs of scope classes of
+        // `syntect`, one class per tag group, so a fence looks like the preview.
+        let source = include_str!("../editor/markdown-editor.ts");
+        let style = source
+            .split("const CODE_STYLE = HighlightStyle.define([")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no CODE_STYLE: {source}"))
+            .split("]);")
+            .next()
+            .unwrap_or_else(|| panic!("unterminated CODE_STYLE: {source}"));
+        // The tag group of each entry and the one class it takes (D7: keywords and tags
+        // `hl-keyword`, types and namespaces `hl-type`, numbers and constants `hl-number`,
+        // properties and attributes `hl-property`).
+        for (tags, class) in [
+            ("tags.keyword", "hl-keyword"),
+            ("tags.definitionKeyword", "hl-type"),
+            ("tags.string", "hl-string"),
+            ("tags.comment", "hl-comment"),
+            ("tags.number", "hl-number"),
+            ("tags.bool", "hl-number"),
+            ("tags.function(tags.variableName)", "hl-function"),
+            ("tags.attributeName", "hl-property"),
+            ("tags.tagName", "hl-keyword"),
+        ] {
+            let line = style
+                .lines()
+                .find(|line| line.contains(tags))
+                .unwrap_or_else(|| panic!("no entry for {tags}: {style}"));
+            assert!(
+                line.contains(&format!("class: '{class}'")),
+                "the entry for {tags} does not take exactly {class}: {line}"
+            );
+        }
+        // No scope class of the old `syntect` themes is left.
+        for old in [
+            "hl-entity",
+            "hl-name",
+            "hl-storage",
+            "hl-constant",
+            "hl-numeric",
+            "hl-language",
+            "hl-variable",
+            "hl-other",
+            "hl-tag",
+        ] {
+            assert!(
+                !source.contains(old),
+                "the old scope class {old} is left: {source}"
+            );
+        }
     }
 
     #[test]

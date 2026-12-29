@@ -69,7 +69,7 @@ async fn the_card_shows_title_labels_and_the_body_in_both_tabs() {
     }
     let (preview, raw) = panels(&page);
     assert!(
-        preview.contains("<pre") && preview.contains("hl-rust\">let</span>"),
+        preview.contains("<pre") && preview.contains("hl-keyword\">let</span>"),
         "{preview}"
     );
     assert!(raw.contains("let x = 1;"), "{raw}");

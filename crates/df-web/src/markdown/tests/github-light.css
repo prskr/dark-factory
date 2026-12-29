@@ -1,0 +1,3 @@
+@media not all and (prefers-color-scheme: dark) {
+:root { --hl-bg: #ffffff; --hl-text: #1f2328; --hl-keyword: #cf222e; --hl-string: #0a3069; --hl-number: #0550ae; --hl-type: #953800; --hl-function: #8250df; --hl-property: #0550ae; --hl-comment: #6e7781; }
+}

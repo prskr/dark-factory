@@ -21,6 +21,14 @@ const ERROR_BODY: &str = "BODY-OF-THE-ERROR";
 /// The text field of the System prompt (the textarea; the highlighting editor hides it).
 const TEXT_FIELD: &str = "#system_prompt";
 
+/// The stylesheet the control plane serves for `web.codeTheme.light: "GitHub Light"` (light scheme
+/// only): the nine `--hl-*` variables of the `GitHub Light` theme of `arborium` (arborium-theme
+/// 2.18.2, `themes/github-light.toml`), as `markdown::theme_css` builds them. The instance runs
+/// with the default themes, so the fence test puts this stylesheet into the page itself. One
+/// source with the df-web unit test `the_github_light_stylesheet_matches_the_copy_the_e2e_test_serves`,
+/// which keeps the generated stylesheet honest against this copy.
+const GITHUB_LIGHT_CSS: &str = include_str!("../../df-web/src/markdown/tests/github-light.css");
+
 /// How `POST /markdown/preview` answers while a test breaks it, see [`break_preview`].
 #[derive(Debug, Clone, Copy)]
 enum Answer {
@@ -862,10 +870,11 @@ async fn the_editor_highlights_a_fence_and_the_hint_names_the_indent_keys() -> R
     .await
 }
 
-/// Scenario "Heading in the code theme": the heading text carries the classes of the function-name
-/// scope and so the function-name color of the configured code theme (`InspiredGitHub` in light,
-/// `base16-ocean.dark` in dark), semibold, and the `#` keeps the marker color (`faint`). The
-/// editor follows the color scheme without a reload.
+/// Scenarios "Heading in the code theme" and "Color scheme changes": with the default code theme
+/// (`Dark Factory`), the heading text carries the `hl-function` class and so the function color of
+/// `Dark Factory` (`#1e3a8a` in light, `#93c5fd` in dark), semibold, and the `#` keeps the marker
+/// color (`faint`). Switching the color scheme while the editor is open changes the colors without
+/// a reload and keeps the text (the heading is found by its text after each switch).
 #[tokio::test]
 #[ignore = "needs the cluster of `just e2e-local`"]
 async fn an_editor_heading_takes_the_function_color_of_the_code_theme_and_its_marker_stays_faint()
@@ -878,9 +887,9 @@ async fn an_editor_heading_takes_the_function_color_of_the_code_theme_and_its_ma
             world.session.write_system_prompt("# Rules").await?;
 
             for (scheme, title, marker) in [
-                // `#795DA3` and `--faint` (`#6b6560`) in light, `#8FA1B3` and `#a8a29e` in dark.
-                (ColorScheme::Light, "rgb(121, 93, 163)", "rgb(107, 101, 96)"),
-                (ColorScheme::Dark, "rgb(143, 161, 179)", "rgb(168, 162, 158)"),
+                // `#1e3a8a` and `--faint` (`#6b6560`) in light, `#93c5fd` and `#a8a29e` in dark.
+                (ColorScheme::Light, "rgb(30, 58, 138)", "rgb(107, 101, 96)"),
+                (ColorScheme::Dark, "rgb(147, 197, 253)", "rgb(168, 162, 158)"),
             ] {
                 page.emulate_media(EmulateMediaOptions::builder().color_scheme(scheme).build())
                     .await?;
@@ -893,15 +902,94 @@ async fn an_editor_heading_takes_the_function_color_of_the_code_theme_and_its_ma
                 let styles: serde_json::Value = serde_json::from_str(&styles)?;
                 let classes = styles["classes"].as_str().unwrap_or_default();
                 ensure!(
-                    ["hl-entity", "hl-name", "hl-function"]
+                    ["hl-function", "cm-md-heading"]
                         .iter()
                         .all(|class| classes.split(' ').any(|c| c == *class)),
-                    "the heading lacks the function-name classes: {styles}"
+                    "the heading lacks the hl-function class: {styles}"
+                );
+                ensure!(
+                    !["hl-entity", "hl-name", "hl-storage", "hl-constant", "hl-variable", "hl-tag"]
+                        .iter()
+                        .any(|old| classes.split(' ').any(|c| c == *old)),
+                    "the heading still carries an old scope class: {styles}"
                 );
                 ensure!(styles["weight"] == "600", "the heading is not semibold: {styles}");
                 ensure!(styles["title"] == title, "heading color in {scheme:?}: {styles}");
                 ensure!(styles["marker"] == marker, "marker color in {scheme:?}: {styles}");
             }
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// Scenario "Fence in the code theme": with `GitHub Light` as the light code theme, the string of
+/// a typed `rust` fence has the string color of `GitHub Light` in the editor, the same as in the
+/// preview. The instance runs with the default themes (no code theme is configured), so the test
+/// answers the request for `/assets/code-theme.css` with the stylesheet the control plane would
+/// serve for `web.codeTheme.light: "GitHub Light"` and adds the link the layout renders for a
+/// configured theme.
+#[tokio::test]
+#[ignore = "needs the cluster of `just e2e-local`"]
+async fn a_fence_takes_the_string_color_of_the_configured_code_theme_in_editor_and_preview()
+-> Result<()> {
+    fixture::run(
+        "a_fence_takes_the_string_color_of_the_configured_code_theme_in_editor_and_preview",
+        |world| async move {
+            let page = &world.session.page;
+            open_prompt_tab(&world, "md-fence-theme", 1440).await?;
+            page.route("**/assets/code-theme.css*", |route| async move {
+                route
+                    .fulfill(
+                        FulfillOptions::builder()
+                            .status(200)
+                            .content_type("text/css")
+                            .body_string(GITHUB_LIGHT_CSS)
+                            .build(),
+                    )
+                    .await
+            })
+            .await?;
+            page.evaluate_value(
+                "(() => { const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '/assets/code-theme.css'; document.head.appendChild(link); return 'ok'; })()",
+            )
+            .await?;
+            page.emulate_media(
+                EmulateMediaOptions::builder()
+                    .color_scheme(ColorScheme::Light)
+                    .build(),
+            )
+            .await?;
+            world
+                .session
+                .write_system_prompt("```rust\nlet s = \"hi\";\n```")
+                .await?;
+
+            // `GitHub Light` gives strings `#0a3069`; before the stylesheet loads, the string has
+            // the `Dark Factory` color, so the expectation waits for the override. The preview
+            // follows the typed text 500 ms after the last change, so it is waited for first.
+            let editor_string = page.locator(".cm-editor .cm-content span.hl-string");
+            expect(editor_string.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the fence is highlighted in the editor")?;
+            expect(editor_string)
+                .with_timeout(UI_TIMEOUT)
+                .to_have_css("color", "rgb(10, 48, 105)")
+                .await
+                .context("the string of the fence in the editor")?;
+            let preview_string = page.locator(format!("{PREVIEW} span.hl-string"));
+            expect(preview_string.clone())
+                .with_timeout(UI_TIMEOUT)
+                .to_be_visible()
+                .await
+                .context("the fence is highlighted in the preview")?;
+            expect(preview_string)
+                .with_timeout(UI_TIMEOUT)
+                .to_have_css("color", "rgb(10, 48, 105)")
+                .await
+                .context("the string of the fence in the preview")?;
             Ok(())
         },
     )

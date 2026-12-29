@@ -10,7 +10,10 @@ extract_cargo_lints(
     workspace = "//:Cargo.toml",
 )
 
-exports_files(["Cargo.toml"])
+exports_files([
+    "Cargo.toml",
+    "docs/configuration.md",
+])
 
 # Production library: without the `test-util` feature (no test PKI, no scripted runtime client).
 rust_library(

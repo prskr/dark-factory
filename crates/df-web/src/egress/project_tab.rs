@@ -341,7 +341,7 @@ fn confirmation(key: &str, entry: &EntryRecord, others: &[String], env: &RowEnv<
     let values = serde_json::json!({
         "host": host,
         "port": port.to_string(),
-        "return": format!("project:{key}"),
+        "return": Origin::project_return(key),
     });
     html! {
         div class="flex flex-wrap items-center justify-between gap-3" {

@@ -459,8 +459,10 @@ pub struct TranscriptItem {
     pub id: i64,
     /// Task-wide revision of the last write; the cursor of the live transcript.
     pub revision: i64,
-    /// The revision of the insert: a page that has seen up to revision R shows the item iff
-    /// `created_revision <= R`.
+    /// The revision from which the item is visible: the insert, or, for an agent message that
+    /// started blank, the write that first gave it text which is not whitespace (D10). A page
+    /// that reconnects with cursor R appends the items with `created_revision > R` and morphs
+    /// the other changed ones.
     pub created_revision: i64,
     pub state: ItemState,
     pub item: Option<Item>,

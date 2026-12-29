@@ -7,7 +7,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0001](0001-rust-for-control-plane-and-runtime.md) | Rust for the control plane and the agent runtime | Accepted |
 | [ADR-0002](0002-wasi-plugins-wasmtime-component-model.md) | WASI plugins with Wasmtime, the Component Model and wasi:http | Accepted |
 | [ADR-0003](0003-control-plane-stack.md) | Control plane stack | Accepted |
-| [ADR-0004](0004-server-rendered-ui-maud-htmx-alpine.md) | Server-rendered UI with maud, htmx 4 and Alpine | Accepted (amended by ADR-0047) |
+| [ADR-0004](0004-server-rendered-ui-maud-htmx-alpine.md) | Server-rendered UI with maud, htmx 4 and Alpine | Accepted (amended by ADR-0047 and ADR-0088) |
 | [ADR-0005](0005-agent-runtime-stack.md) | Agent runtime stack | Accepted |
 | [ADR-0006](0006-agent-dial-back-grpc-mtls.md) | Agent runtime dials back over gRPC with mandatory mTLS | Accepted |
 | [ADR-0007](0007-custom-protobuf-agent-protocol.md) | Custom protobuf protocol between runtime and control plane | Accepted (amended by ADR-0027 and ADR-0029) |
@@ -50,7 +50,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0044](0044-task-artifacts-and-cross-task-reading.md) | Task artifacts and cross-task reading | Accepted (planned for iteration 3; amended by ADR-0048, on 2026-11-03 and by change `project-links-delegation`) |
 | [ADR-0045](0045-full-harness-mode-as-separate-acp-binary.md) | Full-harness mode as a separate ACP binary | Proposed (spike `native-harness-spike`) |
 | [ADR-0046](0046-forge-activity-in-the-transcript.md) | Forge activity in the transcript | Accepted |
-| [ADR-0047](0047-markdown-rendering-syntect-classes-mermaid-sandbox.md) | Markdown rendering with class-based syntect themes and sandboxed Mermaid | Accepted (amended on 2026-11-05 and 2026-12-27) |
+| [ADR-0047](0047-markdown-rendering-syntect-classes-mermaid-sandbox.md) | Markdown rendering with class-based syntect themes and sandboxed Mermaid | Accepted (amended on 2026-11-05 and 2026-12-27, by ADR-0088) |
 | [ADR-0048](0048-image-artifacts.md) | Image artifacts | Accepted (planned for iteration 3; amended on 2026-11-03) |
 | [ADR-0049](0049-lifecycle-events-outbox-and-ed25519-signatures.md) | Lifecycle events via a PostgreSQL outbox, signed with Ed25519 | Accepted |
 | [ADR-0050](0050-model-traffic-and-usage-only-through-the-gateway.md) | Model traffic and usage only through the gateway | Accepted (planned for iteration 3) |
@@ -86,3 +86,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0083](0083-harness-images-bring-their-own-c-runtime.md) | Harness images bring their own C runtime | Accepted (change `mistral-vibe-harness`) |
 | [ADR-0084](0084-agpl-for-the-application-apache-for-contracts-and-plugin-sdk.md) | AGPL-3.0 for the application, Apache-2.0 for the contracts and the plugin SDK | Accepted |
 | [ADR-0085](0085-context-usage-comes-from-the-harness-usage-stays-gateway-only.md) | Context usage comes from the harness, usage stays gateway-only | Proposed (change `acp-context-usage-bar`) |
+| [ADR-0088](0088-highlighting-with-arborium.md) | Highlighting with arborium | Accepted (change `arborium-highlighting`) |

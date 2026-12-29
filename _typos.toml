@@ -25,4 +25,7 @@ extend-ignore-re = [
     "mis-aligned",
     # Non-UTF-8 file name in tests (`café` in Latin-1).
     "caf\\\\xe9",
+    # The intentional typo of the spec scenario "Unknown language" (`arborium-highlighting`,
+    # `web.preloadCodeLanguages` contains `pyton`).
+    "pyton",
 ]

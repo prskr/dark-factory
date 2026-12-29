@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::Path;
+use std::time::Duration;
 
 use imara_diff::sources::lines;
 use imara_diff::{Algorithm, Diff, InternedInput};
@@ -11,14 +12,12 @@ use maud::{Markup, html};
 
 use crate::components::transcript::{DiffBlock, DiffLine, DiffNote, DiffRow, LineKind};
 use crate::emphasis::{ByteRanges, Emphasis};
+use crate::highlight;
 use crate::markdown;
 use crate::render_timing as timing;
 
 /// Unchanged lines shown around a change.
 const CONTEXT_LINES: usize = 3;
-
-/// Extensions whose diffs are shown without syntax highlighting (too slow to highlight).
-const PLAIN_EXTENSIONS: [&str; 2] = ["md", "markdown"];
 
 /// One stored diff.
 pub(super) struct Part<'a> {
@@ -39,10 +38,17 @@ impl Part<'_> {
 /// their hunks follow each other, separated by a gap row without a count (the distance between
 /// diffs is unknown), and their counts add up.
 pub(super) fn diff_block(parts: &[Part<'_>]) -> DiffBlock {
+    diff_block_with_limit(parts, highlight::TIME_LIMIT)
+}
+
+/// Like [`diff_block`] with the time limit of one stored diff set by the caller. Both sides of
+/// one diff share one budget (D4: they are one text); a test sets a small limit to exercise the
+/// stop.
+fn diff_block_with_limit(parts: &[Part<'_>], limit: Duration) -> DiffBlock {
     let mut rows: Vec<DiffRow> = Vec::new();
     let (mut added, mut removed) = (0, 0);
     for part in parts {
-        let (part_rows, part_added, part_removed) = part_rows(part);
+        let (part_rows, part_added, part_removed) = part_rows(part, limit);
         if !rows.is_empty() && !part_rows.is_empty() {
             rows.push(DiffRow::Gap(None));
         }
@@ -82,9 +88,15 @@ struct Side<'a> {
 }
 
 impl<'a> Side<'a> {
-    fn new(extension: &str, text: &'a str, lines: Vec<&'a str>, emphasis: Emphasis) -> Self {
+    fn new(
+        extension: &str,
+        text: &'a str,
+        lines: Vec<&'a str>,
+        emphasis: Emphasis,
+        budget: &highlight::Budget,
+    ) -> Self {
         Self {
-            html: markdown::highlight_lines(extension, text, Some(&emphasis)),
+            html: markdown::highlight_lines(extension, text, Some(&emphasis), budget),
             lines,
             emphasis,
         }
@@ -126,18 +138,17 @@ impl<'a> Side<'a> {
     }
 }
 
-/// The rows of one stored diff and its counts of added and removed lines.
-fn part_rows(part: &Part<'_>) -> (Vec<DiffRow>, usize, usize) {
+/// The rows of one stored diff and its counts of added and removed lines. Both sides highlight
+/// within one time budget (D4: both sides of one diff are one text).
+fn part_rows(part: &Part<'_>, limit: Duration) -> (Vec<DiffRow>, usize, usize) {
     if part.too_large() {
         return (Vec::new(), 0, 0);
     }
-    // Markdown stays plain: syntect's Markdown grammar highlights about 85 kB/s, so a dozen
-    // OpenSpec diffs took seconds per page view, and a diff reads fine without it.
     let extension = Path::new(part.path)
         .extension()
         .and_then(OsStr::to_str)
-        .filter(|ext| !PLAIN_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
         .unwrap_or_default();
+    let budget = highlight::Budget::new(limit);
     let old_text = part.old.unwrap_or_default();
     let (old_lines, new_lines): (Vec<&str>, Vec<&str>) =
         (lines(old_text).collect(), lines(part.new).collect());
@@ -154,8 +165,8 @@ fn part_rows(part: &Part<'_>) -> (Vec<DiffRow>, usize, usize) {
         let _phase = timing::track(timing::Phase::DiffWord);
         paired_words(&diff, &old_lines, &new_lines)
     };
-    let old = Side::new(extension, old_text, old_lines, removed_words);
-    let new = Side::new(extension, part.new, new_lines, added_words);
+    let old = Side::new(extension, old_text, old_lines, removed_words, &budget);
+    let new = Side::new(extension, part.new, new_lines, added_words, &budget);
 
     let mut rows = Vec::new();
     let (mut added, mut removed) = (0, 0);

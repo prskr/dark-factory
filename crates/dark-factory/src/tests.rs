@@ -17,18 +17,59 @@ fn the_session_drain_ends_before_the_shutdown_grace() {
 
 #[test]
 fn an_unknown_code_theme_fails_startup_naming_the_option() {
-    let cfg = config_with_dark_theme("Monokai");
+    // "InspiredGitHub" was the `syntect` default: the old names are no longer valid.
+    let cfg = config_with_dark_theme("InspiredGitHub");
     let err = format!("{:#}", web_code_theme(&cfg).unwrap_err());
     assert!(
-        err.contains("web.codeTheme.dark") && err.contains("Monokai"),
+        err.contains("web.codeTheme.dark") && err.contains("InspiredGitHub"),
         "{err}"
     );
+    assert!(err.contains("Dark Factory"), "{err}");
 }
 
 #[test]
 fn a_bundled_code_theme_name_is_accepted() {
-    let cfg = config_with_dark_theme("Solarized (dark)");
+    let cfg = config_with_dark_theme("Solarized Dark");
     assert!(web_code_theme(&cfg).is_ok());
+}
+
+#[test]
+fn the_default_code_themes_need_no_stylesheet() {
+    // "no stylesheet and no link with the defaults" (D7): both defaults are `Dark Factory`.
+    let cfg = InstanceConfig::from_yaml_str(df_core::testing::MINIMAL_CONFIG_YAML).unwrap();
+    let theme = web_code_theme(&cfg).unwrap();
+    assert!(theme.url().is_none());
+}
+
+fn config_with_preload_languages(languages: &str) -> InstanceConfig {
+    let yaml = format!(
+        "{}web:\n  preloadCodeLanguages: [{languages}]\n",
+        df_core::testing::MINIMAL_CONFIG_YAML
+    );
+    InstanceConfig::from_yaml_str(&yaml).unwrap()
+}
+
+#[test]
+fn an_unknown_preload_language_fails_startup_naming_the_option() {
+    // "Typo in a language name" (D5): the error names the option, the name and the valid names.
+    let cfg = config_with_preload_languages("pyton");
+    let err = format!("{:#}", web_preload_code_languages(&cfg).unwrap_err());
+    assert!(
+        err.contains("web.preloadCodeLanguages") && err.contains("pyton"),
+        "{err}"
+    );
+    assert!(err.contains("rust"), "{err}");
+}
+
+#[test]
+fn the_default_and_an_operators_preload_languages_are_accepted() {
+    // "Default languages" and "Language of the operator's domain" (D5); an empty list is valid.
+    let cfg = InstanceConfig::from_yaml_str(df_core::testing::MINIMAL_CONFIG_YAML).unwrap();
+    web_preload_code_languages(&cfg).unwrap();
+    let cfg = config_with_preload_languages("rust, sql");
+    web_preload_code_languages(&cfg).unwrap();
+    let cfg = config_with_preload_languages("");
+    web_preload_code_languages(&cfg).unwrap();
 }
 
 #[test]

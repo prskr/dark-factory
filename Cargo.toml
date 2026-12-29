@@ -68,6 +68,40 @@ max-lines = 1500
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 agent-client-protocol = { version = "5.4.0", features = ["stdio"] }
 anyhow = "1"
+arborium = { version = "2.18.2", default-features = false, features = [
+    "lang-bash",
+    "lang-c",
+    "lang-c-sharp",
+    "lang-cpp",
+    "lang-css",
+    "lang-diff",
+    "lang-dockerfile",
+    "lang-go",
+    "lang-hcl",
+    "lang-html",
+    "lang-ini",
+    "lang-java",
+    "lang-javascript",
+    "lang-json",
+    "lang-make",
+    "lang-markdown",
+    "lang-php",
+    "lang-proto",
+    "lang-python",
+    "lang-ruby",
+    "lang-rust",
+    "lang-scala",
+    "lang-sql",
+    "lang-starlark",
+    "lang-toml",
+    "lang-tsx",
+    "lang-typescript",
+    "lang-wit",
+    "lang-xml",
+    "lang-yaml",
+] }
+arborium-highlight = "2.18.2"
+arborium-theme = "2.18.2"
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "matched-path", "query", "tokio"] }
 base64 = "0.23"
@@ -176,7 +210,6 @@ sqlx = { version = "=0.9.0", default-features = false, features = [
 ] }
 static_assertions = "1"
 subtle = "2"
-syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "html", "regex-fancy"] }
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 testcontainers = { version = "0.28", default-features = false, features = ["reusable-containers"] }
@@ -219,3 +252,13 @@ globset = "rpi-tools 0.27 (df-harness) requires globset =0.4.15; the workspace r
 ssh-key = "0.7 is the line on ed25519-dalek 3 and rand_core 0.10, which the workspace resolves already; the stable 0.6.7 would add ed25519-dalek 2 and rand_core 0.6 (persona-commit-signing, ADR-0063)"
 reqwest = "native-harness-spike: rpi-ai 0.27 builds its provider client on reqwest 0.12; df-harness must hand it a client of the same version"
 toml = "held at the 0.8 line sqlx-core already resolves, so the workspace keeps one toml copy and the Bazel lock gains no new crates (df-core)"
+
+# The five grammar crates of `arborium` 2.18.2 with a memory error in their C scanner, fixed in
+# the repository of Peter Kurfer (design D2 of the change arborium-highlighting, task 1.2). The
+# patch comes out when an `arborium` release contains the five fixes (task 6.4).
+[patch.crates-io]
+arborium-markdown = { git = "https://github.com/prskr/arborium-fixed-grammars", rev = "455d6c5e4e9f255b7e514a2590746a9a36ecdd62" }
+arborium-php = { git = "https://github.com/prskr/arborium-fixed-grammars", rev = "455d6c5e4e9f255b7e514a2590746a9a36ecdd62" }
+arborium-python = { git = "https://github.com/prskr/arborium-fixed-grammars", rev = "455d6c5e4e9f255b7e514a2590746a9a36ecdd62" }
+arborium-ruby = { git = "https://github.com/prskr/arborium-fixed-grammars", rev = "455d6c5e4e9f255b7e514a2590746a9a36ecdd62" }
+arborium-yaml = { git = "https://github.com/prskr/arborium-fixed-grammars", rev = "455d6c5e4e9f255b7e514a2590746a9a36ecdd62" }

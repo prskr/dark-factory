@@ -1,0 +1,53 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# Appended to the generated BUILD file of every annotated `arborium` grammar
+# crate (see the crate.annotation calls in MODULE.bazel). The crate's generated
+# build.rs is off under Bazel: it reads its C sources via compile-time
+# env!("CARGO_MANIFEST_DIR"), which rules_rust bakes as the compile action's
+# sandbox path, and that path is gone when the build script runs (design D2 of
+# the change arborium-highlighting). This cc_library compiles the same sources
+# with the include paths and flags the build.rs sets. -Os instead of the
+# build.rs's -Oz: the musl gcc of the Bazel toolchain (11.3) does not support
+# -Oz; -Os is the size optimisation it accepts.
+cc_library(
+    name = "arborium_grammar_cc",
+    srcs = glob(
+        include = [
+            "grammar/src/parser.c",
+            "grammar/scanner.c",
+        ],
+        allow_empty = True,
+    ),
+    # Everything else under grammar/ (headers, the schema*.c files that
+    # scanner.c #includes, grammar.json) must be declared inputs or the
+    # sandbox does not mount them for the compile.
+    hdrs = glob(
+        include = ["grammar/**"],
+        allow_empty = True,
+        exclude = [
+            "grammar/scanner.c",
+            "grammar/src/parser.c",
+        ],
+    ),
+    copts = [
+        "-Os",
+        "-w",
+        "-Wno-trigraphs",
+        "-Wno-unused-but-set-variable",
+        "-Wno-unused-parameter",
+    ],
+    includes = [
+        "grammar",
+        "grammar/src",
+        "grammar/src/tree_sitter",
+    ],
+    # Static link order: rustc passes the libraries rules_rust collects from
+    # link_deps as link args, which land after rustc's own -lc on the link
+    # line. libc symbols only a scanner references (iswupper, towlower, ...)
+    # would stay unresolved. A trailing -lc directly after the archive
+    # restores the order. Linux only: elsewhere there is no libc.a to name.
+    linkopts = select({
+        "@platforms//os:linux": ["-lc"],
+        "//conditions:default": [],
+    }),
+)

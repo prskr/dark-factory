@@ -42,7 +42,9 @@ fn a_diff_is_a_block_with_path_new_file_badge_counts_markers_and_tints() {
     let html = opened(
         "",
         vec![
-            diff("src/cart/total.ts", Some("a\nb\nc"), "a\nB\nc", false),
+            // Lower-case identifiers stay plain in the TypeScript grammar, so the markers and
+            // tints are what this test checks, not a highlight class.
+            diff("src/cart/total.ts", Some("a\nb\nc"), "a\nbb\nc", false),
             diff("docs/setup.md", None, "x\ny\nz\n", false),
         ],
     );
@@ -62,7 +64,7 @@ fn a_diff_is_a_block_with_path_new_file_badge_counts_markers_and_tints() {
         "{html}"
     );
     assert!(
-        html.contains(r#"<span class="font-bold">+</span> B"#),
+        html.contains(r#"<span class="font-bold">+</span> bb"#),
         "{html}"
     );
     // One removed line, one added line, three added lines of the new file; context lines have none.
@@ -94,9 +96,7 @@ fn removed_and_added_lines_inside_a_block_comment_are_comments() {
     );
 
     for text in ["two", "TWO"] {
-        let line = &html[html
-            .find(&format!("hl-comment hl-block hl-rust\">   {text}"))
-            .expect(text)..];
+        let line = &html[html.find(&format!("hl-comment\">   {text}")).expect(text)..];
         assert!(line.starts_with("hl-comment"), "{text}");
     }
 }
@@ -116,13 +116,10 @@ fn a_changed_word_is_wrapped_and_keeps_its_syntax_class() {
     assert!(html.contains("diff-del-word"), "{html}");
     assert!(html.contains("diff-add-word"), "{html}");
     assert!(
-        html.contains(r#"<span class="diff-add-word"><span class="hl-source hl-rust"><span class="hl-constant hl-numeric hl-integer hl-decimal hl-rust">1</span></span></span>"#),
+        html.contains(r#"<span class="diff-add-word"><span class="hl-number">1</span></span>"#),
         "{html}"
     );
-    assert!(
-        html.contains(r#"hl-storage hl-type hl-rust">let</span>"#),
-        "{html}"
-    );
+    assert!(html.contains(r#"hl-keyword">let</span>"#), "{html}");
 }
 
 #[test]
@@ -146,7 +143,7 @@ fn a_changed_word_of_an_unknown_extension_is_wrapped_and_escaped() {
 }
 
 #[test]
-fn a_text_whose_lines_reopen_many_scopes_is_shown_as_plain_rows() {
+fn a_text_whose_lines_reopen_many_scopes_still_shows_bounded_rows() {
     let old = "/*\n".repeat(100) + &"\n".repeat(60_000);
     let html = opened(
         "",
@@ -158,9 +155,11 @@ fn a_text_whose_lines_reopen_many_scopes_is_shown_as_plain_rows() {
         )],
     );
 
+    // The parts are flat (D4): every line is one closed fragment, however many comment scopes it
+    // reopens, so the rows are highlighted and the HTML stays bounded.
     assert!(
-        html.contains("diff-add") && !html.contains("hl-comment"),
-        "html is plain"
+        html.contains("diff-add") && html.contains("hl-comment"),
+        "{html}"
     );
     assert!(html.len() < 4 * 1024 * 1024, "{} bytes", html.len());
 }

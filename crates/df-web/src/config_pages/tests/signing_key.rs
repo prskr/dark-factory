@@ -600,6 +600,48 @@ async fn a_persona_without_a_stored_key_gets_nothing_signed_even_when_its_secret
 }
 
 #[tokio::test]
+async fn an_unknown_persona_gets_nothing_signed_and_no_audit_entry() {
+    // An unknown persona id is a 404; nothing is signed and nothing audited.
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+
+    let (status, html) = verify_key(&app, &cookie, Uuid::now_v7(), "token-1").await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{html}");
+    assert!(!html.contains("BEGIN SSH SIGNATURE"), "{html}");
+    assert!(
+        audit(&app, "persona.signing_key.forge_verify")
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_missing_key_secret_is_a_422_with_the_reason_in_the_dialog() {
+    // A persona with a stored key whose Secret is missing gets 422 with the reason.
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let id = create_linus(&app, &cookie).await;
+    app.secrets.remove(&key_ref(id));
+
+    let (status, html) = verify_key(&app, &cookie, id, "token-1").await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("role=\"alert\""), "{html}");
+    assert!(
+        html.contains("The token could not be signed: ") && html.contains("not found"),
+        "{html}"
+    );
+    assert!(html.contains("value=\"token-1\""), "{html}");
+    assert!(!html.contains("BEGIN SSH SIGNATURE"), "{html}");
+    assert!(
+        audit(&app, "persona.signing_key.forge_verify")
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn only_board_members_have_a_token_signed() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
