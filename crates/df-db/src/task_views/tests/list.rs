@@ -626,20 +626,26 @@ fn agent_message_of(item: &TranscriptItem) -> &df_proto::transcript::v1::AgentMe
     message
 }
 
-/// Replaces the stored payload of the call `id` and gives it a new revision, called from inside
-/// a read callback to change the call while the transcript is read. Blocks, so the test runs on
-/// a multi-thread runtime.
-fn change_stored_call(pool: &PgPool, id: i64, payload: &serde_json::Value) {
+/// Writes `event` with `store_event` from inside a read callback, so a call changes while the
+/// transcript is read, with the production write semantics (the update merges into the call by
+/// its toolCallId and gets a new revision from the writer). Blocks, so the test runs on a
+/// multi-thread runtime.
+fn store_event_during_read(
+    pool: &PgPool,
+    task: TaskId,
+    run: Uuid,
+    seq: u64,
+    event: df_proto::transcript::v1::Event,
+) {
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(async {
-            sqlx::query(
-                "UPDATE transcript_items
-                 SET revision = nextval('transcript_item_revisions'), payload = $2
-                 WHERE id = $1",
+            crate::transcript::testing::store_event(
+                pool,
+                task,
+                df_core::RunId::from_uuid(run),
+                seq,
+                event,
             )
-            .bind(id)
-            .bind(payload)
-            .execute(pool)
             .await
             .unwrap();
         });
@@ -842,14 +848,82 @@ async fn read_transcript_leaves_the_tool_call_content_out_of_its_first_read() {
     assert_eq!(agent_message_of(&read[1]).content.len(), 1);
 }
 
+/// The `ToolCall` event of the call the mid-read test changes, as the runtime writes it: turn
+/// `t1`, toolCallId `c1`, with the content the first read leaves out.
+fn call_event() -> df_proto::transcript::v1::Event {
+    use df_proto::transcript::v1::ToolCallContent as CallContent;
+    use df_proto::transcript::v1::{
+        ContentBlock, Event, ToolCall, ToolCallStatus, ToolKind, event::Kind, tool_call_content,
+    };
+
+    Event {
+        schema_version: 1,
+        turn_id: "t1".into(),
+        kind: Some(Kind::ToolCall(ToolCall {
+            tool_call_id: "c1".into(),
+            title: "Run tests".into(),
+            kind: ToolKind::Execute.into(),
+            status: ToolCallStatus::Completed.into(),
+            content: vec![CallContent {
+                kind: Some(tool_call_content::Kind::Content(ContentBlock::text(
+                    "41 passed",
+                ))),
+            }],
+            raw_input_json: "{\"command\":\"cargo test\"}".into(),
+            raw_output_json: "{\"exit\":0}".into(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
+/// The `ToolCallUpdate` event that changes the call mid-read: new content, raw input and raw
+/// output, so the second delivery is provably the changed call.
+fn call_update_event() -> df_proto::transcript::v1::Event {
+    use df_proto::transcript::v1::ToolCallContent as CallContent;
+    use df_proto::transcript::v1::{
+        ContentBlock, Event, ToolCallContentList, ToolCallUpdate, event::Kind, tool_call_content,
+    };
+
+    Event {
+        schema_version: 1,
+        turn_id: "t1".into(),
+        kind: Some(Kind::ToolCallUpdate(ToolCallUpdate {
+            tool_call_id: "c1".into(),
+            content: Some(ToolCallContentList {
+                items: vec![CallContent {
+                    kind: Some(tool_call_content::Kind::Content(ContentBlock::text(
+                        "42 passed",
+                    ))),
+                }],
+            }),
+            raw_input_json: Some("{\"command\":\"cargo test --workspace\"}".into()),
+            raw_output_json: Some("{\"exit\":0,\"tests\":42}".into()),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
 // A call that changes while the transcript is read is handed over again by the second read
 // (ADR-0079), with its content: the second read applies no content limit, even when the new
-// revision is at or below the limit of the first read.
+// revision is at or below the limit of the first read. The call and its update are written with
+// `store_event`, as the runtime writes them: the update merges into the call by its toolCallId
+// and gets its revision from the writer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_changed_during_the_read_is_delivered_again_with_its_content() {
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let (task, run) = seed(&pool).await;
-    let call = insert_event(&pool, task, run, 1, "tool_call", finished_call("Run tests")).await;
+    let call = crate::transcript::testing::store_event(
+        &pool,
+        task,
+        df_core::RunId::from_uuid(run),
+        1,
+        call_event(),
+    )
+    .await
+    .unwrap()
+    .expect("the call is a new item");
     insert_event(
         &pool,
         task,
@@ -861,13 +935,7 @@ async fn a_call_changed_during_the_read_is_delivered_again_with_its_content() {
     )
     .await;
 
-    // The change lands from the callback, after the first read has delivered the call: a new
-    // revision whose payload carries the content the first read left out.
-    let changed = serde_json::json!({"toolCall": {"toolCallId": "c1", "title": "Run tests",
-        "kind": "TOOL_KIND_EXECUTE", "status": "TOOL_CALL_STATUS_COMPLETED",
-        "rawInputJson": "{\"command\":\"cargo test --workspace\"}",
-        "content": [{"content": {"text": {"text": "42 passed"}}}],
-        "rawOutputJson": "{\"exit\":0}"}});
+    // The update lands from the callback, after the first read has delivered the call.
     let pool2 = pool.clone();
     let mut deliveries: Vec<df_proto::transcript::v1::ToolCall> = Vec::new();
     let mut others = 0;
@@ -875,7 +943,7 @@ async fn a_call_changed_during_the_read_is_delivered_again_with_its_content() {
         if item.id == call {
             deliveries.push(tool_call_of(item).clone());
             if deliveries.len() == 1 {
-                change_stored_call(&pool2, call, &changed);
+                store_event_during_read(&pool2, task, run, 3, call_update_event());
             }
         } else {
             others += 1;
@@ -908,7 +976,7 @@ async fn a_call_changed_during_the_read_is_delivered_again_with_its_content() {
         "the second read delivers the raw input of the changed call: {second:?}"
     );
     assert_eq!(
-        second.raw_output_json, "{\"exit\":0}",
+        second.raw_output_json, "{\"exit\":0,\"tests\":42}",
         "the second read delivers the raw output: {second:?}"
     );
 }
