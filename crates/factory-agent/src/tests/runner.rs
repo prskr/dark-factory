@@ -619,6 +619,7 @@ async fn run_with_workspace(
         home_dir: data.join("home"),
         runtime_dir: temp.path().join("run"),
         hooks_path: temp.path().join("hooks"),
+        tmp_dir: std::path::PathBuf::from("/nonexistent"),
         runtime_exe: std::path::PathBuf::from("factory-agent"),
         runtime_sock_path: temp.path().join("run").join("runtime.sock"),
         git: Git::new(&repo_dir),

@@ -21,7 +21,7 @@ Exposes the factory tools to the harness as a standard stdio MCP server named `f
 - **THEN** it sees `update_pull_request`, `comment_on_issue`, `report_progress` and `complete_task`
 
 ### Requirement: Calls forwarded with idempotency key
-Each `tools/call` SHALL become a `ToolCallRequest` with a new UUIDv7 `call_id`; the `ToolCallResult` SHALL be returned to the harness as the MCP result (content, structured content, `isError`). Text and image content blocks SHALL both be passed on, images as MCP image content with their MIME type.
+Each `tools/call` except those of the job tools (requirement "Job tools executed by the runtime") SHALL become a `ToolCallRequest` with a new UUIDv7 `call_id`; the `ToolCallResult` SHALL be returned to the harness as the MCP result (content, structured content, `isError`). Text and image content blocks SHALL both be passed on, images as MCP image content with their MIME type.
 
 #### Scenario: Error result
 - **WHEN** the control plane answers with `is_error: true` and text "this task has no linked issue"
@@ -68,3 +68,14 @@ Before sending a `write_artifact` call, the runtime SHALL check the content agai
 #### Scenario: PDF from a file
 - **WHEN** the harness calls `write_artifact` with `path` naming a PDF
 - **THEN** the call fails locally with an unsupported-type error naming the allowed types
+
+### Requirement: Job tools executed by the runtime
+The runtime SHALL execute `run_job` and `cancel_job` itself and SHALL NOT send a `ToolCallRequest` for them. The control plane SHALL answer a forwarded call of either tool with an error result and execute nothing.
+
+#### Scenario: run_job stays in the sandbox
+- **WHEN** the harness calls `run_job`
+- **THEN** the job starts and the control plane receives no `ToolCallRequest` for the call
+
+#### Scenario: Forwarded by an old runtime
+- **WHEN** the control plane receives a `ToolCallRequest` for `run_job`
+- **THEN** the result has `is_error: true` and says that the runtime executes the tool

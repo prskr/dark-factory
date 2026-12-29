@@ -72,7 +72,7 @@ fn forge_error_for_a_refused_request_shows_the_forge_message_and_the_access_hint
 
 #[test]
 fn embedded_schemas_compile() {
-    assert_eq!(VALIDATORS.len(), 26);
+    assert_eq!(VALIDATORS.len(), 28);
 }
 
 #[tokio::test]
@@ -111,6 +111,30 @@ async fn unknown_tool_executes_nothing() {
         .await
         .unwrap();
     assert_eq!(rows, 0);
+}
+
+// Scenarios "Forwarded by an old runtime" (`factory-mcp-server`) and "Job call not stored"
+// (`factory-tools`).
+#[tokio::test]
+async fn a_forwarded_job_call_is_an_error_and_is_neither_stored_nor_audited() {
+    let pool = df_test_postgres::migrated_pool(&df_db::MIGRATOR).await;
+    let (env, rc) = setup(pool.clone()).await;
+    for (tool, args) in [
+        ("run_job", serde_json::json!({"command": "cargo test"})),
+        ("cancel_job", serde_json::json!({"job_id": "job-1"})),
+    ] {
+        let res = execute(&env.ctx, &rc, call(tool, args)).await;
+        assert!(res.is_error);
+        assert_eq!(message(&res), format!("{tool} is executed by the runtime"));
+    }
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM tool_calls)
+              + (SELECT count(*) FROM audit_log WHERE action = 'tool_call.execute')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 0);
 }
 
 #[tokio::test]

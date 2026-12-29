@@ -57,9 +57,13 @@ counts hold tasks only; [chats](chats.md) have their own pages under **Chats**.
   ("142k / 200k, 71%", exact values as tooltip) with a bar: neutral below 50%, orange from 50%,
   red from 95%, full at 100% when the window is exceeded. It is the harness's own figure, not the
   gateway's token sum; a run whose harness never reported one shows no bar. It updates while the page is
-  open and stays on an ended run. Chat runs show it as well. The task
-  description is a collapsible section: **Description** with a chevron shows only its header while
-  closed, and the first three lines of the text when opened.
+  open and stays on an ended run. Chat runs show it as well. Each run card has a badge with the
+  run's state: **Pending**, **Provisioning**, **Connecting**, **Preparing**, **Running**,
+  **Waiting for input**, **Waiting for job** (the turn ended while a
+  [job](../architecture/agent-runs.md#jobs) is pending; there is no Interrupt button),
+  **Finalizing**, **Succeeded**, **Failed** or **Cancelled**. The task description is a collapsible
+  section: **Description** with a chevron shows only its header while closed, and the first three
+  lines of the text when opened.
   A task that builds on another task's branch shows it as **Base task** below the parent, as a link
   (`DF-20 · Implement`).
   A [read-only subtask](delegation.md#read-only-subtasks) shows a neutral **Read-only** chip on the
@@ -85,8 +89,9 @@ its old messages. Every row of the task list shows the avatar of the task's pers
 the `@handle`, linked to the persona list. In the queued-message stack, messages from agents and
 the system are prefixed with their name; your own messages have none. System authors use
 readable names instead of internal reason codes: **Task assignment**, **Resume**, **Request
-decision**, **Push check**, **Forge events**, **Subtask update** and **Subtask stalled**. Other
-system authors show **Dark Factory**.
+decision**, **Push check**, **Forge events**, **Subtask update**, **Subtask stalled** and **Job**
+(the end of a [job](../architecture/agent-runs.md#jobs)). Other system authors show
+**Dark Factory**.
 [Request decisions](requests.md#what-happens-on-a-decision) appear on their cards; their delivery
 messages are hidden by default.
 

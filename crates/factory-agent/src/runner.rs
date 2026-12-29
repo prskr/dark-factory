@@ -4,8 +4,8 @@
 //! and `design/agent-run.md` §6.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::schema::{
@@ -32,12 +32,13 @@ use crate::harness::{
     ExtRelay, PromptQueue, SessionSetupResult, TokioAsyncReadCompat, TokioAsyncWriteCompat,
     acp_harness, approve_permission, harness_command, prepare_harness_environment, setup_session,
 };
+use crate::jobs::Jobs;
 use crate::outbox::Outbox;
 use crate::run_control::{RunControl, SharedControl};
 use crate::runtime_handler::{DriverRuntimeHandler, OpenToolCalls, SharedToolCalls};
 use crate::runtime_socket::RuntimeSocketServer;
 use crate::sandbox::probe::{KernelProbe, LandlockProbe};
-use crate::sandbox::shared_directory;
+use crate::sandbox::{HarnessSpawn, shared_directory};
 use crate::transcript::{TranscriptTranslator, notice_event, truncate_utf8};
 use crate::workspace::{FinalizeParams, PrepareResult, finalize_workspace};
 
@@ -143,6 +144,9 @@ pub(crate) fn log_outbound(body: &agent_message::Body) {
         agent_message::Body::RunReport(r) => {
             tracing::info!(outcome = ?r.outcome(), detail = %r.detail, "run finished");
         }
+        agent_message::Body::JobEnded(j) => {
+            tracing::info!(job_id = %j.job_id, end = ?j.end(), exit_code = j.exit_code, signal = j.signal, "job ended");
+        }
         _ => {}
     }
 }
@@ -197,6 +201,8 @@ pub struct RunDriverParams {
     pub home_dir: PathBuf,
     pub runtime_dir: PathBuf,
     pub hooks_path: PathBuf,
+    /// The image's `/tmp`; the logs of the jobs are below it.
+    pub tmp_dir: PathBuf,
     /// The runtime's own binary: starts the sandbox wrapper and is the harness's MCP server.
     pub runtime_exe: PathBuf,
     pub runtime_sock_path: PathBuf,
@@ -245,6 +251,7 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
         home_dir: params.home_dir,
         runtime_dir: params.runtime_dir,
         hooks_path: params.hooks_path,
+        tmp_dir: params.tmp_dir,
         runtime_exe: params.runtime_exe,
         runtime_sock_path: params.runtime_sock_path,
         git,
@@ -299,7 +306,7 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
             started,
         },
         skip_load,
-    ) = match start_harness(&ctx, &mut collected).await {
+    ) = match start_harness(&ctx, &shared, &mut collected).await {
         Ok(started) => started,
         Err(detail) => {
             return Ok(collected
@@ -314,7 +321,7 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
     };
     let driver_result =
         drive_session(&ctx, &shared, cancel_rx, &prepare_res, transport, session).await;
-    stop_harness(&mut child, ctx.timeouts.harness_exit_grace).await;
+    stop_processes(&ctx, &shared, &mut collected, &mut child).await;
     // A value held between turns (a run ended by release or cancel) goes out before the report.
     ctx.context_usage.flush().await;
 
@@ -325,6 +332,23 @@ pub async fn run_session(params: RunDriverParams) -> anyhow::Result<RunExecution
         .extend(shared.push_reports.lock().await.drain(..));
     collected.notices.extend(loop_outcome.notices.clone());
     Ok(finalize_run(&ctx, collected, prepare_res.diverged, loop_outcome).await)
+}
+
+/// Run end: stops the running jobs, reporting each in the transcript, then the harness. Both
+/// before the WIP snapshot, so nothing changes the workspace while it is pushed.
+async fn stop_processes(
+    ctx: &RunContext,
+    shared: &RunShared,
+    collected: &mut Collected,
+    harness: &mut tokio::process::Child,
+) {
+    if let Some(jobs) = shared.jobs.get() {
+        for notice in jobs.stop_all().await {
+            collected.notices.push(notice.clone());
+            emit_notice(&ctx.outbound_tx, notice).await;
+        }
+    }
+    stop_harness(harness, ctx.timeouts.harness_exit_grace).await;
 }
 
 /// The outcome of the turn loop; after a driver error a failed one that knows nothing but the last
@@ -363,7 +387,7 @@ impl<T> Drop for AbortOnDrop<T> {
 
 /// Sends a message without a seq (the outbox assigns it). A closed channel means the connection
 /// manager is gone, which the run can't act on, so the result is ignored.
-async fn send_body(outbound_tx: &mpsc::Sender<AgentMessage>, body: agent_message::Body) {
+pub(crate) async fn send_body(outbound_tx: &mpsc::Sender<AgentMessage>, body: agent_message::Body) {
     log_outbound(&body);
     outbound_tx
         .send(AgentMessage {
@@ -577,6 +601,7 @@ struct RunContext {
     home_dir: PathBuf,
     runtime_dir: PathBuf,
     hooks_path: PathBuf,
+    tmp_dir: PathBuf,
     runtime_exe: PathBuf,
     runtime_sock_path: PathBuf,
     /// Hardened Git for the workspace, trusting the instance CA.
@@ -602,6 +627,8 @@ struct RunShared {
     input_wake: Arc<Notify>,
     /// Reports of completed turns; shared so they survive a driver error.
     push_reports: Arc<Mutex<Vec<PushReport>>>,
+    /// The jobs of the run; set when the harness starts, as they are spawned like it.
+    jobs: Arc<OnceLock<Jobs>>,
 }
 
 impl RunShared {
@@ -617,6 +644,7 @@ impl RunShared {
             prompt_queue: Arc::new(Mutex::new(PromptQueue::new())),
             input_wake: Arc::new(Notify::new()),
             push_reports: Arc::new(Mutex::new(Vec::new())),
+            jobs: Arc::default(),
         }
     }
 }
@@ -655,6 +683,7 @@ fn start_runtime_socket(ctx: &RunContext, shared: &RunShared) -> Result<AbortOnD
         ctx.outbound_tx.clone(),
         Arc::clone(&shared.pending_tool_calls),
         artifact_roots(ctx.repo_dir.clone(), shared_directory()),
+        Arc::clone(&shared.jobs),
     ));
     let server = RuntimeSocketServer::bind(&ctx.runtime_sock_path, handler)
         .map_err(|e| format!("Failed to bind runtime socket: {e}"))?;
@@ -794,16 +823,18 @@ async fn check_confinement(ctx: &RunContext, collected: &mut Collected) -> Resul
 /// failed and `session/load` must be skipped. The error is the failure detail of the run.
 async fn start_harness(
     ctx: &RunContext,
+    shared: &RunShared,
     collected: &mut Collected,
 ) -> Result<(HarnessProcess, bool), String> {
     let skip_load = session_files::restore_state(ctx, collected).await?;
-    Ok((spawn_harness(ctx, collected).await?, skip_load))
+    Ok((spawn_harness(ctx, shared, collected).await?, skip_load))
 }
 
 /// Builds the harness environment and spawns the harness.
 /// The error is the failure detail of the run.
 async fn spawn_harness(
     ctx: &RunContext,
+    shared: &RunShared,
     collected: &mut Collected,
 ) -> Result<HarnessProcess, String> {
     let mut env = prepare_harness_environment(&ctx.assign, &ctx.home_dir)
@@ -818,31 +849,28 @@ async fn spawn_harness(
     );
 
     let (harness_cmd, harness_args) = harness_command(&ctx.assign);
-    let (program, args) = match ctx.confinement.mode {
-        LandlockMode::Enforce => {
-            crate::sandbox::wrap_command(&ctx.runtime_exe, &harness_cmd, &harness_args)
-        }
-        LandlockMode::Disabled => (PathBuf::from(&harness_cmd), harness_args),
+    let spawn = HarnessSpawn {
+        mode: ctx.confinement.mode,
+        runtime_exe: ctx.runtime_exe.clone(),
+        base_env: ctx.harness_base_env.clone(),
+        env,
+        workspace: ctx.repo_dir.clone(),
     };
-    let mut command = tokio::process::Command::new(&program);
+    // `stop_harness` kills the harness's process group as a whole.
+    let mut command = spawn.command(&harness_cmd, &harness_args);
     command
-        .args(&args)
-        .current_dir(&ctx.repo_dir)
-        // A process group of its own, which `stop_harness` kills as a whole.
-        .process_group(0)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit());
-    // The wrapper removes the runtime's variables before it starts the harness and needs them
-    // itself (the layout), so only without it the runtime hides them.
-    let hide = ctx.confinement.mode == LandlockMode::Disabled;
-    command.env_clear();
-    for (name, value) in &ctx.harness_base_env {
-        if !(hide && crate::sandbox::is_hidden_runtime_var(name)) {
-            command.env(name, value);
-        }
-    }
-    command.envs(&env);
+    // Jobs have the harness's environment and confinement. Set once per run.
+    shared
+        .jobs
+        .set(Jobs::new(
+            spawn,
+            ctx.tmp_dir.clone(),
+            ctx.outbound_tx.clone(),
+        ))
+        .ok();
     for notice in crate::skills::notices_of(&ctx.assign, &ctx.repo_dir) {
         collected.notices.push(notice.clone());
         emit_notice(&ctx.outbound_tx, notice).await;

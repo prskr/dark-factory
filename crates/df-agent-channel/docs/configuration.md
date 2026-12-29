@@ -29,8 +29,8 @@ configuration file (`--config`, default `/etc/dark-factory/config.yaml`).
 | `runs.maxWallClockSeconds` | no | `7200` | `Assign.budgets.max_wall_clock`. Counts from the runtime's first `Hello`, not from run creation. A value too large to represent as a date means no limit. |
 | `runs.connectTimeoutSeconds` | no | `600` | Time from run creation until the runtime opens its stream; then the run fails with `connect_timeout`. |
 | `runs.cancelGraceSeconds` | no | `300` | Grace after the wall-clock budget. |
-| `runs.keepAliveSeconds` | no | `600` | How long a run of a task waits for a follow-up after a normal turn end (`awaiting_input`) before the control plane sends `Release` and the run ends `end_turn`. `0` releases right after the turn. Idle time counts toward `maxWallClockSeconds`. |
-| `runs.chatKeepAliveSeconds` | yes | none (the chart renders `1800`, 30 minutes) | The same as `runs.keepAliveSeconds` for the runs of chats (task kind `chat`), which wait for a human: how long a chat run stays up after a normal turn end before the control plane sends `Release`. `0` releases right after the turn. `runs.keepAliveSeconds` applies to every other task. Idle time counts toward `maxWallClockSeconds`. Under slot pressure the chat run that has been idle longest is released regardless. |
+| `runs.keepAliveSeconds` | no | `600` | How long a run of a task waits for a follow-up after a normal turn end (`awaiting_input`) before the control plane sends `Release` and the run ends `end_turn`. `0` releases right after the turn. A run that waits for a job (`awaiting_job`) is not released. Idle time counts toward `maxWallClockSeconds`. |
+| `runs.chatKeepAliveSeconds` | yes | none (the chart renders `1800`, 30 minutes) | The same as `runs.keepAliveSeconds` for the runs of chats (task kind `chat`), which wait for a human: how long a chat run stays up after a normal turn end before the control plane sends `Release`. `0` releases right after the turn. A chat run that waits for a job (`awaiting_job`) is not released. `runs.keepAliveSeconds` applies to every other task. Idle time counts toward `maxWallClockSeconds`. Under slot pressure the chat run that has been idle longest is released regardless. |
 | `sandbox.sharedDirSizeLimit` | yes | none (the chart renders `1Gi`) | Size limit of the shared directory (`/var/factory/shared`) of a run with sidecars, a Kubernetes quantity above zero. |
 | `sandbox.sidecarDefaultResources` | yes | none (the chart renders requests `100m`/`128Mi`, limits `1`/`1Gi`) | `requests` and `limits` a sidecar gets for what its definition doesn't set. `{}` sets nothing. Invalid resource names or quantities fail startup. `limits` must not hold `ephemeral-storage`: a limit on a sidecar limits the whole pod, so the control plane refuses to start with it and names the key; use a sidecar's scratch size limit instead. A default ephemeral storage request stays allowed. |
 | `sandbox.gitNetworkTimeoutSeconds` | yes | none (the chart renders `1800`) | Time limit in seconds, above zero, of a Git command that talks to the remote in a sandbox (clone, fetch, push, the checkout of a blobless clone). The control plane passes it into the sandbox pod as `DF_GIT_NETWORK_TIMEOUT_SECONDS`. See the [Helm reference](../../operations/sandbox-nodes-and-resources.md#reference). |
@@ -50,7 +50,7 @@ configuration file (`--config`, default `/etc/dark-factory/config.yaml`).
 | `volumes.idleTtlSeconds` | no | `2592000` (30 days) | The volume of any task with a writable workspace and without an active run is deleted this long after its last run ended; same check and value rules as `retainAfterCloseSeconds`. The next run creates a fresh volume, clones again and restores the WIP snapshot. A board member can delete a volume at once with "Reset workspace" (`crates/df-web/README.md`). |
 | `taskRetention.deleteAfterDays` | no | `0` | The task retention period in days: a closed task or archived chat becomes due this many days after its closed time, and the leader's hourly scan deletes it then ([Task retention](../../operations/task-retention.md)). `0` (the default) turns automatic deletion off. Turning retention on or shortening the period starts a 7-day grace: nothing is deleted earlier than 7 days after the change. The chart value is `taskRetention.deleteAfterDays`. |
 | `runs.maxConcurrent` | no | `4` | At least 1 (0 is rejected at startup). Runs of tasks that may be non-terminal at the same time, counted across all replicas; the runs of chats count against `runs.maxConcurrentChats`. Further due tasks keep their status until a slot frees and then start oldest resume time first. |
-| `runs.maxConcurrentChats` | no | `2` | At least 1 (0 is rejected at startup). Runs of chats that may be non-terminal at the same time, counted across all replicas. Chat runs count against this limit and not against `runs.maxConcurrent`, and task runs don't count against it. When a chat is queued and no chat slot is free, the chat run that has waited longest after a turn (inside `runs.chatKeepAliveSeconds`) is released; its chat keeps its status and the queued chat starts in the freed slot. Set both limits with the capacity of the cluster in mind: together they bound the sandboxes that run at once. |
+| `runs.maxConcurrentChats` | no | `2` | At least 1 (0 is rejected at startup). Runs of chats that may be non-terminal at the same time, counted across all replicas. Chat runs count against this limit and not against `runs.maxConcurrent`, and task runs don't count against it. When a chat is queued and no chat slot is free, the chat run that has waited longest after a turn (inside `runs.chatKeepAliveSeconds`) is released (never one that waits for a job); its chat keeps its status and the queued chat starts in the freed slot. Set both limits with the capacity of the cluster in mind: together they bound the sandboxes that run at once. |
 | `runs.maxAutoResumes` | no | `3` | Consecutive automatic resumes after `sandbox_lost`, `connect_timeout` or `provisioning_failed` (backoff `scheduling.resumeBackoffSeconds` x (resumes + 1), 2 min x (resumes + 1) by default); then the task becomes `failed`. A message or a run that ends with a `RunReport` resets the count; a capacity rejection does not count. |
 | `scheduling.tickMillis` | no | `5000` | Between 1 and 60000 (anything else is rejected at startup, naming the setting). How often the scheduler looks for due tasks (resume times, freed run slots) and ends timed-out runs. A due task starts within one tick. It also paces the check for lost sandboxes after a start and the poll of the outbox dispatcher, which runs jobs whose retry delay elapsed. For test clusters: a low value (for example `500`) starts tasks sooner at the cost of CPU; production keeps the default. |
 | `scheduling.resumeBackoffSeconds` | no | `120` | Between 1 and 3600. Base of the automatic resume after `sandbox_lost`, `connect_timeout` or `provisioning_failed`: the n-th resume starts n times this long after the run ended. Also the wait after a capacity rejection (`provisioning_failed` with the detail `capacity`). A rate limit resumes at the provider's retry time and is not affected. For test clusters: a few seconds make a failed start visible sooner. |
@@ -172,9 +172,13 @@ stateDiagram-v2
     awaiting_input --> running: PhaseChanged RUNNING (follow-up prompt)
     awaiting_input --> finalizing: idle deadline (Release) or mark done (Cancel)
     awaiting_input --> failed: sandbox_lost
+    running --> awaiting_job: PhaseChanged AWAITING_JOB (turn ended, job pending)
+    awaiting_job --> running: PhaseChanged RUNNING (prompt, also job.ended)
+    awaiting_job --> failed: sandbox_lost
     preparing --> finalizing: wall-clock budget (Cancel)
     running --> finalizing: wall-clock budget (Cancel)
     awaiting_input --> finalizing: wall-clock budget (Cancel)
+    awaiting_job --> finalizing: wall-clock budget (Cancel)
     finalizing --> finalizing: mark done (Cancel after the idle Release)
     finalizing --> succeeded: RunReport completed / end_turn / limit_reached / rate_limited
     finalizing --> cancelled: RunReport cancelled
@@ -185,6 +189,7 @@ stateDiagram-v2
     preparing --> finalizing: human stop / PR merge (Cancel)
     running --> finalizing: human stop / PR merge (Cancel)
     awaiting_input --> finalizing: human stop / PR merge (Cancel)
+    awaiting_job --> finalizing: human stop / PR merge (Cancel)
     pending --> cancelled: human stop / PR merge
     provisioning --> cancelled: human stop / PR merge
     connecting --> cancelled: human stop / PR merge
@@ -293,7 +298,7 @@ source `agent`; a retried call (same `call_id`) returns the stored key and creat
 
 A board member stops the active run (`POST /tasks/{key}/stop`) or cancels the task (`POST /tasks/{key}/cancel`, which stops the run too). Both set `runs.stop_requested_at`.
 
-- A connected run in `preparing`, `running` or `awaiting_input` moves to `finalizing`; the session holding the stream sends `Cancel`, the runtime reports `cancelled` and the task becomes `waiting`. A run that is already `finalizing` is not marked by a stop (cancelling the task still marks it).
+- A connected run in `preparing`, `running`, `awaiting_input` or `awaiting_job` moves to `finalizing`; the session holding the stream sends `Cancel`, the runtime reports `cancelled` and the task becomes `waiting`. A run that is already `finalizing` is not marked by a stop (cancelling the task still marks it).
 - A run without a connection (`pending`, `provisioning`, `connecting`) is ended `cancelled` by the scheduler on the next notification or tick and its sandbox is torn down. The task volume is kept. If the sandbox connects first, the run moves to `finalizing` (reason `stop`) and the session sends `Cancel` as for a connected run.
 - A stopped run that has not ended 120 s after the stop is torn down and ends `cancelled` with detail `stop-timeout` (volume kept).
 - Task status `cancelled` is kept when the run ends. A message reopens the task (`queued`); the next run starts after the stopped run ended.
@@ -311,6 +316,10 @@ to `finalizing` with reason `idle`, and a session that connects later sends the 
 stored reason ([Run transitions](#run-transitions)); no prompt is sent to a `finalizing` run, a
 message queued meanwhile makes the task `queued` and the run end starts the next run. A message for
 an `awaiting_input` run sets the task `running`, starts no run and is forwarded at once.
+
+While a job is pending after a turn, the runtime reports `AWAITING_JOB` instead: the run becomes
+`awaiting_job`, the task stays `running` and no `Release` is sent. A message is forwarded at once
+and starts the next turn.
 
 ## Protocol behavior
 

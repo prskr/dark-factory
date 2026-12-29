@@ -42,6 +42,15 @@ To go back, restore the database backup taken before the upgrade, then roll back
 
 ## Release-specific steps
 
+### Jobs
+
+Agents can run long commands as [jobs](../architecture/agent-runs.md#jobs).
+
+- The migration adds the run state `awaiting_job` to the check on `runs.state`.
+- **Before a downgrade**, stop every run in `awaiting_job` (**Waiting for job** on its run card) and
+  wait until it has ended: an older release does not know the state. To go back, restore the
+  database backup, as [above](#rolling-back).
+
 ### Sidecar settings
 
 - **Breaking:** a sidecar definition refuses `ephemeral-storage` in `resources.limits`, and so does

@@ -1,5 +1,5 @@
 {
-  "$comment": "Factory MCP tools v2 (iteration 2): v1 plus ask_question and request_approval, plus read_pull_request_feedback and comment_on_pull_request, plus create_task, list_personas and send_message, plus write_artifact, list_artifacts and read_artifact, plus merge_subtask_pr (iteration 3). The control plane sends these as Assign.tools; the runtime's MCP proxy serves them to the harness as server 'factory' (Claude Code shows them as mcp__factory__<name>). Calls are executed by the control plane, scoped to the run's task.",
+  "$comment": "Factory MCP tools v2 (iteration 2): v1 plus ask_question and request_approval, plus read_pull_request_feedback and comment_on_pull_request, plus create_task, list_personas and send_message, plus write_artifact, list_artifacts and read_artifact, plus merge_subtask_pr (iteration 3). The control plane sends these as Assign.tools; the runtime's MCP proxy serves them to the harness as server 'factory' (Claude Code shows them as mcp__factory__<name>). The job tools run_job and cancel_job are executed by the runtime in the sandbox; every other call is executed by the control plane, scoped to the run's task.",
   "version": 2,
   "tools": [
     {
@@ -972,6 +972,101 @@
           "reason"
         ],
         "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "run_job",
+      "title": "Run job",
+      "description": "Start a shell command (sh -c, in the workspace, stdin closed) as a job and return at once with its job id and log path. Use it for commands you do not want to wait for (test suites, heavy builds) instead of your harness's own background features, which do not work in this sandbox. The job keeps running after your turn, so you can end the turn: a message arrives when it ends. Read the log with your own tools. At most 4 jobs run at the same time.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192,
+            "description": "Shell command line."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": "Stop the job after this many seconds. Without it, the job runs until it exits or the run ends."
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "log_path": {
+            "type": "string",
+            "description": "File with the job's stdout and stderr."
+          }
+        },
+        "required": [
+          "job_id",
+          "log_path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "cancel_job",
+      "title": "Cancel job",
+      "description": "Stop a running job started with run_job (SIGTERM to its process group, SIGKILL after 10 seconds) and return how it ended. No message arrives for a cancelled job.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Id returned by run_job, for example job-1."
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "exit_code": {
+            "type": "integer",
+            "description": "Set if the job exited."
+          },
+          "signal": {
+            "type": "integer",
+            "description": "Set if a signal ended the job."
+          },
+          "duration_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id",
+          "duration_ms"
+        ]
       },
       "annotations": {
         "readOnlyHint": false,

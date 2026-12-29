@@ -18,15 +18,15 @@ fn text_message(text: &str) -> Vec<df_proto::transcript::v1::ContentBlock> {
 }
 
 /// A session of the idle run, with the control messages it sent.
-struct Served {
+pub(super) struct Served {
     rx: mpsc::Receiver<Result<ControlMessage, Status>>,
-    to_session: mpsc::Sender<Result<AgentMessage, Status>>,
+    pub(super) to_session: mpsc::Sender<Result<AgentMessage, Status>>,
     task: tokio::task::JoinHandle<Result<(), Status>>,
 }
 
 /// Starts the session of `run_id` (keep-alive 10 minutes, so only a notification releases it) and
 /// returns once it listens for notifications.
-async fn serve(env: &Env, run_id: df_core::RunId) -> Served {
+pub(super) async fn serve(env: &Env, run_id: df_core::RunId) -> Served {
     let row = get_run(&env.ctx.pool, run_id).await.unwrap().unwrap();
     let (to_session, inbound) = mpsc::channel(8);
     let (tx, rx) = mpsc::channel(64);
@@ -62,7 +62,7 @@ async fn serve(env: &Env, run_id: df_core::RunId) -> Served {
 
 impl Served {
     /// The bodies of the control messages up to and including the first one `last` accepts.
-    async fn until(
+    pub(super) async fn until(
         &mut self,
         last: impl Fn(&control_message::Body) -> bool,
     ) -> Vec<control_message::Body> {
@@ -82,7 +82,7 @@ impl Served {
         }
     }
 
-    async fn finish(self) {
+    pub(super) async fn finish(self) {
         drop(self.to_session);
         self.task.await.unwrap().unwrap();
     }

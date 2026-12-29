@@ -1444,3 +1444,14 @@ If "Mark done" would cancel subtasks, or if the forge gives no answer about the 
 #### Scenario: Subtask changed while the dialog is open
 - **WHEN** the dialog listed only `DF-33` (unfinished), `DF-33` became `in_review` without a PR and the PR of `DF-31` was closed without a merge meanwhile, and the board member accepts
 - **THEN** `DF-30` and `DF-33` are `completed` and `DF-31` is `cancelled`, without another dialog
+
+### Requirement: Run state labels
+The run badges of the task and chat details SHALL show a readable label for the run state: `pending` "Pending", `provisioning` "Provisioning", `connecting` "Connecting", `preparing` "Preparing", `running` "Running", `awaiting_input` "Waiting for input", `awaiting_job` "Waiting for job", `finalizing` "Finalizing", `succeeded` "Succeeded", `failed` "Failed", `cancelled` "Cancelled". A run in `awaiting_job` SHALL have the tone of a running run.
+
+#### Scenario: Run waiting for input
+- **WHEN** a board member opens a task whose run is `awaiting_input`
+- **THEN** the run's badge reads "Waiting for input"
+
+#### Scenario: Run waiting for a job
+- **WHEN** a board member opens `DF-7` while its run is `awaiting_job`
+- **THEN** the run's badge reads "Waiting for job" in the tone of a running run, and the message box offers no Interrupt button

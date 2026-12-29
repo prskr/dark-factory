@@ -1,14 +1,20 @@
 //! How `run_session` starts the harness with and without Landlock (design D4, D5).
 
+use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use df_proto::agent::v1::{AgentMessage, RunOutcome, agent_message};
 use df_proto::transcript::v1::{NoticeLevel, event};
+use tokio::sync::mpsc;
 
 use super::RunScenario;
+use crate::jobs::Jobs;
 use crate::runner::Confinement;
-use crate::sandbox::probe::{LandlockProbe, LandlockSupport};
+use crate::sandbox::HarnessSpawn;
+use crate::sandbox::probe::{KernelProbe, LandlockProbe, LandlockSupport};
 
 const SCRIPT: &str = r#"
 sessions:
@@ -16,6 +22,75 @@ sessions:
     - - say: "Done"
       - end: end_turn
 "#;
+
+/// Runs the real `sandbox` wrapper, so it needs a kernel with Landlock ABI 6.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_job_has_no_access_to_the_runtime_directory() {
+    let runtime_exe = std::env::var_os("DF_TEST_BIN").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/factory-agent"),
+        PathBuf::from,
+    );
+    let Ok(runtime_exe) = runtime_exe.canonicalize() else {
+        eprintln!("Skipping: the factory-agent binary is not built");
+        return;
+    };
+    if !KernelProbe.support().is_sufficient() {
+        eprintln!("Skipping: no Landlock ABI 6");
+        return;
+    }
+    // The layout's top-level directory gets no rule, so it must not be the binary's.
+    let top = |path: &Path| path.components().nth(1).map(|c| c.as_os_str().to_owned());
+    let parent = ["/var/tmp", "/tmp"]
+        .into_iter()
+        .find(|dir| top(Path::new(dir)) != top(&runtime_exe))
+        .unwrap();
+    let layout = tempfile::tempdir_in(parent).unwrap();
+    let tmp_root = tempfile::tempdir().unwrap();
+    let data = layout.path().join("data");
+    let run = layout.path().join("run");
+    for dir in [
+        data.join("repo"),
+        data.join("home"),
+        data.join("runtime/outbox"),
+        run.join("ca"),
+        run.join("tls"),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(data.join("runtime/outbox/segment"), "outbox-content").unwrap();
+    std::fs::write(data.join("repo/readme"), "workspace-content\n").unwrap();
+    let mut base_env: Vec<_> = std::env::vars_os().collect();
+    base_env.push(("DF_DATA_DIR".into(), data.clone().into()));
+    base_env.push(("DF_RUN_DIR".into(), run.clone().into()));
+    base_env.push(("DF_TLS_DIR".into(), run.join("tls").into()));
+    let (tx, mut sent) = mpsc::channel(4);
+    let spawn = HarnessSpawn {
+        mode: df_sandbox_contract::LandlockMode::Enforce,
+        runtime_exe,
+        base_env,
+        env: HashMap::new(),
+        workspace: data.join("repo"),
+    };
+    let jobs = Jobs::new(spawn, tmp_root.path().to_path_buf(), tx);
+    // The file by name: a glob over a directory the job cannot list matches nothing.
+    let command = format!("cat readme; cat {}/runtime/outbox/segment", data.display());
+
+    let result = jobs.run_job(&serde_json::json!({ "command": command }).to_string());
+    let message = tokio::time::timeout(Duration::from_secs(30), sent.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(!result.is_error, "{result:?}");
+    let Some(agent_message::Body::JobEnded(ended)) = message.body else {
+        panic!("expected JobEnded");
+    };
+    let log = ended.output_tail;
+    assert!(log.starts_with("workspace-content\n"), "{log}");
+    assert!(log.contains("Permission denied"), "{log}");
+    assert!(!log.contains("outbox-content"), "{log}");
+}
 
 /// A kernel that offers `support`.
 struct FixedProbe(LandlockSupport);
@@ -34,7 +109,7 @@ fn enforced(support: LandlockSupport) -> Confinement {
 }
 
 /// Stands in for `factory-agent sandbox -- <command>`: records its arguments and runs the command.
-fn recording_wrapper(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+fn recording_wrapper(dir: &Path) -> (PathBuf, PathBuf) {
     let wrapper = dir.join("wrapper.sh");
     let record = dir.join("wrapper-args");
     std::fs::write(

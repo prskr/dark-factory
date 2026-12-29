@@ -327,6 +327,39 @@ fn tool_result_text(update: &SessionUpdate) -> String {
 }
 
 #[tokio::test]
+async fn an_mcp_step_reports_its_arguments_only_when_asked_to() {
+    let yaml = r#"
+sessions:
+  new:
+    - - mcp:
+          server: factory
+          tool: run_job
+          args: { command: "make" }
+          report_input: true
+      - mcp:
+          server: factory
+          tool: run_job
+          args: { command: "make" }
+      - end: end_turn
+"#;
+
+    // The server answers nothing: the calls fail, which the report of a call doesn't depend on.
+    let received = play_with_mock_mcp(yaml, "#!/bin/sh\n").await;
+
+    let inputs: Vec<_> = received
+        .iter()
+        .filter_map(|update| match update {
+            SessionUpdate::ToolCall(call) => Some(call.raw_input.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        inputs,
+        [Some(serde_json::json!({ "command": "make" })), None]
+    );
+}
+
+#[tokio::test]
 async fn test_scenario_factory_tool_call() {
     let yaml = r#"
 sessions:

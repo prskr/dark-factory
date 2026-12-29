@@ -85,6 +85,35 @@ async fn send_becomes_interrupt_while_a_turn_runs_with_an_empty_message_box() {
     assert!(area.contains("group-has-[textarea:placeholder-shown]:hidden"));
 }
 
+/// `task-ui`, "Run state labels": "Run waiting for input" and "Run waiting for a job".
+#[tokio::test]
+async fn a_waiting_run_shows_its_label_and_offers_no_interrupt() {
+    let app = TestApp::new().await;
+    let cookie = app.login().await;
+    let seed = seed(&app.pool).await;
+    let task = new_task(&app.pool, &seed, "t").await;
+    let run = insert_run(&app.pool, task.id, 1, "pending").await;
+
+    for (state, label) in [
+        ("awaiting_input", "Waiting for input"),
+        ("awaiting_job", "Waiting for job"),
+    ] {
+        sqlx::query("UPDATE runs SET state = $1 WHERE id = $2")
+            .bind(state)
+            .bind(run)
+            .execute(&app.pool)
+            .await
+            .unwrap();
+        set_status(&app, "running").await;
+
+        let html = text(app.get("/tasks/DF-1", &cookie).await).await;
+
+        let runs = &html[html.find("id=\"runs\"").unwrap()..];
+        assert!(runs.contains(&format!(">{label}<")), "{label}: {runs}");
+        assert!(!html.contains("aria-label=\"Interrupt\""), "{state}");
+    }
+}
+
 #[tokio::test]
 async fn the_composer_offers_no_interrupt_while_no_turn_runs() {
     let app = TestApp::new().await;

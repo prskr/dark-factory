@@ -117,7 +117,10 @@ sequenceDiagram
    agent at the next turn boundary without a new run. Messages released together arrive in one
    `Prompts` control message, including after reconnects, so they start one turn. After
    `runs.keepAliveSeconds` (default 600) without a message, the control plane releases the run; a
-   chat run waits `runs.chatKeepAliveSeconds` (default 1800) instead.
+   chat run waits `runs.chatKeepAliveSeconds` (default 1800) instead. While a
+   [job](#jobs) is pending after a turn, the runtime reports `AWAITING_JOB` instead of
+   `AWAITING_INPUT`: the run becomes `awaiting_job`, the task stays `running` and no keep-alive
+   applies.
    **Interrupting a turn.** A board member can end the current turn without ending the run (see
    [Interrupt](../using/tasks.md#interrupt-stop-mark-done-cancel)). Only a run in state `running`
    whose last persisted turn event is a `TurnStarted` qualifies: between the persisted `TurnEnded`
@@ -142,15 +145,18 @@ sequenceDiagram
    stateDiagram-v2
        running --> awaiting_input: turn ends, or Interrupt without queued messages
        awaiting_input --> running: message starts a turn
+       running --> awaiting_job: turn ends while a job is pending
+       awaiting_job --> running: message starts a turn
        running --> running: Interrupt with queued messages (next turn starts at once)
        running --> finalizing: Stop run, Cancel, Release
        awaiting_input --> finalizing: Stop run, Cancel, Release
+       awaiting_job --> finalizing: Stop run, Cancel
    ```
-7. **Finalizing.** The runtime stops the harness (and the process group it started), pushes the
-   task branch, writes a WIP snapshot of uncommitted files to `factory/wip/<KEY>` and reports the
-   outcome. A run with a read-only workspace pushes nothing and packs the files of its harness
-   session into the report instead. The control plane deletes the pod; the task volume of a
-   writable workspace stays for the next run.
+7. **Finalizing.** The runtime stops every running [job](#jobs), then the harness (and the process
+   group it started), pushes the task branch, writes a WIP snapshot of uncommitted files to
+   `factory/wip/<KEY>` and reports the outcome. A run with a read-only workspace pushes nothing and
+   packs the files of its harness session into the report instead. The control plane deletes the
+   pod; the task volume of a writable workspace stays for the next run.
 
 ## Runs with sidecars
 
@@ -204,7 +210,8 @@ run picks them up.
 
 The control plane gives every run the factory tools of `contract/mcp/factory-tools.v2.json`; the
 harness sees them as the MCP server `factory`. Calls are executed by the control plane, scoped to
-the run's task, and at most once per `call_id`.
+the run's task, and at most once per `call_id`. The [job tools](#jobs) are the exception: the
+runtime executes them.
 
 When the run's project has an [MCP server](../using/mcp-servers.md) enabled, the runtime registers a
 second stdio server `ext` next to `factory`: `factory-agent mcp-relay`, a transport bridge to the
@@ -238,6 +245,26 @@ call during the restart fails with an error that names the endpoint.
 
 A [read-only subtask](#read-only-subtask-checkout) is offered all tools of a task run except
 `update_pull_request` and `merge_subtask_pr`; a call to one of them is a tool error.
+
+### Jobs
+
+A job is a long command, such as a test suite, that the agent starts with `run_job` and stops with
+`cancel_job`. It keeps running after the turn that started it, in the run's sandbox and with the
+rights of the harness. `run_job` returns a job id and the path of the job's log at once; at most 4
+jobs run at the same time in a run. When a job exits or reaches its timeout, the runtime reports its
+exit code or signal, duration and the end of its log to the control plane. When the run ends, the
+runtime stops the jobs that still run and the transcript shows a `job.killed` notice for each.
+Limits and signals: [runtime reference](../reference/sandbox-runtime/configuration.md#jobs).
+
+The control plane turns that report into a message with the author "Job", which holds the command,
+the log path and the end of the log. It reaches the agent like every other message: at once when the
+run is `awaiting_job`, after the turn when one is open. A run that is `finalizing`, over or stopped
+gets no message, only a `job.ended` notice in the transcript.
+
+While a run is `awaiting_job`, the control plane sends no `Release`, and a chat run does not give up
+its slot. A stop and the wall-clock budget end it as usual. The task stays `running`, so **Mark
+done** is refused, as during a turn. A subtask on the parent's branch does not wait for a parent
+that is `awaiting_job` without an undelivered message.
 
 ## Agent memory at run start
 

@@ -231,6 +231,8 @@ pub const CHAT_TOOLS: &[&str] = &[
     "remember",
     "recall",
     "forget",
+    "run_job",
+    "cancel_job",
 ];
 
 /// Tools offered and accepted only in a chat. Removed, with the two checks that read it

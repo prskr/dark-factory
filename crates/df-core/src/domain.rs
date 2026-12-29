@@ -406,6 +406,8 @@ pub enum RunState {
     Preparing,
     Running,
     AwaitingInput,
+    /// The turn ended and a job is pending.
+    AwaitingJob,
     Finalizing,
     Succeeded,
     Failed,
@@ -420,6 +422,7 @@ impl RunState {
         Self::Preparing,
         Self::Running,
         Self::AwaitingInput,
+        Self::AwaitingJob,
         Self::Finalizing,
         Self::Succeeded,
         Self::Failed,
@@ -436,7 +439,8 @@ impl RunState {
 
     /// The states of a run whose runtime is up and that is not ending yet; a stop moves them to
     /// `finalizing`. For SQL; pinned against the enum.
-    pub const RUNTIME_UP: &'static [&'static str] = &["preparing", "running", "awaiting_input"];
+    pub const RUNTIME_UP: &'static [&'static str] =
+        &["preparing", "running", "awaiting_input", "awaiting_job"];
 
     pub const fn as_str(&self) -> &'static str {
         match self {
@@ -446,6 +450,7 @@ impl RunState {
             Self::Preparing => "preparing",
             Self::Running => "running",
             Self::AwaitingInput => "awaiting_input",
+            Self::AwaitingJob => "awaiting_job",
             Self::Finalizing => "finalizing",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
@@ -467,7 +472,10 @@ impl RunState {
     /// Returns `true` if the runtime is up and the run is not ending; pinned against
     /// [`Self::RUNTIME_UP`].
     pub const fn is_runtime_up(&self) -> bool {
-        matches!(self, Self::Preparing | Self::Running | Self::AwaitingInput)
+        matches!(
+            self,
+            Self::Preparing | Self::Running | Self::AwaitingInput | Self::AwaitingJob
+        )
     }
 
     /// Returns `true` if a board member can still stop the run: it is neither over nor ending.
@@ -501,6 +509,7 @@ impl FromStr for RunState {
             "preparing" => Ok(Self::Preparing),
             "running" => Ok(Self::Running),
             "awaiting_input" => Ok(Self::AwaitingInput),
+            "awaiting_job" => Ok(Self::AwaitingJob),
             "finalizing" => Ok(Self::Finalizing),
             "succeeded" => Ok(Self::Succeeded),
             "failed" => Ok(Self::Failed),
@@ -625,6 +634,8 @@ pub mod system_reason {
     /// The message a task gets when the issue of an approved `create-issue` request exists, or
     /// could not be created.
     pub const ISSUE_CREATED: &str = "issue.created";
+    /// The message a task gets when a job of its run ends (change `run-job-tool`).
+    pub const JOB_ENDED: &str = "job.ended";
     /// The principal that deletes a task by the retention policy (`task-retention` D10).
     pub const RETENTION: &str = "retention";
 
@@ -632,7 +643,8 @@ pub mod system_reason {
     pub const FALLBACK_NAME: &str = "Dark Factory";
 
     /// Every reason above with the author name shown for it.
-    pub const NAMES: [(&str, &str); 10] = [
+    pub const NAMES: [(&str, &str); 11] = [
+        (JOB_ENDED, "Job"),
         (TASK_ASSIGNED, "Task assignment"),
         (RUN_RESUMED, "Resume"),
         (REQUEST_DECIDED, "Request decision"),
@@ -970,6 +982,7 @@ mod tests {
             (RunState::Preparing, "preparing", false),
             (RunState::Running, "running", false),
             (RunState::AwaitingInput, "awaiting_input", false),
+            (RunState::AwaitingJob, "awaiting_job", false),
             (RunState::Finalizing, "finalizing", false),
             (RunState::Succeeded, "succeeded", true),
             (RunState::Failed, "failed", true),
