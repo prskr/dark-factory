@@ -6,7 +6,7 @@ use df_core::RunId;
 use df_core::seams::SidecarState;
 use df_core::sidecar::SidecarSpec;
 
-use crate::testkit::{TestApp, insert_run, new_task, seed, text};
+use crate::testkit::{TestApp, attribute_value, insert_run, new_task, seed, tag_around, text};
 
 /// Run 3 of `DF-1` with sidecar `postgres`, in `state`.
 async fn run_with_postgres(app: &TestApp, state: &str) -> RunId {
@@ -35,6 +35,38 @@ fn log_uri(run: RunId) -> String {
     format!("/tasks/DF-1/runs/{run}/sidecars/postgres/log")
 }
 
+/// The opening tag of the section root must carry `ws-details-full`, which the stylesheet hides
+/// in the collapsed details strip, and no display utility that beats that rule from 1280 px:
+/// the utilities layer wins over the components layer, so a `md:block` would keep the section
+/// visible in the strip. A `max-*` variant only applies below 1280 px and is fine.
+fn assert_hides_in_the_collapsed_strip(tag: &str) {
+    assert!(tag.contains("ws-details-full"), "{tag}");
+    let class = attribute_value(tag, "class").unwrap_or("");
+    for token in class.split_whitespace() {
+        let (variant, utility) = token.rsplit_once(':').map_or(("", token), |(v, u)| (v, u));
+        let display = matches!(
+            utility,
+            "block"
+                | "inline-block"
+                | "inline"
+                | "flex"
+                | "inline-flex"
+                | "grid"
+                | "hidden"
+                | "contents"
+        );
+        assert!(
+            !display || variant.starts_with("max-"),
+            "the display utility {token} applies from 1280 px and beats the strip rule: {tag}"
+        );
+    }
+}
+
+/// The opening tag of the answer, which is the root element of the section.
+fn root_tag(html: &str) -> &str {
+    &html[..=html.find('>').unwrap()]
+}
+
 #[tokio::test]
 async fn the_task_page_loads_the_section_on_the_desktop_between_properties_and_dependencies() {
     let app = TestApp::new().await;
@@ -42,8 +74,10 @@ async fn the_task_page_loads_the_section_on_the_desktop_between_properties_and_d
 
     let html = text(app.get("/tasks/DF-1", &app.login().await).await).await;
 
-    let section = crate::testkit::tag_around(&html, "hx-get=\"/tasks/DF-1/sidecars\"");
-    assert!(section.contains("hidden min-h-px md:block"), "{section}");
+    let placeholder = tag_around(&html, "hx-get=\"/tasks/DF-1/sidecars\"");
+    assert_hides_in_the_collapsed_strip(placeholder);
+    // Desktop only: below 768 px the placeholder never intersects, so the section never loads.
+    assert!(placeholder.contains("max-md:hidden"), "{placeholder}");
     let properties = html.find("Persona").unwrap();
     let dependencies = html.find("id=\"dependencies\"").unwrap();
     let at = html.find("hx-get=\"/tasks/DF-1/sidecars\"").unwrap();
@@ -66,6 +100,32 @@ async fn the_section_lists_each_sidecar_with_state_restarts_and_a_log_action() {
         html.contains(&format!("hx-get=\"{}\"", log_uri(run))),
         "{html}"
     );
+}
+
+#[tokio::test]
+async fn the_section_is_a_closed_disclosure_with_the_count_and_hides_in_the_collapsed_strip() {
+    let app = TestApp::new().await;
+    let run = run_with_postgres(&app, "running").await;
+    app.provider
+        .set_sidecar_log(run, "postgres", SidecarState::Running, 2, &[]);
+
+    let html = get(&app, SECTION).await;
+
+    // The root is a closed disclosure like "Runs": the reader opens it, and `open` is in
+    // `morphIgnore`, so a live update keeps the choice.
+    assert!(html.starts_with("<details"), "{html}");
+    assert!(!html.contains("<details open"), "{html}");
+    let root = root_tag(&html);
+    assert_hides_in_the_collapsed_strip(root);
+    // Desktop only, like the placeholder it replaces.
+    assert!(root.contains("max-md:hidden"), "{root}");
+    // The header has the chevrons of the other sections and the number of sidecars.
+    assert!(
+        html.contains("group-open:hidden") && html.contains("hidden group-open:inline"),
+        "{html}"
+    );
+    assert!(html.contains(">Sidecars<"), "{html}");
+    assert!(html.contains("normal-case\">1</span>"), "{html}");
 }
 
 #[tokio::test]
@@ -95,6 +155,11 @@ async fn sidecars_the_provider_cannot_read_are_said_to_be_unreadable() {
         "{html}"
     );
     assert!(!html.contains(">Log<"), "{html}");
+    // The note stays inside the closed disclosure, whose header carries no count without rows.
+    assert!(html.starts_with("<details"), "{html}");
+    assert!(!html.contains("<details open"), "{html}");
+    assert_hides_in_the_collapsed_strip(root_tag(&html));
+    assert!(!html.contains("normal-case"), "{html}");
 }
 
 #[tokio::test]
@@ -107,6 +172,10 @@ async fn after_the_pod_is_gone_the_section_says_so_and_offers_no_log() {
     assert!(html.contains(">Sidecars<"), "{html}");
     assert!(html.contains("Logs are gone with the sandbox."), "{html}");
     assert!(!html.contains(">Log<"), "{html}");
+    assert!(html.starts_with("<details"), "{html}");
+    assert!(!html.contains("<details open"), "{html}");
+    assert_hides_in_the_collapsed_strip(root_tag(&html));
+    assert!(!html.contains("normal-case"), "{html}");
 }
 
 #[tokio::test]
@@ -118,6 +187,9 @@ async fn a_run_still_waiting_for_its_pod_shows_nothing_and_asks_again() {
 
     assert!(!html.contains("Sidecars"), "{html}");
     assert!(html.contains("hx-trigger=\"load delay:10s\""), "{html}");
+    // The placeholder that asks again hides in the collapsed strip like the first one.
+    assert_hides_in_the_collapsed_strip(root_tag(&html));
+    assert!(root_tag(&html).contains("max-md:hidden"), "{html}");
 }
 
 #[tokio::test]

@@ -1009,6 +1009,15 @@ impl Session {
             .context("open the runs")
     }
 
+    /// Opens the closed "Sidecars" disclosure of the open task (it starts collapsed).
+    pub async fn open_sidecars(&self) -> Result<()> {
+        self.page
+            .locator("#task-sidecars summary")
+            .click(None)
+            .await
+            .context("open the sidecars")
+    }
+
     /// Selects the "Subtasks" tab of the details column of the open task.
     pub async fn open_subtasks_tab(&self) -> Result<()> {
         self.page

@@ -140,7 +140,23 @@ e2e!(
 async fn restart(world: Arc<World>) -> Result<()> {
     let key = run_steps(&world, "[sc-restart] [sc-hold]", &["sidecar-is-back"]).await?;
     world.session.open_task(&world.env, &key).await?;
-    expect(world.session.page.locator("text=running · 1 restart"))
+    let page = &world.session.page;
+    // The section loads on the desktop and starts collapsed; the reader opens it.
+    expect(page.locator("#task-sidecars summary"))
+        .with_timeout(UI_TIMEOUT)
+        .to_be_visible()
+        .await
+        .context("the sidecars section loads")?;
+    let open = world
+        .session
+        .evaluate(
+            "the sidecars section starts collapsed",
+            "String(document.querySelector('#task-sidecars').open)",
+        )
+        .await?;
+    assert_eq!(open, "false");
+    world.session.open_sidecars().await?;
+    expect(page.locator("text=running · 1 restart"))
         .with_timeout(UI_TIMEOUT)
         .to_be_visible()
         .await
@@ -211,6 +227,8 @@ async fn log_as_text(world: Arc<World>) -> Result<()> {
     let key = run_steps(&world, "[sc-hold]", &["Holding the run open."]).await?;
     world.session.open_task(&world.env, &key).await?;
     let page = &world.session.page;
+    // The section starts collapsed; open it before the log action.
+    world.session.open_sidecars().await?;
     page.locator("button[aria-label='Log of sidecar tools']")
         .click(None)
         .await
