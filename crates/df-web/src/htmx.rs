@@ -65,6 +65,8 @@ regions! {
     Dependencies => "dependencies",
     PanelSubtasks => "panel-subtasks",
     Runs => "runs",
+    // The "Sidecars" section of the task page: its endpoint replaces the placeholder with it.
+    TaskSidecars => "task-sidecars",
     Pending => "pending",
     ComposerAction => "composer-action",
     ComposerSlot => "composer-slot",

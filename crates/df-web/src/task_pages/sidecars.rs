@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::{Section, task_by_key};
 use crate::WebState;
+use crate::components::lists::SMALL_HEADING_CLASS;
 use crate::components::log::{clean_line, log_line};
 use crate::components::{ButtonKind, Icon, Tone, action_class, icon, wide_dialog_with_action};
 use crate::htmx::Region;
@@ -22,22 +23,37 @@ use crate::responses::{internal_error, not_found};
 const GONE: &str = "Logs are gone with the sandbox.";
 
 /// The place of the section in the Overview: it loads when it shows, so never on a phone.
+/// `ws-details-full` hides it in the collapsed details strip; the phone rule is a `max-*`
+/// variant, so no display utility beats the strip rule from 1280 px (utilities win over the
+/// components layer of the stylesheet).
 pub(super) fn placeholder(task_key: &str) -> Markup {
     region(task_key, "intersect once", html! {})
 }
 
 fn region(task_key: &str, trigger: &str, content: Markup) -> Markup {
     html! {
-        div class="hidden min-h-px md:block" hx-get={(item_path(task_key)) "/sidecars"} hx-trigger=(trigger) hx-swap="outerHTML" {
+        div id=(Region::TaskSidecars.id()) class="ws-details-full min-h-px max-md:hidden"
+            hx-get={(item_path(task_key)) "/sidecars"} hx-trigger=(trigger) hx-swap="outerHTML" {
             (content)
         }
     }
 }
 
-fn framed(content: Markup) -> Markup {
+/// The section as a disclosure that starts closed, like "Runs": the header with the chevrons and
+/// the number of listed sidecars (`None` when a note stands alone), the rows or the note inside.
+/// `open` is in `morphIgnore`, so a live update keeps the reader's choice. The root carries
+/// `ws-details-full` for the collapsed details strip and the same phone rule as the placeholder.
+fn framed(content: Markup, count: Option<usize>) -> Markup {
     html! {
-        div class="border-b border-border px-5 py-4" {
-            h3 class="mb-2 text-xs font-medium" { "Sidecars" }
+        details id=(Region::TaskSidecars.id()) class="group ws-details-full max-md:hidden space-y-2.5 border-b border-border px-5 py-4" {
+            summary class={"flex min-h-11 cursor-pointer list-none items-center gap-1 " (SMALL_HEADING_CLASS) " lg:min-h-8 [&::-webkit-details-marker]:hidden"} {
+                span class="group-open:hidden" { (icon(Icon::ChevronRight)) }
+                span class="hidden group-open:inline" { (icon(Icon::ChevronDown)) }
+                "Sidecars"
+                @if let Some(count) = count {
+                    span class="ml-1 font-mono normal-case" { (count) }
+                }
+            }
             (content)
         }
     }
@@ -137,13 +153,17 @@ pub(super) async fn section(
             }
         }
     }
-    let note = |text| framed(html! { p class="text-sm text-faint" { (text) } });
+    let note = |text| html! { p class="text-sm text-faint" { (text) } };
     if !rows.is_empty() {
-        framed(html! { ul class="space-y-3" { @for row in &rows { (row) } } }).into_response()
+        framed(
+            html! { ul class="space-y-3" { @for row in &rows { (row) } } },
+            Some(rows.len()),
+        )
+        .into_response()
     } else if unreadable {
-        note("The sidecars can't be read right now.").into_response()
+        framed(note("The sidecars can't be read right now."), None).into_response()
     } else if run.state.is_terminal() {
-        note(GONE).into_response()
+        framed(note(GONE), None).into_response()
     } else {
         // The pod of the run doesn't exist yet.
         region(&key, "load delay:10s", html! {}).into_response()

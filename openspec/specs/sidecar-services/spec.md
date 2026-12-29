@@ -295,6 +295,17 @@ While a task's current run has a pod with sidecars, the Overview of the task pag
 - **WHEN** the run of `DF-7` has ended and its pod is deleted
 - **THEN** the task page shows no log action and the "Sidecars" section says "Logs are gone with the sandbox."
 
+### Requirement: Sidecars section starts collapsed
+The "Sidecars" section of the task page SHALL be a disclosure that starts collapsed, like "Runs", and its header SHALL carry the number of sidecars. Nothing of the section SHALL show in the collapsed details strip (from 1280 px).
+
+#### Scenario: Section starts collapsed
+- **WHEN** a board member opens the page of `DF-7` whose current run has two sidecars
+- **THEN** the "Sidecars" section shows only its header with the count 2, and the reader opens it to see the rows
+
+#### Scenario: Collapsed details strip
+- **WHEN** the details column of the task page is collapsed to its strip (from 1280 px)
+- **THEN** nothing of the "Sidecars" section shows in the strip
+
 ### Requirement: Sidecar log rendering
 The sidecar log modal SHALL render the log like a build log (`image-builds`, "Build log view"): monospace, escape codes removed, line numbers, long lines scrolling sideways, every line shown as text.
 
