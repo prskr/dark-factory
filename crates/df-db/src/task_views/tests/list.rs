@@ -68,19 +68,19 @@ async fn lists_tasks_details_runs_usage_and_transcript() {
     assert_eq!(runs[0].usage.len(), 2);
     assert_eq!(runs[0].unknown_usage_requests, 2);
 
-    let all = transcript_items_after_id(&pool, task, 0, 100)
+    let all = transcript_items_after_id(&pool, task, 0, 100, ToolCallContent::LeftOutUpTo(0))
         .await
         .unwrap();
     assert_eq!(all.len(), 4);
     assert!(all[0].item.is_some());
     assert!(all[3].item.is_none());
-    let tail = transcript_items_after_id(&pool, task, first, 100)
+    let tail = transcript_items_after_id(&pool, task, first, 100, ToolCallContent::LeftOutUpTo(0))
         .await
         .unwrap();
     assert_eq!(tail.first().map(|e| e.id), Some(first + 1));
     assert_eq!(tail.last().map(|e| e.id), Some(last));
     assert_eq!(
-        transcript_items_after_id(&pool, task, 0, 2)
+        transcript_items_after_id(&pool, task, 0, 2, ToolCallContent::LeftOutUpTo(0))
             .await
             .unwrap()
             .len(),
@@ -590,6 +590,327 @@ async fn the_project_counters_exclude_deleted_tasks() {
     assert_eq!(counts[0].task_count, 0, "{counts:?}");
     let status_counts = project_status_counts(&pool).await.unwrap();
     assert!(status_counts.is_empty(), "{status_counts:?}");
+}
+
+// --- `lazy-tool-call-content`: the list reads leave the content of tool calls out ---
+
+/// A finished tool call with input, output, content and a location, as the runtime stores it.
+/// `truncated` and a factory `origin` are set so the stripping test can assert they survive.
+fn finished_call(title: &str) -> serde_json::Value {
+    serde_json::json!({"toolCall": {"toolCallId": "c1", "title": title,
+        "kind": "TOOL_KIND_EXECUTE", "status": "TOOL_CALL_STATUS_COMPLETED",
+        "rawInputJson": "{\"command\":\"cargo test\"}",
+        "content": [{"content": {"text": {"text": "41 passed"}}}],
+        "rawOutputJson": "{\"exit\":0}",
+        "locations": [{"path": "src/lib.rs", "line": 7}],
+        "truncated": true, "origin": "TOOL_ORIGIN_FACTORY"}})
+}
+
+/// The decoded tool call of `item`; panics if the item is none or not a tool call.
+fn tool_call_of(item: &TranscriptItem) -> &df_proto::transcript::v1::ToolCall {
+    let Some(df_proto::transcript::v1::item::Kind::ToolCall(call)) =
+        item.item.as_ref().and_then(|item| item.kind.as_ref())
+    else {
+        panic!("not a decodable tool call: {item:?}");
+    };
+    call
+}
+
+/// The decoded agent message of `item`; panics if the item is none or not one.
+fn agent_message_of(item: &TranscriptItem) -> &df_proto::transcript::v1::AgentMessage {
+    let Some(df_proto::transcript::v1::item::Kind::AgentMessage(message)) =
+        item.item.as_ref().and_then(|item| item.kind.as_ref())
+    else {
+        panic!("not a decodable agent message: {item:?}");
+    };
+    message
+}
+
+/// Replaces the stored payload of the call `id` and gives it a new revision, called from inside
+/// a read callback to change the call while the transcript is read. Blocks, so the test runs on
+/// a multi-thread runtime.
+fn change_stored_call(pool: &PgPool, id: i64, payload: &serde_json::Value) {
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(async {
+            sqlx::query(
+                "UPDATE transcript_items
+                 SET revision = nextval('transcript_item_revisions'), payload = $2
+                 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(payload)
+            .execute(pool)
+            .await
+            .unwrap();
+        });
+    });
+}
+
+// A tool call with a revision up to the content limit is read without its content: the page and
+// a stream that folds the items the client has do not read what they do not show. Title, kind,
+// status, locations, `truncated` and `origin` stay, and the item still decodes.
+#[tokio::test]
+async fn a_tool_call_up_to_the_revision_is_read_without_its_content() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (task, run) = seed(&pool).await;
+    insert_event(&pool, task, run, 1, "tool_call", finished_call("Run tests")).await;
+    let stored = transcript_items_after_id(&pool, task, 0, 100, ToolCallContent::LeftOutUpTo(0))
+        .await
+        .unwrap();
+    let revision = stored[0].revision;
+
+    let items =
+        transcript_items_after_id(&pool, task, 0, 100, ToolCallContent::LeftOutUpTo(revision))
+            .await
+            .unwrap();
+
+    let call = tool_call_of(&items[0]);
+    assert!(call.content.is_empty(), "content left out: {call:?}");
+    assert!(
+        call.raw_input_json.is_empty(),
+        "raw input left out: {call:?}"
+    );
+    assert!(
+        call.raw_output_json.is_empty(),
+        "raw output left out: {call:?}"
+    );
+    assert_eq!(call.title, "Run tests");
+    assert_eq!(
+        call.kind,
+        df_proto::transcript::v1::ToolKind::Execute as i32
+    );
+    assert_eq!(
+        call.status,
+        df_proto::transcript::v1::ToolCallStatus::Completed as i32
+    );
+    assert_eq!(call.locations.len(), 1);
+    assert_eq!(call.locations[0].path, "src/lib.rs");
+    assert!(call.truncated, "truncated survives the stripping: {call:?}");
+    assert_eq!(
+        call.origin,
+        df_proto::transcript::v1::ToolOrigin::Factory as i32,
+        "origin survives the stripping: {call:?}"
+    );
+}
+
+// A tool call with a revision above the content limit keeps its content: a stream morphs a row
+// that changed since the client's cursor with it.
+#[tokio::test]
+async fn a_tool_call_above_the_revision_keeps_its_content() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (task, run) = seed(&pool).await;
+    insert_event(&pool, task, run, 1, "tool_call", finished_call("Run tests")).await;
+    insert_event(
+        &pool,
+        task,
+        run,
+        2,
+        "tool_call",
+        finished_call("Read values.yaml"),
+    )
+    .await;
+    let stored = transcript_items_after_id(&pool, task, 0, 100, ToolCallContent::LeftOutUpTo(0))
+        .await
+        .unwrap();
+    let first = stored[0].revision;
+
+    let items = transcript_items_after_id(&pool, task, 0, 100, ToolCallContent::LeftOutUpTo(first))
+        .await
+        .unwrap();
+
+    let call = tool_call_of(&items[1]);
+    assert_eq!(call.content.len(), 1, "content kept: {call:?}");
+    assert_eq!(call.raw_input_json, "{\"command\":\"cargo test\"}");
+    assert_eq!(call.raw_output_json, "{\"exit\":0}");
+}
+
+// A `create_task` call keeps its content whatever the revision: the page titles the task it
+// created from the input and the output. A call without a title keeps it too (the title
+// comparison is NULL, so the content stays).
+#[tokio::test]
+async fn a_create_task_call_and_a_call_without_a_title_keep_their_content() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (task, run) = seed(&pool).await;
+    insert_event(
+        &pool,
+        task,
+        run,
+        1,
+        "tool_call",
+        finished_call("mcp__factory__create_task"),
+    )
+    .await;
+    insert_event(
+        &pool,
+        task,
+        run,
+        2,
+        "tool_call",
+        serde_json::json!({"toolCall": {"toolCallId": "c2",
+            "status": "TOOL_CALL_STATUS_COMPLETED",
+            "content": [{"content": {"text": {"text": "41 passed"}}}]}}),
+    )
+    .await;
+
+    let items = transcript_items_after_id(&pool, task, 0, 100, ToolCallContent::LeftOut)
+        .await
+        .unwrap();
+
+    let created = tool_call_of(&items[0]);
+    assert_eq!(
+        created.content.len(),
+        1,
+        "a create_task call keeps its content: {created:?}"
+    );
+    assert!(!created.raw_input_json.is_empty());
+    let untitled = tool_call_of(&items[1]);
+    assert_eq!(
+        untitled.content.len(),
+        1,
+        "a call without a title keeps its content: {untitled:?}"
+    );
+}
+
+// Messages and thoughts are not tool calls: their content is read whatever the revision.
+#[tokio::test]
+async fn messages_and_thoughts_are_read_unchanged() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (task, run) = seed(&pool).await;
+    insert_event(
+        &pool,
+        task,
+        run,
+        1,
+        "agent_message",
+        serde_json::json!({"agentMessage": {"messageId": "m1",
+            "content": [{"text": {"text": "done"}}]}}),
+    )
+    .await;
+    insert_event(
+        &pool,
+        task,
+        run,
+        2,
+        "thought",
+        serde_json::json!({"thought": {"messageId": "t1",
+            "content": [{"text": {"text": "hmm"}}]}}),
+    )
+    .await;
+
+    let items = transcript_items_after_id(&pool, task, 0, 100, ToolCallContent::LeftOut)
+        .await
+        .unwrap();
+
+    assert_eq!(agent_message_of(&items[0]).content.len(), 1);
+    let Some(df_proto::transcript::v1::item::Kind::Thought(thought)) =
+        items[1].item.as_ref().and_then(|item| item.kind.as_ref())
+    else {
+        panic!("not a decodable thought: {:?}", items[1]);
+    };
+    assert_eq!(thought.content.len(), 1);
+}
+
+// `read_transcript` applies the content limit to its first read only.
+#[tokio::test]
+async fn read_transcript_leaves_the_tool_call_content_out_of_its_first_read() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (task, run) = seed(&pool).await;
+    insert_event(&pool, task, run, 1, "tool_call", finished_call("Run tests")).await;
+    insert_event(
+        &pool,
+        task,
+        run,
+        2,
+        "agent_message",
+        serde_json::json!({"agentMessage": {"messageId": "m1",
+            "content": [{"text": {"text": "done"}}]}}),
+    )
+    .await;
+
+    let mut read = Vec::new();
+    read_transcript(&pool, task, 100, ToolCallContent::LeftOut, |item| {
+        read.push(item.clone());
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(read.len(), 2);
+    assert!(
+        tool_call_of(&read[0]).content.is_empty(),
+        "the first read leaves the content out"
+    );
+    assert_eq!(agent_message_of(&read[1]).content.len(), 1);
+}
+
+// A call that changes while the transcript is read is handed over again by the second read
+// (ADR-0079), with its content: the second read applies no content limit, even when the new
+// revision is at or below the limit of the first read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_changed_during_the_read_is_delivered_again_with_its_content() {
+    let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
+    let (task, run) = seed(&pool).await;
+    let call = insert_event(&pool, task, run, 1, "tool_call", finished_call("Run tests")).await;
+    insert_event(
+        &pool,
+        task,
+        run,
+        2,
+        "agent_message",
+        serde_json::json!({"agentMessage": {"messageId": "m1",
+            "content": [{"text": {"text": "done"}}]}}),
+    )
+    .await;
+
+    // The change lands from the callback, after the first read has delivered the call: a new
+    // revision whose payload carries the content the first read left out.
+    let changed = serde_json::json!({"toolCall": {"toolCallId": "c1", "title": "Run tests",
+        "kind": "TOOL_KIND_EXECUTE", "status": "TOOL_CALL_STATUS_COMPLETED",
+        "rawInputJson": "{\"command\":\"cargo test --workspace\"}",
+        "content": [{"content": {"text": {"text": "42 passed"}}}],
+        "rawOutputJson": "{\"exit\":0}"}});
+    let pool2 = pool.clone();
+    let mut deliveries: Vec<df_proto::transcript::v1::ToolCall> = Vec::new();
+    let mut others = 0;
+    read_transcript(&pool, task, 100, ToolCallContent::LeftOut, |item| {
+        if item.id == call {
+            deliveries.push(tool_call_of(item).clone());
+            if deliveries.len() == 1 {
+                change_stored_call(&pool2, call, &changed);
+            }
+        } else {
+            others += 1;
+        }
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(others, 1, "the unchanged message is delivered once");
+    assert_eq!(
+        deliveries.len(),
+        2,
+        "the changed call is handed over twice: {deliveries:?}"
+    );
+    let first = &deliveries[0];
+    assert!(
+        first.content.is_empty()
+            && first.raw_input_json.is_empty()
+            && first.raw_output_json.is_empty(),
+        "the first read leaves the content out: {first:?}"
+    );
+    let second = &deliveries[1];
+    assert_eq!(
+        second.content.len(),
+        1,
+        "the second read delivers the content: {second:?}"
+    );
+    assert_eq!(
+        second.raw_input_json, "{\"command\":\"cargo test --workspace\"}",
+        "the second read delivers the raw input of the changed call: {second:?}"
+    );
+    assert_eq!(
+        second.raw_output_json, "{\"exit\":0}",
+        "the second read delivers the raw output: {second:?}"
+    );
 }
 
 // The detail of a deleted task carries its deletion time and deleter, and a link to a deleted

@@ -1037,23 +1037,62 @@ impl TranscriptRow {
     }
 }
 
+/// How much of the content of tool calls [`transcript_items_after_id`] and [`read_transcript`]
+/// read (`lazy-tool-call-content`): a caller that shows the rows without their content does not
+/// read it. A call whose title contains `create_task` keeps its content either way, and so does
+/// a call without a title (see the comment at the query): the page names the task a `create_task`
+/// call created from the call's input and output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCallContent {
+    /// Leave the content of every tool call out.
+    LeftOut,
+    /// Leave the content of the tool calls up to and including this revision out; a call with a
+    /// newer revision keeps its content (a stream morphs a row that changed since the client's
+    /// cursor with its content).
+    LeftOutUpTo(i64),
+}
+
 /// Transcript items of a task with `id > after`, in id order, at most `limit`.
+///
+/// `content` says how much of the tool call content (`content`, `rawInputJson`, `rawOutputJson`)
+/// is left out: a caller that shows the rows without their content (the page, a stream folding
+/// the items the client already has) does not read it (`lazy-tool-call-content`). An item read
+/// without its content still decodes; [`transcript_item`] reads one row with its content, and
+/// [`transcript_items_after_revision`] reads the live changes with theirs.
 pub async fn transcript_items_after_id(
     pool: &PgPool,
     task_id: TaskId,
     after: i64,
     limit: i64,
+    content: ToolCallContent,
 ) -> Result<Vec<TranscriptItem>, DbError> {
+    // The revision bound of the query: `LeftOut` binds a revision no stored item reaches.
+    let content_before = match content {
+        ToolCallContent::LeftOut => i64::MAX,
+        ToolCallContent::LeftOutUpTo(revision) => revision,
+    };
     sqlx::query_as!(
         TranscriptRow,
-        "SELECT i.id, i.revision, i.created_revision, i.state, i.payload, i.occurred_at,
-                i.updated_at,
-                r.number, r.started_at
-         FROM transcript_items i JOIN runs r ON r.id = i.run_id
-         WHERE i.task_id = $1 AND i.id > $2 ORDER BY i.id LIMIT $3",
+        r#"
+        SELECT i.id, i.revision, i.created_revision, i.state,
+               -- A call whose title contains create_task keeps its content: delegation_title in
+               -- df-web (crates/df-web/src/transcript/mod.rs) titles the task it created from the
+               -- call's input and output. The title rule here and there must agree.
+               CASE WHEN i.kind = 'tool_call' AND i.revision <= $4
+                         AND NOT (i.payload #>> '{toolCall,title}' LIKE '%create_task')
+                    THEN i.payload #- '{toolCall,content}'
+                                   #- '{toolCall,rawInputJson}'
+                                   #- '{toolCall,rawOutputJson}'
+                    ELSE i.payload
+               END AS "payload!",
+               i.occurred_at, i.updated_at, r.number, r.started_at
+        FROM transcript_items i JOIN runs r ON r.id = i.run_id
+        WHERE i.task_id = $1 AND i.id > $2 ORDER BY i.id LIMIT $3
+        "#,
         task_id.as_uuid(),
         after,
-        limit
+        limit,
+        content_before
     )
     .fetch_all(pool)
     .await?
@@ -1124,16 +1163,21 @@ pub async fn transcript_revision(pool: &PgPool, task_id: TaskId) -> Result<i64, 
 /// order, in pages of `batch`, then what changed while they were read, in revision order, so no
 /// change falls between a page and its live stream (ADR-0079). An item that changed meanwhile
 /// is handed over twice; the second time is the newer one.
+///
+/// `content` leaves the tool call content out of the first read ([`transcript_items_after_id`]);
+/// the second read, what changed while the items were read, keeps it: a caller renders a changed
+/// row with it.
 pub async fn read_transcript(
     pool: &PgPool,
     task_id: TaskId,
     batch: i64,
+    content: ToolCallContent,
     mut each: impl FnMut(&TranscriptItem),
 ) -> Result<(), DbError> {
     let before = transcript_revision(pool, task_id).await?;
     let mut after_id = 0;
     loop {
-        let items = transcript_items_after_id(pool, task_id, after_id, batch).await?;
+        let items = transcript_items_after_id(pool, task_id, after_id, batch, content).await?;
         for item in &items {
             after_id = after_id.max(item.id);
             each(item);

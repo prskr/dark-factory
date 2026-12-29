@@ -1042,6 +1042,10 @@ pub fn tool_call_content(stored: &TranscriptItem) -> Option<Markup> {
 
 /// The title of a `create_task` call that created a task: `Created DF-20 · <title> · <persona>`.
 /// `None` for any other call, and for one that has not created a task (yet).
+///
+/// The read queries of df-db (`task_views::transcript_items_after_id`) keep the content of the
+/// calls this rule names, so a page can render this title; the title rule there
+/// (`LIKE '%create_task'`) and the `ends_with` here must agree.
 fn delegation_title(tool: &ToolItem) -> Option<String> {
     if !tool.title.ends_with("create_task") {
         return None;

@@ -389,7 +389,10 @@ pub(crate) fn persona_label(task: &TaskDetail) -> PersonaLabel {
 
 /// The transcript of a task or chat as the page shows it: every stored item folded. The revision
 /// of the folder is the cursor the page's stream starts from: an item that changes while the
-/// items are read is read again, so no change falls between the page and its stream.
+/// items are read is read again, so no change falls between the page and its stream. The page
+/// shows every tool call row without its content (the button loads it), so the read leaves the
+/// content of all of them out; a `create_task` call keeps its own, for the title of the task it
+/// created.
 pub(crate) async fn load_folder(
     state: &WebState,
     id: TaskId,
@@ -400,9 +403,15 @@ pub(crate) async fn load_folder(
     let span = tracing::info_span!("transcript.load", transcript.items = tracing::field::Empty);
     let folder = async {
         let mut folder = Folder::new(persona).with_hidden_blocks(state.show_hidden_blocks);
-        df_db::task_views::read_transcript(&state.pool, id, PAGE_BATCH, |item| {
-            folder.apply(item);
-        })
+        df_db::task_views::read_transcript(
+            &state.pool,
+            id,
+            PAGE_BATCH,
+            df_db::task_views::ToolCallContent::LeftOut,
+            |item| {
+                folder.apply(item);
+            },
+        )
         .await?;
         Ok::<Folder, df_db::DbError>(folder)
     }
