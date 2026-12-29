@@ -140,6 +140,28 @@ impl<'a> ScopeName<'a> {
         }
     }
 
+    /// Parses a posted value of the "Applies to" select; anything that is not empty and not
+    /// `task:<KEY>` is a project key (the database checks that it exists).
+    pub(super) fn parse(value: &'a str) -> Self {
+        match value.strip_prefix("task:") {
+            Some(key) => Self::Task(key),
+            None if value.is_empty() => Self::Instance,
+            None => Self::Project(value),
+        }
+    }
+
+    /// The option value of the select and the value of the form field: empty for the instance,
+    /// a project key, or `task:<KEY>` for the rule's own task. One type owns the format, so the
+    /// option values, the prefill of the edit dialog, the "Task <KEY>" label and
+    /// `resolve_scope` cannot drift apart.
+    pub(super) fn value(self) -> String {
+        match self {
+            Self::Instance => String::new(),
+            Self::Project(key) => key.to_string(),
+            Self::Task(key) => format!("task:{key}"),
+        }
+    }
+
     /// `Task DF-7`, `Project DF`, `Everywhere`.
     pub(super) fn label(self) -> String {
         match self {
@@ -374,6 +396,23 @@ mod tests {
             names(None, None),
             ("Everywhere".into(), "everywhere".into())
         );
+    }
+
+    #[test]
+    fn a_scope_round_trips_through_its_option_value() {
+        // One type owns the "Applies to" value, so the option values, the prefill of the edit
+        // dialog, the "Task <KEY>" label and resolve_scope cannot drift apart.
+        for value in ["", "DF", "task:DF-7"] {
+            let scope = ScopeName::parse(value);
+            assert_eq!(scope.value(), value, "{value:?}");
+        }
+        assert_eq!(ScopeName::parse(""), ScopeName::Instance);
+        assert_eq!(ScopeName::parse("DF"), ScopeName::Project("DF"));
+        assert_eq!(ScopeName::parse("task:DF-7"), ScopeName::Task("DF-7"));
+        // The label of the option comes from the same scope names as the rows.
+        assert_eq!(ScopeName::Task("DF-7").label(), "Task DF-7");
+        assert_eq!(ScopeName::Project("DF").label(), "Project DF");
+        assert_eq!(ScopeName::Instance.label(), "Everywhere");
     }
 
     #[test]

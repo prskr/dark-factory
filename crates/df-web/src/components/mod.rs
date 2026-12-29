@@ -11,6 +11,7 @@ pub mod dialog;
 pub mod forms;
 pub mod host_icon;
 pub mod icons;
+pub(crate) mod labels;
 pub mod lists;
 pub(crate) mod log;
 pub mod overlay;
@@ -359,6 +360,59 @@ mod tests {
                 "token `{token}` is not in docs/design-system.md"
             );
         }
+    }
+
+    #[test]
+    fn the_code_classes_take_their_colors_from_the_hl_variables() {
+        // D7 of `arborium-highlighting`: the block and the nine classes read the `--hl-*`
+        // variables, so a theme of `arborium` configured with `web.codeTheme` overrides the
+        // variables in `code-theme.css` and every place that shows code follows one theme.
+        for class in [
+            "keyword", "string", "number", "type", "function", "property", "comment",
+        ] {
+            assert!(
+                CSS.contains(&format!(".hl-{class} {{ color: var(--hl-{class}); }}")),
+                "no rule `.hl-{class}` with its variable"
+            );
+        }
+        assert!(
+            CSS.contains(".hl-code { color: var(--hl-text); background-color: var(--hl-bg); }"),
+            "no rule for the code block"
+        );
+        assert!(
+            CSS.contains(".hl-added { background-color: var(--diff-add); }")
+                && CSS.contains(".hl-removed { background-color: var(--diff-del); }"),
+            "the added and removed lines take the diff tints of the page"
+        );
+        // The nine variables exist in both color schemes.
+        let dark = CSS
+            .split("@media (prefers-color-scheme: dark)")
+            .nth(1)
+            .expect("dark theme block in styles/input.css");
+        for variable in [
+            "hl-bg",
+            "hl-text",
+            "hl-keyword",
+            "hl-string",
+            "hl-number",
+            "hl-type",
+            "hl-function",
+            "hl-property",
+            "hl-comment",
+        ] {
+            assert!(
+                tokens().iter().any(|token| token == variable),
+                "{variable} in light"
+            );
+            assert!(
+                dark.contains(&format!("--{variable}:")),
+                "{variable} in dark"
+            );
+        }
+        // D7: the light word tints stay at 20 %, or several code colors would fall below the
+        // minimum contrast on a changed word.
+        assert!(CSS.contains("--diff-word-add: color-mix(in srgb, #166534 20%, transparent);"));
+        assert!(CSS.contains("--diff-word-del: color-mix(in srgb, #991b1b 20%, transparent);"));
     }
 
     #[test]

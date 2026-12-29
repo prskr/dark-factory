@@ -248,7 +248,10 @@ rust_test(
     aliases = aliases(),
     compile_data = DF_WEB_COMPILE_DATA + [
         "styles/input.css",
+        "src/markdown/tests/github-light.css",
+        "//crates/df-agent-channel:docs/configuration.md",
         "//deploy:helm/dark-factory/values.schema.json",
+        "//deploy:helm/dark-factory/README.md",
         "//docs:design-system.md",
     ],
     crate_name = "df_web",
@@ -278,5 +281,45 @@ rust_test(
         "//crates/df-minion:df_minion_test_util",
         "//crates/df-telemetry:df_telemetry_test_util",
         "//crates/df-test-postgres:df_test_postgres",
+    ],
+)
+
+# A test binary of its own: which grammars are loaded is state of the process, and
+# `df_web_test` loads most of the language table, so the preload observation must not share a
+# process with it.
+rust_test(
+    name = "preload_defaults_test",
+    srcs = ["tests/preload_defaults.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    tags = ["no-remote-exec"],
+    deps = [
+        ":df_web",
+        "//crates/df-core:df_core",
+    ],
+)
+
+# A test binary of its own for the same reason as `preload_defaults_test`.
+rust_test(
+    name = "preload_aliases_test",
+    srcs = ["tests/preload_aliases.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    tags = ["no-remote-exec"],
+    deps = [
+        ":df_web",
+    ],
+)
+
+# A test binary of its own for the same reason as `preload_defaults_test`: the observation of
+# what a preload loaded and what first use loads then is state of the process.
+rust_test(
+    name = "preload_first_use_test",
+    srcs = ["tests/preload_first_use.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    tags = ["no-remote-exec"],
+    deps = [
+        ":df_web",
     ],
 )

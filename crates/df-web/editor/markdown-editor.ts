@@ -16,9 +16,10 @@
 // No autocomplete, line numbers, search panel or bracket matching.
 //
 // Colors come from the design tokens (CSS variables of `styles/input.css`), so light and dark
-// follow `prefers-color-scheme`. Code inside fences gets the class names of the syntect themes
-// (`hl-keyword`, ...), so the configured code theme (`/assets/code-theme.css`) colors it like the
-// preview. The mapping from Lezer tags is approximate; a tag without a match stays `text`.
+// follow `prefers-color-scheme`. Code inside fences gets class names the code theme stylesheet
+// colors (`hl-keyword`, ...), so the configured code theme (`/assets/code-theme.css`) colors it
+// like the preview. The mapping from Lezer tags is approximate; a tag without a match stays
+// `text`.
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
@@ -82,9 +83,9 @@ const FENCE_LANGUAGES = [
 /** Markdown structure: headings in the code theme, markers fainter, links in the accent color
  * and inline code on `sunk` from the tokens. */
 const MARKDOWN_STYLE = HighlightStyle.define([
-  // Headings in the function-name color of the configured code theme (the classes of syntect's
-  // `entity.name.function`), semibold. Their `#` marker has its own, fainter style below.
-  { tag: tags.heading, class: 'hl-entity hl-name hl-function cm-md-heading' },
+  // Headings in the function color of the configured code theme (its `hl-function` class),
+  // semibold. Their `#` marker has its own, fainter style below.
+  { tag: tags.heading, class: 'hl-function cm-md-heading' },
   { tag: tags.strong, fontWeight: '600' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: [tags.processingInstruction, tags.contentSeparator, tags.url], class: 'cm-md-marker' },
@@ -96,17 +97,18 @@ const MARKDOWN_STYLE = HighlightStyle.define([
   { tag: tags.labelName, color: 'var(--faint)' },
 ]);
 
-/** The syntect class names the code theme stylesheet colors. */
+/** The nine classes of the code theme (D7), one per tag group; the mapping from Lezer tags is
+ * approximate, a tag without a match stays `text`. */
 const CODE_STYLE = HighlightStyle.define([
   { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.moduleKeyword, tags.modifier], class: 'hl-keyword' },
-  { tag: [tags.definitionKeyword, tags.typeName, tags.className, tags.namespace], class: 'hl-storage hl-type' },
+  { tag: [tags.definitionKeyword, tags.typeName, tags.className, tags.namespace], class: 'hl-type' },
   { tag: [tags.string, tags.special(tags.string), tags.regexp], class: 'hl-string' },
   { tag: [tags.comment, tags.lineComment, tags.blockComment], class: 'hl-comment' },
-  { tag: [tags.number, tags.integer, tags.float], class: 'hl-constant hl-numeric' },
-  { tag: [tags.bool, tags.null, tags.atom], class: 'hl-constant hl-language' },
-  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.definition(tags.function(tags.variableName))], class: 'hl-entity hl-name hl-function' },
-  { tag: [tags.propertyName, tags.attributeName], class: 'hl-variable hl-other' },
-  { tag: tags.tagName, class: 'hl-entity hl-name hl-tag' },
+  { tag: [tags.number, tags.integer, tags.float], class: 'hl-number' },
+  { tag: [tags.bool, tags.null, tags.atom], class: 'hl-number' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.definition(tags.function(tags.variableName))], class: 'hl-function' },
+  { tag: [tags.propertyName, tags.attributeName], class: 'hl-property' },
+  { tag: tags.tagName, class: 'hl-keyword' },
 ]);
 
 const MONO = 'var(--font-mono, ui-monospace, monospace)';
@@ -123,9 +125,8 @@ const THEME = EditorView.theme({
   '.cm-scroller': { fontFamily: MONO, lineHeight: 'inherit' },
   '.cm-content': { padding: '10px 12px', caretColor: 'var(--text)' },
   '.cm-line': { padding: '0' },
-  // A marker inside a heading also carries the heading's code theme classes, whose color and
-  // (for the function-name scope) boldness are stronger than a plain class: `!important` keeps the
-  // marker `faint` and the heading semibold.
+  // A marker inside a heading also carries the heading's code theme class, whose color is
+  // stronger than a plain class: `!important` keeps the marker `faint` and the heading semibold.
   '.cm-md-marker': { color: 'var(--faint) !important' },
   '.cm-md-heading': { fontWeight: '600 !important' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },

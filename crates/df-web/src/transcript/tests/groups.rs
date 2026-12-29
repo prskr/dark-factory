@@ -89,6 +89,43 @@ fn a_streak_of_tool_calls_with_thoughts_after_the_first_call_is_one_group() {
 }
 
 #[test]
+fn a_blank_message_between_tool_calls_does_not_split_the_group() {
+    // "Blank message between tool calls": three calls, an agent message of only whitespace, two
+    // calls and then a message "Done" fold into one group of five calls, followed by the
+    // message, with no empty bubble (D10).
+    let mut events: Vec<StoredEvent> = (1..=3).map(|id| tool_call(id, COMPLETED)).collect();
+    events.push(chunk(4, "t1", "m1", "\n\n"));
+    events.extend((5..=6).map(|id| tool_call(id, COMPLETED)));
+    events.push(chunk(7, "t1", "m2", "Done"));
+    events.push(turn_end(8));
+
+    let folder = fold(&events);
+    // Run divider, five calls in one group, the message; the blank message is no item.
+    let group = Some("grp-item-1");
+    assert_eq!(
+        groups_of(&folder),
+        [None, group, group, group, group, group, None]
+    );
+    let html = render_all(&folder);
+    assert!(html.contains("5 tool calls"), "{html}");
+    assert!(
+        !html.contains("3 tool calls") && !html.contains("2 tool calls"),
+        "{html}"
+    );
+    // No empty bubble: the only agent message bubble is "Done", and it follows the group (tool
+    // rows carry data-author="agent" too, but with data-tool, not with the bubble class).
+    assert_eq!(
+        html.matches("data-author=\"agent\" class=").count(),
+        1,
+        "{html}"
+    );
+    assert!(
+        html.find("5 tool calls").unwrap() < html.find("Done").unwrap(),
+        "{html}"
+    );
+}
+
+#[test]
 fn a_message_splits_a_streak_into_two_groups() {
     let mut events = vec![
         tool_call(1, COMPLETED),

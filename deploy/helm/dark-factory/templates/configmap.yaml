@@ -72,6 +72,7 @@ data:
       codeTheme:
         light: {{ .Values.web.codeTheme.light | quote }}
         dark: {{ .Values.web.codeTheme.dark | quote }}
+      preloadCodeLanguages: {{ .Values.web.preloadCodeLanguages | toJson }}
     harness:
       claudeCode:
         image: {{ include "dark-factory.harness.claudeCode.image" . | quote }}

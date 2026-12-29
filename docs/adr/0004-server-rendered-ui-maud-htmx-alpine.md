@@ -1,6 +1,6 @@
 # ADR-0004: Server-rendered UI with maud, htmx 4 and Alpine
 
-- **Status:** Accepted (amended by [ADR-0047](0047-markdown-rendering-syntect-classes-mermaid-sandbox.md): class-based syntect themes, client-side Mermaid)
+- **Status:** Accepted (amended by [ADR-0047](0047-markdown-rendering-syntect-classes-mermaid-sandbox.md): class-based syntect themes, client-side Mermaid; amended by [ADR-0088](0088-highlighting-with-arborium.md): highlighting with `arborium`)
 - **Date:** 2026-10-16
 
 ## Context
@@ -13,7 +13,7 @@ The UI needs little interactivity beyond live agent activity streams and chat. N
 - `htmx.js` and `alpine.js` are vendored and embedded in the binary (`rust-embed`). No Node, no WASM toolchain.
 - Activity stream: an axum SSE endpoint emits one HTML fragment per transcript event, appended with `beforeend`.
   - The in-progress assistant message has a stable id and is morphed as chunks arrive.
-  - When the turn completes it's replaced with server-rendered Markdown (`comrak` + `syntect`); the same renderer serves artifacts.
+  - When the turn completes it's replaced with server-rendered Markdown (`comrak` + `syntect`; the highlighter is `arborium` since [ADR-0088](0088-highlighting-with-arborium.md)); the same renderer serves artifacts.
 - Token chunks are coalesced server-side (~100–200 ms) instead of one SSE event per token.
 - SSE event ids are transcript sequence numbers; on reconnect the server replays everything after `Last-Event-ID`.
 - Live dashboard state uses a page-level SSE stream fed by `LISTEN/NOTIFY`, delivering out-of-band swaps.

@@ -416,27 +416,63 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'web:\n  showHiddenBlocks: false\n  codeTheme:\n    light: "InspiredGitHub"\n    dark: "base16-ocean.dark"\n'
+          pattern: 'web:\n  showHiddenBlocks: false\n  codeTheme:\n    light: "Dark Factory"\n    dark: "Dark Factory"\n'
         documentIndex: 0
 
   - it: quotes code theme names with spaces
     template: configmap.yaml
     set:
-      web.codeTheme.light: Solarized (light)
-      web.codeTheme.dark: Solarized (dark)
+      web.codeTheme.light: Solarized Light
+      web.codeTheme.dark: Solarized Dark
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: '    light: "Solarized \(light\)"\n    dark: "Solarized \(dark\)"\n'
+          pattern: '    light: "Solarized Light"\n    dark: "Solarized Dark"\n'
         documentIndex: 0
 
   - it: rejects a code theme that is not bundled
     template: configmap.yaml
     set:
-      web.codeTheme.light: Monokai
+      web.codeTheme.light: InspiredGitHub
     asserts:
       - failedTemplate:
           errorPattern: codeTheme
+
+  - it: renders the default preload code languages
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'preloadCodeLanguages: \["bash","python","json","yaml","typescript","markdown"\]\n'
+        documentIndex: 0
+
+  - it: renders an empty preload list as empty, not the default
+    template: configmap.yaml
+    set:
+      web.preloadCodeLanguages: []
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'preloadCodeLanguages: \[\]\n'
+        documentIndex: 0
+
+  - it: renders the operator's preload code languages
+    template: configmap.yaml
+    set:
+      web.preloadCodeLanguages: [rust, sql]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'preloadCodeLanguages: \["rust","sql"\]\n'
+        documentIndex: 0
+
+  - it: rejects a preload language that is not supported
+    template: configmap.yaml
+    set:
+      web.preloadCodeLanguages: [pyton]
+    asserts:
+      - failedTemplate:
+          errorPattern: preloadCodeLanguages
 
   - it: renders the harness image from tag and repository
     template: configmap.yaml

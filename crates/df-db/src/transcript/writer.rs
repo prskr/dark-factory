@@ -5,12 +5,14 @@
 //! one `transcript_item` notification carrying the newest revision of the transaction.
 
 use df_core::RunId;
-use df_proto::transcript::v1::{Event, ForgeActivity, Item, forge_activity};
+use df_proto::transcript::v1::{Event, ForgeActivity, Item, forge_activity, item};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgExecutor, Postgres, Transaction};
 
-use super::items::{BuiltItem, ItemState, clean_text, interrupts_open_items, payload_of};
+use super::items::{
+    BuiltItem, ItemState, clean_text, content_is_blank, interrupts_open_items, payload_of,
+};
 use super::{
     KIND_AGENT_MESSAGE, KIND_FACTORY_ACTIVITY, KIND_FORGE_ACTIVITY, KIND_NOTICE, KIND_PLAN,
     KIND_THOUGHT, KIND_TOOL_CALL, PreparedEvent, RunTaskLock, SCHEMA_VERSION, forge_event, runtime,
@@ -269,13 +271,35 @@ impl<'l> ItemWriter<'l> {
         id: i64,
         built: &BuiltItem,
     ) -> Result<(), DbError> {
+        // A page that reconnects morphs the items it has and appends the ones it does not
+        // (design D5). An agent message that was blank has no element on the page, so the write
+        // that first gives it text which is not whitespace moves `created_revision` to this
+        // revision: from it on, a page that has seen the revision shows the message (D10).
+        // Only an agent message can become visible, so every other update skips the read.
+        let became_visible = match &built.item.kind {
+            Some(item::Kind::AgentMessage(message)) if !content_is_blank(&message.content) => {
+                let old = sqlx::query!(r#"SELECT payload FROM transcript_items WHERE id = $1"#, id)
+                    .fetch_one(&mut **tx)
+                    .await?;
+                let old: Item = serde_json::from_value(old.payload)?;
+                matches!(
+                    &old.kind,
+                    Some(item::Kind::AgentMessage(old_message))
+                        if content_is_blank(&old_message.content)
+                )
+            }
+            _ => false,
+        };
         let revision = sqlx::query_scalar!(
             r#"
+            WITH next AS (SELECT nextval('transcript_item_revisions') AS revision)
             UPDATE transcript_items
-            SET revision = nextval('transcript_item_revisions'), state = $2, last_seq = $3,
-                updated_at = $4, payload = $5, text = $6
+            SET revision = next.revision,
+                created_revision = CASE WHEN $7 THEN next.revision ELSE created_revision END,
+                state = $2, last_seq = $3, updated_at = $4, payload = $5, text = $6
+            FROM next
             WHERE id = $1
-            RETURNING revision
+            RETURNING transcript_items.revision
             "#,
             id,
             built.state.as_str(),
@@ -283,6 +307,7 @@ impl<'l> ItemWriter<'l> {
             built.updated_at.to_sqlx(),
             payload_of(&built.item)?,
             built.text().map(|text| clean_text(&text)),
+            became_visible,
         )
         .fetch_one(&mut **tx)
         .await?;

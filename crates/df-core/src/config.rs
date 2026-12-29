@@ -20,6 +20,7 @@ mod image_build;
 pub(crate) mod quantity;
 mod sandbox_pod;
 mod secret_store;
+mod web;
 
 pub use data_key::DataKeyConfig;
 pub use image_build::{BuildContainerConfig, ImageBuildConfig};
@@ -30,6 +31,7 @@ pub use secret_store::{
 };
 
 pub use sandbox_pod::{SandboxResources, SandboxToleration, TaintEffect, TolerationOperator};
+pub use web::{CodeThemes, DARK_FACTORY_CODE_THEME, DEFAULT_PRELOAD_CODE_LANGUAGES, WebConfig};
 
 /// Default path to the instance configuration YAML file.
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/dark-factory/config.yaml";
@@ -1165,48 +1167,6 @@ pub struct NetworkConfig {
     /// only.
     #[serde(default)]
     pub allow_plain_http: bool,
-}
-
-/// Web UI settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WebConfig {
-    /// Show transcript content blocks marked `hidden` (instructions for the agent), for
-    /// debugging prompts. Read at startup.
-    #[serde(default)]
-    pub show_hidden_blocks: bool,
-    /// Themes of highlighted code blocks per color scheme. Read at startup.
-    #[serde(default)]
-    pub code_theme: CodeThemes,
-}
-
-/// Names of bundled syntect themes (`web.codeTheme`). The control plane checks them at startup.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodeThemes {
-    /// Theme in the light UI theme.
-    #[serde(default = "default_light_code_theme")]
-    pub light: String,
-    /// Theme in the dark UI theme.
-    #[serde(default = "default_dark_code_theme")]
-    pub dark: String,
-}
-
-impl Default for CodeThemes {
-    fn default() -> Self {
-        Self {
-            light: default_light_code_theme(),
-            dark: default_dark_code_theme(),
-        }
-    }
-}
-
-fn default_light_code_theme() -> String {
-    "InspiredGitHub".into()
-}
-
-fn default_dark_code_theme() -> String {
-    "base16-ocean.dark".into()
 }
 
 /// One integration plugin: its component, per-call limits and free-form settings.

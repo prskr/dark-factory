@@ -1,5 +1,7 @@
 use df_db::transcript::items::{RunEnd, fold as fold_events};
-use df_proto::transcript::v1::Event;
+use df_proto::transcript::v1::{
+    EmbeddedResource, Event, ImageContent, ResourceLink, embedded_resource,
+};
 use jiff::SignedDuration;
 use serde_json::{Value, json};
 
@@ -321,6 +323,161 @@ fn chunks_of_one_message_share_one_element_that_grows() {
 }
 
 #[test]
+fn a_message_that_streams_only_whitespace_has_no_bubble_until_real_text() {
+    // D10: while an agent message streams only whitespace it has no bubble, a live delta does
+    // not create one, and the bubble appears with the next save of the draft that holds text
+    // which is not whitespace.
+    let mut folder = Folder::default();
+    let changes = folder.apply(&chunk(1, "t", "m1", "\n\n"));
+    assert!(
+        changes.is_empty(),
+        "no item, not even the run divider: {changes:?}"
+    );
+    assert!(
+        folder.items().is_empty(),
+        "no bubble while only whitespace streams"
+    );
+
+    // A live delta for the message without a bubble is ignored, not a missed text.
+    assert!(matches!(
+        folder.inner.apply_delta(1, 2, " "),
+        Delta::Ignored
+    ));
+    assert!(folder.items().is_empty(), "a delta creates no empty bubble");
+
+    // The bubble appears with the next save of the draft that holds text which is not whitespace.
+    let changes = folder.apply(&chunk(2, "t", "m1", "Done"));
+    assert_eq!(
+        changes,
+        [
+            Change {
+                index: 0,
+                added: true
+            },
+            Change {
+                index: 1,
+                added: true
+            }
+        ]
+    );
+    let html = render_all(&folder);
+    assert_eq!(
+        html.matches("data-author=\"agent\" class=").count(),
+        1,
+        "{html}"
+    );
+    assert!(html.contains("Done"), "{html}");
+}
+
+#[test]
+fn a_delta_to_a_hidden_message_is_ignored_until_a_draft_with_text_adds_the_bubble() {
+    // D10: a live delta to a message without a bubble is not shown; the bubble appears with
+    // the next save of the draft that holds text which is not whitespace, and a later delta
+    // grows that text without repeating it.
+    let mut folder = Folder::default();
+    let changes = folder.apply(&chunk(1, "t", "m1", "\n\n"));
+    assert!(
+        changes.is_empty(),
+        "no item while only whitespace streams: {changes:?}"
+    );
+
+    // A delta with real text for the hidden message is ignored, not a missed text.
+    assert!(matches!(
+        folder.inner.apply_delta(1, 2, "Hi"),
+        Delta::Ignored
+    ));
+    assert!(folder.items().is_empty(), "a delta creates no bubble");
+
+    // The next save of the draft holds text: the bubble appears with the whole text.
+    let changes = folder.apply(&chunk(2, "t", "m1", "Hi there"));
+    assert!(
+        changes.iter().any(|change| change.added),
+        "the saved draft adds the bubble: {changes:?}"
+    );
+    let agent_text = |folder: &Folder| {
+        folder
+            .items()
+            .iter()
+            .find_map(|item| match &item.kind {
+                ItemKind::Agent { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .expect("the agent bubble")
+    };
+    let text = agent_text(&folder);
+    assert_eq!(text, "\n\nHi there");
+
+    // A later delta applies at the offset the saved text ends at, without repeating it.
+    assert!(matches!(
+        folder.inner.apply_delta(1, text.len(), "!"),
+        Delta::Applied(_)
+    ));
+    assert_eq!(agent_text(&folder), "\n\nHi there!");
+}
+
+#[test]
+fn the_blank_rule_matches_the_rendered_text_of_every_block_kind() {
+    // df-db's `content_is_blank` must agree with the rendering of the blocks (D10):
+    // `blocks_text(..).trim()` is empty exactly when the message shows no bubble.
+    let text = |text: &str| ContentBlock::text(text);
+    let image = ContentBlock {
+        kind: Some(content_block::Kind::Image(ImageContent {
+            mime_type: "image/png".into(),
+            data: None,
+        })),
+        hidden: false,
+    };
+    let link = ContentBlock {
+        kind: Some(content_block::Kind::ResourceLink(ResourceLink {
+            uri: "https://example.com".into(),
+            name: "example".into(),
+            ..Default::default()
+        })),
+        hidden: false,
+    };
+    let resource_text = |text: &str| ContentBlock {
+        kind: Some(content_block::Kind::Resource(EmbeddedResource {
+            uri: "https://example.com/a".into(),
+            mime_type: "text/plain".into(),
+            contents: Some(embedded_resource::Contents::Text(text.into())),
+        })),
+        hidden: false,
+    };
+    let resource_blob = ContentBlock {
+        kind: Some(content_block::Kind::Resource(EmbeddedResource {
+            uri: "https://example.com/a".into(),
+            mime_type: "application/octet-stream".into(),
+            contents: None,
+        })),
+        hidden: false,
+    };
+    let no_kind = ContentBlock {
+        kind: None,
+        hidden: false,
+    };
+
+    for blocks in [
+        vec![],
+        vec![text("  ")],
+        vec![text("Hi")],
+        vec![image.clone()],
+        vec![link.clone()],
+        vec![resource_text("  ")],
+        vec![resource_text("Hi")],
+        vec![resource_blob.clone()],
+        vec![no_kind.clone()],
+        vec![text("  "), image.clone()],
+        vec![no_kind.clone(), text("  ")],
+    ] {
+        assert_eq!(
+            df_db::transcript::content_is_blank(&blocks),
+            blocks_text(&blocks).trim().is_empty(),
+            "the blank rule and the rendering disagree on {blocks:?}"
+        );
+    }
+}
+
+#[test]
 fn turn_end_completes_agent_messages_and_renders_markdown() {
     let mut folder = fold(&[chunk(1, "t", "m1", "**bold**")]);
     assert!(
@@ -457,6 +614,25 @@ fn a_long_code_line_stays_inside_a_block_that_scrolls_horizontally() {
     let css = crate::assets::app_css().expect("app.css is embedded");
     let rule = &css[css.find(".md-body pre{").expect("pre rule")..];
     assert!(rule[..rule.find('}').unwrap()].contains("overflow-x:auto"));
+}
+
+#[test]
+fn an_item_of_an_earlier_run_that_shows_late_starts_no_divider() {
+    let in_run = |run: i64, event: StoredEvent| StoredEvent {
+        run_number: run,
+        run_started_at: at(u32::try_from(run).unwrap() * 10),
+        ..event
+    };
+    let mut folder = Folder::default();
+    // A blank message of run 1 is hidden; run 2 shows its first item.
+    folder.apply(&in_run(1, chunk(2, "t1", "m1", "\n\n")));
+    folder.apply(&in_run(2, chunk(4, "t2", "m2", "two")));
+    // The run 1 message gets text after run 2 started, then run 2 goes on.
+    folder.apply(&in_run(1, chunk(2, "t1", "m1", "late")));
+    folder.apply(&in_run(2, chunk(5, "t2", "m3", "three")));
+
+    let ids: Vec<&str> = folder.items().iter().map(|i| i.dom_id.as_str()).collect();
+    assert_eq!(ids, ["run-2", "item-4", "item-2", "item-5"]);
 }
 
 #[test]

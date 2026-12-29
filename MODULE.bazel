@@ -250,6 +250,60 @@ crate.from_cargo(
         "x86_64-unknown-linux-gnu",
     ],
 )
+
+# The `arborium` grammar crates compile their C sources in a generated build.rs
+# that reads them via compile-time env!("CARGO_MANIFEST_DIR"). rules_rust bakes
+# that as the compile action's sandbox path, which is gone when the build script
+# runs, so the build scripts fail under Bazel (design D2 of the change
+# arborium-highlighting, task 1.1). Bazel therefore does not run these build
+# scripts: the cc_library in build/arborium_grammar_cc.build compiles parser.c
+# and scanner.c instead, with the include paths and flags the build.rs sets,
+# and the annotation links it into the crate via link_deps (the build.rs prints
+# nothing else but rerun-if-changed, verified for all 31 crates). The cargo
+# build keeps the build scripts (plain `cargo build` works with them).
+# (A list comprehension: `for` statements are not allowed in MODULE.bazel.)
+[
+    crate.annotation(
+        additive_build_file = "//build:arborium_grammar_cc.build",
+        crate = _grammar,
+        gen_build_script = "off",
+        link_deps = [":arborium_grammar_cc"],
+    )
+    for _grammar in [
+        "arborium-bash",
+        "arborium-c",
+        "arborium-c-sharp",
+        "arborium-cpp",
+        "arborium-css",
+        "arborium-diff",
+        "arborium-dockerfile",
+        "arborium-go",
+        "arborium-hcl",
+        "arborium-html",
+        "arborium-ini",
+        "arborium-java",
+        "arborium-javascript",
+        "arborium-jsdoc",
+        "arborium-json",
+        "arborium-make",
+        "arborium-markdown",
+        "arborium-php",
+        "arborium-proto",
+        "arborium-python",
+        "arborium-ruby",
+        "arborium-rust",
+        "arborium-scala",
+        "arborium-sql",
+        "arborium-starlark",
+        "arborium-toml",
+        "arborium-tsx",
+        "arborium-typescript",
+        "arborium-wit",
+        "arborium-xml",
+        "arborium-yaml",
+    ]
+]
+
 use_repo(crate, "crates")
 
 # Linter binaries; regenerate the lock with `cargo xtask update-tools`.

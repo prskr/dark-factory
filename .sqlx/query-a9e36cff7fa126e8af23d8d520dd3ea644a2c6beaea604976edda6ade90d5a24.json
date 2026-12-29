@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH next AS (SELECT nextval('transcript_item_revisions') AS revision)\n            UPDATE transcript_items\n            SET revision = next.revision,\n                created_revision = CASE WHEN $7 THEN next.revision ELSE created_revision END,\n                state = $2, last_seq = $3, updated_at = $4, payload = $5, text = $6\n            FROM next\n            WHERE id = $1\n            RETURNING transcript_items.revision\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "revision",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "transcript_items",
+            "name": "revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Jsonb",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a9e36cff7fa126e8af23d8d520dd3ea644a2c6beaea604976edda6ade90d5a24"
+}

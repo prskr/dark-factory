@@ -1,7 +1,8 @@
 use std::fmt::Write as _;
+use std::time::Duration;
 
-use super::{Part, diff_block};
-use crate::components::transcript::{DiffBlock, DiffNote, DiffRow, LineKind};
+use super::{Part, diff_block, diff_block_with_limit};
+use crate::components::transcript::{DiffBlock, DiffLine, DiffNote, DiffRow, LineKind};
 
 fn part<'a>(path: &'a str, old: Option<&'a str>, new: &'a str) -> Part<'a> {
     Part {
@@ -205,27 +206,130 @@ fn lines_are_highlighted_in_the_context_of_their_text() {
 }
 
 #[test]
-fn a_markdown_diff_shows_plain_escaped_lines() {
+fn a_markdown_diff_highlights_the_heading_text_and_leaves_the_marker_plain() {
+    // "Markdown file": `PLAIN_EXTENSIONS` is gone (D6), a Markdown diff is highlighted like any
+    // other language. The heading text takes the function colour; the `##` marker is punctuation
+    // and stays in the text colour (D7).
     let block = diff_block(&[part(
-        "openspec/changes/x/design.md",
-        Some("# Title\n\nSome *text* with `code`.\n"),
-        "# Title\n\nSome *text* with `code` and <b>more</b>.\n",
+        "docs/setup.md",
+        None,
+        "## Install\n\nSome <b>markup</b>.\n",
     )]);
 
-    let html: Vec<&str> = block
+    let rows: Vec<&DiffLine> = block
         .rows
         .iter()
         .filter_map(|row| match row {
-            DiffRow::Line(line) => Some(line.html.0.as_str()),
+            DiffRow::Line(line) => Some(line),
             DiffRow::Gap(_) => None,
         })
         .collect();
-    assert!(!html.is_empty());
-    assert!(html.iter().all(|line| !line.contains("hl-")), "{html:?}");
+    assert_eq!(rows.len(), 3);
+    let heading = rows[0].html.0.as_str();
+    assert!(heading.starts_with("## "), "{heading}");
     assert!(
-        html.iter().any(|line| line.contains("&lt;b&gt;more")),
-        "{html:?}"
+        heading.contains(r#"<span class="hl-function">Install</span>"#),
+        "{heading}"
     );
+    // Markup in the code is still shown escaped, never as a tag.
+    assert!(!rows[2].html.0.contains("<b>"), "{}", rows[2].html.0);
+    assert!(rows[2].html.0.contains("&lt;b&gt;"), "{}", rows[2].html.0);
+}
+
+#[test]
+fn a_part_of_a_file_is_highlighted_on_its_own() {
+    // "Part of a file": the stored texts hold only three lines from the middle of a function,
+    // with a closing brace that has no opening brace (D6). The parser continues after the error:
+    // every line is shown complete and its keywords and strings are coloured.
+    let old = "    let name = \"total\";\n    debug!(name);\n}\n";
+    let new = "    let name = \"sum\";\n    debug!(name);\n}\n";
+
+    let block = diff_block(&[part("src/lib.rs", Some(old), new)]);
+
+    let rows: Vec<&DiffLine> = block
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::Line(line) => Some(line),
+            DiffRow::Gap(_) => None,
+        })
+        .collect();
+    let texts: Vec<&str> = rows.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "    let name = \"total\";",
+            "    let name = \"sum\";",
+            "    debug!(name);",
+            "}"
+        ]
+    );
+    for line in &rows[..2] {
+        assert!(line.html.0.contains("hl-keyword"), "{}", line.html.0);
+        assert!(line.html.0.contains("hl-string"), "{}", line.html.0);
+    }
+}
+
+#[test]
+fn an_emphasised_word_inside_a_colored_part_keeps_its_class() {
+    // An emphasised word keeps the colour of its part on top of the word tint (design-boards.md).
+    let block = diff_block(&[part(
+        "src/lib.rs",
+        Some("let s = \"foo\";\n"),
+        "let s = \"bar\";\n",
+    )]);
+
+    let html = |kind: LineKind| {
+        block
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                DiffRow::Line(line) if line.kind == kind => Some(line.html.0.as_str()),
+                _ => None,
+            })
+            .expect("row")
+    };
+    assert!(
+        html(LineKind::Removed)
+            .contains(r#"<span class="diff-del-word"><span class="hl-string">foo</span></span>"#),
+        "{}",
+        html(LineKind::Removed)
+    );
+    assert!(
+        html(LineKind::Added)
+            .contains(r#"<span class="diff-add-word"><span class="hl-string">bar</span></span>"#),
+        "{}",
+        html(LineKind::Added)
+    );
+}
+
+#[test]
+fn both_sides_of_a_diff_share_one_time_budget() {
+    // D4: both sides of one diff are one text with one time limit. The old side is difficult
+    // (64 KiB of `(` in Rust) and uses the shared budget up, so the new side stays plain with
+    // it; the whole text of both sides is still shown.
+    let old = "(".repeat(64 * 1024);
+    let block = diff_block_with_limit(
+        &[part("src/lib.rs", Some(&old), "let x = 1;\n")],
+        Duration::from_millis(50),
+    );
+
+    let rows: Vec<&DiffLine> = block
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::Line(line) => Some(line),
+            DiffRow::Gap(_) => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].kind, LineKind::Removed);
+    assert_eq!(rows[0].text, old);
+    assert!(!rows[0].html.0.contains("hl-"), "{}", rows[0].html.0);
+    assert_eq!(rows[1].kind, LineKind::Added);
+    assert_eq!(rows[1].text, "let x = 1;");
+    // With a budget of its own the added side would show `let` in the keyword colour.
+    assert_eq!(rows[1].html.0, "let x = 1;");
 }
 
 #[test]

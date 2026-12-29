@@ -23,6 +23,7 @@ mod runtime;
 pub mod testing;
 mod writer;
 
+pub use items::content_is_blank;
 pub use runtime::{
     PreparedEvent, allowed_from_runtime, externalize_block, externalize_block_in, is_chunk, prepare,
 };

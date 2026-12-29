@@ -11,7 +11,10 @@ load(":plugin_image.bzl", "LINUX_MUSL_PLATFORMS", "plugin_image")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["helm/dark-factory/values.schema.json"])
+exports_files([
+    "helm/dark-factory/values.schema.json",
+    "helm/dark-factory/README.md",
+])
 
 # Plugin images: one entry per plugin (`plugin_image.bzl` creates its targets, the lists below
 # wire them into the push, e2e, dev and image test targets):

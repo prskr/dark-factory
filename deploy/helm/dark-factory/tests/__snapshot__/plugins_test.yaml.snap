@@ -93,8 +93,9 @@ renders the instance config the same way twice:
       web:
         showHiddenBlocks: false
         codeTheme:
-          light: "InspiredGitHub"
-          dark: "base16-ocean.dark"
+          light: "Dark Factory"
+          dark: "Dark Factory"
+        preloadCodeLanguages: ["bash","python","json","yaml","typescript","markdown"]
       harness:
         claudeCode:
           image: "ghcr.io/prskr/dark-factory/claude-harness:0.118.1"

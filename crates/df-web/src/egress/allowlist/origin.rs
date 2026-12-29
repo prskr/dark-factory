@@ -14,6 +14,9 @@ pub(in crate::egress) enum ReturnTo {
     Project(String),
 }
 
+/// The prefix of the `return` value that names a project tab.
+const PROJECT_RETURN_PREFIX: &str = "project:";
+
 /// The form fields (`return`, `q`, `page`) and query parameters that carry the context.
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(default)]
@@ -38,16 +41,22 @@ impl Origin {
         }
     }
 
+    /// The `return` value that names the tab of the project `key`: `project:<KEY>`. One place
+    /// owns the format, for the query string and the `hx-vals` of the project tab.
+    pub(in crate::egress) fn project_return(key: &str) -> String {
+        format!("{PROJECT_RETURN_PREFIX}{key}")
+    }
+
     /// The key of the project whose tab the request came from.
     pub(in crate::egress) fn project_key(&self) -> Option<&str> {
         self.target
-            .strip_prefix("project:")
+            .strip_prefix(PROJECT_RETURN_PREFIX)
             .filter(|k| !k.is_empty())
     }
 
     /// The query string that carries a project tab context: `?return=project:DF`.
     pub(in crate::egress) fn project_query(key: &str) -> String {
-        format!("?return=project:{key}")
+        format!("?return={}", Self::project_return(key))
     }
 
     /// The hidden fields that carry the context through a dialog.

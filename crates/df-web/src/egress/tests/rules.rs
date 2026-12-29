@@ -395,6 +395,10 @@ async fn rule_rows_show_icon_port_scope_and_a_named_delete_button() {
         page.contains(">cluster service<") && page.contains(">8980<"),
         "{page}"
     );
+    // The truncated target cells carry the full target as `title`, like the delete
+    // button's accessible name.
+    assert!(page.contains("title=\"github.com:443\""), "{page}");
+    assert!(page.contains("title=\"nativelink/scheduler\""), "{page}");
     assert!(
         page.contains("aria-label=\"Delete egress rule github.com:443\""),
         "{page}"

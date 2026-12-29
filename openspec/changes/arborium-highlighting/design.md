@@ -65,7 +65,7 @@ Two details that the benchmark showed:
 
 **Static musl:** works. The benchmark with all 30 languages builds for `x86_64-unknown-linux-musl` with the zig compiler of the Bazel toolchain, and runs.
 
-**Bazel:** not tested to the end. Several builds in the sandbox stopped during the analysis phase, before any C code was compiled. Task 1.1 is a go/no-go check. `arborium-just` does not compile with zig (it needs C assertions; upstream issue 207), so `just` is not in the list.
+**Bazel:** works since task 1.1 (go). The generated `build.rs` of every grammar crate reads its C sources through compile-time `env!("CARGO_MANIFEST_DIR")`, which rules_rust bakes as the compile action's sandbox path — that path is gone when the build script runs, so the build scripts fail under Bazel. The decision (Peter Kurfer, 2026-12-28) is the Bazel-native way: under Bazel the build scripts are off (`gen_build_script = "off"` per crate in `MODULE.bazel`) and one shared `cc_library` (`build/arborium_grammar_cc.build`) compiles `grammar/src/parser.c` and the optional `grammar/scanner.c` with the include paths and flags the `build.rs` sets, linked through `link_deps`; plain `cargo` keeps the build scripts. `arborium-just` does not compile with zig (it needs C assertions; upstream issue 207), so `just` is not in the list.
 
 **Memory errors.** Five scanners of `arborium` 2.18.2 stop the process on small inputs:
 
@@ -78,6 +78,8 @@ Two details that the benchmark showed:
 | PHP | every closed heredoc, for example 4 lines | removes the heredoc several times | `tree-sitter-php` 0.25.2 (`arborium` issue 229) |
 
 `arborium`'s main branch has the same code for all five (checked 2026-12-28). The fix is 1 to 5 lines per scanner. With it, the inputs above render. A fuzzer with the address sanitizer found no further error in any of the 30 grammars, with 30 to 60 seconds for each. That is short: it did not find the Ruby error by itself. So the code that saves the state was also read for all 30 grammars, and only the five above have an error there. Task 1.2 repeats the fuzzer for longer.
+
+**Fuzzer result (task 1.2, 2026-12-28):** each of the 30 grammars fuzzed for 600 s on a dedicated core (aarch64 sandbox, gcc 15.3 `-fsanitize=address`, tree-sitter runtime from `arborium-tree-sitter` 2.18.2; the five patched crates from the pinned repository `455d6c5`, the other 25 from crates.io 2.18.2). Inputs: the crate samples, the D2 inputs and mutated token soup, 4.8 million parses in total (43,000 to 241,000 per grammar). No error in any grammar. 121 inputs in TypeScript and TSX exceeded the 5 s parse timeout of the harness — quadratic nesting (D4), not a memory error.
 
 **Decision:** The errors are reported to `arborium`: PHP is issue 229, the other four are [issue 230](https://github.com/bearcove/arborium/issues/230) (filed by Peter Kurfer on 2026-12-28). Until a release has them, a small GitHub repository that he provides holds the five crates as published on crates.io plus the fix. `[patch.crates-io]` points to a fixed commit of it, and `deny.toml` allows this one Git source. The change does not ship with an unfixed grammar. A fork of `arborium` itself cannot be used: its repository does not contain the generated `Cargo.toml` files and most of the generated `parser.c` files.
 
@@ -92,7 +94,7 @@ What the repository needs:
 
 The implementer cannot push to that repository. So the implementer writes the exact steps and commands for Peter Kurfer (task 1.2).
 
-The benchmark used the patched crates through a path. A Git source with Bazel is not tested (task 1.1).
+The benchmark used the patched crates through a path. A Git source with Bazel is tested since task 1.1: crate_universe fetches the pinned commit `455d6c5`, and the five D2 inputs pass under `bazel test` as part of the `df-web` suite.
 
 *Alternatives:* leaving out the five languages (rejected: three are half of the default set, and Peter Kurfer wants PHP and Ruby); copies of the crates in this repository (rejected: about 30 MB, mostly generated C; it is the fallback if Bazel cannot use the Git source); a limit on nesting before the parser (rejected: it would have to know the block rules of each language).
 
@@ -110,6 +112,10 @@ A fence or an extension finds its language through names and aliases in the tabl
 **PHP without `<?php`:** the grammar treats such a text as HTML and colors nothing. Fences and parts of a file in a diff usually leave the tag out. So a PHP text without `<?` is parsed with `<?php ` in front, and the positions are moved back.
 
 **Cost in the binary:** about 38 MB in total. SQL 9.7 MB, C++ 5.4, C# 5.1, Scala 4.1, Ruby 2.1, Rust 2.0, TSX 1.5, TypeScript 1.4, Bash 1.3, PHP 1.0, every other language at most 0.6. Memory is only used by languages that were loaded (D5).
+
+**Measured (task 1.1, 2026-12-28):** the 31 grammar archives of the Bazel build total 37.7 MB, which matches the estimate. The control plane binary grows by 408 bytes at this stage (133,729,896 against 133,729,488 bytes before the dependency), because no production code references the grammars yet; section 2 links them.
+
+**Measured (task 2.4, 2026-12-28):** with the highlighter wired in, the control plane binary of `//deploy:dark_factory` (static musl, opt) is 170,733,904 bytes against the baseline of 133,729,488 bytes before the dependency: a growth of 37,004,416 bytes (37.0 MB), inside the limit of about 45 MB and matching the estimate of about 38 MB.
 
 **Lost, plain text from now on:** ActionScript, AppleScript, ASP, Batch, BibTeX and LaTeX, Clojure, D, Erlang, Graphviz, Groovy, Haskell, Java properties, JSP, Lisp, Lua, MATLAB, OCaml, Objective-C, Pascal, Perl, R, reStructuredText, Tcl and Textile. The repository history has none of them. `arborium` has grammars for many of them, so one can come back with one feature and one table row.
 
@@ -133,7 +139,7 @@ The slowest normal file took 52 ms, so there is a factor of about 10 for a busy 
 
 `arborium` compiles the queries of a grammar when it is used first, and keeps them. A language costs memory and time only after that.
 
-- **`web.preloadCodeLanguages`** is a list of language names. These languages are loaded at startup, one after the other, before the server accepts requests. Default: `bash`, `python`, `json`, `yaml`, `typescript`, `markdown`.
+- **`web.preloadCodeLanguages`** is a list of language names. A name resolves like a fence tag: an alias or file extension (`py`, `rs`) and any case (`Python`) name the language (confirmed by Peter Kurfer on 2026-12-28). The values schema of the chart lists the canonical names and aliases in lower case only. These languages are loaded at startup, one after the other, before the server accepts requests. Default: `bash`, `python`, `json`, `yaml`, `typescript`, `markdown`.
 - **Every other built-in language loads on first use.** The table holds one `LazyLock` per language. If several threads need a language at the same time, one loads it and the others wait, so there is no peak from a parallel start.
 - **An unknown name stops the startup** with an error that lists the valid names, as `web.codeTheme` does today. An empty list is valid.
 - **Languages stay in memory** until the process ends. The upper limit is all 30 languages, 38 MB, also if an agent uses every one of them.
@@ -182,7 +188,9 @@ The prefix `hl-` stays. The many scope classes of `syntect` become nine:
 | `hl-added` | added lines of a `diff` fence | background `--diff-add` | background `--diff-add` |
 | `hl-removed` | removed lines of a `diff` fence | background `--diff-del` | background `--diff-del` |
 
-Variables, operators and punctuation get no element. This keeps the HTML small.
+Variables, operators and punctuation get no element. This keeps the HTML small. The heading marker of Markdown (`##`) is punctuation in the `arborium` grammar, so only the heading text has `hl-function`.
+
+The `diff` grammar captures an added line as a string and a removed line as a keyword. For the language `diff` only, the table maps these two to `hl-added` and `hl-removed`.
 
 **A theme is nine CSS variables:** background, text and the seven colors of the table. `styles/input.css` holds the rules of the classes and the values of `Dark Factory`, next to the other tokens. The page and the Markdown editor use the same variables.
 
@@ -196,7 +204,7 @@ Variables, operators and punctuation get no element. This keeps the HTML small.
 
 **Contrast of `Dark Factory`** (calculated): the seven colors have at least 4.7:1 on the code background, on both line tints and on both word tints. For this the word tints of the light theme (`--diff-word-add`, `--diff-word-del`) go from 30 % to 20 %; with 30 %, several colors would be below 4.5:1 on a removed word. The contrast test of the e2e suite checks the result (task 4.4).
 
-`docs/design-system.md` lists tokens `color.code.bg` to `color.code.comment` as designed but not built. Their values are in PenPot, which was not reachable. The implementer compares them: PenPot gets the values above, unless its own values meet the contrast too.
+`docs/design-system.md` lists tokens `color.code.bg` to `color.code.comment` as designed but not built. PenPot held the old `syntect` values (the light comment colour missed the contrast). On 2026-12-28 they were replaced with the values above, and `number`, `type` and `property` were added (`design-boards.md`).
 
 The Markdown editor uses the same nine classes instead of the pairs of scope classes. A heading has `hl-function`, as now.
 
@@ -237,7 +245,18 @@ A theme per user is a follow-up in the backlog (DF-242). The nine variables make
 
 The old value of 1.93 s is from before `lazy-tool-call-content`, so it is not the baseline.
 
+**Before (task 1.4, Peter Kurfer, 2026-12-28, dev environment with `lazy-tool-call-content` deployed):** `highlight.secs` 0.0565 s and `transcript.render` 83.6 ms, both from the trace of one task page. Load time of one opened row, the `http.request` span of `/tasks/{key}/tool-calls/{item}` on the server: a Markdown edit tool call about 120 ms (129 ms in the browser console), a Bash call about 25 ms (about 30 ms in the browser console); no large Rust diff was measured. Memory: about 220 MB working set after several task pages, the process live for about 4 h — not the same 5 task pages of the table. Task 6.4 takes the "after" values the same way.
+
+**After (task 6.4, Peter Kurfer, 2026-12-29, dev environment with this change deployed):** `highlight.secs` 0.00706 s for the whole page load (−88 %) and `transcript.render` 25.19 ms (−70 %). Load time of one opened row: a Markdown edit tool call 40 ms in the browser console (129 ms before, −69 %), a Bash call 19 ms in the browser console (30 ms before) and about 10 ms in the trace (25 ms before, −60 %). Memory: 34 MB working set after about 1 h with many task pages opened (about 220 MB before, after about 4 h; the uptimes differ, as before not the same 5 task pages). All expected values are reached. No `arborium` release has the five fixes (2.18.2 is the latest on 2026-12-29): the patch stays, recorded as TD-160.
+
 **Expected:** `highlight.secs` and the load time of the rows below half of the value before, memory at least 50 MB lower. If not, the implementer reports it before the change is archived.
+
+### D10: Two transcript fixes
+
+Found while testing this change; not about highlighting.
+
+- **Command input:** the details of a call with a top-level `command` show the command as a shell line and the JSON without it. With no other field, there is no JSON block.
+- **Agent messages with only whitespace:** vibe closes a message with `\n\n` before its tool calls; on `DF-101` 7 of 26 agent messages are `\n\n` (query by Peter Kurfer, 2026-12-29). Such a message has no bubble. While it streams only whitespace it has none either; the bubble appears with the next save of the draft that holds text which is not whitespace (about a second; live deltas to a hidden message are not shown, no text is lost). A page that reconnects gets such a message as a new item. The tool call grouping treats a hidden message as absent, live as after a reload. Accepted (confirmed by Peter Kurfer on 2026-12-29): a hidden message that gets text only after later tool calls arrived appears at the end of the live page, but between two groups after a reload; vibe does not produce this order.
 
 ## Risks / Trade-offs
 

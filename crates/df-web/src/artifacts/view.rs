@@ -6,6 +6,7 @@ use df_proto::transcript::v1::{ArtifactKind, ArtifactWritten};
 use jiff::Timestamp;
 use maud::{Markup, html};
 
+use crate::components::labels::display_count;
 use crate::components::{
     ICON_BUTTON_CLASS, INITIAL_DETAILS_TAB, Icon, TabCount, TabItem, TabsStyle, icon, tabs,
 };
@@ -57,8 +58,7 @@ pub(super) fn type_label(mime_type: &str) -> &'static str {
 
 /// `1.2 KB` style size.
 pub(super) fn size_label(bytes: i64) -> String {
-    #[expect(clippy::cast_precision_loss, reason = "a display value")]
-    let value = bytes as f64;
+    let value = display_count(bytes);
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -356,5 +356,13 @@ mod tests {
             time(at).into_string(),
             "<time datetime=\"2026-10-23T10:42:00Z\">Oct 23 10:42 UTC</time>"
         );
+    }
+
+    #[test]
+    fn sizes_are_short_labels() {
+        assert_eq!(size_label(0), "0 B");
+        assert_eq!(size_label(1023), "1023 B");
+        assert_eq!(size_label(1536), "1.5 KB");
+        assert_eq!(size_label(1_310_720), "1.25 MB");
     }
 }

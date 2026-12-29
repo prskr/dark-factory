@@ -79,6 +79,7 @@ fn script_in_the_output_of_a_finished_call_is_shown_literally() {
 
 #[test]
 fn a_command_input_starts_with_a_shell_line_followed_by_indented_json() {
+    // "Shell command input": the shell line comes first, and the JSON leaves the command out.
     let html = finished_tool(
         r#"{"command":"cargo test -p df-web","timeout":120000}"#,
         "ok",
@@ -86,21 +87,33 @@ fn a_command_input_starts_with_a_shell_line_followed_by_indented_json() {
     );
 
     let input = &html[html.find("Input").unwrap()..html.find("Output").unwrap()];
-    let shell = input.find("hl-shell").expect("shell block");
-    let json = input.find("hl-json").expect("json block");
-    assert!(shell < json, "{input}");
+    // Two blocks: the shell line and the JSON each have their own `pre`, the shell line first.
+    let mut blocks = input.split("<pre class=\"hl-code\">").skip(1);
+    let shell = blocks.next().expect("shell block");
+    let json = blocks.next().expect("json block");
+    assert!(blocks.next().is_none(), "{input}");
+    assert!(shell.contains("cargo"), "{shell}");
+    // The JSON leaves the command out: the shell line shows it already.
+    assert!(!json.contains("command"), "{json}");
     assert!(
-        input.contains("cargo test -p df-web") && input.contains("120000"),
-        "{input}"
+        json.contains(r#"<span class="hl-string">&quot;timeout&quot;</span>"#),
+        "{json}"
     );
+    assert!(json.contains("120000"), "{json}");
     // Pretty-printed: each key on its own line.
-    assert!(input.contains("\n  <span"), "{input}");
-    // Two blocks: the shell line and the JSON each have their own `pre`.
-    assert_eq!(
-        input.matches("<pre class=\"hl-code\">").count(),
-        2,
-        "{input}"
-    );
+    assert!(json.contains("\n  <span"), "{json}");
+}
+
+#[test]
+fn a_command_without_other_fields_shows_the_shell_line_and_no_json_block() {
+    // "Command only": the shell line shows the command, and no JSON block follows it.
+    let html = finished_tool(r#"{"command":"sleep 1"}"#, "ok", COMPLETED);
+
+    let input = &html[html.find("Input").unwrap()..html.find("Output").unwrap()];
+    let mut blocks = input.split("<pre class=\"hl-code\">").skip(1);
+    let shell = blocks.next().expect("shell block");
+    assert!(shell.contains("sleep"), "{shell}");
+    assert!(blocks.next().is_none(), "no JSON block: {input}");
 }
 
 #[test]
@@ -113,7 +126,11 @@ fn an_input_without_a_command_is_one_json_block() {
         1,
         "{input}"
     );
-    assert!(!input.contains("hl-shell"), "{input}");
+    // The one block is the JSON, its keys highlighted as strings.
+    assert!(
+        input.contains(r#"<span class="hl-string">&quot;path&quot;</span>"#),
+        "{input}"
+    );
 }
 
 #[test]
@@ -154,5 +171,8 @@ fn the_raw_result_of_a_call_without_a_diff_is_pretty_json() {
 
     assert!(html.contains(">Input<"), "{html}");
     let result = &html[html.find(">Result<").unwrap()..];
-    assert!(result.contains("hl-json"), "{result}");
+    assert!(
+        result.contains(r#"<span class="hl-string">&quot;exit&quot;</span>"#),
+        "{result}"
+    );
 }

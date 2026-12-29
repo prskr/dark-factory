@@ -61,11 +61,26 @@ configuration file (`--config`, default `/etc/dark-factory/config.yaml`).
 | `artifacts.maxImageBytes` | no | `3932160` (3.75 MiB) | Largest image artifact (PNG, JPEG, WebP, GIF), also limited to 8000 px per side (a constant). Same range as `maxTextBytes`. |
 | `artifacts.maxPerTask` | no | `50` | Artifacts per task, at least 1. Replacing an artifact does not count; a write of a new name over the limit is rejected. |
 | `web.showHiddenBlocks` | no | `false` | Show transcript content blocks marked `hidden` (instructions for the agent, e.g. the `set_task_title` request) in the task page and the queued message stack, muted and labeled "Instruction for the agent". Hidden blocks are always delivered to the harness. A queued forge webhook message always shows its one-line event summary ("Forge events: alice requested changes on PR #41") in the stack, with the option on as well. Read at startup; a change needs a restart. |
-| `web.codeTheme.light` | no | `InspiredGitHub` | Theme of highlighted code blocks in agent messages and of the code in the diffs of tool calls, in the light UI theme. One of `InspiredGitHub`, `Solarized (light)`, `Solarized (dark)`, `base16-ocean.light`, `base16-ocean.dark`, `base16-eighties.dark`, `base16-mocha.dark`. An unknown name fails startup with an error that names the option and lists the valid themes. Read at startup; a change needs a restart. |
-| `web.codeTheme.dark` | no | `base16-ocean.dark` | Theme of highlighted code blocks and diffs in the dark UI theme; same names and rules as `web.codeTheme.light`. |
+| `web.codeTheme.light` | no | `Dark Factory` | Theme of highlighted code blocks in agent messages and of the code in the diffs of tool calls, in the light UI theme. `Dark Factory` (the own theme, whose colors are the design tokens) or any other theme bundled with `arborium`: both settings accept every valid name, and the lists below group the themes by color scheme for orientation only. An unknown name — the old `syntect` names among them — fails startup with an error that names the option and lists the valid themes. Only the default `Dark Factory` is checked for the minimum contrast; another theme can miss it. Read at startup; a change needs a restart. |
+| `web.codeTheme.dark` | no | `Dark Factory` | Theme of highlighted code blocks and diffs in the dark UI theme; same rules as `web.codeTheme.light` (`Dark Factory` or any bundled theme, the lists below grouping them by color scheme for orientation only). Only the default `Dark Factory` is checked for the minimum contrast; another theme can miss it. |
+| `web.preloadCodeLanguages` | no | `bash`, `python`, `json`, `yaml`, `typescript`, `markdown` | Languages whose highlighting is loaded at startup, before the control plane accepts requests. Every other supported language loads on first use, so the option does not change which languages are highlighted; an empty list preloads nothing. A name resolves like a fence tag: the canonical language names listed below, an alias or any case are valid; an unknown name fails startup with an error that names the option and lists the valid names. Read at startup; a change needs a restart. |
 | `lifecycleEvents.signingKeyFile` | no | none | PEM file with the instance's Ed25519 private key (PKCS#8, as written by cert-manager or `openssl genpkey -algorithm ed25519`). Unset, lifecycle events are off: nothing is recorded or sent, and `GET /lifecycle-events/public-key` answers `404`. Set, `serve` refuses to start if the file cannot be read or holds no Ed25519 key; the public key is served at `GET /lifecycle-events/public-key` (`whpk_<base64>`, no login). Read at startup. |
 | `lifecycleEvents.subscriptions[].url` | no | `[]` | Instance subscription: receives the events of every project. Must be an `http(s)` URL; any address is allowed, including cluster-internal ones. Subscriptions without `signingKeyFile` refuse the start. |
 | `lifecycleEvents.subscriptions[].events` | no | `[]` (all) | Event types sent to this subscription (`volume.provisioned`, `volume.destroyed`, `sandbox.provisioning`, `sandbox.provisioned`, `sandbox.provisioning_failed`, `sandbox.destroyed`). Empty means all, including types added later. An unknown type refuses the start. |
+
+The valid names of `web.codeTheme.light` and `web.codeTheme.dark`, grouped by color scheme for
+orientation: both settings accept every name. `Dark Factory` has colors for each scheme; the
+others are the display names of the themes bundled with `arborium`:
+
+- Light: `Dark Factory`, `Alabaster`, `Ayu Light`, `Catppuccin Latte`, `Dayfox`, `GitHub Light`, `Gruvbox Light`, `Light Owl`, `Lucius Light`, `Melange Light`, `Rustdoc Light`, `Solarized Light`
+- Dark: `Dark Factory`, `Ayu Dark`, `Catppuccin Frappé`, `Catppuccin Macchiato`, `Catppuccin Mocha`, `Cobalt2`, `Desert256`, `Dracula`, `EF Melissa Dark`, `Evergarden Fall`, `GitHub Dark`, `Gruvbox Dark`, `Kanagawa Dragon`, `Melange Dark`, `Monokai`, `Nord`, `One Dark`, `Rosé Pine Moon`, `Rustdoc Ayu`, `Rustdoc Dark`, `Solarized Dark`, `Tokyo Night`, `Zenburn`
+
+The valid names of `web.preloadCodeLanguages` are the canonical names of the supported languages
+listed below; a name resolves like a fence tag, so an alias (for example `rs` or `yml`) and any
+case name the same language. The enum of the Helm values schema lists the canonical names and
+every alias, in lower case:
+
+- Languages: `bash`, `c`, `c-sharp`, `cpp`, `css`, `diff`, `dockerfile`, `go`, `hcl`, `html`, `ini`, `java`, `javascript`, `json`, `make`, `markdown`, `php`, `proto`, `python`, `ruby`, `rust`, `scala`, `sql`, `starlark`, `toml`, `tsx`, `typescript`, `wit`, `xml`, `yaml`
 
 The Helm chart sets `agent.tls` to the cert-manager secret mounted at `/etc/dark-factory/tls`.
 

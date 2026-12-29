@@ -173,7 +173,7 @@ impl Shell {
         Self {
             display_name: user.display_name.clone(),
             version: state.version.clone(),
-            code_theme_url: Some(state.code_theme.url().to_owned()),
+            code_theme_url: state.code_theme.url().map(str::to_owned),
             alerts,
             toast: None,
         }
@@ -812,13 +812,27 @@ mod tests {
     )]
     fn code_theme_stylesheet_is_linked_after_app_css_with_its_hash() {
         let shell = Shell {
-            code_theme_url: Some(crate::markdown::CodeTheme::default().url().to_owned()),
+            code_theme_url: Some(
+                crate::markdown::CodeTheme::new("GitHub Light", "GitHub Dark")
+                    .expect("bundled themes")
+                    .url()
+                    .expect("a configured theme has a stylesheet")
+                    .to_owned(),
+            ),
             ..Shell::default()
         };
         let page = layout("T", Nav::Tasks, &shell, html! {}).into_string();
         let app = page.find("/assets/app.css?v=").expect("app.css");
         let theme = page.find("/assets/code-theme.css?v=").expect("code theme");
         assert!(app < theme, "{page}");
+    }
+
+    #[test]
+    fn no_code_theme_link_with_the_default_themes() {
+        // "no stylesheet and no link with the defaults" (D7): both defaults are `Dark Factory`.
+        assert!(crate::markdown::CodeTheme::default().url().is_none());
+        let page = layout("T", Nav::Tasks, &Shell::default(), html! {}).into_string();
+        assert!(!page.contains("code-theme.css"), "{page}");
     }
 
     #[test]

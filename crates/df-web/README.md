@@ -99,16 +99,23 @@ cards; artifacts will reuse it). comrak runs with raw HTML escaped, images rewri
 user message (`div.md-body.md-user`, inline code on the panel color). Hidden parts of a user message
 and the queued stack stay plain text.
 
-- **Highlighting**: fenced blocks with a language token that syntect's bundled syntaxes know by
-  name or extension get `hl-` classes (no inline styles). No fallback to first-line detection;
-  blocks without a language, with an unknown one or above 64 KiB (`MAX_HIGHLIGHT_BYTES`) are
-  escaped plain text. Every fenced block is `<pre class="hl-code">`.
-- **Themes**: `web.codeTheme.light|dark` (syntect theme names, validated at startup by
-  `markdown::CodeTheme::new`) become one stylesheet, `GET /assets/code-theme.css?v=<hash>`
-  (immutable cache), linked after `app.css`. The dark theme sits in
-  `@media (prefers-color-scheme: dark)`. `pre.hl-code` takes the theme's background and color,
-  also inside agent bubbles. `values.schema.json` lists the same theme names; a test compares the
-  two.
+- **Highlighting**: fenced blocks with a language token that the language table of
+  `highlight.rs` knows by name, alias or extension get the nine `hl-` classes of the change
+  `arborium-highlighting` (no inline styles), highlighted by the tree-sitter grammars of
+  `arborium`. No fallback to first-line detection; blocks without a language, with an unknown
+  one, above 64 KiB (`highlight::MAX_HIGHLIGHT_BYTES`) or past the time budget of the text
+  (`highlight::Budget`, 500 ms of parsing and queries per text) are escaped plain text. Every
+  fenced block is `<pre class="hl-code">`. A language loads on first use (one `LazyLock` per
+  language, so parallel first uses load it once); `web.preloadCodeLanguages` loads a configurable
+  set at startup (default `bash`, `python`, `json`, `yaml`, `typescript`, `markdown`).
+- **Themes**: the block and the nine `hl-` classes take their colors from the `--hl-*` variables
+  of `styles/input.css` — the `Dark Factory` theme, the default of `web.codeTheme.light|dark` for
+  both color schemes (D7). A configured theme of `arborium` (display name, validated at startup
+  by `markdown::CodeTheme::new`) overrides the nine variables per scheme in one stylesheet,
+  `GET /assets/code-theme.css?v=<hash>` (immutable cache), linked after `app.css`, each scheme in
+  its own media block; with the defaults there is no stylesheet and no link. `hl-added` and
+  `hl-removed` keep the diff tints of the page. `values.schema.json`, the configuration reference
+  and the chart README list the same theme names; a test compares the three.
 - **Diagrams**: a `mermaid` fence is `<pre class="hl-code" x-data="mermaidDiagram">` with the
   escaped source. `scripts/markdown.ts` (served as `markdown.js`) loads `/assets/vendor/mermaid.min.js` (URL from
   `data-mermaid-src` on `<body>`) on the first diagram of a page and draws with

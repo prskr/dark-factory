@@ -43,7 +43,7 @@
 | OIDC client | `openidconnect` crate (code flow + PKCE, server-side) | Suggested | [0011](../docs/adr/0011-authentication-authorization-personas.md) |
 | Sessions | `tower-sessions` with a Postgres store | Suggested | [0011](../docs/adr/0011-authentication-authorization-personas.md) |
 | JWT validation (integration API) | `jsonwebtoken` with JWKS caching | Suggested | [0011](../docs/adr/0011-authentication-authorization-personas.md) |
-| Markdown rendering | comrak + syntect | Decided | [0004](../docs/adr/0004-server-rendered-ui-maud-htmx-alpine.md) |
+| Markdown rendering | comrak + arborium (tree-sitter grammars) | Decided | [0004](../docs/adr/0004-server-rendered-ui-maud-htmx-alpine.md), [0088](../docs/adr/0088-highlighting-with-arborium.md) |
 | Static assets | rust-embed | Decided | [0004](../docs/adr/0004-server-rendered-ui-maud-htmx-alpine.md) |
 | Telemetry | tracing + OpenTelemetry | Decided | [0003](../docs/adr/0003-control-plane-stack.md) |
 | Sandbox provisioning | `SandboxProvider` trait, the Kubernetes provider (one plain Pod per run) the only implementation; write access via a Role in the sandbox namespace only | Decided | [0030](../docs/adr/0030-kubernetes-only-with-sandbox-provider-seam.md) |

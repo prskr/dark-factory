@@ -1,14 +1,18 @@
 //! Markdown to HTML for text that agents write: the transcript now, artifacts later.
 //!
-//! Fenced code blocks with a known language are highlighted by syntect with CSS classes
-//! (prefix `hl-`); the colors come from the theme stylesheet ([`CodeTheme`]), so the HTML does
-//! not depend on the configured themes.
+//! Fenced code blocks with a known language are highlighted by the tree-sitter grammars of
+//! `arborium` ([`crate::highlight`]) with the nine CSS classes of design D7. The colors are the
+//! `--hl-*` variables of `styles/input.css` — the `Dark Factory` theme, the default of
+//! `web.codeTheme` — which the theme stylesheet ([`CodeTheme`]) overrides for a configured theme
+//! of `arborium`, so the HTML does not depend on the configured themes.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
+use arborium_theme::{Theme, ThemeSlot, builtin, slot_to_highlight_index};
 use axum::Router;
 use axum::http::{HeaderValue, header};
 use axum::response::IntoResponse;
@@ -19,32 +23,15 @@ use comrak::adapters::{
 };
 use maud::{Markup, PreEscaped, html};
 use sha2::{Digest, Sha256};
-use syntect::highlighting::ThemeSet;
-use syntect::html::{
-    ClassStyle, ClassedHTMLGenerator, css_for_theme_with_class_style, line_tokens_to_classed_spans,
-};
-use syntect::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxSet};
-use syntect::util::LinesWithEndings;
 
 use crate::emphasis::Emphasis;
+use crate::highlight;
 use crate::render_timing as timing;
 
-/// Fenced blocks above this size are shown as plain text; highlighting costs CPU per page view.
-const MAX_HIGHLIGHT_BYTES: usize = 64 * 1024;
-/// The HTML of `highlight_lines` per text above which it gives up: each line reopens every open
-/// scope, so a nested comment or 1000 `[` makes 300 MB from 64 KiB; a realistic 60 KB JSON makes
-/// about 6.5 MB.
-const MAX_LINES_HTML_BYTES: usize = 8 * 1024 * 1024;
-/// Class prefix of the highlight spans and of the theme stylesheet.
-const CLASS_PREFIX: &str = "hl-";
 /// Info string of fences that the browser draws as diagrams.
 const MERMAID: &str = "mermaid";
 /// Path of the code theme stylesheet; the URL in pages adds `?v=<hash>`.
 const CODE_THEME_PATH: &str = "/assets/code-theme.css";
-
-static HIGHLIGHTER: LazyLock<Highlighter> = LazyLock::new(|| Highlighter {
-    syntaxes: SyntaxSet::load_defaults_newlines(),
-});
 
 /// Renders Markdown without raw HTML: markup in the source is escaped, unsafe link schemes are
 /// dropped. The text is untrusted, so the browser must not fetch anything by itself: images
@@ -92,6 +79,18 @@ fn render_with(
     images: Option<&ImageArtifacts<'_>>,
     options: &comrak::Options<'_>,
 ) -> Markup {
+    render_with_limit(source, images, options, highlight::TIME_LIMIT)
+}
+
+/// Like [`render_with`] with the time limit of the highlighting set by the caller (D4: one
+/// budget for the whole Markdown text, all its fences); a test sets a small limit to exercise
+/// the stop.
+fn render_with_limit(
+    source: &str,
+    images: Option<&ImageArtifacts<'_>>,
+    options: &comrak::Options<'_>,
+    limit: Duration,
+) -> Markup {
     let _phase = timing::track(timing::Phase::Markdown);
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, source, options);
@@ -113,8 +112,12 @@ fn render_with(
             data.value = comrak::nodes::NodeValue::Link(link.clone());
         }
     }
+    // One time budget for the whole Markdown text (D4): a fence that uses it up leaves the
+    // fences after it plain.
+    let budget = highlight::Budget::new(limit);
+    let highlighter = FenceHighlighter { budget: &budget };
     let mut plugins = comrak::options::Plugins::default();
-    plugins.render.codefence_syntax_highlighter = Some(&*HIGHLIGHTER);
+    plugins.render.codefence_syntax_highlighter = Some(&highlighter);
     plugins
         .render
         .codefence_renderers
@@ -128,10 +131,11 @@ fn render_with(
     )
 }
 
-/// Plain text as a code block, highlighted by the file extension (`rs`, `md`, ...) if syntect
-/// knows it and the text is at most 64 KiB; otherwise escaped as it is.
+/// Plain text as a code block, highlighted by the file extension (`rs`, `md`, ...) if the
+/// language table knows it and the text is at most 64 KiB; otherwise escaped as it is.
 pub fn highlight_by_extension(extension: &str, text: &str) -> Markup {
-    let highlighted = HIGHLIGHTER.highlight_with(extension, text, true);
+    let highlighted = highlight::parts(extension, text, &highlight::Budget::default())
+        .map(|parts| highlight::to_html(text, &parts));
     html! {
         pre class="hl-code" { code {
             @if let Some(highlighted) = highlighted { (PreEscaped(highlighted)) } @else { (text) }
@@ -140,17 +144,45 @@ pub fn highlight_by_extension(extension: &str, text: &str) -> Markup {
 }
 
 /// The lines of `text` highlighted by the file extension, each as a closed HTML fragment without
-/// its line end: spans open at a line end are closed there and opened again at the start of the
-/// next line, so a line keeps the colour of a comment or string that began above it and can be
-/// shown out of order. The ranges of `emphasis` go into `<span class="{class}">`; the scope spans
-/// are closed and reopened around them. `None` for an unknown extension, a text above 64 KiB or
-/// a range that is not on character boundaries of its line.
+/// its line end: a part that crosses a line end is closed there and opened again at the start of
+/// the next line, so a line keeps the colour of a comment or string that began above it and can
+/// be shown out of order. The ranges of `emphasis` go into `<span class="{class}">`; the parts
+/// are clipped around them. Highlighting draws down `budget` (D4: both sides of one diff share
+/// one). `None` for an unknown extension, a text above 64 KiB, a budget that is used up, or a
+/// range that is not on character boundaries of its line.
 pub(crate) fn highlight_lines(
     extension: &str,
     text: &str,
     emphasis: Option<&Emphasis>,
+    budget: &highlight::Budget,
 ) -> Option<Vec<Markup>> {
-    HIGHLIGHTER.highlight_lines(extension, text, emphasis)
+    let parts = highlight::parts(extension, text, budget)?;
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (index, line) in imara_diff::sources::lines(text).enumerate() {
+        // The emphasis ranges count the line without its end.
+        let content = line.trim_end_matches(['\n', '\r']);
+        let mut html = String::new();
+        let segments = emphasis.map_or_else(
+            || vec![(0..content.len(), false)],
+            |emphasis| emphasis.segments(index, content.len()),
+        );
+        for (segment, emphasised) in segments {
+            // A range outside the line or inside a character is a caller's mistake.
+            content.get(segment.clone())?;
+            let fragment =
+                highlight::to_html_range(text, &parts, start + segment.start, start + segment.end);
+            if let (true, Some(Emphasis { class, .. })) = (emphasised, emphasis) {
+                write!(html, r#"<span class="{class}">{fragment}</span>"#)
+                    .expect("writing to a String cannot fail");
+            } else {
+                html.push_str(&fragment);
+            }
+        }
+        lines.push(PreEscaped(html));
+        start += line.len();
+    }
+    Some(lines)
 }
 
 /// Plain text as a code block in the theme's colors, escaped as it is.
@@ -158,7 +190,7 @@ pub fn plain_code(text: &str) -> Markup {
     html! { pre class="hl-code" { code { (text) } } }
 }
 
-/// A configured code theme is not one of syntect's bundled themes.
+/// A configured code theme is not one of the themes bundled with `arborium`.
 #[derive(Debug, thiserror::Error)]
 pub enum ThemeError {
     #[error("unknown code theme {name:?} in {option}; valid themes: {valid}")]
@@ -167,78 +199,140 @@ pub enum ThemeError {
         name: String,
         valid: String,
     },
-    #[error("cannot generate the stylesheet of code theme {name:?}")]
-    Css {
-        name: String,
-        source: syntect::Error,
-    },
 }
 
-/// The stylesheet of the highlight classes: the `dark` theme inside `prefers-color-scheme: dark`
-/// and the `light` theme inside its negation (also for a browser without a preference). Each
-/// theme sits in its own media block, because the themes select different scopes: a light rule
-/// outside the block would stay active in dark mode where the dark theme has no rule of its own
-/// (and could win by specificity). Fenced blocks (`pre.hl-code`) take their theme's colors and
-/// background from it. Names are those of syntect's bundled themes; an unknown name is an error
-/// that names the config option.
-fn theme_css(light: &str, dark: &str) -> Result<String, ThemeError> {
-    let themes = ThemeSet::load_defaults();
-    let css = |option, name: &str| {
-        let theme = themes.themes.get(name).ok_or_else(|| ThemeError::Unknown {
-            option,
-            name: name.to_owned(),
-            valid: themes.themes.keys().cloned().collect::<Vec<_>>().join(", "),
-        })?;
-        css_for_theme_with_class_style(
-            theme,
-            ClassStyle::SpacedPrefixed {
-                prefix: CLASS_PREFIX,
-            },
-        )
-        .map_err(|source| ThemeError::Css {
-            name: name.to_owned(),
-            source,
-        })
+/// The themes bundled with `arborium`, by display name.
+static THEMES: LazyLock<Vec<Theme>> = LazyLock::new(builtin::all);
+
+/// The valid theme names, sorted, for the error of an unknown name: `Dark Factory` (D7) and the
+/// display names of the themes bundled with `arborium`.
+fn valid_theme_names() -> String {
+    let mut names: Vec<&str> = std::iter::once(df_core::config::DARK_FACTORY_CODE_THEME)
+        .chain(THEMES.iter().map(|theme| theme.name.as_str()))
+        .collect();
+    names.sort_unstable();
+    names.join(", ")
+}
+
+/// The stylesheet that overrides the nine `--hl-*` variables for a scheme whose theme is not
+/// `Dark Factory` (D7): each such scheme sits in its own media block, the dark one inside
+/// `prefers-color-scheme: dark` and the light one inside its negation (also for a browser
+/// without a preference), because the variables select different values per scheme. With the
+/// default themes there is nothing to override: `Ok(None)`, no stylesheet. Names are
+/// `Dark Factory` or the display names of the themes bundled with `arborium`; any other name is
+/// an error that names the config option.
+fn theme_css(light: &str, dark: &str) -> Result<Option<String>, ThemeError> {
+    let variables = |option: &'static str, name: &str| -> Result<Option<String>, ThemeError> {
+        if name == df_core::config::DARK_FACTORY_CODE_THEME {
+            return Ok(None);
+        }
+        let theme = THEMES
+            .iter()
+            .find(|theme| theme.name == name)
+            .ok_or_else(|| ThemeError::Unknown {
+                option,
+                name: name.to_owned(),
+                valid: valid_theme_names(),
+            })?;
+        Ok(Some(variables_of(theme)))
     };
     let (light, dark) = (
-        css("web.codeTheme.light", light)?,
-        css("web.codeTheme.dark", dark)?,
+        variables("web.codeTheme.light", light)?,
+        variables("web.codeTheme.dark", dark)?,
     );
-    Ok(format!(
-        "@media not all and (prefers-color-scheme: dark) {{\n{light}}}\n@media (prefers-color-scheme: dark) {{\n{dark}}}\n"
-    ))
+    let mut css = String::new();
+    if let Some(light) = light {
+        css.push_str("@media not all and (prefers-color-scheme: dark) {\n");
+        css.push_str(&light);
+        css.push_str("}\n");
+    }
+    if let Some(dark) = dark {
+        css.push_str("@media (prefers-color-scheme: dark) {\n");
+        css.push_str(&dark);
+        css.push_str("}\n");
+    }
+    Ok((!css.is_empty()).then_some(css))
 }
 
-/// The generated code theme stylesheet with its content-hashed URL. Built once at startup from
-/// `web.codeTheme`.
+/// The nine `--hl-*` variables of one theme of `arborium` (D7): background, text and the color
+/// of each of the seven classes. `hl-added` and `hl-removed` keep the diff tints of the page, so
+/// they are not set here. A color the theme does not give falls back to its foreground; every
+/// bundled theme gives all nine (a test checks it). The bold and italic styles of a theme are
+/// not used (D7).
+fn variables_of(theme: &Theme) -> String {
+    let mut css = String::from(":root {");
+    let mut variable = |name: &str, color: Option<String>| {
+        if let Some(color) = color {
+            write!(css, " --{name}: {color};").expect("writing to a String cannot fail");
+        }
+    };
+    variable(
+        "hl-bg",
+        theme.background.as_ref().map(arborium_theme::Color::to_hex),
+    );
+    variable(
+        "hl-text",
+        theme.foreground.as_ref().map(arborium_theme::Color::to_hex),
+    );
+    for class in highlight::CLASSES {
+        if matches!(class.slot, ThemeSlot::DiffAdd | ThemeSlot::DiffDelete) {
+            continue;
+        }
+        variable(class.name, slot_color(theme, class.slot));
+    }
+    css.push_str(" }\n");
+    css
+}
+
+/// The color of a theme slot in `theme`: the foreground the theme gives the slot, or the
+/// theme's own foreground; `None` when the theme has neither.
+fn slot_color(theme: &Theme, slot: ThemeSlot) -> Option<String> {
+    slot_to_highlight_index(slot)
+        .and_then(|index| theme.style(index))
+        .and_then(|style| style.fg.as_ref())
+        .or(theme.foreground.as_ref())
+        .map(arborium_theme::Color::to_hex)
+}
+
+/// The code theme override stylesheet with its content-hashed URL. Built once at startup from
+/// `web.codeTheme` (D7). With the default themes (`Dark Factory` for both schemes) there is
+/// nothing to override: no stylesheet, no URL, no route.
 #[derive(Debug, Clone)]
 pub struct CodeTheme {
-    css: Arc<str>,
-    url: String,
+    css: Option<Arc<str>>,
+    url: Option<String>,
 }
 
 impl CodeTheme {
-    /// Generates the stylesheet; fails for a name outside the bundled themes.
+    /// Generates the stylesheet; fails for a name that is neither `Dark Factory` nor a theme
+    /// bundled with `arborium`.
     pub fn new(light: &str, dark: &str) -> Result<Self, ThemeError> {
         let css = theme_css(light, dark)?;
-        let hash: String = hex::encode(Sha256::digest(css.as_bytes()))
-            .chars()
-            .take(8)
-            .collect();
+        let url = css.as_ref().map(|css| {
+            let hash: String = hex::encode(Sha256::digest(css.as_bytes()))
+                .chars()
+                .take(8)
+                .collect();
+            format!("{CODE_THEME_PATH}?v={hash}")
+        });
         Ok(Self {
-            css: css.into(),
-            url: format!("{CODE_THEME_PATH}?v={hash}"),
+            css: css.map(Arc::from),
+            url,
         })
     }
 
-    /// URL for the `<link>` in pages, including the content hash.
-    pub fn url(&self) -> &str {
-        &self.url
+    /// URL for the `<link>` in pages, including the content hash; `None` with the default themes.
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
     }
 
-    /// Route `GET /assets/code-theme.css`, cached like the embedded assets.
+    /// Route `GET /assets/code-theme.css`, cached like the embedded assets; no route with the
+    /// default themes.
     pub fn routes(&self) -> Router {
-        let css = self.css.clone();
+        let Some(css) = &self.css else {
+            return Router::new();
+        };
+        let css = css.clone();
         Router::new().route(
             CODE_THEME_PATH,
             get(move || async move {
@@ -263,169 +357,29 @@ impl CodeTheme {
 
 #[cfg(test)]
 impl Default for CodeTheme {
-    /// The default themes (`InspiredGitHub`, `base16-ocean.dark`).
+    /// The default themes (`Dark Factory` for both schemes): no stylesheet.
     fn default() -> Self {
         let defaults = df_core::config::CodeThemes::default();
-        Self::new(&defaults.light, &defaults.dark).expect("default themes are bundled")
+        Self::new(&defaults.light, &defaults.dark).expect("default themes are valid")
     }
 }
 
-/// Highlights fenced code by its language token. Only the language decides: no fallback to the
-/// first line or the content.
-struct Highlighter {
-    syntaxes: SyntaxSet,
+/// Highlights fenced code by its language token, within the time budget of the Markdown text
+/// (D4). Only the language decides: no fallback to the first line or the content.
+struct FenceHighlighter<'a> {
+    budget: &'a highlight::Budget,
 }
 
-impl Highlighter {
-    fn highlight(&self, lang: &str, code: &str) -> Option<String> {
-        self.highlight_with(lang, code, false)
-    }
-
-    /// `by_extension`: `token` is a file extension, else a fence language.
-    fn highlight_with(&self, token: &str, code: &str, by_extension: bool) -> Option<String> {
-        let lang = token;
-        if lang.is_empty() || code.len() > MAX_HIGHLIGHT_BYTES {
-            return None;
-        }
-        let syntax = if by_extension {
-            self.syntaxes.find_syntax_by_extension(lang)?
-        } else {
-            self.syntaxes.find_syntax_by_token(lang)?
-        };
-        // One DEBUG span per call, with the name of the syntect syntax (not the extension or
-        // fence language, which come from the agent) and the input size, so that
-        // `RUST_LOG=info,df_web=debug` shows which language is slow.
-        let span = tracing::debug_span!(
-            "syntax.highlight",
-            syntax.name = %syntax.name,
-            input.bytes = code.len() as u64,
-        );
-        let _entered = span.enter();
-        let _phase = timing::track(timing::Phase::Highlight);
-        let mut generator = ClassedHTMLGenerator::new_with_class_style(
-            syntax,
-            &self.syntaxes,
-            ClassStyle::SpacedPrefixed {
-                prefix: CLASS_PREFIX,
-            },
-        );
-        for line in LinesWithEndings::from(code) {
-            // A parse error deliberately falls back to plain escaped text: the block is shown
-            // unhighlighted rather than failing the message.
-            generator
-                .parse_html_for_line_which_includes_newline(line)
-                .ok()?;
-        }
-        Some(generator.finalize())
-    }
-}
-
-/// The opening tags of the spans a line inherits from the lines above: one per scope on `stack`,
-/// with the classes `line_tokens_to_classed_spans` gives that scope.
-fn open_spans(stack: &ScopeStack) -> String {
-    stack
-        .as_slice()
-        .iter()
-        .fold(String::new(), |mut html, scope| {
-            let classes = scope
-                .build_string()
-                .split('.')
-                .map(|atom| format!("{CLASS_PREFIX}{atom}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            write!(html, r#"<span class="{classes}">"#).expect("writing to a String cannot fail");
-            html
-        })
-}
-
-impl Highlighter {
-    fn highlight_lines(
-        &self,
-        extension: &str,
-        text: &str,
-        emphasis: Option<&Emphasis>,
-    ) -> Option<Vec<Markup>> {
-        if extension.is_empty() || text.len() > MAX_HIGHLIGHT_BYTES {
-            return None;
-        }
-        let style = ClassStyle::SpacedPrefixed {
-            prefix: CLASS_PREFIX,
-        };
-        let syntax = self.syntaxes.find_syntax_by_extension(extension)?;
-        let span = tracing::debug_span!(
-            "syntax.highlight",
-            syntax.name = %syntax.name,
-            input.bytes = text.len() as u64,
-        );
-        let _entered = span.enter();
-        let _phase = timing::track(timing::Phase::Highlight);
-        let mut parser = ParseState::new(syntax);
-        // One open span per scope on the stack.
-        let mut stack = ScopeStack::new();
-        let mut lines = Vec::new();
-        let mut produced = 0;
-        for (index, line) in LinesWithEndings::from(text).enumerate() {
-            let ops = parser.parse_line(line, &self.syntaxes).ok()?;
-            let mut html = String::new();
-            let mut rest = ops.as_slice();
-            let segments = emphasis.map_or_else(
-                || vec![(0..line.len(), false)],
-                |emphasis| emphasis.segments(index, line.len()),
-            );
-            for (segment, emphasised) in segments {
-                // A range outside the line or inside a character is a caller's mistake.
-                let segment_text = line.get(segment.clone())?;
-                // The ops of the segment, shifted to its start: those before its end and the
-                // pops at its end, so a scope that ends with the segment closes in it. Each
-                // segment is a closed fragment that reopens the scopes of the stack, like a line.
-                let last = segment.end == line.len();
-                let count = rest
-                    .iter()
-                    .take_while(|(i, _)| *i < segment.end || last)
-                    .count();
-                let (own, tail) = rest.split_at(count);
-                let pops = tail
-                    .iter()
-                    .take_while(|(i, op)| *i == segment.end && matches!(op, ScopeStackOp::Pop(_)))
-                    .count();
-                let (pops, tail) = tail.split_at(pops);
-                rest = tail;
-                let segment_ops: Vec<_> = own
-                    .iter()
-                    .chain(pops)
-                    .map(|(i, op)| Some((i.checked_sub(segment.start)?, op.clone())))
-                    .collect::<Option<_>>()?;
-                let open = open_spans(&stack);
-                let (spans, _) =
-                    line_tokens_to_classed_spans(segment_text, &segment_ops, style, &mut stack)
-                        .ok()?;
-                let fragment = format!("{open}{spans}{}", "</span>".repeat(stack.len()));
-                if let (true, Some(Emphasis { class, .. })) = (emphasised, emphasis) {
-                    write!(html, r#"<span class="{class}">{fragment}</span>"#)
-                        .expect("writing to a String cannot fail");
-                } else {
-                    html.push_str(&fragment);
-                }
-            }
-            html.retain(|c| c != '\n' && c != '\r');
-            produced += html.len();
-            if produced > MAX_LINES_HTML_BYTES {
-                return None;
-            }
-            lines.push(PreEscaped(html));
-        }
-        Some(lines)
-    }
-}
-
-impl SyntaxHighlighterAdapter for Highlighter {
+impl SyntaxHighlighterAdapter for FenceHighlighter<'_> {
     fn write_highlighted(
         &self,
         output: &mut dyn fmt::Write,
         meta: &SyntaxHighlightMeta<'_>,
     ) -> fmt::Result {
-        match self.highlight(meta.lang, meta.code) {
-            Some(highlighted) => output.write_str(&highlighted),
+        match highlight::parts(meta.lang, meta.code, self.budget) {
+            Some(parts) => output.write_str(&highlight::to_html(meta.code, &parts)),
+            // A text that is not highlighted deliberately falls back to plain escaped text: the
+            // block is shown unhighlighted rather than failing the message.
             None => write!(output, "{}", html! { (meta.code) }.into_string()),
         }
     }

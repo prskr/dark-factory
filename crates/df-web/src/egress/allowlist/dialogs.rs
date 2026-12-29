@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use super::origin::{Origin, ReturnTo};
 use super::{
-    ALLOWLIST, ANY_PORT, Effect, RuleForm, region_markup, validate_k8s_name, validate_port,
-    validate_ports,
+    ALLOWLIST, ANY_PORT, Effect, RuleForm, ScopeName, region_markup, validate_k8s_name,
+    validate_port, validate_ports,
 };
 use crate::WebState;
 use crate::auth::CurrentUser;
@@ -316,10 +316,11 @@ fn host_form(
         (false, true) => "Add deny rule",
         (false, false) => "Add rule",
     };
-    let task_value = match mode {
+    // The rule's own task as the first "Applies to" option when editing a task rule.
+    let task_scope = match mode {
         Mode::Edit {
             task: Some(task), ..
-        } => Some(format!("task:{task}")),
+        } => Some(ScopeName::Task(task.as_str())),
         _ => None,
     };
     html! {
@@ -338,9 +339,9 @@ fn host_form(
                 div class="min-w-0 flex-1" { (field("Applies to", "project", errors, None, html! {
                     div class="relative" {
                         select id="project" name="project" class={(INPUT_CLASS) " " (SELECT_CLASS)} x-ref="project" ":disabled"="deny" disabled[deny] {
-                            @if let Some(task_value) = &task_value {
-                                option value=(task_value) selected[!deny && *task_value == values.project] {
-                                    "Task " (task_value.trim_start_matches("task:"))
+                            @if let Some(scope) = task_scope {
+                                option value=(scope.value()) selected[!deny && scope.value() == values.project] {
+                                    (scope.label())
                                 }
                             }
                             option value="" selected[values.project.is_empty() || deny] { "Every project (instance)" }
@@ -414,7 +415,7 @@ fn service_form(
 /// The values of the stored rule `entry`, for the edit dialog.
 fn values_of(entry: &EntryRecord, origin: Origin) -> RuleForm {
     let project = match (&entry.task_key, &entry.project_key) {
-        (Some(task), _) => format!("task:{task}"),
+        (Some(task), _) => ScopeName::Task(task.as_str()).value(),
         (None, Some(project)) => project.clone(),
         (None, None) => String::new(),
     };
@@ -615,25 +616,28 @@ async fn resolve_scope(
     errors: &mut FormErrors,
 ) -> Result<Option<HostScope>, Box<Response>> {
     // A deny rule applies to the instance; its field is disabled.
-    if value.is_empty() || matches!(stored.kind, EntryKind::HttpDeny { .. }) {
+    if matches!(stored.kind, EntryKind::HttpDeny { .. }) {
         return Ok(Some(HostScope::Instance));
     }
-    if let Some(task) = value.strip_prefix("task:") {
-        return Ok(match (stored.task_key.as_deref(), stored.task_id) {
+    match ScopeName::parse(value) {
+        ScopeName::Instance => Ok(Some(HostScope::Instance)),
+        ScopeName::Task(task) => Ok(match (stored.task_key.as_deref(), stored.task_id) {
             (Some(key), Some(id)) if key == task => Some(HostScope::Task(id)),
             _ => {
                 errors.add("project", "Unknown scope.");
                 None
             }
-        });
-    }
-    match df_db::catalog::get_project_by_key(&state.pool, value).await {
-        Ok(Some(project)) => Ok(Some(HostScope::Project(project.id))),
-        Ok(None) => {
-            errors.add("project", "Unknown project.");
-            Ok(None)
+        }),
+        ScopeName::Project(key) => {
+            match df_db::catalog::get_project_by_key(&state.pool, key).await {
+                Ok(Some(project)) => Ok(Some(HostScope::Project(project.id))),
+                Ok(None) => {
+                    errors.add("project", "Unknown project.");
+                    Ok(None)
+                }
+                Err(e) => Err(Box::new(internal_error(&e))),
+            }
         }
-        Err(e) => Err(Box::new(internal_error(&e))),
     }
 }
 

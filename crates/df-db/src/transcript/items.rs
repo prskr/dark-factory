@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use df_proto::transcript::v1::{
     AgentMessage, ContentBlock, Event, Item, StopReason, ToolCall, ToolCallStatus, ToolCallUpdate,
-    content_block, event, item,
+    content_block, embedded_resource, event, item,
 };
 use jiff::Timestamp;
 use serde_json::Value;
@@ -315,6 +315,24 @@ fn text_of(block: &ContentBlock) -> Option<&str> {
         Some(content_block::Kind::Text(text)) => Some(&text.text),
         _ => None,
     }
+}
+
+/// Whether a message with these content blocks shows no bubble: every block is a text block
+/// (or an embedded text resource) whose text is only whitespace, and a block without a kind
+/// shows nothing. Any other block shows a marker and makes the message visible. This must
+/// agree with `block_text` in df-web, the rendering of the blocks: `blocks_text(..).trim()` is
+/// empty exactly when this returns true (D10). The writer uses it to record the revision from
+/// which a page shows the message in `created_revision`.
+pub fn content_is_blank(blocks: &[ContentBlock]) -> bool {
+    blocks.iter().all(|block| match &block.kind {
+        Some(content_block::Kind::Text(text)) => text.text.trim().is_empty(),
+        Some(content_block::Kind::Resource(resource)) => match &resource.contents {
+            Some(embedded_resource::Contents::Text(text)) => text.trim().is_empty(),
+            _ => false,
+        },
+        None => true,
+        _ => false,
+    })
 }
 
 fn chunk_block(event: &Event) -> Option<ContentBlock> {

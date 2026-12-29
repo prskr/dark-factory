@@ -74,16 +74,19 @@ pub(in crate::egress) fn effect_badge(record: &EntryRecord) -> Markup {
 }
 
 /// The host (with its icon) or the cluster service of a rule; `below` goes on a line under it.
+/// The truncated target carries the full target as `title`, like the accessible names
+/// of the action buttons.
 pub(in crate::egress) fn target_cell(
     record: &EntryRecord,
     projects: &ProjectHosts,
     below: Markup,
 ) -> Markup {
+    let full_target = target(record);
     let line = match &record.kind {
         EntryKind::HttpHost { host, .. } | EntryKind::HttpDeny { host } => html! {
             span class="flex items-center gap-3" {
                 (host_icon(host, HostIconSize::Table, projects))
-                span class="min-w-0 truncate font-mono text-meta" { (host) }
+                span class="min-w-0 truncate font-mono text-meta" title=(full_target) { (host) }
             }
         },
         EntryKind::ClusterService {
@@ -91,7 +94,7 @@ pub(in crate::egress) fn target_cell(
         } => html! {
             span class="flex items-center gap-3" {
                 span aria-hidden="true" class="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-sunk text-muted [&>svg]:size-4" { (icon(Icon::Server)) }
-                span class="min-w-0 truncate font-mono text-meta" { (namespace) "/" (service) }
+                span class="min-w-0 truncate font-mono text-meta" title=(full_target) { (namespace) "/" (service) }
                 (tone_badge(Tone::Waiting, "cluster service"))
             }
         },

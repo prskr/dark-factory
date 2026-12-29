@@ -11,6 +11,7 @@ use super::deny;
 use super::details::reason_explanation;
 use super::filter::is_blocked;
 use super::toast::highlight_href;
+use crate::components::labels::display_count;
 use crate::components::{HostIconSize, ICON_BUTTON_CLASS, Icon, Tone, host_icon, icon, tone_badge};
 
 const CELL: &str = "px-3 py-3";
@@ -111,7 +112,6 @@ pub(super) fn task_label(event: &FlowEvent) -> String {
 }
 
 /// How long the connection lasted: `12 ms`, `3.4 s`, `2:05`. Empty while it is open.
-#[expect(clippy::cast_precision_loss, reason = "display only")]
 pub(super) fn duration_label(event: &FlowEvent) -> String {
     let Some(duration) = event
         .duration
@@ -128,16 +128,15 @@ pub(super) fn duration_label(event: &FlowEvent) -> String {
         .max(0);
     match millis {
         ..1000 => format!("{millis} ms"),
-        1000..60_000 => format!("{:.1} s", millis as f64 / 1000.0),
+        1000..60_000 => format!("{:.1} s", display_count(millis) / 1000.0),
         _ => format!("{}:{:02}", millis / 60_000, millis / 1000 % 60),
     }
 }
 
 /// `512 B`, `1.5 KB`, `3.2 MB`.
-#[expect(clippy::cast_precision_loss, reason = "display only")]
 pub(super) fn bytes_label(bytes: u64) -> String {
     const KB: f64 = 1024.0;
-    let value = bytes as f64;
+    let value = display_count(bytes);
     if bytes < 1024 {
         format!("{bytes} B")
     } else if value < KB * KB {
@@ -600,7 +599,36 @@ mod tests {
         assert_eq!(bytes_label(0), "0 B");
         assert_eq!(bytes_label(1023), "1023 B");
         assert_eq!(bytes_label(1024), "1.0 KB");
+        assert_eq!(bytes_label(1536), "1.5 KB");
         assert_eq!(bytes_label(5 * 1024 * 1024), "5.0 MB");
         assert!(bytes_label(u64::MAX).ends_with("GB"));
+    }
+
+    #[test]
+    fn durations_are_short_labels() {
+        let mut flow = event(Verdict::Allowed, Phase::Closed);
+        flow.duration = Some(Duration {
+            seconds: 0,
+            nanos: 12_000_000,
+        });
+        assert_eq!(duration_label(&flow), "12 ms");
+        flow.duration = Some(Duration {
+            seconds: 3,
+            nanos: 400_000_000,
+        });
+        assert_eq!(duration_label(&flow), "3.4 s");
+        flow.duration = Some(Duration {
+            seconds: 125,
+            nanos: 0,
+        });
+        assert_eq!(duration_label(&flow), "2:05");
+        // An open flow shows no duration, even with one: the gateway sets the elapsed time when
+        // the destination connects, and only a closed flow shows it.
+        let mut open = event(Verdict::Allowed, Phase::Opened);
+        open.duration = Some(Duration {
+            seconds: 3,
+            nanos: 400_000_000,
+        });
+        assert_eq!(duration_label(&open), "");
     }
 }
