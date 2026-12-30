@@ -338,7 +338,7 @@ filegroup(
     srcs = glob(["**/*.json"]),
     visibility = ["//visibility:public"],
 )""",
-    commit = "b2fda0af6c83ddb67f0f3190d0170c5daac622e6",
+    commit = "30883252474b5f2f5eba6a187d7bdc40da0678da",
     remote = "https://github.com/datreeio/CRDs-catalog.git",
     sparse_checkout_patterns = [
         "cert-manager.io",
