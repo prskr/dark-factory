@@ -254,6 +254,10 @@ _Avoid_: Stop, abort, delete
 The box in which a board member writes to an agent: a message on a task or chat, the first message of a new chat, or the description of a new task. On the page of a task or chat it is called the message box.
 _Avoid_: Prompt box, message editor
 
+**Message image**:
+An image a board member attaches to a message on a task or a chat. It is stored once by its content, shown in the transcript and reaches the run's agent as an image block in its prompt.
+_Avoid_: Attachment
+
 ### Transcript
 
 **Transcript**:

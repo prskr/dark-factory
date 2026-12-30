@@ -87,3 +87,4 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0084](0084-agpl-for-the-application-apache-for-contracts-and-plugin-sdk.md) | AGPL-3.0 for the application, Apache-2.0 for the contracts and the plugin SDK | Accepted |
 | [ADR-0085](0085-context-usage-comes-from-the-harness-usage-stays-gateway-only.md) | Context usage comes from the harness, usage stays gateway-only | Proposed (change `acp-context-usage-bar`) |
 | [ADR-0088](0088-highlighting-with-arborium.md) | Highlighting with arborium | Accepted (change `arborium-highlighting`) |
+| [ADR-0089](0089-message-images-are-content-addressed.md) | Message images are content-addressed and sent to the model unmodified | Proposed (change `message-images`) |
