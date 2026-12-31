@@ -224,7 +224,7 @@ The scheduler tears the sandbox down at connect + `maxWallClock` + 2 x `cancelGr
 | `completed` | `succeeded` | `in_review` (`completed`, done, for a subtask without a pull request: it has none to wait for) |
 | `end_turn` | `succeeded` | `waiting` |
 | `limit_reached` | `succeeded` | `limit_reached` |
-| `cancelled` | `cancelled` | `waiting` (`cancelled` if a board member cancelled the task) |
+| `cancelled` | `cancelled` | `waiting` (`cancelled` if a board member or the agent of the parent task cancelled the task) |
 | `blocked` | `blocked` | `waiting` |
 | `rate_limited` | `succeeded` | `rate_limited` with a resume time (the retry time, or one hour ahead) |
 | `failed` | `failed` | `failed` |
@@ -252,7 +252,7 @@ The events and what raises them:
 | connected | the runtime's first `Hello` |
 | turn started, turn ended | the runtime's phases `RUNNING` and `AWAITING_INPUT` |
 | finalize (`idle`, `budget`, `done`) | the idle timer, the budget timer, a board member marking the task done |
-| stop requested | a board member stopping the run or cancelling the task, the merge of the pull request |
+| stop requested | a board member stopping the run or cancelling the task, the parent's agent cancelling it with `cancel_subtask`, the merge of the pull request |
 | ended | the `RunReport`, a lost or failed sandbox |
 | overdue | the scheduler's timeout enforcement; it ends the run only if the run is still overdue when its row is locked |
 
@@ -266,7 +266,7 @@ follows from it alone, once per stream, also after a reconnect or on another rep
 |-------------------|--------|---------|
 | `idle` | the idle deadline (`runs.keepAliveSeconds`, `runs.chatKeepAliveSeconds` for a chat) | `Release` |
 | `budget` | the wall-clock budget (`runs.maxWallClockSeconds` + `runs.cancelGraceSeconds`) | `Cancel` ("wall-clock budget exceeded") |
-| `stop` | a board member's stop, cancelling the task, or the merge of the pull request | `Cancel` ("run stopped by a board member") |
+| `stop` | a board member's stop, cancelling the task (also by the parent's agent), or the merge of the pull request | `Cancel` ("run stopped") |
 | `done` | a board member marking the task done | `Cancel` ("task marked done") |
 
 A reason can change while the run is `finalizing`, and a session that already sent the command of
@@ -276,7 +276,7 @@ the old reason sends the new one once:
 - a board member marking the task done takes over a run that is `finalizing` for `idle`: `Cancel`
   ("task marked done") after the `Release`;
 - a stop that cancels the task takes over a run that is `finalizing` for `idle` or `budget`:
-  `Cancel` ("run stopped by a board member"), after the `Release` or the budget `Cancel`;
+  `Cancel` ("run stopped"), after the `Release` or the budget `Cancel`;
 - a run that is `finalizing` for `stop`, `done` or `budget` keeps its reason, except for the stop
   above; the budget and a done task never replace each other.
 
@@ -291,7 +291,8 @@ result and runs its effects in the caller's transaction. Besides the table above
 
 - A run that ends with `completed` records `tasks.first_completed_at` (once), releases the tasks
   that depend on it and wakes the parent. A task marked done records `first_done_at`, releases and
-  wakes the same way; a task that ends `failed` or is cancelled wakes its parent.
+  wakes the same way; a task that ends `failed` or is cancelled by a board member wakes its parent;
+  a cancel by the parent's own `cancel_subtask` does not.
 - A dependent leaves `awaiting_dependencies` for `queued` when all its dependencies are satisfied
   (`completion`: `first_completed_at` or `first_done_at` is set; `done`: `first_done_at` is set).
   It leaves the status once.
@@ -305,7 +306,7 @@ result and runs its effects in the caller's transaction. Besides the table above
   stall and what the message contains: [Delegation](../../using/delegation.md#the-parent-hears-of-a-stalled-child).
 - Cross-task effects lock only the other task's row, never its run rows.
 
-The factory tools `create_task`, `list_personas` and `send_message` are described in
+The factory tools `create_task`, `list_personas`, `send_message` and `cancel_subtask` are described in
 [Delegate work between agents](../../using/delegation.md). `create_task` stores the title with
 source `agent`; a retried call (same `call_id`) returns the stored key and creates one task.
 

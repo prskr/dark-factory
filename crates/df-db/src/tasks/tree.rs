@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use df_core::config::TasksConfig;
-use df_core::task_transition::TaskEvent;
+use df_core::task_transition::{CancelledBy, TaskEvent};
 use df_core::{Principal, TaskId, TaskKey, TaskStatus};
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -143,10 +143,11 @@ pub async fn open_subtasks(
 /// (`lock_subtree`, the global order "runs, then task" of every other transaction), then
 /// `Cancelled` is applied to all of them at once, parents before children (design D6), so a
 /// child's `NotifyParent` finds its parent cancelled and wakes nobody. Only the root's parent is
-/// woken.
+/// woken, unless `cause` of the root is `ParentAgent`; the rest get `Ancestor`.
 pub(super) async fn cancel_subtree(
     tx: &mut Transaction<'_, Postgres>,
     root: TaskId,
+    cause: CancelledBy,
     actor: &Principal,
 ) -> Result<(), DbError> {
     let tree = lock_subtree(tx, root).await?.tree;
@@ -154,12 +155,14 @@ pub(super) async fn cancel_subtree(
         .iter()
         .filter(|task| task.depth == 0 || !task.is_final())
         .map(|task| {
-            (
-                TaskId::from_uuid(task.id),
-                TaskEvent::Cancelled {
-                    via: (task.depth > 0).then(|| task.root_key.clone()),
-                },
-            )
+            let by = if task.depth > 0 {
+                CancelledBy::Ancestor {
+                    via: task.root_key.clone(),
+                }
+            } else {
+                cause.clone()
+            };
+            (TaskId::from_uuid(task.id), TaskEvent::Cancelled { by })
         })
         .collect();
     apply_task_events(tx, &events, actor).await?;
@@ -263,9 +266,14 @@ pub(super) async fn lock_subtree(
     )
     .fetch_all(&mut **tx)
     .await?;
+    // The root's parent is locked with them (design D6 of `cancel-subtask-tool`): "Mark done",
+    // a merge and a cancel of the parent lock it before its subtasks, because it is older, and
+    // closing the root's requests locks it after them.
+    let mut task_rows = ids.clone();
+    task_rows.extend(tree.first().and_then(|root| root.parent_id));
     sqlx::query!(
         r#"SELECT 1 AS "locked!" FROM tasks WHERE id = ANY($1) ORDER BY id FOR UPDATE"#,
-        &ids
+        &task_rows
     )
     .fetch_all(&mut **tx)
     .await?;

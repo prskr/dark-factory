@@ -37,7 +37,12 @@ fn a_chat_cannot_be_marked_done_or_cancelled() {
     for status in [Waiting, Blocked, Failed, Queued] {
         let done = transition(&chat(status), TaskEvent::MarkedDone(DoneBy::Board));
         assert_eq!(done, Err(Rejected::Chat), "{status}");
-        let cancelled = transition(&chat(status), TaskEvent::Cancelled { via: None });
+        let cancelled = transition(
+            &chat(status),
+            TaskEvent::Cancelled {
+                by: CancelledBy::Board,
+            },
+        );
         assert_eq!(cancelled, Err(Rejected::Chat), "{status}");
     }
 }

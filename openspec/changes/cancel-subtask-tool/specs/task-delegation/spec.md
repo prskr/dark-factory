@@ -1,5 +1,30 @@
 # Spec Delta
 
+## MODIFIED Requirements
+
+### Requirement: Parent wakes when a child ends
+When a child completes (its run ends with outcome `completed`), becomes Done, fails or is cancelled not by the parent's own agent, the control plane SHALL queue one message on its parent in the same transaction, authored by the system principal with reason `task.child_ended`. Each event SHALL produce its own message; a completion and Done in the same transition (a read-only subtask) count as one event. A waiting child SHALL NOT cause it; for a stall see "Parent hears of a stalled child".
+
+#### Scenario: Child completes
+- **WHEN** child `DF-21` of `DF-20` ends a run with outcome `completed` while `DF-20` is `in_review`
+- **THEN** a message with reason `task.child_ended` is queued on `DF-20` and `DF-20` becomes `queued`
+
+#### Scenario: Completion, then merge
+- **WHEN** child `DF-21` completes and later its PR is merged
+- **THEN** its parent receives two messages, one for the Completion and one for Done
+
+#### Scenario: Child fails
+- **WHEN** child `DF-21` ends a run with outcome `failed`
+- **THEN** its parent receives a `task.child_ended` message saying it failed and why
+
+#### Scenario: Child cancelled
+- **WHEN** a board member cancels child `DF-21`
+- **THEN** its parent receives a `task.child_ended` message saying it was cancelled
+
+#### Scenario: Child waits for a human
+- **WHEN** child `DF-21` asks a blocking question with `to: human`, ends its turn and later becomes `blocked`
+- **THEN** its parent receives no message
+
 ## ADDED Requirements
 
 ### Requirement: Parent cancels its own subtask

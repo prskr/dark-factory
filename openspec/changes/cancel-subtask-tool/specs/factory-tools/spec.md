@@ -50,7 +50,7 @@ The description of `cancel_subtask` SHALL say that it is for a subtask whose wor
 - **THEN** the forge is asked to merge once and both requests get the same result
 
 ### Requirement: Tools acting beyond the run's task
-`create_task` SHALL create tasks in the run's project, `send_message` SHALL act on children of the run's task, `merge_subtask_pr` and `cancel_subtask` on its subtasks, `list_artifacts` and `read_artifact` on related tasks, `remember`, `recall` and `forget` on the run's memory scopes (`agent-memory`), `search_history` SHALL read the tasks and transcripts of the run's project, and `read_pull_request_feedback` and `comment_on_pull_request` of a read-only subtask act on its base task's PR.
+`create_task` SHALL create tasks in the run's project, `send_message` SHALL act on the children of the run's task, `merge_subtask_pr` and `cancel_subtask` on its subtasks, `list_artifacts` and `read_artifact` on related tasks, `remember`, `recall` and `forget` on the run's memory scopes (`agent-memory`), `search_history` SHALL read the tasks and transcripts of the run's project, and `read_pull_request_feedback` and `comment_on_pull_request` of a read-only subtask on its base task's PR.
 
 #### Scenario: History of another task
 - **WHEN** the agent of `DF-40` calls `search_history` and `DF-31` has a matching message

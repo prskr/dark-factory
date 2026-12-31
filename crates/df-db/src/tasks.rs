@@ -1347,32 +1347,6 @@ async fn open_turn_id(
     })
 }
 
-/// A board member cancels a task (design D2): one transaction sets `cancelled`, discards the
-/// undelivered messages, closes the pending requests (`task-cancelled`), stops the active run
-/// as in [`stop_run`] and audits `task.cancel`. The same happens to each descendant that is not
-/// `completed`, `failed` or `cancelled` (`task-tree` "Cancelling a subtree", `tree::cancel_subtree`).
-/// A `completed` or `cancelled` task is rejected with [`DbError::Conflict`]. The PR and the issue
-/// are not touched.
-pub async fn cancel_task(pool: &PgPool, task_id: TaskId, actor: Principal) -> Result<(), DbError> {
-    // A reopened descendant rolls back and retries, bounded by subtree_retry_or_fail.
-    let mut attempt = 1;
-    loop {
-        let mut tx = pool.begin().await?;
-        match tree::cancel_subtree(&mut tx, task_id, &actor).await {
-            Ok(()) => {
-                tx.commit().await?;
-                return Ok(());
-            }
-            Err(DbError::SubtreeChanged) => {
-                tx.rollback().await?;
-                subtree_retry_or_fail(attempt)?;
-                attempt += 1;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
-
 /// Records what a run that ended reported for its task: the harness session (kept if empty) and
 /// whether the task branch diverged (sticky).
 pub(crate) async fn record_run_report(
@@ -1447,9 +1421,11 @@ async fn set_title_in(
     Ok(changed)
 }
 
+mod cancel;
 mod closing;
 mod merge;
 mod tree;
+pub use cancel::{cancel_subtask, cancel_task};
 pub use closing::{ClosingCancel, ClosingCancelReason};
 pub use merge::{
     MERGED_REASON, complete_on_merge_as_tx, complete_on_merge_locked_tx, complete_on_merge_tx,

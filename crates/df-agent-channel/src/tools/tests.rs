@@ -72,7 +72,7 @@ fn forge_error_for_a_refused_request_shows_the_forge_message_and_the_access_hint
 
 #[test]
 fn embedded_schemas_compile() {
-    assert_eq!(VALIDATORS.len(), 28);
+    assert_eq!(VALIDATORS.len(), 29);
 }
 
 #[tokio::test]

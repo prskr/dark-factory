@@ -92,12 +92,12 @@ pub use task_retention::{
 pub use tasks::{
     AttachedPr, ClosingCancel, ClosingCancelReason, DelegationLimit, NewDependency, NewTask,
     OpenSubtask, SubtaskToMerge, SubtreeLock, TaskMessageRow, TaskPlacement, TaskRow, base_branch,
-    cancel_task, claim_held_back_messages, complete_on_merge_as_tx, complete_on_merge_locked_tx,
-    complete_on_merge_tx, create_task, create_task_on, create_task_on_tx, create_task_tx,
-    edit_queued_message, format_assignment_prompt, get_task, interrupt_turn,
-    list_undelivered_messages, lock_task_status, mark_prompt_delivered, mark_task_done,
-    open_subtasks, queue_message, queue_message_tx, remove_queued_message, rename_task,
-    set_task_title, stop_run, subtask_to_merge, text_block,
+    cancel_subtask, cancel_task, claim_held_back_messages, complete_on_merge_as_tx,
+    complete_on_merge_locked_tx, complete_on_merge_tx, create_task, create_task_on,
+    create_task_on_tx, create_task_tx, edit_queued_message, format_assignment_prompt, get_task,
+    interrupt_turn, list_undelivered_messages, lock_task_status, mark_prompt_delivered,
+    mark_task_done, open_subtasks, queue_message, queue_message_tx, remove_queued_message,
+    rename_task, set_task_title, stop_run, subtask_to_merge, text_block,
 };
 
 /// Embedded database migrations from `crates/df-db/migrations`.

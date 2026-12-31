@@ -228,6 +228,26 @@ pub enum DoneBy {
     Parent { via: String },
 }
 
+/// What caused a cancel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CancelledBy {
+    /// A board member cancelled the task itself.
+    Board,
+    /// The agent of the parent task cancelled it. Like `Board`, but the parent is not woken
+    /// (its agent has the result of the call) and the audit entry holds `reason`.
+    ParentAgent { reason: String },
+    /// The cancel of an ancestor took the task along; `via` is the key of that ancestor.
+    Ancestor { via: String },
+}
+
+impl CancelledBy {
+    /// Whether the parent of the cancelled task is woken: not after its own agent's cancel.
+    #[must_use]
+    pub fn wakes_parent(&self) -> bool {
+        !matches!(self, Self::ParentAgent { .. })
+    }
+}
+
 /// The facts of a run end the status rules read. `now` and the limits are fields so the
 /// function stays pure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -307,10 +327,9 @@ pub enum TaskEvent {
     TurnEnded,
     RunEnded(RunEnded),
     MarkedDone(DoneBy),
-    /// A board member cancelled the task. `via` is the key of the task whose cancellation took
-    /// this one along (a descendant of a cancelled task); `None` for the task cancelled itself.
+    /// The task was cancelled.
     Cancelled {
-        via: Option<String>,
+        by: CancelledBy,
     },
     /// A task this one depends on completed or became done (an effect of that task's event).
     DependencySatisfied,
@@ -505,7 +524,7 @@ fn apply_event(task: &TaskSnapshot, event: TaskEvent) -> Result<Transition, Reje
         TaskEvent::TurnEnded => turn_ended(task),
         TaskEvent::RunEnded(end) => run_ended(task, &end),
         TaskEvent::MarkedDone(by) => return marked_done(task, by),
-        TaskEvent::Cancelled { via } => return cancelled(task, via),
+        TaskEvent::Cancelled { by } => return cancelled(task, by),
         TaskEvent::DependencySatisfied => dependency_satisfied(task),
         TaskEvent::ChildEnded(child) => child_ended(task, &child),
         TaskEvent::ChildStalled(child) => child_stalled(task, &child),
@@ -906,7 +925,7 @@ fn marked_done(task: &TaskSnapshot, by: DoneBy) -> Result<Transition, Rejected> 
     }
 }
 
-fn cancelled(task: &TaskSnapshot, via: Option<String>) -> Result<Transition, Rejected> {
+fn cancelled(task: &TaskSnapshot, by: CancelledBy) -> Result<Transition, Rejected> {
     if task.kind == TaskKind::Chat {
         return Err(Rejected::Chat);
     }
@@ -914,8 +933,17 @@ fn cancelled(task: &TaskSnapshot, via: Option<String>) -> Result<Transition, Rej
         return Err(Rejected::Cancel(task.status));
     }
     let mut details = json!({ "old_status": task.status });
-    if let (Some(via), Some(object)) = (via, details.as_object_mut()) {
-        object.insert("via".into(), json!(via));
+    let notify_parent = by.wakes_parent();
+    if let Some(object) = details.as_object_mut() {
+        match by {
+            CancelledBy::Board => {}
+            CancelledBy::ParentAgent { reason } => {
+                object.insert("reason".into(), json!(reason));
+            }
+            CancelledBy::Ancestor { via } => {
+                object.insert("via".into(), json!(via));
+            }
+        }
     }
     let mut next = Transition {
         status: TaskStatus::Cancelled,
@@ -924,7 +952,7 @@ fn cancelled(task: &TaskSnapshot, via: Option<String>) -> Result<Transition, Rej
     };
     // Design D3 of `wake-parent-on-stopped-subtask`: a cancel starts the count of stalls again.
     next.stalls_in_a_row = 0;
-    Ok(next
+    next = next
         .with(Effect::DiscardMessages)
         .with(Effect::StopRun(StopScope::IncludingFinalizing))
         .with(Effect::CloseRequests {
@@ -935,8 +963,11 @@ fn cancelled(task: &TaskSnapshot, via: Option<String>) -> Result<Transition, Rej
             details,
         })
         .with(Effect::Publish(Notice::TaskMessageChanged))
-        .with(Effect::Publish(Notice::TaskChanged))
-        .with(Effect::NotifyParent(ChildEnd::Cancelled)))
+        .with(Effect::Publish(Notice::TaskChanged));
+    if notify_parent {
+        next = next.with(Effect::NotifyParent(ChildEnd::Cancelled));
+    }
+    Ok(next)
 }
 
 /// The last dependency of a task that never started releases it; its assignment prompt is queued
@@ -1027,7 +1058,7 @@ pub fn child_stalled_text(child: &ChildStalled) -> String {
         lines.push(format!("PR: {url}"));
     }
     lines.push(
-        "Continue it with send_message (answer what it asks, or name the next step), or ask a person to cancel it if its work is not needed any more."
+        "Continue it with send_message (answer what it asks, or name the next step), or cancel it with cancel_subtask if its work is not needed any more."
             .to_string(),
     );
     match &child.last_text {

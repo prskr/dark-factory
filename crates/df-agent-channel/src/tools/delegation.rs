@@ -14,9 +14,11 @@ use serde_json::{Value, json};
 
 use super::{Outcome, agent, forge_error, text_arg};
 
+mod cancel;
 mod merge;
 use crate::ChannelContext;
 use crate::error::ChannelError;
+pub(super) use cancel::cancel_subtask;
 use df_orchestrator::OrchestratorError;
 use df_orchestrator::run_context::RunContext;
 pub(super) use merge::merge_subtask_pr;
@@ -183,7 +185,8 @@ pub(super) async fn open_subtasks_outcome(
         "you cannot complete the task yet: these subtasks are still open: {list}. A subtask is open \
          until it is finished (in review without a pull request into your branch, done, failed or \
          cancelled). End your turn to be woken when they end, or merge their pull requests with \
-         merge_subtask_pr if the project allows it; then call complete_task again."
+         merge_subtask_pr if the project allows it, or cancel those you don't need any more with \
+         cancel_subtask; then call complete_task again."
     ))))
 }
 
@@ -321,6 +324,8 @@ fn parse_dependencies(args: &Value) -> Result<Vec<NewDependency>, String> {
         .collect()
 }
 
+#[cfg(test)]
+mod cancel_tests;
 #[cfg(test)]
 mod issue_tests;
 #[cfg(test)]

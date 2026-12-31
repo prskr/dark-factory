@@ -14,7 +14,7 @@ use crate::task_events::{apply_task_event, set_status_for_test};
 use crate::tasks::tests::{audit_count, status_of};
 use crate::tasks::{TaskRow, get_task, mark_task_done};
 use crate::{Notification, Notifier};
-use df_core::task_transition::{DoneBy, RunEnded, TaskEvent};
+use df_core::task_transition::{CancelledBy, DoneBy, RunEnded, TaskEvent};
 use df_core::{Principal, RunId, RunOutcome, TaskStatus};
 use jiff::{SignedDuration, Timestamp};
 use sqlx::PgPool;
@@ -33,6 +33,12 @@ async fn asked_and_taken_in(pool: &PgPool, addressee: &TaskRow, subtask: &TaskRo
     set_status_for_test(pool, addressee.id, TaskStatus::Waiting).await;
     assert!(!question.addressed_to_humans());
     question
+}
+
+fn board_cancel() -> TaskEvent {
+    TaskEvent::Cancelled {
+        by: CancelledBy::Board,
+    }
 }
 
 async fn apply(pool: &PgPool, task: &TaskRow, event: TaskEvent) {
@@ -57,7 +63,7 @@ async fn a_cancelled_parent_readdresses_its_pending_question_to_humans() {
     let (parent, subtask) = parent_and_subtask(&pool).await;
     let question = asked_and_taken_in(&pool, &parent, &subtask).await;
 
-    apply(&pool, &parent, TaskEvent::Cancelled { via: None }).await;
+    apply(&pool, &parent, board_cancel()).await;
 
     let row = get_request(&pool, question.id).await.unwrap().unwrap();
     assert_eq!(row.state, RequestState::Pending);
@@ -185,14 +191,9 @@ async fn a_question_raised_while_its_parent_is_being_cancelled_waits_and_goes_to
     let pool = df_test_postgres::migrated_pool(&crate::MIGRATOR).await;
     let (parent, subtask) = parent_and_subtask(&pool).await;
     let mut cancelling = pool.begin().await.unwrap();
-    apply_task_event(
-        &mut cancelling,
-        parent.id,
-        TaskEvent::Cancelled { via: None },
-        &human(),
-    )
-    .await
-    .unwrap();
+    apply_task_event(&mut cancelling, parent.id, board_cancel(), &human())
+        .await
+        .unwrap();
 
     let asking = {
         let (pool, subtask) = (pool.clone(), subtask.clone());
@@ -235,7 +236,7 @@ async fn a_parent_cancelled_while_a_question_to_it_is_being_raised_readdresses_t
 
     let cancelling = {
         let (pool, parent) = (pool.clone(), parent.clone());
-        tokio::spawn(async move { apply(&pool, &parent, TaskEvent::Cancelled { via: None }).await })
+        tokio::spawn(async move { apply(&pool, &parent, board_cancel()).await })
     };
     df_test_postgres::wait_for_lock_wait(&pool).await;
     assert!(
@@ -270,7 +271,7 @@ async fn the_inbox_lists_and_counts_only_questions_addressed_to_humans() {
     );
     assert_eq!(pending_count(&pool).await.unwrap(), 1);
 
-    apply(&pool, &parent, TaskEvent::Cancelled { via: None }).await;
+    apply(&pool, &parent, board_cancel()).await;
 
     let listed = list_pending(&pool).await.unwrap();
     assert_eq!(listed.len(), 2);

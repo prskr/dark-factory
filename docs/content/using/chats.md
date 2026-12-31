@@ -82,7 +82,8 @@ A chat run differs from a task run:
   never completed. A chat run that started while memory was off for the project gets the
   instructions without the memory clause, because it has no memory tools.
 - **Tools.** A chat run is offered `set_task_title`, `report_progress`, `create_task`,
-  `list_personas`, `send_message`, `ask_question`, `answer_question`, `request_approval`,
+  `list_personas`, `send_message`, `cancel_subtask` (for the tasks the chat created),
+  `ask_question`, `answer_question`, `request_approval`,
   `list_issues`, `create_issue`, `search_history`, the [memory](agent-memory.md) tools `remember`,
   `recall` and `forget` (not when memory was off for the project at the start of the run), the
   [job tools](../architecture/agent-runs.md#jobs) `run_job` and `cancel_job` and the

@@ -215,3 +215,236 @@ async fn a_run_end_of_a_descendant_and_the_subtree_cancel_do_not_deadlock() {
         assert!(child_ended_messages(&env.pool, feature.id).await.is_empty());
     }
 }
+
+// The cancel by the agent of the parent (`task-delegation` "Parent cancels its own subtask").
+
+fn parent_agent(env: &Env, parent: &TaskRow) -> Principal {
+    Principal::agent(env.persona, "Linus", None, parent.id)
+}
+
+async fn cancel_by_agent(
+    env: &Env,
+    parent: &TaskRow,
+    child: &TaskRow,
+    reason: &str,
+) -> Result<df_core::task_transition::ChildEnded, DbError> {
+    cancel_subtask(
+        &env.pool,
+        env.project,
+        parent.id,
+        &child.key,
+        reason,
+        parent_agent(env, parent),
+    )
+    .await
+}
+
+/// The actor and the details of the `task.cancel` entries of the task.
+async fn cancel_entries(env: &Env, task: &TaskRow) -> Vec<(Principal, serde_json::Value)> {
+    let rows: Vec<(serde_json::Value, serde_json::Value)> = sqlx::query_as(
+        "SELECT actor, details FROM audit_log WHERE action = 'task.cancel' AND resource_id = $1",
+    )
+    .bind(task.id.to_string())
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(actor, details)| (serde_json::from_value(actor).unwrap(), details))
+        .collect()
+}
+
+// Scenario "Subtask not needed any more".
+#[tokio::test]
+async fn the_parents_agent_cancels_a_running_subtask_with_its_reason_in_the_audit_entry() {
+    let env = env().await;
+    let parent = env.task(None, None, None).await.unwrap();
+    let child = env.task(Some(parent.id), None, None).await.unwrap();
+    env.set_status(&parent, TaskStatus::Running).await;
+    env.set_status(&child, TaskStatus::Running).await;
+    let run = running_run(&env, &child).await;
+
+    let told = cancel_by_agent(&env, &parent, &child, "DF-32 covers this")
+        .await
+        .unwrap();
+
+    assert_eq!(stored(&env, &child).await, TaskStatus::Cancelled);
+    assert!(stop_requested(&env, run).await);
+    assert_eq!(told.key, child.key.to_string());
+    let [(actor, details)] = &cancel_entries(&env, &child).await[..] else {
+        panic!("one entry");
+    };
+    assert_eq!(*actor, parent_agent(&env, &parent));
+    assert_eq!(details["reason"], "DF-32 covers this");
+}
+
+// Scenarios "Pull request and descendants" and "Chat cancels a task": no job for the forge,
+// descendants audited with `via`, and no message for the parent, a chat here.
+#[tokio::test]
+async fn a_cancelled_subtask_with_a_pull_request_takes_its_descendants_along_and_wakes_nobody() {
+    let env = env().await;
+    let (chat, _) = crate::chats::create_chat(
+        &env.pool,
+        crate::chats::NewChat {
+            project_id: env.project,
+            persona_id: env.persona,
+            author: human(),
+            text: "Plan".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let child = env.task(Some(chat.id), None, None).await.unwrap();
+    let below = env.task(Some(child.id), None, None).await.unwrap();
+    env.set_pr(&child).await;
+    env.set_status(&child, TaskStatus::InReview).await;
+    env.set_status(&below, TaskStatus::Waiting).await;
+    let jobs = |env: &Env| {
+        let pool = env.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM outbox")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let before = jobs(&env).await;
+
+    cancel_by_agent(&env, &chat, &child, "not needed")
+        .await
+        .unwrap();
+
+    assert_eq!(stored(&env, &child).await, TaskStatus::Cancelled);
+    assert_eq!(stored(&env, &below).await, TaskStatus::Cancelled);
+    assert_eq!(jobs(&env).await, before);
+    let [(_, details)] = &cancel_entries(&env, &below).await[..] else {
+        panic!("one entry");
+    };
+    assert_eq!(details["via"], child.key.to_string());
+    assert!(child_ended_messages(&env.pool, chat.id).await.is_empty());
+}
+
+// Scenario "Dependent task does not start", and the result names it.
+#[tokio::test]
+async fn a_task_awaiting_the_cancelled_subtask_stays_waiting_and_the_result_names_it() {
+    let env = env().await;
+    let parent = env.task(None, None, None).await.unwrap();
+    let child = env.task(Some(parent.id), None, None).await.unwrap();
+    let mut input = new_task(env.project, env.persona, Some("Dependent"));
+    input.parent_id = Some(parent.id);
+    input.depends_on = vec![NewDependency {
+        key: child.key.clone(),
+        kind: DependencyKind::Done,
+    }];
+    let (dependent, _) = create_task(&env.pool, input).await.unwrap();
+    env.set_pr(&child).await;
+
+    let told = cancel_by_agent(&env, &parent, &child, "r").await.unwrap();
+
+    assert_eq!(
+        stored(&env, &dependent).await,
+        TaskStatus::AwaitingDependencies
+    );
+    assert_eq!(told.waiting_dependents, [dependent.key.to_string()]);
+    assert_eq!(told.pr_url.as_deref(), Some("https://forge/pr/5"));
+    assert!(child_ended_messages(&env.pool, parent.id).await.is_empty());
+}
+
+// Scenario "Subtask already ended".
+#[tokio::test]
+async fn a_closed_subtask_is_refused_without_an_audit_entry() {
+    let env = env().await;
+    let parent = env.task(None, None, None).await.unwrap();
+    for status in [TaskStatus::Completed, TaskStatus::Cancelled] {
+        let child = env.task(Some(parent.id), None, None).await.unwrap();
+        env.set_status(&child, status).await;
+
+        let err = cancel_by_agent(&env, &parent, &child, "r")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, DbError::Conflict(_)), "{err:?}");
+        assert_eq!(stored(&env, &child).await, status);
+    }
+    assert_eq!(audit_count(&env.pool, "task.cancel").await, 0);
+}
+
+// Scenario "Not an own subtask".
+#[tokio::test]
+async fn only_a_direct_subtask_of_the_calling_task_can_be_cancelled() {
+    let env = env().await;
+    let root = env.task(None, None, None).await.unwrap();
+    let mine = env.task(Some(root.id), None, None).await.unwrap();
+    let sibling = env.task(Some(root.id), None, None).await.unwrap();
+    let grandchild = env.task(Some(mine.id), None, None).await.unwrap();
+    for (caller, target) in [(&mine, &root), (&mine, &sibling), (&root, &grandchild)] {
+        let err = cancel_by_agent(&env, caller, target, "r")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DbError::NotFound(_)), "{err:?}");
+        assert_ne!(stored(&env, target).await, TaskStatus::Cancelled);
+    }
+    assert_eq!(audit_count(&env.pool, "task.cancel").await, 0);
+}
+
+// Scenario "Secret in the reason".
+#[tokio::test]
+async fn a_secret_in_the_reason_is_masked_in_the_audit_entry() {
+    let env = env().await;
+    let parent = env.task(None, None, None).await.unwrap();
+    let child = env.task(Some(parent.id), None, None).await.unwrap();
+    let token = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+
+    cancel_by_agent(&env, &parent, &child, &format!("token {token} leaked"))
+        .await
+        .unwrap();
+
+    assert_eq!(stored(&env, &child).await, TaskStatus::Cancelled);
+    let [(_, details)] = &cancel_entries(&env, &child).await[..] else {
+        panic!("one entry");
+    };
+    let reason = details["reason"].as_str().unwrap();
+    assert!(
+        !reason.contains(token) && reason.contains("leaked"),
+        "{reason}"
+    );
+}
+
+// Design D6: a transaction holds the parent's row and then locks the subtask, as "Mark done" of
+// the parent does. The cancel of a subtask that never ran must take the parent's row first, or
+// the two deadlock.
+#[tokio::test]
+async fn a_cancel_of_a_subtask_without_a_run_does_not_deadlock_with_a_change_of_its_parent() {
+    let env = env().await;
+    let parent = env.task(None, None, None).await.unwrap();
+    // The parent is older, so a transaction that locks by id takes it first.
+    let child = loop {
+        let child = env.task(Some(parent.id), None, None).await.unwrap();
+        if parent.id < child.id {
+            break child;
+        }
+    };
+    let mut changing = env.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(parent.id.as_uuid())
+        .execute(&mut *changing)
+        .await
+        .unwrap();
+    let cancelling = {
+        let (pool, project, key) = (env.pool.clone(), env.project, child.key.clone());
+        let (parent_id, agent) = (parent.id, parent_agent(&env, &parent));
+        tokio::spawn(
+            async move { cancel_subtask(&pool, project, parent_id, &key, "r", agent).await },
+        )
+    };
+    df_test_postgres::wait_for_lock_wait(&env.pool).await;
+
+    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+        .bind(child.id.as_uuid())
+        .execute(&mut *changing)
+        .await
+        .unwrap();
+    changing.commit().await.unwrap();
+
+    cancelling.await.unwrap().unwrap();
+    assert_eq!(stored(&env, &child).await, TaskStatus::Cancelled);
+}

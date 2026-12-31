@@ -55,7 +55,8 @@ pub enum FinalizeReason {
     Idle,
     /// The wall-clock budget is used up.
     Budget,
-    /// A board member stopped the run (or cancelled the task).
+    /// A board member stopped the run, the task was cancelled (also by its parent's agent) or
+    /// its pull request was merged.
     Stop,
     /// A board member marked the task done.
     Done,
@@ -78,7 +79,7 @@ impl FinalizeReason {
         match self {
             Self::Idle => RunCommand::Release,
             Self::Budget => RunCommand::Cancel("wall-clock budget exceeded"),
-            Self::Stop => RunCommand::Cancel("run stopped by a board member"),
+            Self::Stop => RunCommand::Cancel("run stopped"),
             Self::Done => RunCommand::Cancel("task marked done"),
         }
     }

@@ -329,7 +329,7 @@ async fn dependents(
 }
 
 /// What the parent is told about the child, read from the child's rows as they are now.
-async fn load_child_ended(
+pub(crate) async fn load_child_ended(
     tx: &mut Transaction<'_, Postgres>,
     child: TaskId,
     how: ChildEnd,

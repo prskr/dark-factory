@@ -576,6 +576,7 @@ async fn run_handler(
         "list_artifacts" => artifacts::list_artifacts(ctx, rc, args).await,
         "read_artifact" => artifacts::read_artifact(ctx, rc, args).await,
         "merge_subtask_pr" => delegation::merge_subtask_pr(ctx, rc, args).await,
+        "cancel_subtask" => delegation::cancel_subtask(ctx, rc, args).await,
         "list_pull_requests" => ci::list_pull_requests(ctx, rc, args).await,
         "read_ci_status" => ci::read_ci_status(ctx, rc, args).await,
         "read_ci_log" => ci::read_ci_log(ctx, rc, args).await,

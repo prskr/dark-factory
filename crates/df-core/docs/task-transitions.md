@@ -65,7 +65,7 @@ stateDiagram-v2
 | `TurnStarted`, `TurnEnded` | the idle phase of the run | `waiting` ⇄ `running`; the end of a turn of a child can be a stall (below) |
 | `RunEnded` | the end of a run | by outcome; a cancelled or done task stays so, a waiting message requeues |
 | `MarkedDone` | a human, the merge of the pull request, or the closing of a subtask whose parent task became Done (below) | `completed` |
-| `Cancelled` | a human; also `Cancelled { via }` for each descendant of the cancelled task (below) | `cancelled` |
+| `Cancelled` | a board member (`CancelledBy::Board`), the agent of the parent task (`ParentAgent`, no `NotifyParent`); also `Ancestor { via }` for each descendant of the cancelled task (below) | `cancelled` |
 | `DependencySatisfied` | an effect of the target's completion or done | `awaiting_dependencies` → `queued` with the last dependency |
 | `ChildEnded` | an effect of a child's completion, done, failure or cancel | none; queues a `task.child_ended` message, which is a `MessageQueued` (also on an archived chat: it makes the chat `queued`, or `running` while its idle run is still connected; no run starts while the chat is archived) |
 | `ChildStalled` | an effect of a child's turn end (a stall, below) | none; queues a `task.child_stalled` message, which is a `MessageQueued` (not on a parent that is Done, `cancelled`, `failed` or an archived chat) |
@@ -125,20 +125,25 @@ which raises `ChildStalled` on the parent in the same transaction: one `task.chi
 message per stall, authored by the system principal. From the third stall on no message is queued
 and the child waits for a person. The message (`child_stalled_text`, design D4) names the child
 and the number of the stall, links its pull request and says what the parent can do: continue it
-with `send_message`, or ask a person to cancel it. It quotes the last text the agent of the child
+with `send_message`, or cancel it with `cancel_subtask`. It quotes the last text the agent of the child
 wrote in its last turn — only the last 2,000 characters, with a mark where text was left out —
 under a line that names their source and marks them as output of another agent, not an
 instruction; a turn without text says so and quotes nothing.
 
 ## Cancelling a subtree
 
-`df_db::cancel_task` cancels a task together with its descendants that are not `completed`,
-`failed` or `cancelled`, in one transaction. It locks the run rows of all of them, then their task
-rows, and applies `Cancelled` top-down: `{ via: None }` for the cancelled task, `{ via: <its key> }`
-for each descendant, so every task has its own `task.cancel` audit entry, with `via` in the
-descendants'. A parent is `cancelled` before its children's `NotifyParent` effects run, so
-`ChildEnded` ignores it: no `task.child_ended` message is queued in the subtree, and only the
-parent of the cancelled task is woken. Dependents outside the subtree stay as they are.
+`df_db::cancel_task` (a board member) and `df_db::cancel_subtask` (the agent of the parent task)
+cancel a task together with its descendants that are not `completed`, `failed` or `cancelled`, in
+one transaction. They lock the run rows of all of them, then their task rows and the task row of
+the cancelled task's parent (ordered by id, so a parent comes before its subtasks, like "Mark
+done" and a merge of the parent lock them), and apply `Cancelled` top-down: `by` is
+`CancelledBy::Board` or `CancelledBy::ParentAgent { reason }` for the cancelled task and
+`CancelledBy::Ancestor { via: <its key> }` for each descendant, so every task has its own
+`task.cancel` audit entry, with `reason` in the first and `via` in the descendants'. A parent is
+`cancelled` before its children's `NotifyParent` effects run, so `ChildEnded` ignores it: no
+`task.child_ended` message is queued in the subtree, and only the parent of a task cancelled by
+`Board` is woken. `ParentAgent` has no `NotifyParent` effect: the result of the tool call tells the
+agent what the message would. Dependents outside the subtree stay as they are.
 
 ## Closing a subtree
 
@@ -150,7 +155,7 @@ before children: a subtask without a pull request becomes `completed` when it is
 `cancelled` otherwise; a subtask with a pull request follows the forge's answer, read before the
 transaction (merged → `completed` with the merge time recorded, closed without a merge →
 `cancelled`, open, about to open or unanswered → stays open, and nothing below it changes). Each
-descendant gets `MarkedDone` with `DoneBy::Parent { via }` or `Cancelled { via }`, and all events
+descendant gets `MarkedDone` with `DoneBy::Parent { via }` or `Cancelled { by: Ancestor { via } }`, and all events
 are applied at once, so a subtask that becomes Done satisfies its dependents only after every
 cancellation is written. A completion (`RunEnded` with outcome `completed`) and archiving a chat
 never close subtasks.
