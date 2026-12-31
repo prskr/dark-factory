@@ -21,8 +21,9 @@ When using Bazel for any kind of operation you MUST use the `.bazelrc.agents` li
 
 ## Containers and integration tests in a sandbox
 
+- Probe for a PostgreSQL sidecar on `localhost:5432` first. If it answers, set `DF_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres` for database tests; the role must be a superuser. While iterating, run only the tests of the module you change, and run the crate once at the end. A set but invalid or unreachable URL fails without starting a container.
 - Some environments have a container socket (often Podman, for example `$XDG_RUNTIME_DIR/podman/podman.sock`), sandboxes usually don't. Probe before skipping container-backed tests: `curl -sf --max-time 3 --unix-socket <socket> http://d/_ping`. If one answers, run the tests with `DOCKER_HOST=unix://<socket>`.
-- Never start or install Docker/Podman. Without a socket, tests that need containers (for example the PostgreSQL started by `df-test-postgres`) fail; CI runs them. Which tests to select then: skill `rust`. State in your report which container-backed tests you could not run.
+- Never start or install Docker/Podman. Without a socket or a PostgreSQL sidecar, tests that need containers (for example the PostgreSQL started by `df-test-postgres`) fail; CI runs them. Which tests to select then: skill `rust`. State in your report which container-backed tests you could not run.
 
 ## Plain `cargo` builds
 
