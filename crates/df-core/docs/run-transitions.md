@@ -79,7 +79,7 @@ the command of the reason once per stream, also after a reconnect:
 | --- | --- |
 | `idle` | `Release` |
 | `budget` | `Cancel("wall-clock budget exceeded")` |
-| `stop` | `Cancel("run stopped by a board member")` |
+| `stop` | `Cancel("run stopped")` |
 | `done` | `Cancel("task marked done")` |
 
 ## Overdue

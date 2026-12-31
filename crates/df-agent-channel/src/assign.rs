@@ -219,6 +219,7 @@ pub const CHAT_TOOLS: &[&str] = &[
     "create_task",
     "list_personas",
     "send_message",
+    "cancel_subtask",
     "ask_question",
     "answer_question",
     "request_approval",

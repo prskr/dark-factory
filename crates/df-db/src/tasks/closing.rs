@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use df_core::forge::PullRequestStates;
 use df_core::seams::PullRequestState;
-use df_core::task_transition::{Closing, ClosingPr, DoneBy, TaskEvent, closing};
+use df_core::task_transition::{CancelledBy, Closing, ClosingPr, DoneBy, TaskEvent, closing};
 use df_core::{Principal, TaskId, TaskKey};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -117,7 +117,9 @@ pub(crate) async fn plan_closing(
                 plan.events.push((
                     TaskId::from_uuid(task.id),
                     TaskEvent::Cancelled {
-                        via: Some(root_key.clone()),
+                        by: CancelledBy::Ancestor {
+                            via: root_key.clone(),
+                        },
                     },
                 ));
             }

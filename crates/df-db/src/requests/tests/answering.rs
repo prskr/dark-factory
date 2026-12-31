@@ -9,7 +9,7 @@ use crate::requests::{
 use crate::task_events::apply_task_event;
 use crate::tasks::TaskRow;
 use crate::tasks::tests::system_messages;
-use df_core::task_transition::TaskEvent;
+use df_core::task_transition::{CancelledBy, TaskEvent};
 use sqlx::PgPool;
 
 async fn answer_as(
@@ -156,7 +156,9 @@ async fn an_answer_after_a_committed_readdress_is_refused_and_the_question_stays
     apply_task_event(
         &mut ending,
         parent.id,
-        TaskEvent::Cancelled { via: None },
+        TaskEvent::Cancelled {
+            by: CancelledBy::Board,
+        },
         &human(),
     )
     .await
@@ -204,7 +206,9 @@ async fn a_readdress_waits_for_a_decision_in_flight_and_skips_the_answered_quest
             apply_task_event(
                 &mut tx,
                 parent.id,
-                TaskEvent::Cancelled { via: None },
+                TaskEvent::Cancelled {
+                    by: CancelledBy::Board,
+                },
                 &human(),
             )
             .await

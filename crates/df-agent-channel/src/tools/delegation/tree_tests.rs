@@ -272,6 +272,7 @@ async fn complete_task_succeeds_when_every_subtask_is_finished() {
     assert_eq!(completion_summary(&env, &rc).await, "All done.");
 }
 
+// Scenario "Completion with an open subtask" (`factory-tools`).
 #[tokio::test]
 async fn complete_task_waits_while_a_subtask_is_running() {
     let (env, rc) = setup(pool().await).await;
@@ -285,4 +286,9 @@ async fn complete_task_waits_while_a_subtask_is_running() {
     .await;
 
     assert!(result.is_error && message(&result).contains("DF-2"));
+    assert!(
+        message(&result).contains("cancel_subtask"),
+        "{}",
+        message(&result)
+    );
 }

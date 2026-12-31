@@ -59,7 +59,7 @@ impl Env {
             .unwrap();
     }
 
-    async fn set_pr(&self, task: &TaskRow) {
+    pub(super) async fn set_pr(&self, task: &TaskRow) {
         sqlx::query("UPDATE tasks SET pr_number = 5, pr_url = 'https://forge/pr/5' WHERE id = $1")
             .bind(task.id.as_uuid())
             .execute(&self.pool)

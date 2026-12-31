@@ -57,6 +57,7 @@ fn embedded_tools_are_exactly_the_factory_tools() {
             "list_artifacts",
             "read_artifact",
             "merge_subtask_pr",
+            "cancel_subtask",
             "list_pull_requests",
             "read_ci_status",
             "read_ci_log",
@@ -119,6 +120,29 @@ fn send_message_description_says_a_stalled_subtask_also_wakes_the_parent() {
         "{}",
         send.description
     );
+}
+
+// Scenarios "Description" and "Offered to every kind of run" (`factory-tools`, `cancel_subtask`).
+#[test]
+fn cancel_subtask_is_described_and_offered_to_every_kind_of_run() {
+    let tools = tool_descriptors();
+    let cancel = tools.iter().find(|t| t.name == "cancel_subtask").unwrap();
+    for term in [
+        "not needed any more",
+        "Pull requests stay open",
+        "Tasks that wait for it do not start",
+        "you get no message about this cancel",
+    ] {
+        assert!(
+            cancel.description.contains(term),
+            "{term}: {}",
+            cancel.description
+        );
+    }
+    assert!(cancel.annotations.as_ref().is_some_and(|a| a.destructive));
+    for set in [ToolSet::Task, ToolSet::ReadOnlySubtask, ToolSet::Chat] {
+        assert!(set.offers("cancel_subtask"), "{set:?}");
+    }
 }
 
 // Scenario "Tool description" (`jobs`).
@@ -363,7 +387,7 @@ async fn assign_for_the_first_run_of_df_1() -> anyhow::Result<()> {
     assert_eq!(workspace.base_branch, "main");
     assert_eq!(workspace.rewrite_policy(), RewritePolicyProto::WithLease);
     assert!(!workspace.existing_branch);
-    assert_eq!(assign.tools.len(), 26);
+    assert_eq!(assign.tools.len(), 27);
     assert_eq!(assign.task.expect("task").task_key, "DF-1");
     assert!(assign.continuation.is_none());
     let Some(harness_kind::Kind::Acp(acp)) = assign.harness.expect("harness").kind else {

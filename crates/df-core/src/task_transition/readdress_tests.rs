@@ -48,7 +48,9 @@ fn a_task_that_becomes_done_cancelled_or_failed_readdresses_its_questions() {
     ));
     assert!(readdresses(
         &task(Waiting),
-        TaskEvent::Cancelled { via: None }
+        TaskEvent::Cancelled {
+            by: CancelledBy::Board,
+        }
     ));
     assert!(readdresses(&task(Running), run_end(RunOutcome::Failed)));
 }

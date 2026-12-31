@@ -472,7 +472,7 @@ fn a_merge_completes_every_task_but_the_final_ones_and_enqueues_no_pr_job() {
 #[test]
 fn cancelling_discards_messages_stops_the_run_and_is_rejected_for_final_statuses() {
     for status in TaskStatus::ALL {
-        let result = transition(&snapshot(*status), TaskEvent::Cancelled { via: None });
+        let result = transition(&snapshot(*status), board_cancel());
         if matches!(status, Completed | Cancelled) {
             assert_eq!(result, Err(Rejected::Cancel(*status)));
             continue;
@@ -575,14 +575,17 @@ fn marking_done_records_done_and_notifies_dependents_and_parent() {
 
 #[test]
 fn cancelling_notifies_the_parent_only() {
-    let next = apply(
-        &snapshot(AwaitingDependencies),
-        TaskEvent::Cancelled { via: None },
-    );
+    let next = apply(&snapshot(AwaitingDependencies), board_cancel());
     assert_eq!(
         notified(&next),
         [&Effect::NotifyParent(ChildEnd::Cancelled)]
     );
+}
+
+fn board_cancel() -> TaskEvent {
+    TaskEvent::Cancelled {
+        by: CancelledBy::Board,
+    }
 }
 
 fn audit_details(next: &Transition) -> &serde_json::Value {
@@ -599,18 +602,53 @@ fn audit_details(next: &Transition) -> &serde_json::Value {
 // names the task whose cancellation took it along.
 #[test]
 fn cancelling_with_a_via_task_names_it_in_the_audit_details() {
-    let root = apply(&snapshot(Running), TaskEvent::Cancelled { via: None });
+    let root = apply(&snapshot(Running), board_cancel());
     assert_eq!(audit_details(&root), &json!({"old_status": Running}));
 
     let descendant = apply(
         &snapshot(Running),
         TaskEvent::Cancelled {
-            via: Some("DF-30".into()),
+            by: CancelledBy::Ancestor {
+                via: "DF-30".into(),
+            },
         },
     );
     assert_eq!(
         audit_details(&descendant),
         &json!({"old_status": Running, "via": "DF-30"})
+    );
+}
+
+// Scenarios "Subtask not needed any more" and "Cancel, then complete" (`task-delegation`): the
+// parent's agent cancels with the effects of a board member, without waking the parent.
+#[test]
+fn a_cancel_by_the_parents_agent_has_the_effects_of_the_board_without_the_wake_up() {
+    let by_agent = TaskEvent::Cancelled {
+        by: CancelledBy::ParentAgent {
+            reason: "DF-32 covers this".into(),
+        },
+    };
+    for status in TaskStatus::ALL {
+        let board = transition(&snapshot(*status), board_cancel());
+        let agent = transition(&snapshot(*status), by_agent.clone());
+        let (Ok(board), Ok(mut agent)) = (board, agent) else {
+            assert!(matches!(status, Completed | Cancelled), "{status}");
+            continue;
+        };
+        assert!(!has(&agent, &Effect::NotifyParent(ChildEnd::Cancelled)));
+        agent
+            .effects
+            .retain(|effect| !matches!(effect, Effect::Audit { .. }));
+        let mut board = board;
+        board
+            .effects
+            .retain(|effect| !matches!(effect, Effect::Audit { .. } | Effect::NotifyParent(_)));
+        assert_eq!(agent, board, "{status}");
+    }
+    let next = apply(&snapshot(Running), by_agent);
+    assert_eq!(
+        audit_details(&next),
+        &json!({"old_status": Running, "reason": "DF-32 covers this"})
     );
 }
 
@@ -628,7 +666,7 @@ fn a_status_change_of_a_task_with_a_parent_publishes_the_parent() {
         (Waiting, TaskEvent::TurnStarted),
         (Running, TaskEvent::TurnEnded),
         (Waiting, TaskEvent::MarkedDone(DoneBy::Board)),
-        (Waiting, TaskEvent::Cancelled { via: None }),
+        (Waiting, board_cancel()),
         (Running, TaskEvent::RunEnded(end(RunOutcome::Completed))),
     ];
     for (status, event) in cases {
@@ -804,7 +842,7 @@ fn the_status_diagram_names_every_status_and_event() {
         TaskEvent::TurnEnded,
         TaskEvent::RunEnded(end(RunOutcome::Completed)),
         TaskEvent::MarkedDone(DoneBy::Board),
-        TaskEvent::Cancelled { via: None },
+        board_cancel(),
         TaskEvent::DependencySatisfied,
         TaskEvent::ChildEnded(child(ChildEnd::Done)),
         TaskEvent::ChildStalled(stalled()),
