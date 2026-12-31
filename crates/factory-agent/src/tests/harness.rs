@@ -1081,7 +1081,7 @@ mod ext_relay {
     }
 }
 
-/// Rate-limit detection (`parse_rate_limit`) for the error shape Vibe reports.
+/// Rate-limit detection (`parse_rate_limit`) for the error shapes Vibe and the Claude adapter report.
 mod rate_limit {
     use agent_client_protocol::Error;
     use df_proto::agent::v1::{RunOutcome, agent_message};
@@ -1144,6 +1144,63 @@ mod rate_limit {
         );
 
         assert_eq!(parse_rate_limit(&err), None);
+    }
+
+    const CLAUDE_LIMIT_MESSAGE: &str = "You've hit your session limit";
+
+    /// The error `claude-agent-acp` 0.118.1 builds for a used-up quota (`exceededError` in its
+    /// `quota-status.js`), with the given reset time.
+    fn claude_quota_error(resets_at: &str) -> Error {
+        Error::new(-32003, CLAUDE_LIMIT_MESSAGE).data(serde_json::json!({
+            "resetsAt": resets_at,
+            "errorKind": "rate_limit",
+            "rateLimit": { "status": "rejected", "rateLimitType": "five_hour" }
+        }))
+    }
+
+    #[test]
+    fn a_claude_quota_error_is_parsed_with_its_reset_time() {
+        let resets_at = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(2);
+
+        let info = parse_rate_limit(&claude_quota_error(&resets_at.to_string()))
+            .expect("a used-up Claude quota is a rate limit");
+
+        assert_eq!(info.detail, CLAUDE_LIMIT_MESSAGE);
+        let retry = info.retry_after_seconds.expect("a retry time");
+        assert!((7140..=7201).contains(&retry), "retry after {retry} s");
+    }
+
+    #[test]
+    fn a_claude_reset_time_less_than_a_second_away_rounds_up_to_one_second() {
+        let resets_at = jiff::Timestamp::now() + jiff::SignedDuration::from_millis(500);
+
+        let info = parse_rate_limit(&claude_quota_error(&resets_at.to_string()))
+            .expect("a used-up Claude quota is a rate limit");
+
+        assert_eq!(info.retry_after_seconds, Some(1));
+    }
+
+    #[test]
+    fn a_claude_quota_error_without_a_usable_reset_time_has_no_retry_time() {
+        for resets_at in ["2020-01-01T00:00:00.000Z", "soon"] {
+            let info = parse_rate_limit(&claude_quota_error(resets_at))
+                .expect("a used-up Claude quota is a rate limit");
+
+            assert_eq!(info.retry_after_seconds, None, "resetsAt {resets_at}");
+        }
+    }
+
+    #[test]
+    fn a_claude_error_is_a_rate_limit_only_by_its_error_kind() {
+        // The adapter's internal error of a failed turn (`turnErrorData` in its `result-end.js`).
+        let error = |kind: &str| {
+            Error::new(-32603, "Internal error: API Error")
+                .data(serde_json::json!({ "errorKind": kind }))
+        };
+
+        let info = parse_rate_limit(&error("rate_limit")).expect("a rate limit");
+        assert_eq!(info.retry_after_seconds, None);
+        assert_eq!(parse_rate_limit(&error("server_error")), None);
     }
 
     /// The `TurnEnded` event of the run, with its stop reason and detail.

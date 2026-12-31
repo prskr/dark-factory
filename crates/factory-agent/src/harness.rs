@@ -492,6 +492,17 @@ pub fn extract_retry_after(text: &str) -> Option<u64> {
     None
 }
 
+/// Seconds until an RFC 3339 time, rounded up. `None` for a time that is invalid or has passed: a
+/// retry time of zero would restart a run that is still limited over and over.
+fn seconds_until(time: &str) -> Option<u64> {
+    let time: jiff::Timestamp = time.parse().ok()?;
+    let remaining = time.duration_since(jiff::Timestamp::now());
+    if !remaining.is_positive() {
+        return None;
+    }
+    Some(u64::try_from(remaining.as_secs()).ok()? + 1)
+}
+
 /// Parses rate limit information from an ACP error if present.
 ///
 /// Next to the structured `error: rate_limited` data and the anchored message phrases, this
@@ -500,19 +511,23 @@ pub fn extract_retry_after(text: &str) -> Option<u64> {
 /// exceeded for <provider> (model: <model>).` and data with only `provider` and `model`. The
 /// message matches the anchored phrases below; the data carries no rate-limit marker, so a
 /// Vibe-shaped error with another message is not a rate limit.
+///
+/// `claude-agent-acp` 0.118.1 marks a rate limit with `errorKind: rate_limit` in the data. For a
+/// used-up quota (code -32003) `resetsAt` holds the time the account can run again.
 pub fn parse_rate_limit(err: &agent_client_protocol::Error) -> Option<RateLimitInfo> {
     // 1. Check error data JSON payload
     if let Some(data) = err.data.as_ref() {
-        let is_rate_limited = data
-            .get("error")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| s == "rate_limited" || s.contains("rate_limit"));
+        let is_rate_limited = ["error", "errorKind"]
+            .iter()
+            .filter_map(|key| data.get(key)?.as_str())
+            .any(|s| s.contains("rate_limit"));
 
         if is_rate_limited {
             let retry_sec = data
                 .get("retry_after_seconds")
                 .or_else(|| data.get("retry_after"))
-                .and_then(serde_json::Value::as_u64);
+                .and_then(serde_json::Value::as_u64)
+                .or_else(|| seconds_until(data.get("resetsAt")?.as_str()?));
             let detail = data
                 .get("message")
                 .and_then(|v| v.as_str())

@@ -50,10 +50,12 @@ The runtime reports no token usage. Claude Code gets the gateway's inference end
 
 ## 5. Rate Limiting & Stop Reasons
 
-- Provider rate limits surface in the adapter as turn errors or stop reason indications containing retry guidance.
+- A provider rate limit fails `session/prompt` with `errorKind: "rate_limit"` in the error data (adapter 0.118.1):
+  - A used-up quota (session or weekly limit) has code `-32003` and, if Claude Code reported it, the reset time as RFC 3339 in `resetsAt`.
+  - Any other rate limit, such as a 429 after a burst of requests, is an internal error without `resetsAt`.
 - When detected:
   - The runtime maps this to `TurnEnded.stop_reason = RATE_LIMITED`.
-  - `retry_after_seconds` is extracted from the error message or header payload if present.
+  - The retry time is the time until `resetsAt`. A missing, invalid or past `resetsAt` gives none, and the control plane resumes the task after one hour.
   - The run finalizes with `RUN_OUTCOME_RATE_LIMITED`.
 
 ## 6. Network Egress & Egress Hosts

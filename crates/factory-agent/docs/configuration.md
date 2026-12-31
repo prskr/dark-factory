@@ -155,9 +155,10 @@ of the run's persona identity (`design/agent-run.md` §12).
   example `factory_reset`), and a code tool call whose code calls factory tools (OpenCode's code
   mode) — only the name counts, never the code.
 - **Rate-limit detection.** When the harness fails a `session/prompt` with an error, the runtime
-  recognizes a provider rate limit from the error data (`error` = `rate_limited` or containing
-  `rate_limit`, with the retry time in `retry_after_seconds` or `retry_after`) or from anchored
-  phrases of the lowercased message (starting with `rate limit` or `rate_limit`, or containing
+  recognizes a provider rate limit from the error data (`error` or, from the Claude adapter,
+  `errorKind` containing `rate_limit`, with the retry time in `retry_after_seconds` or
+  `retry_after`, or as the reset time in `resetsAt`, RFC 3339) or from anchored phrases of the
+  lowercased message (starting with `rate limit` or `rate_limit`, or containing
   `rate limit exceeded`, `rate limit reached`, `rate limited`, `too many requests`, `status 429`,
   `code 429`, `http 429` and similar status and code forms). Mistral Vibe answers a 429 of the
   inference endpoint with the self-synthesized message `Rate limit exceeded for <provider> (model:
