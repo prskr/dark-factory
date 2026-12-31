@@ -1,4 +1,4 @@
-//! PostgreSQL for tests: one container per machine, one database per test.
+//! PostgreSQL for tests: one shared server per machine, one database per test.
 //!
 //! Use it as a dev-dependency: it pulls in testcontainers, which must not end up in a binary.
 //! The migrator is passed in, so this crate does not depend on the crate that owns the migrations.
@@ -36,6 +36,16 @@
 //! [`migrated_pool`] call panics at once with the same message. A runtime that cannot be reached
 //! at all (no socket, connection refused) is not retried; the message names `DOCKER_HOST`.
 //! `DOCKER_HOST` need not be set: the default socket of Docker Engine works without it.
+//!
+//! # Existing server instead of a container
+//! When [`URL_ENV`] is set (for example `postgres://postgres:postgres@localhost:5432/postgres`,
+//! the PostgreSQL sidecar of an agent sandbox), no container is started: the URL names an
+//! existing server, and host, port, user and password come from it. The role must be a
+//! superuser; the tests rely on it. An unset variable keeps the container default. A set but
+//! invalid URL, an unreachable server or a role without superuser fails every caller at once,
+//! like an unreachable container runtime: the message names the variable and never prints the
+//! password, and there is no fallback to a container. Per-test databases, templates and the
+//! sweep of old databases work the same on both.
 
 #![expect(
     clippy::disallowed_methods,
@@ -46,12 +56,13 @@ use std::{
     error::Error,
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, ErrorKind},
+    str::FromStr,
     sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use sqlx::{
-    PgPool,
+    Connection, PgConnection, PgPool,
     migrate::Migrator,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
@@ -61,6 +72,7 @@ use testcontainers::{
     runners::AsyncRunner,
 };
 use tokio::sync::OnceCell;
+use url::Url;
 use uuid::Uuid;
 
 /// Tag of the `postgres` image.
@@ -89,6 +101,8 @@ const TEMPLATE_STALE_AFTER: Duration = Duration::from_mins(1);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 const START_RETRY_PAUSE: Duration = Duration::from_millis(500);
+/// Set to the URL of an existing PostgreSQL server to use it instead of starting a container.
+pub const URL_ENV: &str = "DF_TEST_POSTGRES_URL";
 
 /// The outcome of the first start, success or failure: a failed start is not retried by the
 /// next test, every caller reports the same message.
@@ -99,24 +113,37 @@ static LAST_SWEEP: Mutex<Option<Instant>> = Mutex::new(None);
 
 type StartError = Box<dyn Error + Send + Sync>;
 
-/// Address of the shared PostgreSQL server; the `postgres` role is a superuser.
-#[derive(Debug)]
+/// Address of the shared PostgreSQL server; the role is a superuser.
+///
+/// Holds the connection options instead of host and port alone, because an existing server
+/// ([`URL_ENV`]) also brings its own user and password.
 pub struct TestServer {
-    host: String,
-    port: u16,
+    options: PgConnectOptions,
+}
+
+impl std::fmt::Debug for TestServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // PgConnectOptions' Debug may print the password; never show it.
+        f.debug_struct("TestServer")
+            .field("host", &self.options.get_host())
+            .field("port", &self.options.get_port())
+            .field("username", &self.options.get_username())
+            .finish()
+    }
 }
 
 /// The shared server, started on first use.
 ///
 /// # Panics
-/// When the container runtime is unreachable (at once, naming `DOCKER_HOST`) or PostgreSQL does
-/// not accept connections in time. The failure is remembered: every later call in the process
-/// panics with the same message instead of starting again.
+/// When the container runtime is unreachable (at once, naming `DOCKER_HOST`), [`URL_ENV`] is
+/// set but invalid or points at an unusable server, or PostgreSQL does not accept connections
+/// in time. The failure is remembered: every later call in the process panics with the same
+/// message instead of starting again.
 pub async fn server() -> &'static TestServer {
-    get_or_start(&SERVER, TestServer::start())
+    get_or_start(&SERVER, Box::pin(TestServer::start()))
         .await
         .as_ref()
-        .expect("start PostgreSQL container")
+        .expect("start the test PostgreSQL server")
 }
 
 /// A pool on a new, empty database.
@@ -207,6 +234,41 @@ fn unreachable_message(docker_host: Option<&str>, error: &str) -> String {
     )
 }
 
+/// Where the shared server comes from: a container, or the existing server of [`URL_ENV`].
+enum ServerSource {
+    Container,
+    Existing(Box<PgConnectOptions>),
+}
+
+/// The source of the shared server for the value of [`URL_ENV`]: `None` keeps the container
+/// default; a set value must be a `postgres://`/`postgresql://` URL with user and host. The
+/// error names the variable and never the password (the URL is not echoed back).
+fn server_source(url: Option<&str>) -> Result<ServerSource, String> {
+    let Some(url) = url else {
+        return Ok(ServerSource::Container);
+    };
+    let invalid = |detail: String| {
+        format!(
+            "{URL_ENV} is set but not a usable PostgreSQL URL: {detail}; fix or unset {URL_ENV}"
+        )
+    };
+    let parsed = Url::parse(url).map_err(|e| invalid(e.to_string()))?;
+    if !matches!(parsed.scheme(), "postgres" | "postgresql") {
+        return Err(invalid(format!(
+            "scheme {:?} instead of postgres:// or postgresql://",
+            parsed.scheme()
+        )));
+    }
+    if parsed.username().is_empty() {
+        return Err(invalid("no user in the URL".to_owned()));
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err(invalid("no host in the URL".to_owned()));
+    }
+    let options = PgConnectOptions::from_str(url).map_err(|e| invalid(e.to_string()))?;
+    Ok(ServerSource::Existing(Box::new(options)))
+}
+
 /// Name of the template database for this migration set.
 fn template_name(migrator: &Migrator) -> String {
     // The hash only has to be stable within one toolchain: a new toolchain builds a new template.
@@ -253,9 +315,28 @@ async fn retry_for<T, E: std::fmt::Display, F: Future<Output = Result<T, E>>>(
 }
 
 impl TestServer {
+    /// Starts the server this process uses: the existing server of [`URL_ENV`] when the variable
+    /// is set, else the container. A set but unusable variable fails at once, with no fallback to
+    /// a container.
+    async fn start() -> Result<Self, String> {
+        let url = match std::env::var(URL_ENV) {
+            Ok(url) => Some(url),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(format!(
+                    "{URL_ENV} is not valid Unicode; fix or unset {URL_ENV}"
+                ));
+            }
+        };
+        match server_source(url.as_deref())? {
+            ServerSource::Container => Self::start_container_server().await,
+            ServerSource::Existing(options) => Self::start_existing(*options).await,
+        }
+    }
+
     /// Starts (or finds) the container; retries because of the start race described in the module docs.
     /// An unreachable container runtime fails at once instead of after [`CONNECT_TIMEOUT`].
-    async fn start() -> Result<Self, String> {
+    async fn start_container_server() -> Result<Self, String> {
         let server = retry_for(
             CONNECT_TIMEOUT,
             START_RETRY_PAUSE,
@@ -279,6 +360,49 @@ impl TestServer {
         Ok(server)
     }
 
+    /// Uses the existing server of [`URL_ENV`]: no container, no retry, no fallback. The role must
+    /// be a superuser, like the `postgres` role of the container image.
+    async fn start_existing(options: PgConnectOptions) -> Result<Self, String> {
+        let server = Self { options };
+        // Connect directly once: a pool retries a refused connection until its acquire timeout,
+        // while an unusable existing server must fail at once.
+        let options = server.options.clone().database("postgres");
+        let mut connection =
+            tokio::time::timeout(CONNECT_TIMEOUT, PgConnection::connect_with(&options))
+                .await
+                .map_err(|_elapsed| server.url_error("connection timed out"))?
+                .map_err(|e| server.url_error(&e.to_string()))?;
+        let superuser: bool =
+            sqlx::query_scalar("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+                .fetch_one(&mut connection)
+                .await
+                .map_err(|e| server.url_error(&e.to_string()))?;
+        connection
+            .close()
+            .await
+            .map_err(|e| server.url_error(&e.to_string()))?;
+        if !superuser {
+            return Err(server.url_error("the role is not a superuser"));
+        }
+        let admin = server
+            .pool("postgres", 1)
+            .await
+            .map_err(|e| server.url_error(&e.to_string()))?;
+        drop_stale_databases(&admin, STALE_AFTER).await;
+        Ok(server)
+    }
+
+    /// The message for a failure with the existing server of [`URL_ENV`]: it names the variable
+    /// and the server, never the password.
+    fn url_error(&self, error: &str) -> String {
+        format!(
+            "{URL_ENV} points at an unusable PostgreSQL server ({}:{}): {error}; fix or unset \
+             {URL_ENV}",
+            self.options.get_host(),
+            self.options.get_port()
+        )
+    }
+
     async fn start_container() -> Result<Self, StartError> {
         let container = GenericImage::new("postgres", IMAGE_TAG)
             .with_exposed_port(ContainerPort::Tcp(5432))
@@ -298,8 +422,11 @@ impl TestServer {
             host => host.to_owned(),
         };
         Ok(Self {
-            host,
-            port: container.get_host_port_ipv4(5432).await?,
+            options: PgConnectOptions::new()
+                .host(&host)
+                .port(container.get_host_port_ipv4(5432).await?)
+                .username(USER)
+                .password(PASSWORD),
         })
     }
 
@@ -317,11 +444,11 @@ impl TestServer {
     }
 
     pub fn host(&self) -> &str {
-        &self.host
+        self.options.get_host()
     }
 
     pub fn port(&self) -> u16 {
-        self.port
+        self.options.get_port()
     }
 
     /// A pool on the `postgres` database as the superuser, for role and database setup.
@@ -420,12 +547,7 @@ impl TestServer {
     }
 
     async fn pool(&self, database: &str, max_connections: u32) -> Result<PgPool, sqlx::Error> {
-        let options = PgConnectOptions::new()
-            .host(&self.host)
-            .port(self.port)
-            .username(USER)
-            .password(PASSWORD)
-            .database(database);
+        let options = self.options.clone().database(database);
         pool_options(max_connections).connect_with(options).await
     }
 }
@@ -670,6 +792,74 @@ mod tests {
         assert!(
             unreachable_message(Some("unix:///x.sock"), "e").contains("DOCKER_HOST=unix:///x.sock")
         );
+    }
+
+    #[test]
+    fn an_unset_url_variable_selects_the_container() {
+        assert!(matches!(server_source(None), Ok(ServerSource::Container)));
+    }
+
+    #[test]
+    fn a_set_url_variable_selects_the_existing_server_with_its_address() {
+        let Ok(ServerSource::Existing(options)) =
+            server_source(Some("postgres://alice:secret@db.example.com:5433/postgres"))
+        else {
+            panic!("expected the existing server");
+        };
+        assert_eq!(options.get_host(), "db.example.com");
+        assert_eq!(options.get_port(), 5433);
+        assert_eq!(options.get_username(), "alice");
+    }
+
+    #[test]
+    fn the_url_variable_accepts_postgresql_scheme_and_defaults_the_port() {
+        let Ok(ServerSource::Existing(options)) =
+            server_source(Some("postgresql://alice:secret@db.example.com/otherdb"))
+        else {
+            panic!("expected the existing server");
+        };
+        assert_eq!(options.get_port(), 5432);
+    }
+
+    #[test]
+    fn an_invalid_url_variable_fails_naming_the_variable_and_never_the_password() {
+        for url in [
+            "",
+            "db.example.com",
+            "http://alice:secret@db.example.com:5432/postgres",
+            "postgres://db.example.com:5432/postgres",
+            "postgres://alice:secret@/postgres",
+            "postgres://:secret@db.example.com/postgres",
+            "postgres://alice:secret@db.example.com:notaport/postgres",
+            "postgres://alice:secret@db.example.com/postgres?port=notaport",
+            "postgres://alice:secret%FF@db.example.com/postgres",
+        ] {
+            let Err(message) = server_source(Some(url)) else {
+                panic!("{url:?} was accepted");
+            };
+            assert!(message.contains(URL_ENV), "{message}");
+            assert!(!message.contains("secret"), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_existing_server_error_and_debug_name_the_server_but_never_the_password() {
+        let Ok(ServerSource::Existing(options)) =
+            server_source(Some("postgres://alice:secret@db.example.com:5433/postgres"))
+        else {
+            panic!("expected the existing server");
+        };
+        let server = TestServer { options: *options };
+        let debug = format!("{server:?}");
+        assert!(!debug.contains("secret"), "{debug}");
+        let message = server.url_error("connection refused");
+        assert!(
+            message.contains(URL_ENV)
+                && message.contains("db.example.com")
+                && message.contains("5433"),
+            "{message}"
+        );
+        assert!(!message.contains("secret"), "{message}");
     }
 
     #[tokio::test]

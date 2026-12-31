@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Shared PostgreSQL container for tests; a dev-dependency only, never linked into a binary."
+description = "Shared PostgreSQL for tests, in a container or an existing server; a dev-dependency only, never linked into a binary."
 
 [lints]
 workspace = true
@@ -14,4 +14,5 @@ workspace = true
 sqlx.workspace = true
 testcontainers.workspace = true
 tokio.workspace = true
+url.workspace = true
 uuid.workspace = true
