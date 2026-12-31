@@ -40,7 +40,7 @@ None.
 
 - `task-delegation`: a parent cancels its own subtask; no wake-up for it; the message about a stalled subtask names the tool.
 - `factory-tools`: the tool `cancel_subtask`, its description and the error of `complete_task`; the two requirements that list the tools acting on other tasks.
-- `chats`: the tool list of a chat run.
+- `chats`: a chat run is offered `cancel_subtask`.
 - `task-management`: who can cancel a task.
 
 `task-tree` "Cancelling a subtree" and `audit-log` apply as they are.
@@ -51,7 +51,7 @@ None.
 - **No** migration, protocol change, configuration key or new dependency.
 - **Domain model:** glossary terms **Cancel** and **Parent task** changed. ADR-0034 and ADR-0043 amended. No new ADR: the change extends both decisions.
 - **Docs:** `docs/content/using/delegation.md`, `docs/content/using/tasks.md`, `docs/content/using/chats.md`, `docs/content/architecture/agent-runs.md`; `crates/df-agent-channel/docs/configuration.md`, `crates/df-core/docs/task-transitions.md`; `product/agent-playbook.md` and its runtime form `crates/df-core/skills/dark-factory-basics/SKILL.md`.
-- **Tech debt** (`cargo xtask tech-debt for --change openspec/changes/cancel-subtask-tool`, run on 2026-12-24): TD-147 (the base-branch rule exists twice in SQL, `crates/df-db/src/tasks/tree.rs`) stays, out of scope. This change edits only the cancel and the locks of a subtree in that file.
+- **Tech debt** (`cargo xtask tech-debt for --change openspec/changes/cancel-subtask-tool`, run on 2026-12-24): TD-147 (the base-branch rule exists twice in SQL, `crates/df-db/src/tasks/tree.rs`) stays, out of scope. This change edits only the cancel and the locks of a subtree in that file. TD-159 (the job tool names are copied across crates, `crates/df-agent-channel/src/assign.rs` and `tools.rs`) stays, out of scope: this change adds `cancel_subtask` to `CHAT_TOOLS` and a line to `run_handler`, and does not touch the job tools.
 
 ### Relation to other changes
 
@@ -60,5 +60,5 @@ Build this change after the first two: it extends `lock_subtree` of the first an
 - **`subtask-closing-and-deadlocks`** (merged as a proposal, not built): reworks `cancel_subtree`, which this change calls, and also uses the event `Cancelled`. This change adds the parent's row to its `lock_subtree` (design D6). It also edits "Delegating" in the base skill and the playbook, in other sentences.
 - **`wake-parent-on-stopped-subtask`** (merged as a proposal, not built): this change replaces its sentence about asking a person, in the message, the base skill and the playbook. Its count of stalls and its metric `df.agent.stalls` stay as they are: a cancel is no stall.
 - **`project-links-delegation`** (not built): modifies the requirements "merge_subtask_pr" and "Tools acting beyond the run's task" too; the one archived second merges the texts. It also removes the project filter in `child_task_id`, which `cancel_subtask` therefore doesn't use (design D4). The one built second adds the scenario "a delegated task is refused" to `factory-tools` "cancel_subtask", with its test (task 1.2).
-- **`run-job-tool`** (not built): also extends the tool list in `chats` "Tools of a chat run"; the one archived second merges the texts.
+- **`run-job-tool`** (built): offers its job tools in a separate requirement, `chats` "Job tools in a chat run". This change does the same with "Cancel tool in a chat run", so "Tools of a chat run" stays as it is.
 - **`iter4-permissions`** (PR #662, not merged): no common requirement.
