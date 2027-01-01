@@ -83,6 +83,7 @@ jobs:
           cargo xtask check-crates
           cargo xtask check-file-length
           cargo xtask check-test-names
+          cargo xtask check-class-assertions
           cargo xtask tech-debt check
           cargo test --manifest-path tools/xtask/Cargo.toml
 
