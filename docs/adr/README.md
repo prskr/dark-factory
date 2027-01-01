@@ -80,7 +80,7 @@ One file per decision, numbered in order. ADR-0001 to ADR-0026 correspond to D1â
 | [ADR-0074](0074-edge-webhook-receiver.md) | Edge webhook receiver | Proposed (change `webhook-receiver`) |
 | [ADR-0075](0075-project-links-give-runs-read-only-clones.md) | Project links give runs read-only clones, protected at the Git proxy | Proposed (change `project-links-read-only-repos`) |
 | [ADR-0076](0076-control-plane-deletes-replaced-project-images.md) | The control plane deletes replaced project images with the push Secret | Accepted |
-| [ADR-0078](0078-jobs-owned-by-the-runtime-end-in-a-message.md) | Jobs are owned by the runtime and end in a message | Accepted (change `run-job-tool`) |
+| [ADR-0078](0078-jobs-owned-by-the-runtime-end-in-a-message.md) | Jobs are owned by the runtime and end in a message | Accepted (change `run-job-tool`, amended by change `fire-and-forget-jobs-and-completion-guard`) |
 | [ADR-0079](0079-the-transcript-stores-items-chunks-are-only-live.md) | The transcript stores items; chunks are only live | Accepted |
 | [ADR-0082](0082-project-hooks-run-as-the-harness-and-are-board-settings.md) | Project hooks run as the harness and are board settings | Proposed (change `project-hooks`) |
 | [ADR-0083](0083-harness-images-bring-their-own-c-runtime.md) | Harness images bring their own C runtime | Accepted (change `mistral-vibe-harness`) |
