@@ -1,7 +1,7 @@
 # test-databases Specification
 
 ## Purpose
-Defines the lifecycle of the per-test PostgreSQL databases that the test utility crate creates in the shared test container, so repeated test runs don't fill the container storage.
+Defines the lifecycle of the per-test PostgreSQL databases that the test utility crate creates in the shared test server (a container or an existing PostgreSQL server), so repeated test runs don't fill the server storage.
 
 ## Requirements
 
@@ -30,3 +30,14 @@ At server start, test databases and temporary template databases left by earlier
 #### Scenario: Aborted run
 - **WHEN** a test run was killed and left 300 test databases
 - **THEN** the next run's server start removes those that have no connections
+
+### Requirement: An existing PostgreSQL server can replace the container
+When `DF_TEST_POSTGRES_URL` is set, the test utility SHALL use that existing superuser PostgreSQL server instead of starting a container, taking host, port, user and password from the URL. An unset variable SHALL keep the container default. A set but invalid or unreachable URL SHALL fail every caller without container fallback, naming the variable and never disclosing the password. Per-test databases, templates and stale-database sweeps SHALL behave identically on both sources.
+
+#### Scenario: Sandbox sidecar
+- **WHEN** an agent sandbox provides a superuser PostgreSQL sidecar and `DF_TEST_POSTGRES_URL` names it
+- **THEN** database tests create their per-test databases and templates on that sidecar without starting a container
+
+#### Scenario: Unusable existing server URL
+- **WHEN** `DF_TEST_POSTGRES_URL` is set but the URL is invalid or the server is unreachable
+- **THEN** every caller fails with an error naming the variable and not disclosing the password, and no container is started

@@ -77,9 +77,11 @@ The order of preference (std, existing dependency, hand-rolled) is in `AGENTS.md
 
 ### Container-backed tests
 
-Find the container socket first, as described in `AGENTS.md` ("Containers and integration tests in a sandbox"). `<socket>` below is the one that answered the probe, for example `$XDG_RUNTIME_DIR/podman/podman.sock`.
+Probe for a PostgreSQL sidecar on `localhost:5432` first. If it answers, set `DF_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres` (the role must be a superuser) to use that server instead of starting a container. While iterating, run only the tests of the module you change, and run the crate once at the end. A set but invalid or unreachable URL fails without falling back to a container. Under Bazel, pass the variable with `--test_env=DF_TEST_POSTGRES_URL=…`.
 
-- **No socket:** run only tests you have identified as needing no containers, not broad targets such as `bazel --bazelrc=.bazelrc.agents test //crates/<crate>/...` or `cargo test -p <crate> --lib`, which may include container-backed tests (anything using `df_test_postgres` or testcontainers; find them with `grep -rl "df_test_postgres\|testcontainers" crates/<crate>`). Select explicitly: `cargo test -p <crate> <filter>` / `--test <name>`, `cargo test -p <crate> -- --skip <container test>`, or specific Bazel test targets. Report which container-backed tests you could not run.
+Find the container socket next, as described in `AGENTS.md` ("Containers and integration tests in a sandbox"). `<socket>` below is the one that answered the probe, for example `$XDG_RUNTIME_DIR/podman/podman.sock`.
+
+- **No socket or sidecar:** run only tests you have identified as needing no containers, not broad targets such as `bazel --bazelrc=.bazelrc.agents test //crates/<crate>/...` or `cargo test -p <crate> --lib`, which may include container-backed tests (anything using `df_test_postgres` or testcontainers; find them with `grep -rl "df_test_postgres\|testcontainers" crates/<crate>`). Select explicitly: `cargo test -p <crate> <filter>` / `--test <name>`, `cargo test -p <crate> -- --skip <container test>`, or specific Bazel test targets. Report which container-backed tests you could not run.
 
 - **Container-backed tests under Bazel** (`df_db_test`, `df_web_test`, ...): the linux-sandbox hides the socket. Pass it in:
 
