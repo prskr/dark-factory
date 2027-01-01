@@ -233,7 +233,7 @@ Input for a task's agent, written by a human or a system principal. Messages wai
 _Avoid_: Prompt, comment, chat message
 
 **Job**:
-A long command an agent starts in its run's sandbox that keeps running after the agent's turn ends. The agent gets a message when it ends; it ends with its run at the latest.
+A long command an agent starts in its run's sandbox that keeps running after the agent's turn ends. The run waits for it and the agent gets a message when it ends, except for a fire-and-forget job, which only runs beside the work (for example a dev server). Every job ends with its run at the latest.
 _Avoid_: Background task, background process (a minion job and a forge's CI job are other things)
 
 **Interrupt**:

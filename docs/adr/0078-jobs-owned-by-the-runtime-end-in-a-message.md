@@ -1,6 +1,6 @@
 # ADR-0078: Jobs are owned by the runtime and end in a message
 
-- **Status:** Accepted (change `run-job-tool`)
+- **Status:** Accepted (change `run-job-tool`; amended 2027-01-01 by change `fire-and-forget-jobs-and-completion-guard`, not built yet: fire-and-forget jobs end without a message, and the run does not wait for them)
 - **Date:** 2026-12-14
 - **Related:** [ADR-0027](0027-agent-protocol-delivery-and-typed-tool-calls.md), [ADR-0061](0061-run-transitions-through-one-transition-function.md)
 
@@ -14,6 +14,7 @@ Agents start long commands (a test suite of 30 minutes or more) in the backgroun
 - When a job ends on its own or by its timeout, the runtime reports `JobEnded` over the agent stream, and the control plane queues a message from the system principal `job.ended`. The agent learns about the end through the normal message path.
 - A turn that ends while a job runs puts the run into the new state `awaiting_job`: the task stays `running`, the keep-alive deadline does not apply, and chat slot pressure does not release it. The wall-clock budget, a stop and a done task still end it.
 - A job never outlives its run: at run end the runtime stops it and writes a transcript notice, without a message.
+- Exception (amended 2027-01-01): a job started with `fire_and_forget`, such as a dev server, does not put the run into `awaiting_job` and ends without a message or a notice, however it ends. The runtime still owns it and stops it at run end.
 
 ## Consequences
 
