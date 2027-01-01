@@ -778,6 +778,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn sse_cleanup_extension_cancels_the_reader_before_hx_sse_aborts() {
         let js = crate::assets::script_source("sse-cleanup.ts");
         assert!(js.contains("htmx.registerExtension("), "{js}");

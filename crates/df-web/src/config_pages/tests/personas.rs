@@ -868,6 +868,10 @@ async fn the_edit_form_previews_the_avatar_of_the_persona_with_its_color_and_nam
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_avatar_component_follows_the_typed_display_name() {
     let js = crate::assets::script_source("persona-avatar.ts");
 

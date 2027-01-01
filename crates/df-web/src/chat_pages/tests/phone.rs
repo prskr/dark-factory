@@ -100,6 +100,10 @@ async fn the_details_open_as_a_bottom_sheet_with_the_three_tabs() {
 
 // Scenario "Artifact on a phone".
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn an_artifact_opens_full_screen_with_a_way_back_to_the_chat() {
     let app = TestApp::new().await;
     let cookie = app.login().await;

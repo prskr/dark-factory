@@ -192,6 +192,10 @@ async fn each_unavailable_state_says_why_and_offers_no_secret_controls() {
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn the_page_masks_the_secret_and_never_contains_it() {
     let app = ready_app().await;
     let html = text(app.get(PAGE, &app.login_admin().await).await).await;

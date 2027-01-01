@@ -208,6 +208,10 @@ async fn composer_defaults_to_the_filtered_project_and_offers_the_keyboard_short
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_composer_component_remembers_the_choice_and_survives_blocked_storage() {
     let js = crate::assets::script_source("composer.ts");
 

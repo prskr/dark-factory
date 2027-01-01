@@ -184,6 +184,10 @@ async fn split_screen_widths_keep_the_rail_and_the_list_next_to_the_transcript()
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn the_workspace_state_is_a_component_script_with_named_pieces() {
     let script = crate::assets::script_source("workspace.ts");
     assert!(script.contains("Alpine.data('workspace'"));
@@ -242,6 +246,10 @@ async fn the_phone_sheet_keeps_handle_and_head_fixed_and_scrolls_only_its_body()
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn the_sheet_does_not_animate_while_it_is_dragged() {
     let html = crate::components::details_panel("Details", maud::html! { "x" }).into_string();
     assert!(html.contains(":data-dragging=\"dragging\""), "{html}");

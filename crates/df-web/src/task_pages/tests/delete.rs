@@ -204,6 +204,10 @@ async fn the_delete_confirmation_lists_the_whole_subtree_with_grandchildren() {
 // Delete is disabled and the hint says when it is enabled again; a failed export says so and
 // offers "Export first" again.
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn export_first_disables_delete_while_exporting_and_offers_it_again_after_a_failure() {
     let app = TestApp::new().await;
     let cookie = app.login().await;

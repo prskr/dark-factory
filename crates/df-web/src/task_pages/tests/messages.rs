@@ -87,6 +87,10 @@ async fn blank_messages_are_refused() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_transcript_scroller_follows_the_transcript_and_lets_go_of_its_observers() {
     let js = crate::assets::script_source("transcriptScroll.ts");
 

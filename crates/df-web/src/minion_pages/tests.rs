@@ -422,6 +422,10 @@ async fn a_chat_topic_suggestion_is_made_from_the_first_message_and_stores_nothi
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_component_makes_the_field_read_only_while_the_call_runs_and_shows_the_error() {
     let script = crate::assets::script_source("minionSuggest.ts");
 

@@ -1059,6 +1059,10 @@ fn a_new_deadline_sends_the_card_again_and_an_unchanged_one_sends_nothing() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_countdown_component_counts_down_to_the_deadline_and_hides_the_hint() {
     let js = crate::assets::script_source("heldCountdown.ts");
     assert!(js.contains("Alpine.data('heldCountdown'"), "{js}");

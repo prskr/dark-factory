@@ -265,6 +265,10 @@ fn flow(mut event: FlowEvent, id: u64) -> FlowEvent {
 }
 
 /// The source of the embedded Alpine component of the log page.
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 pub(in crate::egress) fn component_script() -> String {
     crate::assets::script_source("egress-log.ts")
 }

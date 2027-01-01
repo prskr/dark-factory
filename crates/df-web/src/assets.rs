@@ -41,6 +41,7 @@ struct ScriptSources;
 
 /// Source of a component, `script_source("tabs.ts")`.
 #[cfg(test)]
+#[deprecated(note = "do not compare script text, test the behavior in a browser")]
 pub(crate) fn script_source(path: &str) -> String {
     let file = ScriptSources::get(path).unwrap_or_else(|| panic!("{path} exists in scripts/"));
     String::from_utf8(file.data.into_owned()).unwrap()
@@ -514,6 +515,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_component_keeps_diagrams_isolated() {
         let js = script_source("markdown.ts");
         assert!(js.contains("Alpine.data('mermaidDiagram'"));
@@ -539,6 +544,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_component_says_so_when_the_renderer_is_missing_or_fails_to_load() {
         let js = script_source("markdown.ts");
         assert!(js.contains("Diagram renderer not available"), "{js}");
@@ -549,6 +558,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_component_restores_its_diagram_after_a_morph() {
         let js = script_source("markdown.ts");
         // A morph resets `hidden` on the `<pre>` and removes the sibling diagram: the component
@@ -727,6 +740,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_opens_on_split_only_from_1280_px_and_falls_back_to_the_editor() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("const WIDE = '(min-width: 1280px)'"), "{js}");
@@ -750,6 +767,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn a_source_only_markdown_field_never_selects_a_view_or_requests_a_preview() {
         let js = script_source("markdownField.ts");
 
@@ -819,6 +840,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_switch_has_its_own_radio_group_keys() {
         let js = script_source("markdownField.ts");
         for key in ["ArrowLeft", "ArrowRight", "Home", "End"] {
@@ -829,6 +854,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn question_other_shows_and_focuses_its_input_while_other_is_checked() {
         let js = script_source("questionOther.ts");
         assert!(
@@ -852,6 +881,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn mcp_sub_fields_move_into_the_slot_of_the_chosen_client() {
         let js = script_source("mcp-sub-fields.ts");
         assert!(js.contains("Alpine.data('mcpSubFields'"), "{js}");
@@ -865,6 +898,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn request_cards_insert_replace_move_the_old_form_and_delete() {
         let js = script_source("requestCards.ts");
         assert!(js.contains("Alpine.data('requestCards'"), "{js}");
@@ -925,6 +962,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_plain_tabs_move_with_the_arrow_keys_and_never_attach_the_editor() {
         let js = script_source("markdownField.ts");
         // The same keys serve the radio group of the switch and the tabs of the plain layout.
@@ -942,6 +983,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_previews_with_a_plain_fetch_of_only_its_text() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("new URLSearchParams({ source: text })"), "{js}");
@@ -952,6 +997,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_debounces_aborts_and_skips_unchanged_text() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("const DEBOUNCE_MS = 500"), "{js}");
@@ -979,6 +1028,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_swaps_only_a_200_and_names_the_failures() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("response.status === 200"), "{js}");
@@ -997,6 +1050,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_loads_the_editor_once_from_the_body_and_keeps_the_textarea_when_it_fails() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("document.body.dataset.editorSrc"), "{js}");
@@ -1016,6 +1073,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_attaches_the_editor_from_768_px_on_every_device_unless_switched_off() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("const DESKTOP = '(min-width: 768px)'"), "{js}");
@@ -1033,6 +1094,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_highlighting_switch_stores_the_choice_and_swaps_editor_and_textarea() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("toggle(): void"), "{js}");
@@ -1048,6 +1113,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_hint_names_cmd_on_macos_and_the_editor_describes_itself_with_it() {
         let js = script_source("markdownField.ts");
         assert!(js.contains("'Cmd'") && js.contains("'Ctrl'"), "{js}");
@@ -1056,6 +1125,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_grows_the_textarea_where_field_sizing_is_missing() {
         let js = script_source("markdownField.ts");
         assert!(
@@ -1067,6 +1140,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_field_fallback_sizes_the_textarea_to_its_content_in_split_too() {
         let js = script_source("markdownField.ts");
         // In Split the column caps the height and scrolls, so the field takes its content height;
@@ -1085,6 +1162,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        deprecated,
+        reason = "legacy: compares script text, to be replaced by a browser test"
+    )]
     fn markdown_component_keeps_a_drawn_diagram_across_a_morph_and_redraws_a_changed_source() {
         let js = script_source("markdown.ts");
         // The morph skips the diagram element, so an unchanged fence keeps its iframe.

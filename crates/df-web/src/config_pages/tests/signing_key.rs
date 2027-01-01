@@ -235,6 +235,10 @@ async fn the_group_commits_shows_email_register_hint_how_to_key_fingerprint_and_
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn copy_buttons_copy_the_full_values_and_hide_without_a_secure_clipboard() {
     let app = TestApp::new().await;
     let cookie = app.login().await;

@@ -379,6 +379,10 @@ async fn hidden_blocks_are_labelled_on_the_task_page_only_with_the_option() {
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn details_can_be_collapsed_to_a_strip_that_is_remembered() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
@@ -440,6 +444,10 @@ fn the_stylesheet_collapses_the_details_column() {
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn the_details_sheet_closes_with_escape_the_backdrop_and_the_button() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
