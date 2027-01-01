@@ -356,7 +356,7 @@ impl TestServer {
             .pool("postgres", 1)
             .await
             .map_err(|e| e.to_string())?;
-        drop_stale_databases(&admin, STALE_AFTER).await;
+        drop_stale_databases(&admin, STALE_AFTER, &[]).await;
         Ok(server)
     }
 
@@ -388,7 +388,7 @@ impl TestServer {
             .pool("postgres", 1)
             .await
             .map_err(|e| server.url_error(&e.to_string()))?;
-        drop_stale_databases(&admin, STALE_AFTER).await;
+        drop_stale_databases(&admin, STALE_AFTER, &[]).await;
         Ok(server)
     }
 
@@ -474,7 +474,7 @@ impl TestServer {
         });
         let admin = self.admin_pool(1).await;
         if take_sweep_slot(Instant::now()) {
-            drop_stale_databases(&admin, STALE_AFTER).await;
+            drop_stale_databases(&admin, STALE_AFTER, &[]).await;
         }
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE DATABASE \"{name}\"{template}"
@@ -611,10 +611,11 @@ fn created_at(name: &str, prefix: &str) -> Option<SystemTime> {
 }
 
 /// Drops test databases and unfinished templates older than `grace` that have no connection (see
-/// [`stale_databases`]); one that gets a connection meanwhile survives (no `FORCE`). Names that do not follow the scheme are left alone; all errors are
-/// ignored (best effort).
-async fn drop_stale_databases(admin: &PgPool, grace: Duration) {
-    for name in stale_databases(admin, grace).await {
+/// [`stale_databases`]); one that gets a connection meanwhile survives (no `FORCE`). Names that do
+/// not follow the scheme are left alone; all errors are ignored (best effort). An empty `names`
+/// sweeps all standard prefixes; otherwise only those exact names are considered.
+async fn drop_stale_databases(admin: &PgPool, grace: Duration, names: &[&str]) {
+    for name in stale_databases(admin, grace, names).await {
         if name.starts_with(TEMPLATE_TMP_PREFIX) {
             // A build that died after marking the database as template; templates cannot be dropped.
             execute(
@@ -632,9 +633,10 @@ async fn drop_stale_databases(admin: &PgPool, grace: Duration) {
 
 /// Test databases older than `grace` and temporary templates older than [`TEMPLATE_STALE_AFTER`]
 /// that have no connection. Databases in use are left out up front: `DROP DATABASE` would wait up
-/// to 5 s for their connections to end.
-async fn stale_databases(admin: &PgPool, grace: Duration) -> Vec<String> {
-    let names: Vec<String> = sqlx::query_scalar(
+/// to 5 s for their connections to end. An empty `names` considers all standard prefixes;
+/// otherwise only those exact names are considered.
+async fn stale_databases(admin: &PgPool, grace: Duration, names: &[&str]) -> Vec<String> {
+    let candidates: Vec<String> = sqlx::query_scalar(
         "SELECT datname FROM pg_database d
          WHERE NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname)",
     )
@@ -642,17 +644,18 @@ async fn stale_databases(admin: &PgPool, grace: Duration) -> Vec<String> {
     .await
     .unwrap_or_default();
     let now = SystemTime::now();
-    names
+    candidates
         .into_iter()
         .filter(|name| {
-            [
-                (TEMPLATE_TMP_PREFIX, TEMPLATE_STALE_AFTER),
-                (DATABASE_PREFIX, grace),
-            ]
-            .into_iter()
-            .any(|(prefix, grace)| {
-                created_at(name, prefix).is_some_and(|created| created < now - grace)
-            })
+            (names.is_empty() || names.contains(&name.as_str()))
+                && [
+                    (TEMPLATE_TMP_PREFIX, TEMPLATE_STALE_AFTER),
+                    (DATABASE_PREFIX, grace),
+                ]
+                .into_iter()
+                .any(|(prefix, grace)| {
+                    created_at(name, prefix).is_some_and(|created| created < now - grace)
+                })
         })
         .collect()
 }
@@ -909,6 +912,10 @@ mod tests {
     #[tokio::test]
     async fn only_databases_older_than_the_grace_period_are_dropped() -> sqlx::Result<()> {
         let admin = server().await.admin_pool(1).await;
+        // Build the template before timestamping the fixtures: a slow first migration must not
+        // make a fresh fixture stale before it is created.
+        migrated_pool(&MIGRATOR).await;
+        let template = template_name(&MIGRATOR);
         let old = aged_name(DATABASE_PREFIX, STALE_AFTER + Duration::from_secs(60));
         let fresh = aged_name(DATABASE_PREFIX, Duration::ZERO);
         let old_tmp = aged_name(
@@ -920,16 +927,15 @@ mod tests {
         // closing its pool and the rename it has no connection.
         let migrating_tmp = aged_name(TEMPLATE_TMP_PREFIX, STALE_AFTER + Duration::from_secs(5));
         let unparsable = format!("{DATABASE_PREFIX}not_a_uuid_{}", Uuid::now_v7().simple());
-        migrated_pool(&MIGRATOR).await;
-        let template = template_name(&MIGRATOR);
-        for name in [
-            &old,
-            &fresh,
-            &old_tmp,
-            &fresh_tmp,
-            &migrating_tmp,
-            &unparsable,
-        ] {
+        let fixtures = [
+            old.as_str(),
+            fresh.as_str(),
+            old_tmp.as_str(),
+            fresh_tmp.as_str(),
+            migrating_tmp.as_str(),
+            unparsable.as_str(),
+        ];
+        for name in fixtures.iter().copied() {
             create_database(&admin, name).await;
         }
         // A build that died between marking the database as template and renaming it.
@@ -939,7 +945,7 @@ mod tests {
         )
         .await?;
 
-        drop_stale_databases(&admin, STALE_AFTER).await;
+        drop_stale_databases(&admin, STALE_AFTER, &fixtures).await;
 
         assert!(!database_exists(&admin, &old).await);
         assert!(!database_exists(&admin, &old_tmp).await);
@@ -954,27 +960,34 @@ mod tests {
     -> sqlx::Result<()> {
         let server = server().await;
         let admin = server.admin_pool(1).await;
-        // Younger than STALE_AFTER, so sweeps of concurrent tests ignore these databases; this
-        // test sweeps with a shorter grace period.
+        // Younger than STALE_AFTER, so automatic sweeps of concurrent tests ignore these
+        // databases; this test sweeps only its own fixtures with a shorter grace period.
         let grace = Duration::from_secs(1);
         let age = grace + Duration::from_secs(2);
         let released = aged_name(DATABASE_PREFIX, age);
         let open = aged_name(DATABASE_PREFIX, age);
+        let bystander = aged_name(DATABASE_PREFIX, age);
+        let fixtures = [released.as_str(), open.as_str()];
         create_database(&admin, &released).await;
         create_database(&admin, &open).await;
+        create_database(&admin, &bystander).await;
         let released_pool = server.pool(&released, 5).await?;
         // Idle, like a test of another process that sends no query for a while.
         let open_pool = server.pool(&open, 5).await?;
 
         // While its pool is open, the old database survives.
-        drop_stale_databases(&admin, grace).await;
+        drop_stale_databases(&admin, grace, &fixtures).await;
         assert!(database_exists(&admin, &released).await);
+        assert!(
+            database_exists(&admin, &bystander).await,
+            "a custom-grace sweep dropped another test's database"
+        );
 
         released_pool.close().await;
         // Closing the pool does not wait for the server to end the backends: the sweep skips a
         // database it still lists a connection to.
         wait_until_unconnected(&admin, &released).await;
-        drop_stale_databases(&admin, grace).await;
+        drop_stale_databases(&admin, grace, &fixtures).await;
 
         assert!(!database_exists(&admin, &released).await);
         assert!(database_exists(&admin, &open).await);
@@ -989,17 +1002,18 @@ mod tests {
     async fn the_sweep_does_not_try_databases_with_connections() -> sqlx::Result<()> {
         let server = server().await;
         let admin = server.admin_pool(1).await;
-        // Younger than the 10 s grace period of the concurrent sweep test, which would drop
-        // `released`; this test only lists candidates and drops nothing.
+        // Younger than STALE_AFTER, so automatic sweeps of concurrent tests ignore these
+        // databases; this test lists only its own candidates and drops nothing.
         let grace = Duration::from_secs(1);
         let age = Duration::from_secs(5);
         let released = aged_name(DATABASE_PREFIX, age);
         let open = aged_name(DATABASE_PREFIX, age);
+        let fixtures = [released.as_str(), open.as_str()];
         create_database(&admin, &released).await;
         create_database(&admin, &open).await;
         let _open_pool = server.pool(&open, 5).await?;
 
-        let candidates = stale_databases(&admin, grace).await;
+        let candidates = stale_databases(&admin, grace, &fixtures).await;
 
         assert!(candidates.contains(&released), "{candidates:?}");
         assert!(!candidates.contains(&open), "{candidates:?}");
