@@ -351,7 +351,7 @@ async fn a_task_awaiting_the_cancelled_subtask_stays_waiting_and_the_result_name
 
 // Scenario "Subtask already ended".
 #[tokio::test]
-async fn a_closed_subtask_is_refused_without_an_audit_entry() {
+async fn a_completed_or_cancelled_subtask_is_refused_without_an_audit_entry() {
     let env = env().await;
     let parent = env.task(None, None, None).await.unwrap();
     for status in [TaskStatus::Completed, TaskStatus::Cancelled] {

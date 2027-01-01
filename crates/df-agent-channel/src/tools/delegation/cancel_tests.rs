@@ -151,9 +151,9 @@ async fn a_task_that_is_not_an_own_subtask_is_refused_and_nothing_changes() {
 }
 
 // Scenarios "Already cancelled" and "Subtask already ended": a completed and a cancelled subtask,
-// and one that was deleted, which is answered like a closed one.
+// and one that was deleted, which is answered like a cancelled one.
 #[tokio::test]
-async fn a_closed_or_deleted_subtask_is_refused_with_its_status() {
+async fn a_completed_cancelled_or_deleted_subtask_is_refused_with_its_status() {
     let (env, rc) = setup(pool().await).await;
     let completed = create(&env, &rc, json!({})).await;
     let cancelled = create(&env, &rc, json!({})).await;
