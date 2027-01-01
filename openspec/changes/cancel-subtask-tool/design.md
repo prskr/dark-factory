@@ -78,7 +78,7 @@ The fixed rule, own subtasks only, always applies. No permission widens it. The 
 
 **Base skill and playbook**, new bullet in "Delegating":
 
-> - Cancel a subtask you don't need any more with `cancel_subtask` and a reason; you can't complete while it is open. Its pull request stays open, tasks that depend on it don't start, and you get no message about it. If only the instructions changed, use `send_message`. If a subtask you cancelled is open again and you didn't write to it, a person reopened it: leave it open.
+> - Cancel a subtask you don't need any more with `cancel_subtask` and a reason; you can't complete while it is open. Its pull request stays open, tasks still waiting for it don't start, and you get no message about it. If only the instructions changed, use `send_message`. If a subtask you cancelled is open again and you didn't write to it, a person reopened it: leave it open.
 
 **Texts of `wake-parent-on-stopped-subtask`:**
 

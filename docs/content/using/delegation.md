@@ -203,7 +203,8 @@ create in the UI are not limited.
 `cancel_subtask` cancels a subtask whose work the caller does not need any more. It works only on
 a subtask the caller's task created, in every status except `completed` and `cancelled`; any other
 key (the parent, a sibling, a subtask of a subtask) is an error that names the key and changes
-nothing, and so is a closed or deleted subtask. A read-only subtask and a chat can call it too.
+nothing, and so is a completed, cancelled or deleted subtask. A read-only subtask and a chat can
+call it too.
 
 The effects are those of a board member's [cancel](tasks.md#interrupt-stop-mark-done-cancel): the
 run stops and unfinished subtasks below the subtask are cancelled too. Pull requests stay open,
