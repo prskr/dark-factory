@@ -144,7 +144,6 @@ const BASELINE: &[(&str, usize)] = &[
     ("crates/df-web/src/task_pages/tests/read_only.rs", 3),
     ("crates/df-web/src/task_pages/tests/reset_workspace.rs", 3),
     ("crates/df-web/src/task_pages/tests/resume.rs", 1),
-    ("crates/df-web/src/task_pages/tests/sidecars.rs", 8),
     ("crates/df-web/src/task_pages/tests/stop_cancel.rs", 1),
     ("crates/df-web/src/task_pages/tests/subtasks.rs", 2),
     ("crates/df-web/src/task_pages/tests/tree.rs", 3),

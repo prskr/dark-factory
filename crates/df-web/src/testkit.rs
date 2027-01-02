@@ -30,6 +30,7 @@ use crate::webhooks::{WebhookReceiver, WebhookRejection, WebhookSetup};
 use crate::{WebState, router};
 
 mod classes;
+pub(crate) mod html;
 mod oauth;
 mod sse;
 pub(crate) use classes::{forbidden_class, forbidden_classes, selector_classes};
