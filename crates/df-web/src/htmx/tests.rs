@@ -11,7 +11,6 @@ use maud::html;
 use tower::ServiceExt;
 
 use super::{Region, error_answers, partial};
-use crate::assets::script_source;
 use crate::layout::COMPONENT_SCRIPTS;
 use crate::responses::{internal_error, invalid, not_found};
 use crate::testkit::assert_toast;
@@ -179,8 +178,12 @@ async fn invalid_forms_conflicts_and_streams_pass_through() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_network_error_script_acts_only_on_requests_without_an_answer() {
-    let js = script_source("htmxErrors.ts");
+    let js = crate::assets::script_source("htmxErrors.ts");
 
     assert!(js.contains("'htmx:error'"), "{js}");
     assert!(js.contains("!ctx || ctx.response"), "{js}");
@@ -196,8 +199,12 @@ fn the_network_error_script_acts_only_on_requests_without_an_answer() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_toast_region_moves_into_an_open_modal_dialog_and_back_when_it_closes() {
-    let js = script_source("htmxErrors.ts");
+    let js = crate::assets::script_source("htmxErrors.ts");
 
     // The selector of a modal dialog and the attribute that changes when one opens or closes.
     assert!(js.contains("'dialog:modal'"), "{js}");
@@ -218,8 +225,12 @@ fn the_toast_region_moves_into_an_open_modal_dialog_and_back_when_it_closes() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn focus_moves_after_a_swap_only_when_the_request_succeeded() {
-    let js = script_source("focusAfterSwap.ts");
+    let js = crate::assets::script_source("focusAfterSwap.ts");
 
     assert!(js.contains("'htmx:after:swap'"), "{js}");
     assert!(js.contains("data-focus-after-swap"), "{js}");

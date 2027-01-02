@@ -314,6 +314,10 @@ async fn a_saved_policy_is_stored_audited_announced_and_shown_again() {
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn the_settings_page_tabs_follow_the_keyboard_and_the_url() {
     let app = TestApp::new().await;
     let cookie = app.login().await;
@@ -409,6 +413,10 @@ async fn an_invalid_glob_reopens_the_security_tab_with_the_error_on_the_field() 
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn the_tab_row_scrolls_on_phones_and_keeps_the_open_tab_in_view() {
     let app = TestApp::new().await;
     seed(&app.pool).await;
@@ -427,6 +435,10 @@ async fn the_tab_row_scrolls_on_phones_and_keeps_the_open_tab_in_view() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_tab_the_server_opened_wins_over_the_url_and_the_url_follows_it() {
     let script = crate::assets::script_source("tabs.ts");
     let init = &script[script.find("init(): void {").unwrap()..];

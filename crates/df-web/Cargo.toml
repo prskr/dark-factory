@@ -60,6 +60,7 @@ http-body-util.workspace = true
 insta.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rsa.workspace = true
+scraper.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true

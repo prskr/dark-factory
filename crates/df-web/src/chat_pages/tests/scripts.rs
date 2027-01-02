@@ -1,7 +1,6 @@
 //! The Alpine components of the chat pages: their sources and their registration.
 
 use super::idle_chat;
-use crate::assets::script_source;
 use crate::layout::COMPONENT_SCRIPTS;
 use crate::testkit::{TestApp, text};
 
@@ -13,8 +12,12 @@ fn the_components_are_registered_with_the_layout() {
 
 // Scenario "Collapse details" and the persona strip: the state transitions of `chatLayout`.
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn chat_layout_collapses_both_columns_and_remembers_them_in_this_browser_only() {
-    let js = script_source("chatLayout.ts");
+    let js = crate::assets::script_source("chatLayout.ts");
     assert!(js.contains("Alpine.data('chatLayout'"), "{js}");
     for method in [
         "setCollapsed(value",
@@ -44,8 +47,12 @@ fn chat_layout_collapses_both_columns_and_remembers_them_in_this_browser_only() 
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_archive_modal_component_keeps_which_screen_a_phone_shows() {
-    let js = script_source("archiveModal.ts");
+    let js = crate::assets::script_source("archiveModal.ts");
     assert!(js.contains("Alpine.data('archiveModal'"), "{js}");
     assert!(js.contains("chat: cfg.selected"), "{js}");
 }
@@ -67,8 +74,12 @@ async fn the_chat_page_is_a_chat_layout_with_the_artifact_split_inside() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_artifact_split_takes_the_page_of_the_chat_or_task() {
-    let js = script_source("artifactSplit.ts");
+    let js = crate::assets::script_source("artifactSplit.ts");
     assert!(js.contains("`${cfg.path}/artifacts/"), "{js}");
 }
 
@@ -97,9 +108,13 @@ async fn chat_rows_select_themselves_and_hand_focus_to_the_head_after_loading() 
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn both_workspaces_mark_a_row_only_after_its_own_request_succeeded() {
     for source in ["workspace.ts", "chatLayout.ts"] {
-        let js = script_source(source);
+        let js = crate::assets::script_source(source);
         assert!(
             js.contains("selected(row: HTMLElement, event: Event)"),
             "{source}"
@@ -116,17 +131,25 @@ fn both_workspaces_mark_a_row_only_after_its_own_request_succeeded() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn focus_after_a_row_load_waits_until_every_listener_showed_the_pane() {
     // `focusAfterSwap.ts` listens before Alpine: focusing right away would hit the head of a pane
     // the phone does not show yet, because `selected()` switches the pane after it.
-    let js = script_source("focusAfterSwap.ts");
+    let js = crate::assets::script_source("focusAfterSwap.ts");
     assert!(js.contains("queueMicrotask("), "{js}");
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn both_workspaces_clear_the_marked_row_of_their_own_list_only() {
     for source in ["workspace.ts", "chatLayout.ts"] {
-        let js = script_source(source);
+        let js = crate::assets::script_source(source);
         assert!(js.contains("closest('[data-rows]')"), "{source}");
         assert!(!js.contains("document.querySelectorAll"), "{source}");
     }

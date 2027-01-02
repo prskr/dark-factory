@@ -423,6 +423,10 @@ async fn a_written_artifact_is_a_transcript_row_that_opens_it() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_split_script_guards_storage_and_never_stores_the_temporary_collapse() {
     let js = crate::assets::script_source("artifactSplit.ts");
     assert!(
@@ -446,6 +450,10 @@ fn the_split_script_guards_storage_and_never_stores_the_temporary_collapse() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_workspace_script_remembers_the_task_list_in_guarded_storage() {
     let js = crate::assets::script_source("workspace.ts");
     assert!(
@@ -461,6 +469,10 @@ fn the_workspace_script_remembers_the_task_list_in_guarded_storage() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_column_resize_script_remembers_widths_in_guarded_storage_and_sets_the_css_variable() {
     let js = crate::assets::script_source("columnResize.ts");
     assert!(
@@ -497,6 +509,10 @@ async fn the_task_list_has_a_collapse_control_and_a_strip_to_expand_it() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn opening_an_artifact_hides_the_slide_over_and_closing_restores_both_details_states() {
     let js = crate::assets::script_source("artifactSplit.ts");
     // Below 1280 px the details are a slide-over (`details`), from 1280 px a column (`collapsed`).
@@ -510,6 +526,10 @@ fn opening_an_artifact_hides_the_slide_over_and_closing_restores_both_details_st
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_pane_keeps_a_share_of_the_split_so_it_grows_with_the_center() {
     let js = crate::assets::script_source("artifactSplit.ts");
     assert!(
@@ -604,6 +624,10 @@ fn image_rows_get_the_image_icon_and_text_rows_the_file_icon() {
 }
 
 #[tokio::test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 async fn panels_are_tabpanels_only_while_the_tab_bar_is_shown() {
     let (app, cookie) = app_with_task().await;
 

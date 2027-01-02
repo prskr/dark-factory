@@ -185,6 +185,10 @@ async fn the_deny_rule_link_highlights_its_row() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_dialog_component_disables_applies_to_and_port_and_shows_any_for_deny() {
     let script = crate::assets::script_source("egress-rule.ts");
 

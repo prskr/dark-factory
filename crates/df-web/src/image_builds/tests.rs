@@ -270,6 +270,10 @@ async fn the_page_of_a_running_build_shows_its_details() {
 }
 
 #[test]
+#[expect(
+    deprecated,
+    reason = "legacy: compares script text, to be replaced by a browser test"
+)]
 fn the_log_component_follows_new_lines_on_the_page_and_lets_go_of_its_observer() {
     let js = crate::assets::script_source("buildLog.ts");
 

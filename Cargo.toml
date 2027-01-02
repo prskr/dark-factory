@@ -190,6 +190,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ruzstd = "0.9"
 zstd = { version = "0.14", default-features = false }
 secrecy = { version = "0.10", features = ["serde"] }
+scraper = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"
 serde_path_to_error = "0.1"

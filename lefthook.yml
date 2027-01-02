@@ -75,6 +75,10 @@ pre-commit:
       glob: '*.rs'
       run: build/with_tools.sh cargo xtask check-test-names {staged_files}
 
+    check-class-assertions:
+      glob: 'crates/df-web/**/*.rs'
+      run: build/with_tools.sh cargo xtask check-class-assertions {staged_files}
+
     image-versions:
       glob: ['deploy/images/**', 'crates/df-core/src/config.rs', 'deploy/helm/**', 'crates/df-k8s/README.md', 'crates/df-agent-channel/docs/configuration.md']
       run: deploy/images/check_versions.sh

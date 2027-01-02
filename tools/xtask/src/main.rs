@@ -17,6 +17,8 @@
 //!   `check_file_length.rs`).
 //! - `check-test-names [<file>...]` fails for tests named after review rounds or findings (see
 //!   `check_test_names.rs`).
+//! - `check-class-assertions [<file>...]` fails for Tailwind class assertions in the test code of
+//!   `crates/df-web` (see `check_class_assertions.rs`).
 //! - `check-commit-msg <file> | --head | --range <base>..<head>` checks commit messages against
 //!   `docs/commits.md` (see `check_commit_msg.rs`, scopes in `commit_scopes.rs`).
 //! - `tech-debt <check|list|next-id|for ...>` works on the register `docs/tech-debt/` (see
@@ -27,6 +29,7 @@
 //!   description the GitHub plugin is tested against, from the commit recorded in the extract or
 //!   `--commit`. `--check` fails if the committed extract is stale (see `update_github_spec.rs`).
 
+mod check_class_assertions;
 mod check_commit_msg;
 mod check_crates;
 mod check_file_length;
@@ -553,6 +556,9 @@ fn main() -> Result<()> {
         ["check-crates"] => check_crates::run(Path::new("."))?,
         ["check-file-length", files @ ..] => check_file_length::run(Path::new("."), &owned(files))?,
         ["check-test-names", files @ ..] => check_test_names::run(Path::new("."), &owned(files))?,
+        ["check-class-assertions", files @ ..] => {
+            check_class_assertions::run(Path::new("."), &owned(files))?;
+        }
         ["check-commit-msg", args @ ..] => check_commit_msg::run(Path::new("."), &owned(args))?,
         ["tech-debt", args @ ..] => tech_debt::run(Path::new("."), args)?,
         ["update-github-spec"] => update_github_spec::run(Path::new("."), Mode::Update)?,
@@ -561,7 +567,7 @@ fn main() -> Result<()> {
             update_github_spec::run(Path::new("."), Mode::Commit(commit))?;
         }
         _ => bail!(
-            "usage: cargo xtask update-tools [--check] | update-opencode-checksums | update-mistral-vibe-lock | sync-playwright | outdated [--since <rev>] | check-crates | next-version\n       | check-file-length [<file>...]\n       | check-test-names [<file>...]\n       | check-commit-msg <file> | check-commit-msg --head | check-commit-msg --range <base>..<head>\n       | {}\n       | update-github-spec [--commit <sha> | --check]",
+            "usage: cargo xtask update-tools [--check] | update-opencode-checksums | update-mistral-vibe-lock | sync-playwright | outdated [--since <rev>] | check-crates | next-version\n       | check-file-length [<file>...]\n       | check-test-names [<file>...]\n       | check-class-assertions [<file>...]\n       | check-commit-msg <file> | check-commit-msg --head | check-commit-msg --range <base>..<head>\n       | {}\n       | update-github-spec [--commit <sha> | --check]",
             tech_debt::USAGE
         ),
     }
