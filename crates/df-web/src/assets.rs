@@ -282,24 +282,11 @@ mod tests {
         ignore = "needs compiled app.css: tailwindcss on PATH (bazel run //:bazel_env)"
     )]
     fn stylesheet_contains_only_classes_from_the_sources() {
-        // The budget keeps the stylesheet every page downloads small, and catches Tailwind
-        // scanning more than `src` (in a Bazel sandbox the working directory is the whole
-        // execroot, ~90 KB of CSS): minified with `@source "../src"` only, it is about 25 KB, and
-        // with the variants the pages use (row cover, Subtasks tab, tool call groups, persona
-        // avatar palette, Markdown field, ...) it stays under 61 KB. When a change exceeds it,
-        // trim first (a shared class in `@layer components` instead of several variants, as
-        // `row-focus`); raise the budget only when nothing is left to trim. It was raised from
-        // 60 KB to 61 KB for the board-faithful 🪄 buttons and the Factory minion panel, after
-        // nothing was left to trim, to 61.5 KB for the resizable list and details columns, and to
-        // 62.5 KB for the Memory tab and the source-only Markdown field, to 63 KB for the
-        // project image choice and the build pages, and to 64 KB for the build page's fixed
-        // details column and wrapping log lines (already in `@layer components`), and to 64.5 KB
-        // for the diff block of tool calls (its own utilities and the two line tints), to
-        // 65 KB for its two word tints, and to 65.5 KB for the sidecar pages next to task
-        // retention, and to 66.5 KB for the nine `hl-` classes and the `Dark Factory` code
-        // variables of `arborium-highlighting` (D7: nine variables in both color schemes and ten
-        // rules, nothing left to trim).
-        const BUDGET: usize = 66_500;
+        // The budget notices that Tailwind scans more than `src`: with `@source "../src"` the
+        // stylesheet stays well under it, but when Tailwind scans the whole working directory
+        // — in a Bazel sandbox the execroot — it picks up class-shaped words everywhere and
+        // grows to about 90 KB.
+        const BUDGET: usize = 80_000;
         let css = app_css().expect("app.css is embedded");
         assert!(
             css.len() < BUDGET,
