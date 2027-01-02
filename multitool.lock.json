@@ -256,24 +256,24 @@
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "39c0e752107a8c38249cc44d5202c702b449a691619f977c4d011bec052c8d02",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.173.2/hugo_0.173.2_linux-amd64.tar.gz"
+        "sha256": "c3367adda12042c316a01adcb5da05ad2bc1780bc8d0edb75ee825123e66146d",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.174.0/hugo_0.174.0_linux-amd64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "hugo",
         "kind": "archive",
         "os": "linux",
-        "sha256": "403364b52817f753c4e14915b3f847e6ec4ece5c8628b21b8801c0cf1f7c7048",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.173.2/hugo_0.173.2_linux-arm64.tar.gz"
+        "sha256": "73f768677d129de3e6409782d68126cc747f77ed9c4814eb3ab5dd8d499492ea",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.174.0/hugo_0.174.0_linux-arm64.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "Payload/hugo",
         "kind": "pkg",
         "os": "macos",
-        "sha256": "c822d34d40f5bb0c81e47aff7d720d12824a4df3245689312f50be4eb135103a",
-        "url": "https://github.com/gohugoio/hugo/releases/download/v0.173.2/hugo_0.173.2_darwin-universal.pkg"
+        "sha256": "9f8f04029d30596d1e19be57725083de20b1b8ad33fffe7e4bd451f9eabfb541",
+        "url": "https://github.com/gohugoio/hugo/releases/download/v0.174.0/hugo_0.174.0_darwin-universal.pkg"
       }
     ]
   },
@@ -334,24 +334,24 @@
         "file": "kingfisher",
         "kind": "archive",
         "os": "linux",
-        "sha256": "b228b9c0a16a0e41ea8fb55fc9fe07fe45424508fa350a2833226a971988c9aa",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.25.0/kingfisher-linux-x64.tgz"
+        "sha256": "2f24d7812fefcf97da70467c418c04d2d3cec38df609537cc55fec7820d6fa80",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.26.0/kingfisher-linux-x64.tgz"
       },
       {
         "cpu": "arm64",
         "file": "kingfisher",
         "kind": "archive",
         "os": "linux",
-        "sha256": "eda0b5d1b40bd5e71c236bea51f070c25fd05dbd1fb7f3e5916428fab0fec95a",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.25.0/kingfisher-linux-arm64.tgz"
+        "sha256": "5727f2fa3307e59a0dcfe766cab534ac72bee9151f3cf30d9f421c4a58930ddc",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.26.0/kingfisher-linux-arm64.tgz"
       },
       {
         "cpu": "arm64",
         "file": "kingfisher",
         "kind": "archive",
         "os": "macos",
-        "sha256": "b6e5ce61daa081c79b5c323a368170c4dc66cb3988a15916b3d29b96a1228150",
-        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.25.0/kingfisher-darwin-arm64.tgz"
+        "sha256": "e021ac87346d561a68d02598f93453b9bdc575a675d7eea79ae99a8c249160c5",
+        "url": "https://github.com/mongodb/kingfisher/releases/download/v2.26.0/kingfisher-darwin-arm64.tgz"
       }
     ]
   },
@@ -538,24 +538,24 @@
         "file": "typos",
         "kind": "archive",
         "os": "linux",
-        "sha256": "e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681",
-        "url": "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz"
+        "sha256": "35f9abe76a0aa880fec9c7a26534382802481387c1e17635b0988eb76690d295",
+        "url": "https://github.com/crate-ci/typos/releases/download/v1.54.1/typos-v1.54.1-x86_64-unknown-linux-musl.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "typos",
         "kind": "archive",
         "os": "linux",
-        "sha256": "836dc050ba38f728ec8ed35ecb6d47d2959a8a6a9f22003c2dac0e08e605f7e6",
-        "url": "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-unknown-linux-musl.tar.gz"
+        "sha256": "714fb318cfb536f31919d11b9876207ee2eae12b60f9d1ed6e9ca457e0ee273a",
+        "url": "https://github.com/crate-ci/typos/releases/download/v1.54.1/typos-v1.54.1-aarch64-unknown-linux-musl.tar.gz"
       },
       {
         "cpu": "arm64",
         "file": "typos",
         "kind": "archive",
         "os": "macos",
-        "sha256": "a4877e9ec7062dcd4115a65184c31452dbdc59f06e42c81e13a2230710d92717",
-        "url": "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-apple-darwin.tar.gz"
+        "sha256": "22741acbf3a9f9b7d70bac5219a93594840f32ec646653eb15b86b9ec3d3ac57",
+        "url": "https://github.com/crate-ci/typos/releases/download/v1.54.1/typos-v1.54.1-aarch64-apple-darwin.tar.gz"
       }
     ]
   },
